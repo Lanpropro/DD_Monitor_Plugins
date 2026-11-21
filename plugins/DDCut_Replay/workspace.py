@@ -1197,11 +1197,19 @@ class Workspace(QWidget):
             self.report('操作已提交；录制/快速保存结果请查看本体通知。' if result else '未启动操作，请检查本体通知与录制设置。')
             self.refresh_sources()
 
+    def _is_original_source(self, entry):
+        if entry['source_id'].startswith('rtmp:'):
+            return False
+        mode = entry.get('recording_mode')
+        if mode is not None:
+            return mode == 'normal'
+        return getattr(self.owner, 'capture_mode', 'clip') == 'original'
+
     def prepare_review(self):
         entry = self.source()
         if not entry:
             return
-        if getattr(self.owner, 'capture_mode', 'clip') == 'original' and not entry['source_id'].startswith('rtmp:'):
+        if self._is_original_source(entry):
             self.report('原版录制中；停止后可回看完整录像。')
             return
         if hasattr(self.service, 'live_recording'):
@@ -1226,7 +1234,7 @@ class Workspace(QWidget):
         if self.library_review.currentWidget() in (self.project_page, self.project_editor, self.cover_editor,self.rtmp_page):
             return
         entry = self.source() if self.sources.count() else None
-        if entry is not None and getattr(self.owner, 'capture_mode', 'clip') == 'original' and not entry['source_id'].startswith('rtmp:'):
+        if entry is not None and self._is_original_source(entry):
             self.report('原版录制中；停止后可在本页回看完整录像。')
             return
         if entry is not None:

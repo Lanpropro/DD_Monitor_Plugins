@@ -91,10 +91,16 @@ class DDCutReplay(api.Plugin):
             if hasattr(self.service, 'register_backend'):
                 selected = self.backends[1] if self.capture_mode == 'both' else self.backends[0]
                 self.service.register_backend(selected, enabled=self.capture_mode != 'original')
+                self._register_background_clip_backend()
             self.timer = QTimer(action)
             self.timer.setInterval(250)
             self.timer.timeout.connect(self.poll)
             self.timer.start()
+
+    def _register_background_clip_backend(self):
+        register = getattr(self.service, 'register_background_clip_backend', None)
+        if register is not None:
+            register(self.backends[0])
 
     def set_capture_mode(self, mode):
         if mode not in ('clip', 'original', 'both'):
@@ -131,6 +137,7 @@ class DDCutReplay(api.Plugin):
             raise RuntimeError('请更新配套本体，以支持独立切片录制设置')
         selector(None if self.capture_mode == 'original' else backends[self.capture_mode == 'both'])
         self.backends = backends
+        self._register_background_clip_backend()
         self.hub.preferences['clip_recording'] = dict(options)
         self.hub.save()
         for panel in self.settings_panels:
