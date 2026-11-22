@@ -157,6 +157,8 @@ class TrackTests(unittest.TestCase):
         hub = media.TaskHub(self.root/'track-ui')
         host = QMainWindow()
         host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
+        ui.theme.apply('dark')
+        host.setStyleSheet(ui.theme.qss())
         if args.native:
             host.move(-30000, -30000)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
@@ -225,6 +227,11 @@ class TrackTests(unittest.TestCase):
                 app.processEvents()
                 self.assertEqual((host.width(),host.height()),size)
                 self.assertTrue(editor.export_button.isVisible())
+            # The host's sidebar leaves the embedded editor less space than an isolated 920px window.
+            editor.resize(568, 472)
+            app.processEvents()
+            self.assertTrue(editor.timeline_scroll.parentWidget().rect().contains(editor.timeline_scroll.geometry()))
+            self.assertFalse(editor.preview.geometry().intersects(editor.preview_hint.geometry()))
             if args.screenshots:
                 args.screenshots.mkdir(parents=True,exist_ok=True)
                 image.save(str(args.screenshots/'converted.png'))
