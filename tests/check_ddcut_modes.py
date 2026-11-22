@@ -127,7 +127,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
             view = ui.Workspace(plugin)
             plugin.workspace = view
             plugin.hub.entries = entries
-            view.category.setCurrentIndex(1)
+            assert view.category.value() == 'archive'
+            view.refresh_library()
             assert view.library.count() == 3
             card = view.library.itemWidget(view.library.item(0))
             assert card.image.pixmap() is not None and not card.image.pixmap().isNull()

@@ -182,7 +182,7 @@ class DDCutReplay(api.Plugin):
             self.workspace.refresh_sources()
             self.workspace.scan()
             self.workspace.show_library()
-            self.workspace.category.setCurrentIndex(self.workspace.category.findData('archive'))
+            self.workspace.category.setValue('archive')
         else:
             self.action.setChecked(False)
 

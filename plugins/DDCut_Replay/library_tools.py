@@ -6,6 +6,7 @@ import time
 from PySide6.QtCore import QDate, QObject, Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QScrollArea, QWidget)
+from ddm.ui import ActionButton, AnimatedMenu
 
 from .library_calendar import ArchiveDay
 from .library_data import collect_stats, deletion_plan, delete_files, human_size, identity, on_date
@@ -76,16 +77,20 @@ class LibraryTools(QObject):
         row = QHBoxLayout(self.actions)
         row.setContentsMargins(0, 0, 0, 0)
         self.count = QLabel()
+        self.count.setObjectName('SettingsHint')
         row.addWidget(self.count)
-        for title, callback in [('全选当前结果', self.select_all), ('清除选择', self.clear),
-                                ('从列表移除', lambda: self.remove(False)), ('删除文件', lambda: self.remove(True))]:
-            button = QPushButton(title)
-            button.setObjectName('IconButton')
+        for title, callback in [('全选当前结果', self.select_all), ('清除选择', self.clear)]:
+            button = ActionButton(title)
             button.clicked.connect(callback)
             row.addWidget(button)
         row.addStretch()
         layout.addWidget(self.actions)
         self.actions.hide()
+        self.manage_button = ActionButton('管理录像')
+        menu = AnimatedMenu(self.manage_button)
+        menu.addAction('从录像库移除', lambda: self.remove(False))
+        menu.addAction('删除文件…', lambda: self.remove(True))
+        self.manage_button.setMenu(menu)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.tick)
@@ -115,6 +120,7 @@ class LibraryTools(QObject):
         entries = self.selected()
         duration = sum(entry.get('duration') or 0 for entry in entries)
         self.count.setText(f'已选 {len(entries)} 项 · {timecode(duration)}')
+        self.manage_button.setEnabled(bool(entries))
         self.calendar.selected_paths = {entry['path'] for entry in entries}
         self.calendar.update()
         self.view.update_library_actions()
@@ -154,10 +160,14 @@ class LibraryTools(QObject):
         self.view.filter_library()
 
     def refresh(self):
-        live = self.view.category.currentData() == 'live'
+        kind = self.view.category.value()
+        live = kind == 'live'
         calendar = not live and self.calendar_toggle.isChecked()
         self.bar.setVisible(not live)
+        self.date.setVisible(self.date_filter.isChecked())
         self.calendar_bar.setVisible(calendar)
+        self.manage_button.setVisible(not live)
+        self.manage_button.setText('管理切片' if kind == 'clip' else '管理录像')
         begin, end = self.calendar.bounds()
         from datetime import datetime
         if calendar:

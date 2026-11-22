@@ -181,7 +181,7 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertEqual(view.markers.objectName(), 'FollowList')
         try:
             host.show()
-            view.category.setCurrentIndex(view.category.findData('live'))
+            view.category.setValue('live')
             for mode in ('dark', 'light'):
                 ui.theme.apply(mode)
                 host.setStyleSheet(ui.theme.qss())
@@ -212,7 +212,7 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(view.open_button.isEnabled())
                 view.search.clear()
                 self.assertEqual(view.library_stack.currentIndex(), 0)
-                view.category.setCurrentIndex(1)
+                view.category.setValue('archive')
                 self.assertEqual(view.library_stack.currentIndex(), 2)
                 self.assertEqual(view.library_empty.text(), '暂无历史录播')
                 self.assertFalse(view.folder_button.isEnabled())
@@ -220,7 +220,7 @@ class DDCutReplayTests(unittest.TestCase):
                                     view.open_button.palette().color(QPalette.Disabled, QPalette.Button))
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / f'ddcut-empty-{mode}.png'))
-                view.category.setCurrentIndex(0)
+                view.category.setValue('live')
             view.resize(920, 600)
             APP.processEvents()
             self.assertLessEqual(view.minimumSizeHint().width(), 920)
@@ -231,7 +231,7 @@ class DDCutReplayTests(unittest.TestCase):
             host.deleteLater()
             APP.processEvents()
 
-    def test_grid_reflows_and_click_opens_inline_without_refresh_reload(self):
+    def test_grid_reflows_and_activated_item_opens_inline_without_refresh_reload(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)
         cover = media.thumbnail(media.Job('cover', 'test'), FFMPEG, self.source, self.root / 'covers')
@@ -248,7 +248,7 @@ class DDCutReplayTests(unittest.TestCase):
         view = ui.Workspace(owner)
         host.setCentralWidget(view)
         host.resize(1500, 900)
-        view.category.setCurrentIndex(1)
+        view.category.setValue('archive')
         host.show()
         try:
             for mode in ('dark', 'light'):
@@ -264,7 +264,15 @@ class DDCutReplayTests(unittest.TestCase):
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / f'ddcut-grid-{mode}.png'))
             with patch.object(ui.Preview, 'load') as load:
+                previous_jobs = len(self.hub.jobs)
                 QTest.mouseClick(view.library.viewport(), Qt.LeftButton, pos=rectangles[0].center())
+                self.assertEqual(len(self.hub.jobs), previous_jobs)
+                self.assertTrue(view.folder_button.isEnabled())
+                self.assertTrue(view.library_tools.manage_button.isEnabled())
+                with patch.object(ui.QDesktopServices, 'openUrl') as open_url:
+                    view.folder_button.click()
+                    self.assertEqual(Path(open_url.call_args.args[0].toLocalFile()), self.root)
+                QTest.keyClick(view.library, Qt.Key_Return)
                 wait_job(self.hub.jobs[-1])
                 info = self.hub.jobs[-1].result
                 self.hub.add_entry(info)
@@ -291,6 +299,8 @@ class DDCutReplayTests(unittest.TestCase):
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / 'ddcut-grid-inline.png'))
             view.show_library()
+            self.assertEqual(view.category.value(), 'archive')
+            self.assertTrue(view.library.currentItem().isSelected())
             host.resize(920, 600)
             APP.processEvents()
             self.assertLessEqual(view.minimumSizeHint().width(), 920)
@@ -362,7 +372,7 @@ class DDCutReplayTests(unittest.TestCase):
             view.show()
             self.assertEqual(view.tabs.count(), 1)
             self.assertEqual(view.tabs.currentWidget(), view.library_page)
-            self.assertEqual(view.category.currentData(), 'archive')
+            self.assertEqual(view.category.value(), 'archive')
             self.assertEqual(view.sources.count(), 1)
             view.refresh_library()
             self.assertEqual(view.library.count(), 1)
@@ -370,7 +380,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertTrue(view.library.item(0).isHidden())
             view.search.clear()
             self.assertFalse(view.library.item(0).isHidden())
-            view.category.setCurrentIndex(2)
+            view.category.setValue('clip')
             self.assertEqual(view.library.count(), 0)
             view.review(plugin.hub.entries[0])
             view.sources.setCurrentItem(view.sources.item(0))
@@ -425,7 +435,7 @@ class DDCutReplayTests(unittest.TestCase):
             plugin.poll()
             self.assertTrue(target.is_file())
             self.assertAlmostEqual(plugin.hub.jobs[-1].result['actual_duration'], 1.5, delta=.1)
-            view.category.setCurrentIndex(2)
+            view.category.setValue('clip')
             self.assertEqual(view.library.count(), 1)
             self.assertEqual(view.library.item(0).data(Qt.UserRole), str(target))
             view.tabs.setCurrentWidget(view.library_page)

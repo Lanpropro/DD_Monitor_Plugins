@@ -58,7 +58,7 @@ class LibraryTests(unittest.TestCase):
         owner.workspace = view
         host.setCentralWidget(view)
         try:
-            view.category.setCurrentIndex(1)
+            view.category.setValue('archive')
             for query, expected in [('中文', 1), ('zhongwen', 1), ('zwlb', 1), ('XM 123', 1),
                                     ('english ARCHIVE', 1), ('', 2), ('没有匹配', 0)]:
                 view.search.setText(query)
@@ -70,9 +70,9 @@ class LibraryTests(unittest.TestCase):
             self.assertTrue(all(view.library.item(n).isHidden() for n in range(view.library.count())))
             view.library_tools.date_filter.setChecked(False)
             self.assertEqual(sum(not view.library.item(n).isHidden() for n in range(view.library.count())), 1)
-            view.category.setCurrentIndex(2)
+            view.category.setValue('clip')
             self.assertEqual(view.library.count(), 0, 'Search must not pull recordings into the clip category')
-            view.category.setCurrentIndex(1)
+            view.category.setValue('archive')
             self.assertEqual(sum(not view.library.item(n).isHidden() for n in range(view.library.count())), 1)
 
             for columns in [('中文工程', '', '', '', '比赛备注 123'), ('Demo', '', '', '', 'English note')]:
@@ -211,9 +211,15 @@ class LibraryTests(unittest.TestCase):
         host.setCentralWidget(view)
         host.resize(1440, 900)
         host.show()
-        view.category.setCurrentIndex(1)
         controls = view.library_tools
         try:
+            self.assertEqual(view.category.value(), 'archive')
+            QTest.keyClick(view.category.buttons['live'], Qt.Key_Space)
+            self.assertEqual(view.category.value(), 'live')
+            self.assertFalse(view.folder_button.isVisible())
+            QTest.keyClick(view.category.buttons['archive'], Qt.Key_Space)
+            self.assertEqual(view.category.value(), 'archive')
+            self.assertFalse(controls.manage_button.isEnabled())
             controls.batch.setChecked(True)
             with patch.object(view, 'open_selected') as opened:
                 item = view.library.item(0)
@@ -221,10 +227,13 @@ class LibraryTests(unittest.TestCase):
                 self.assertFalse(opened.called)
             controls.select_all()
             self.assertEqual(len(controls.selected()), 3)
+            self.assertTrue(controls.manage_button.isEnabled())
+            self.assertFalse(view.folder_button.isEnabled())
             view.refresh_library()
             self.assertEqual(len(controls.selected()), 3)
             view.search.setText('alpha')
             self.assertEqual(len(controls.selected()), 1)
+            self.assertTrue(view.folder_button.isEnabled())
             self.assertEqual(view.selected_entry()['title'], 'alpha')
             view.search.clear()
             controls.date.setDate(QDate(2026, 11, 9))
@@ -293,7 +302,7 @@ class LibraryTests(unittest.TestCase):
             self.assertTrue(Path(entries[0]['path']).exists())
             hub.preferences['project_paths'] = []
             with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
-                controls.remove(False)
+                controls.manage_button.menu().actions()[0].trigger()
             self.assertEqual(len(hub.entries), 3)
             with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
                 controls.remove(False)

@@ -13,11 +13,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, 
 
 from ddm import theme
 from ddm.search import matches_query
+from ddm.ui import ActionButton
 
 from .media import ACTIVE, probe, scan_directory, prepare_snapshot, export_clip, export_ranges, thumbnail
 from .hls import preview_options
 from .timeline import Timeline, TimeInput, timecode
-from .library_widgets import MediaCard, MediaGrid, media_type
+from .library_widgets import LibraryHeader, MediaCard, MediaGrid, media_type
 from .library_tools import LibraryTools
 from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
@@ -244,6 +245,10 @@ class Workspace(QWidget):
             #replayWorkspace QListWidget#replayMediaGrid::item:selected {{
                 background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};
             }}
+            QLabel#replayMediaCover {{
+                background: {theme.BG}; color: {theme.TEXT3};
+                border-radius: {theme.RADIUS_MD}px;
+            }}
             #replayWorkspace QTreeWidget::item:hover {{background: {theme.CONTENT_HOVER}; color: {theme.TEXT1};}}
             #replayWorkspace QTreeWidget::item:selected {{background: {theme.ACCENT_SOFT}; color: {theme.ACCENT};}}
             #replayWorkspace QHeaderView::section {{
@@ -283,26 +288,13 @@ class Workspace(QWidget):
         return page, layout
 
     def build_library(self):
-        self.library_page, layout = self.page('录像与回看')
-        self.filters = filters = QFrame()
-        filters.setObjectName('NotificationSettingsGroup')
-        row = QHBoxLayout(filters)
-        row.setContentsMargins(12, 10, 12, 10)
-        self.category = QComboBox()
-        for title, kind in [('正在录制', 'live'), ('历史录播', 'archive'), ('已生成切片', 'clip')]:
-            self.category.addItem(title, kind)
-        self.category.setCurrentIndex(self.category.findData('archive'))
-        self.category.setAccessibleName('录像分类')
-        self.category.currentIndexChanged.connect(self.refresh_library)
-        row.addWidget(self.category)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText('搜索房间、录像或文件名')
-        self.search.setClearButtonEnabled(True)
+        self.library_page, layout = self.page('录像库')
+        self.filters = LibraryHeader(self.import_media, self.refresh_all)
+        self.category = self.filters.category
+        self.category.valueChanged.connect(self.refresh_library)
+        self.search = self.filters.search
         self.search.textChanged.connect(self.filter_library)
-        row.addWidget(self.search, 1)
-        button('导入录像', self.import_media, row)
-        button('刷新', self.refresh_all, row)
-        layout.addWidget(filters)
+        layout.addWidget(self.filters)
         self.library_review = QStackedWidget()
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -316,12 +308,10 @@ class Workspace(QWidget):
         list_box.addWidget(self.library_stack, 1)
         self.sources = MediaGrid()
         self.sources.setAccessibleName('正在录制的房间')
-        self.sources.itemClicked.connect(lambda *_: self.prepare_review())
         self.sources.itemActivated.connect(lambda *_: self.prepare_review())
         self.library_stack.addWidget(self.sources)
         self.library = MediaGrid()
         self.library.setAccessibleName('本地录像与切片')
-        self.library.itemClicked.connect(lambda *_: None if self.library_tools.batch.isChecked() else self.open_selected())
         self.library.itemActivated.connect(lambda *_: None if self.library_tools.batch.isChecked() else self.open_selected())
         self.library_stack.addWidget(self.library)
         empty = QWidget()
@@ -349,15 +339,20 @@ class Workspace(QWidget):
         empty_layout.addStretch()
         self.library_stack.addWidget(empty)
         row = QHBoxLayout()
-        self.open_button = button('回看并切片', self.open_library_selection, row)
+        self.open_button = ActionButton('打开录像')
         self.open_button.setObjectName('PrimaryButton')
         self.open_button.setProperty('updateAction', True)
-        self.folder_button = button('打开所在目录', self.open_library_folder, row)
+        self.open_button.clicked.connect(self.open_library_selection)
+        row.addWidget(self.open_button)
+        self.folder_button = ActionButton('打开所在位置')
+        self.folder_button.clicked.connect(self.open_library_folder)
+        row.addWidget(self.folder_button)
+        self.library_tools = LibraryTools(self, list_box)
+        row.addWidget(self.library_tools.manage_button)
         row.addStretch()
-        list_box.addLayout(row)
+        list_box.insertLayout(list_box.indexOf(self.library_stack) + 1, row)
         self.sources.itemSelectionChanged.connect(self.update_library_actions)
         self.library.itemSelectionChanged.connect(self.update_library_actions)
-        self.library_tools = LibraryTools(self, list_box)
 
     def build_review(self):
         self.review_page = self.library_page
@@ -904,6 +899,7 @@ class Workspace(QWidget):
             self.update_media_layout()
 
     def show_library(self):
+        returning_from_review = self.library_review.currentWidget() is self.review_panel
         self.pending_live = None
         self.pending_review = ''
         self.cover_editor.shutdown()
@@ -916,6 +912,9 @@ class Workspace(QWidget):
         self.update_media_layout()
         if self.preview.core:
             self.preview.core.pause = True
+        if returning_from_review:
+            target = self.library_stack.currentWidget()
+            (target if isinstance(target, MediaGrid) else self.search).setFocus()
 
     def toggle_editor(self, checked):
         visible = checked and self.task_panel.isHidden()
@@ -1047,27 +1046,31 @@ class Workspace(QWidget):
 
     def filter_library(self, *_):
         query = self.search.text().strip()
-        tree = self.sources if self.category.currentData() == 'live' else self.library
+        kind = self.category.value()
+        tree = self.sources if kind == 'live' else self.library
         visible = 0
         entries = {entry['path']: entry for entry in self.hub.entries}
         for index in range(tree.count()):
             item = tree.item(index)
             content = str(item.data(Qt.UserRole + 1) or '')
             match = matches_query(content, query)
-            if self.category.currentData() != 'live':
+            if kind != 'live':
                 match = match and self.library_tools.matches(entries.get(item.data(Qt.UserRole), {}))
             item.setHidden(not match)
             if not match:
                 item.setSelected(False)
             visible += match
-        kind = self.category.currentData()
         title, hint = {
             'live': ('暂无正在录制的房间', '在画面墙点击录制按钮，开始后可在这里回看。'),
             'archive': ('暂无历史录播', '导入本地录像，或刷新录制目录。'),
             'clip': ('暂无已生成切片', '打开录像并选择时间范围，生成的切片会显示在这里。'),
         }[kind]
-        self.library_empty.setText('没有找到匹配的录像' if query else title)
-        self.library_empty_hint.setText('试试其他关键词，或切换录像分类。' if query else hint)
+        date_filtered = kind != 'live' and self.library_tools.date_filter.isChecked()
+        if query or date_filtered:
+            title = '没有找到匹配的录像'
+            hint = '调整搜索关键词或日期筛选。' if date_filtered else '试试其他关键词，或切换录像分类。'
+        self.library_empty.setText(title)
+        self.library_empty_hint.setText(hint)
         self.library_stack.setCurrentIndex(3 if kind != 'live' and self.library_tools.calendar_toggle.isChecked()
             else (0 if kind == 'live' else 1) if visible else 2)
         self.update_library_actions()
@@ -1076,16 +1079,19 @@ class Workspace(QWidget):
     def update_library_actions(self):
         if not hasattr(self, 'open_button'):
             return
-        live = self.category.currentData() == 'live'
+        kind = self.category.value()
+        live = kind == 'live'
         item = (self.sources if live else self.library).currentItem()
-        selected = item is not None and not item.isHidden()
-        if not live and hasattr(self, 'library_tools') and self.library_tools.batch.isChecked():
+        selected = item is not None and item.isSelected() and not item.isHidden()
+        if not live:
             selected = len(self.library_tools.selected()) == 1
+        self.open_button.setText({'live': '回看录制中画面', 'archive': '打开录像', 'clip': '打开切片'}[kind])
         self.open_button.setEnabled(selected)
+        self.folder_button.setVisible(not live)
         self.folder_button.setEnabled(selected and not live)
 
     def open_library_selection(self):
-        if self.category.currentData() == 'live':
+        if self.category.value() == 'live':
             self.prepare_review()
         else:
             self.open_selected()
@@ -1346,9 +1352,8 @@ class Workspace(QWidget):
     def refresh_library(self, *_):
         if not hasattr(self, 'library'):
             return
-        kind = self.category.currentData()
+        kind = self.category.value()
         self.library_stack.setCurrentIndex(0 if kind == 'live' else 1)
-        self.folder_button.setEnabled(kind != 'live')
         scroll = self.library.verticalScrollBar().value()
         selected = self.library.currentItem()
         selected_path = selected.data(Qt.UserRole) if selected else ''
@@ -1377,7 +1382,7 @@ class Workspace(QWidget):
             entries = self.library_tools.selected()
             return entries[0] if len(entries) == 1 else None
         item = self.library.currentItem()
-        if item is None:
+        if item is None or item.isHidden() or not item.isSelected():
             self.report('请先选择一份录像。')
             return None
         return next((entry for entry in self.hub.entries if entry['path'] == item.data(Qt.UserRole)), None)

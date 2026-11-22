@@ -4,13 +4,40 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QListWidget, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QSizePolicy, QVBoxLayout, QWidget
 
 from ddm import images
 from ddm.follow_folders import PLATFORM_NAMES
 from ddm.room_artwork import add_platform_logos, room_platform
+from ddm.ui import ActionButton, ElidedLabel, SegmentedControl, page_header
 from .timeline import timecode
 from .library_data import human_size
+
+
+class LibraryHeader(QWidget):
+    def __init__(self, import_media, refresh):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        heading = QHBoxLayout()
+        heading.addLayout(page_header('录像库', '查看录制中的画面、历史录播和生成的切片。'), 1)
+        for label, callback in [('导入录像', import_media), ('刷新', refresh)]:
+            action = ActionButton(label)
+            action.clicked.connect(callback)
+            heading.addWidget(action, 0, Qt.AlignTop)
+        layout.addLayout(heading)
+        filters = QHBoxLayout()
+        self.category = SegmentedControl([('archive', '历史录播'), ('live', '正在录制'),
+                                          ('clip', '已生成切片')], 'archive')
+        self.category.setAccessibleName('录像分类')
+        filters.addWidget(self.category)
+        self.search = QLineEdit()
+        self.search.setAccessibleName('搜索录像')
+        self.search.setPlaceholderText('搜索房间、录像或文件名')
+        self.search.setClearButtonEnabled(True)
+        filters.addWidget(self.search, 1)
+        layout.addLayout(filters)
 
 
 def picture(entry, key, room):
@@ -45,29 +72,29 @@ class MediaCard(QWidget):
         box.setContentsMargins(10, 10, 10, 10)
         box.setSpacing(6)
         self.image = QLabel('暂无封面')
-        self.image.setObjectName('SettingsHint')
+        self.image.setObjectName('replayMediaCover')
         self.image.setAlignment(Qt.AlignCenter)
         self.image.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.cover = picture(entry, 'cover_path', room)
         if self.cover is not None:
             self.image.setPixmap(self.cover.scaled(320, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         box.addWidget(self.image)
-        self.title = QLabel(str(room.get('title') or entry.get('title') or '未命名录像'))
+        self.title = ElidedLabel(str(room.get('title') or entry.get('title') or '未命名录像'))
         self.title.setObjectName('PluginName')
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         box.addWidget(self.title)
         author = QHBoxLayout()
-        avatar = QLabel()
-        avatar.setFixedSize(22, 22)
         face = picture(entry, 'avatar_path', room)
         if face is not None:
+            avatar = QLabel()
+            avatar.setFixedSize(22, 22)
             avatar.setPixmap(face.scaled(22, 22, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        author.addWidget(avatar)
+            author.addWidget(avatar)
         if room:
             add_platform_logos(author, [room], self)
         platform = room_platform(room) if room else ''
         name = ' · '.join(filter(None, [PLATFORM_NAMES.get(platform, platform), str(room.get('uname') or '本地视频')]))
-        label = QLabel(name)
+        label = ElidedLabel(name)
         label.setObjectName('SettingsHint')
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         author.addWidget(label, 1)

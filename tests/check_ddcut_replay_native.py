@@ -90,11 +90,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert image.width() == 320 and image.height() == 180
         assert image.pixelColor(20, 20) != image.pixelColor(280, 20)
         view.show_library()
-        view.category.setCurrentIndex(1)
+        view.category.setValue('archive')
         app.processEvents()
         old_core = view.preview.core
         card = view.library.visualItemRect(view.library.item(0))
         QTest.mouseClick(view.library.viewport(), Qt.LeftButton, pos=card.center())
+        view.open_button.click()
         wait_for(lambda: (plugin.poll() or True) and view.preview.core is not old_core)
         wait_for(lambda: view.preview.position() > .1)
         card_core = view.preview.core
@@ -177,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.edit_button.click()
             original_core = view.preview.core
             view.tabs.setCurrentWidget(view.library_page)
-            view.category.setCurrentIndex(0)
+            view.category.setValue('live')
             app.processEvents()
             row = view.sources.visualItemRect(view.sources.item(0))
             assert row.height() >= 40
@@ -210,7 +211,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             assert '#EXT-X-ENDLIST' in Path(live_path).read_text(encoding='utf-8')
         plugin.open()
         view.show_library()
-        view.category.setCurrentIndex(view.category.findData('archive'))
+        view.category.setValue('archive')
         wait_for(lambda: (plugin.poll() or True) and any(
             view.library.item(i).data(Qt.UserRole) == live_path for i in range(view.library.count())))
         item = next(view.library.item(i) for i in range(view.library.count())
@@ -218,6 +219,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.library.scrollToItem(item)
         app.processEvents()
         QTest.mouseClick(view.library.viewport(), Qt.LeftButton, pos=view.library.visualItemRect(item).center())
+        view.open_button.click()
         wait_for(lambda: view.current and view.current['path'] == live_path and view.preview.position() > .1)
         assert view.live_source is None and view.review_panel.isVisible()
         assert apartment() == baseline
