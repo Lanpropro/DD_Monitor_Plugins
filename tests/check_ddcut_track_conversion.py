@@ -7,13 +7,14 @@ from types import SimpleNamespace
 import unittest
 import check_ddcut_projects as fixtures
 from check_ddcut_projects import app, args, remainder, engine, media, project, run, ffmpeg, ui, until
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QMainWindow
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QImage, QWheelEvent
+from PySide6.QtWidgets import QMainWindow, QScrollArea
 from PySide6.QtTest import QTest
 
 tracks = importlib.import_module('ddcut_ranges_test.project_tracks')
 captions = importlib.import_module('ddcut_ranges_test.subtitles')
+timeline_ui = importlib.import_module('ddcut_ranges_test.project_timeline')
 
 
 class TrackTests(unittest.TestCase):
@@ -71,6 +72,86 @@ class TrackTests(unittest.TestCase):
         pieces[0]['text_style']['bold'] = True
         self.assertFalse(data['layers'][0]['text_style']['bold'])
         project.validate(data)
+
+    def test_ruler_stays_visible_and_drag_previews_without_committing(self):
+        data, first, _ = self.document()
+        for track in range(1, 6):
+            project.add_layer(data, 'text', 1)
+            data['layers'][-1]['track'] = track
+        scroll = QScrollArea()
+        scroll.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
+        if args.native:
+            scroll.move(-30000, -30000)
+        scroll.setWidgetResizable(True)
+        timeline = timeline_ui.ProjectTimeline()
+        scroll.setWidget(timeline)
+        scroll.viewport().installEventFilter(timeline)
+        for bar in (scroll.horizontalScrollBar(), scroll.verticalScrollBar()):
+            bar.valueChanged.connect(lambda _: timeline.update())
+        scroll.resize(590, 170)
+        scroll.show()
+        timeline.set_project(data)
+        app.processEvents()
+        try:
+            _, start, end, original, _ = next(block for block in timeline.blocks if block[0]['id'] == first)
+            scroll.verticalScrollBar().setValue(round(original.top()) - timeline_ui.RULER_HEIGHT - 10)
+            app.processEvents()
+            before = deepcopy(data)
+            edits, seeks = [], []
+            timeline.editRequested.connect(edits.append)
+            timeline.seekRequested.connect(seeks.append)
+            pointer = original.center().toPoint()
+            destination = pointer + QPoint(round(timeline.scale), 0)
+            QTest.mousePress(timeline, Qt.LeftButton, pos=pointer)
+            QTest.mouseMove(timeline, destination)
+            self.assertAlmostEqual(timeline.drag_rect(original).left(), timeline.x(start + 1), delta=2)
+            self.assertEqual(data, before)
+            self.assertEqual(edits, [])
+            QTest.keyClick(timeline, Qt.Key_Escape)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
+            self.assertIsNone(timeline.drag)
+            self.assertEqual(edits, [])
+
+            pointer = QPoint(round(original.right()) - 2, round(original.center().y()))
+            destination = pointer - QPoint(round(timeline.scale), 0)
+            QTest.mousePress(timeline, Qt.LeftButton, pos=pointer)
+            QTest.mouseMove(timeline, destination)
+            self.assertAlmostEqual(timeline.drag_rect(original).right(), timeline.x(end - 1), delta=2)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
+            self.assertEqual(len(edits), 1)
+            self.assertEqual(edits[0]['edge'], 'right')
+            self.assertEqual(data, before)
+
+            timeline.zoom = 2
+            timeline.reflow()
+            scroll.horizontalScrollBar().setValue(90)
+            app.processEvents()
+            visible = timeline.visible_window()
+            self.assertGreater(visible.left(), 0)
+            self.assertGreater(visible.top(), 0)
+            ruler = QPoint(round(timeline.x(2)), round(visible.top()) + 6)
+            later = QPoint(round(timeline.x(3)), ruler.y())
+            QTest.mousePress(timeline, Qt.LeftButton, pos=ruler)
+            QTest.mouseMove(timeline, later)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=later)
+            self.assertAlmostEqual(seeks[0], 2, delta=.03)
+            self.assertAlmostEqual(seeks[-1], 3, delta=.03)
+            self.assertEqual(len(edits), 1)
+            zooms = []
+            timeline.zoomRequested.connect(lambda factor, anchor: zooms.append((factor, anchor)))
+            wheel = QWheelEvent(QPointF(later), QPointF(timeline.mapToGlobal(later)), QPoint(), QPoint(0, 120),
+                                Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False)
+            app.sendEvent(timeline, wheel)
+            self.assertEqual(zooms[0][0], 1.25)
+            self.assertAlmostEqual(zooms[0][1], 3, delta=.03)
+            for mode in ('dark', 'light'):
+                ui.theme.apply(mode)
+                picture = scroll.viewport().grab().toImage()
+                self.assertEqual(picture.pixelColor(2, 2), ui.theme.qcolor(ui.theme.CONTENT_HOVER))
+        finally:
+            scroll.close()
+            scroll.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_real_qt_vertical_drag_buttons_history_and_export(self):
         hub = media.TaskHub(self.root/'track-ui')

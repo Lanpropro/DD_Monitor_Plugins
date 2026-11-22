@@ -1,162 +1,323 @@
-"""Main magnetic video track and anchored visual/audio tracks."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+"""Project time ruler, magnetic video track and anchored visual/audio tracks."""
+from math import ceil, floor
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from ddm import theme
-from .project import duration, placed_clips, placed_layers
+from .project import placed_clips, placed_layers
 from .subtitles import placed_cues
 from .timeline import timecode
+
+HEADER_WIDTH = 84
+RULER_HEIGHT = 30
+ROW_HEIGHT = 46
+TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200)
 
 
 class ProjectTimeline(QWidget):
     selected = Signal(str)
     seekRequested = Signal(float)
+    zoomRequested = Signal(float, float)
     editRequested = Signal(dict)
     filesDropped = Signal(list)
 
     def __init__(self):
         super().__init__()
         self.project = None
+        self.length = 0
+        self.scale = 1
         self.position = 0
         self.selection = ''
         self.zoom = 1
         self.snap = True
+        self.rows = []
         self.blocks = []
         self.drag = None
+        self.scrubbing = False
         self.setMinimumHeight(180)
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName('剪辑工程多轨时间轴；主视频拖到新增画面行成为画中画，画中画拖回主视频行成为主片段')
+        self.setAccessibleName('剪辑工程时间轴')
+        self.setToolTip('拖动时间尺定位，Ctrl + 滚轮缩放时间轴')
+        theme.signals().changed.connect(self.update)
 
     def set_project(self, project, selected=''):
         self.project, self.selection = project, selected
         self.reflow()
 
-    def reflow(self):
-        if not self.project:
+    def reflow(self, width=None):
+        if self.project is None:
             return
-        parent_width = self.parentWidget().width() if self.parentWidget() else 800
-        self.scale = max(.5, (parent_width - 100) / max(10, duration(self.project))) * self.zoom
-        self.setMinimumWidth(max(parent_width - 4, round(duration(self.project) * self.scale + 120)))
-        visual = sorted({row['track'] for row, _, _ in placed_layers(self.project) if row['kind'] != 'audio'}, reverse=True)
-        audio = sorted({row['track'] for row, _, _ in placed_layers(self.project) if row['kind'] == 'audio'})
-        captions = placed_cues(self.project)
-        next_track = max(visual+audio or [0])+1
-        self.rows = ([('subtitle', 0)] if captions else []) + [('visual_new', next_track)] + [('visual', track) for track in visual] + [('main', 0)] + [('audio', track) for track in audio] + [('audio_new', next_track)]
-        self.setMinimumHeight(max(180, 30 + len(self.rows) * 46))
+        if width is None:
+            width = self.parentWidget().width() if self.parentWidget() else self.width()
+        clips, layers, captions = placed_clips(self.project), placed_layers(self.project), placed_cues(self.project)
+        self.length = max((end for _, _, end in clips + layers), default=0)
+        span = max(10, self.length)
+        self.scale = max(1, width - HEADER_WIDTH - 16) / span * self.zoom
+        self.setMinimumWidth(round(self.x(span) + 16))
+        visual = sorted({row['track'] for row, _, _ in layers if row['kind'] != 'audio'}, reverse=True)
+        audio = sorted({row['track'] for row, _, _ in layers if row['kind'] == 'audio'})
+        next_track = max(visual + audio or [0]) + 1
+        self.rows = ([('subtitle', 0)] if captions else []) + [('visual_new', next_track)] + [
+            ('visual', track) for track in visual
+        ] + [('main', 0)] + [('audio', track) for track in audio] + [('audio_new', next_track)]
+        self.setMinimumHeight(max(180, RULER_HEIGHT + len(self.rows) * ROW_HEIGHT))
+        positions = {row: self.row_top(index) for index, row in enumerate(self.rows)}
         self.blocks = []
-        main_y = 30 + self.rows.index(('main', 0)) * 46
-        for clip, start, end in placed_clips(self.project):
-            self.blocks.append((clip, start, end, QRectF(self.x(start), main_y, max(5, (end-start)*self.scale), 42), True))
-        for item, start, end in placed_layers(self.project):
-            row = ('audio' if item['kind'] == 'audio' else 'visual', item['track'])
-            y = 30 + self.rows.index(row) * 46
-            self.blocks.append((item, start, end, QRectF(self.x(start), y, max(5, (end-start)*self.scale), 38), False))
-        for cue, start, end in captions:
-            self.blocks.append((dict(cue, kind='subtitle'), start, end, QRectF(self.x(start), 30, max(5, (end-start)*self.scale), 38), False))
+        for items, lane in ((clips, 'main'), (layers, 'layer'), (captions, 'subtitle')):
+            for item, start, end in items:
+                row = (lane, 0)
+                if lane == 'layer':
+                    row = ('audio' if item['kind'] == 'audio' else 'visual', item['track'])
+                elif lane == 'subtitle':
+                    item = dict(item, kind='subtitle')
+                main = lane == 'main'
+                rect = QRectF(self.x(start), positions[row], max(5, (end - start) * self.scale), 42 if main else 38)
+                self.blocks.append((item, start, end, rect, main))
         self.update()
 
+    def eventFilter(self, watched, event):
+        if (watched is self.parentWidget() and event.type() == QEvent.Resize
+                and event.oldSize().width() != event.size().width()):
+            self.reflow(event.size().width())
+        return super().eventFilter(watched, event)
+
+    def visible_window(self):
+        parent = self.parentWidget()
+        return QRectF(self.mapFromParent(QPoint()), parent.size()) if parent else QRectF(self.rect())
+
     def x(self, stamp):
-        return 84 + stamp * self.scale
+        return HEADER_WIDTH + stamp * self.scale
 
     def seconds(self, x):
-        return max(0, (x - 84) / self.scale)
+        return max(0, (x - HEADER_WIDTH) / self.scale)
 
-    def snapped(self, stamp, exclude=''):
+    def row_top(self, index):
+        return RULER_HEIGHT + index * ROW_HEIGHT
+
+    def row_index(self, y):
+        return max(0, min(len(self.rows) - 1, floor((y - RULER_HEIGHT) / ROW_HEIGHT)))
+
+    def snapped(self, stamp, exclude='', *, include_playhead=True):
         fps = self.project['render']['fps']
         stamp = round(max(0, stamp) * fps) / fps
         if self.snap:
-            points = [0, self.position]
-            for item, start, end, _, _ in self.blocks:
-                if item['id'] != exclude:
-                    points += [start, end]
-            closest = min(points, key=lambda value: abs(value-stamp))
-            if abs(closest-stamp) * self.scale <= 8:
-                stamp = closest
+            points = [0, self.position] if include_playhead else [0]
+            points.extend(edge for item, start, end, _, _ in self.blocks
+                          if item['id'] != exclude for edge in (start, end))
+            closest = min(points, key=lambda value: abs(value - stamp))
+            if abs(closest - stamp) * self.scale <= 8:
+                return closest
         return stamp
 
-    def paintEvent(self, _event):
+    def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(self.rect(), theme.qcolor('#10151d' if not theme.is_light() else theme.CONTENT))
-        painter.setPen(theme.qcolor(theme.TEXT2))
-        if not self.project:
+        painter.fillRect(event.rect(), theme.qcolor(theme.BG))
+        if self.project is None:
             return
-        step = max(1, round(80 / self.scale))
-        for stamp in range(0, int(duration(self.project)) + step + 1, step):
-            x = self.x(stamp)
-            painter.drawText(QRectF(x, 1, 90, 24), Qt.AlignLeft | Qt.AlignVCenter, timecode(stamp))
+        visible = self.visible_window()
+        left = visible.left() + HEADER_WIDTH
+        top = visible.top()
+        lanes = visible.adjusted(0, RULER_HEIGHT, 0, 0)
+        canvas = lanes.adjusted(HEADER_WIDTH, 0, 0, 0)
+        painter.save()
+        painter.setClipRect(lanes)
+        for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
+            y = self.row_top(index)
+            painter.fillRect(QRectF(lanes.left(), y, lanes.width(), ROW_HEIGHT),
+                             theme.qcolor(theme.CONTENT if index % 2 else theme.BG))
             painter.setPen(theme.qcolor(theme.BORDER))
-            painter.drawLine(QPointF(x, 26), QPointF(x, self.height()))
-            painter.setPen(theme.qcolor(theme.TEXT2))
-        for index, (kind, track) in enumerate(self.rows):
-            y = 30 + index * 46
-            label = {'main': '主视频', 'subtitle': '字幕', 'visual_new': '+ 画面', 'audio_new': '+ 音频'}.get(kind)
-            painter.drawText(QRectF(4, y, 78, 38), Qt.AlignVCenter, label or {'audio': '音频', 'visual': '画面'}[kind] + str(track))
+            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(lanes.right(), y + ROW_HEIGHT))
+        painter.setClipRect(canvas)
         for item, start, end, rect, main in self.blocks:
-            color = QColor('#205678' if main else '#524075' if item['kind'] in ('text', 'image') else '#23634e')
-            painter.setBrush(color)
-            painter.setPen(QPen(theme.qcolor(theme.ACCENT if item['id'] == self.selection else theme.BORDER), 2 if item['id'] == self.selection else 1))
-            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
-            info = self.project['media'].get(item.get('source'), {})
-            peaks = info.get('peaks', [])
-            if peaks:
-                painter.save()
-                painter.setClipRect(rect)
-                painter.setPen(QColor(110, 210, 185, 130))
-                for x in range(round(rect.left()), round(rect.right()), 3):
-                    source_time = (item['start'] if main else item.get('in', 0)) + (x-rect.left()) / self.scale * item.get('speed', 1)
-                    index = min(len(peaks)-1, max(0, int(source_time / max(.001, info['duration']) * len(peaks))))
-                    height = peaks[index] * 15
-                    painter.drawLine(QPointF(x, rect.bottom()-4), QPointF(x, rect.bottom()-4-height))
-                painter.restore()
-            label = info.get('title', '') if main else {'text': '文字', 'image': '贴纸', 'video': '画中画', 'audio': '音频', 'subtitle': '字幕'}[item['kind']]
-            if not main and item['kind'] in ('text', 'subtitle'):
-                label += ' · ' + item['text']
-            painter.setPen(QColor('#e6edf5'))
-            painter.drawText(rect.adjusted(7, 2, -5, -6), Qt.AlignTop | Qt.AlignLeft,
-                             painter.fontMetrics().elidedText(label, Qt.ElideRight, max(1, int(rect.width()-12))))
+            draft = self.drag_rect(rect) if self.drag and self.drag['id'] == item['id'] else None
+            if draft is not None:
+                rect = draft
+            if rect.intersects(canvas):
+                self.paint_block(painter, item, rect, main, canvas, draft is not None)
+        painter.restore()
+        self.paint_headers(painter, lanes, left)
+        self.paint_ruler(painter, visible, left)
         x = self.x(self.position)
-        painter.setPen(QPen(QColor('#fb7185'), 2))
-        painter.drawLine(QPointF(x, 0), QPointF(x, self.height()))
-        if self.drag:
-            painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2, Qt.DashLine))
-            x = self.x(self.drag['preview'])
-            painter.drawLine(QPointF(x, 25), QPointF(x, self.height()))
+        if left <= x <= visible.right():
+            accent = theme.qcolor(theme.ACCENT)
+            painter.setPen(QPen(accent, 1))
+            painter.drawLine(QPointF(x, top + 9), QPointF(x, visible.bottom()))
+            painter.setBrush(accent)
+            painter.drawPolygon(QPolygonF([QPointF(x - 5, top + 2), QPointF(x + 5, top + 2),
+                                           QPointF(x + 5, top + 7), QPointF(x, top + 12),
+                                           QPointF(x - 5, top + 7)]))
+
+    def paint_headers(self, painter, lanes, left):
+        headers = QRectF(lanes.left(), lanes.top(), HEADER_WIDTH, lanes.height())
+        painter.fillRect(headers, theme.qcolor(theme.CONTENT_HOVER))
+        painter.save()
+        painter.setClipRect(headers)
+        names = {'main': '主视频', 'subtitle': '字幕', 'visual_new': '+ 画面', 'audio_new': '+ 音频'}
+        for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
+            kind, track = self.rows[index]
+            y = self.row_top(index)
+            painter.setPen(theme.qcolor(theme.TEXT1 if kind == 'main' else theme.TEXT2))
+            label = names.get(kind) or ('音频' if kind == 'audio' else '画面') + str(track)
+            painter.drawText(QRectF(lanes.left() + 10, y, HEADER_WIDTH - 12, ROW_HEIGHT), Qt.AlignVCenter, label)
+            painter.setPen(theme.qcolor(theme.BORDER))
+            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
+        painter.restore()
+        painter.setPen(theme.qcolor(theme.BORDER))
+        painter.drawLine(QPointF(left, lanes.top()), QPointF(left, lanes.bottom()))
+
+    def paint_ruler(self, painter, visible, left):
+        top = visible.top()
+        bottom = top + RULER_HEIGHT
+        painter.fillRect(QRectF(visible.left(), top, visible.width(), RULER_HEIGHT), theme.qcolor(theme.CONTENT_HOVER))
+        painter.setPen(theme.qcolor(theme.TEXT2))
+        painter.drawText(QRectF(visible.left() + 10, top, HEADER_WIDTH - 12, RULER_HEIGHT),
+                         Qt.AlignVCenter, '轨道')
+        painter.save()
+        painter.setClipRect(QRectF(left, top, visible.right() - left, RULER_HEIGHT))
+        metrics = painter.fontMetrics()
+        label_width = metrics.horizontalAdvance('00:00:00.000') + 12
+        major = next((interval for interval in TICK_INTERVALS if interval * self.scale >= label_width),
+                     TICK_INTERVALS[-1])
+        minor = major / 5
+        first = max(0, ceil(self.seconds(left) / minor - 1e-8))
+        last = floor(self.seconds(visible.right()) / minor)
+        for tick in range(first, last + 1):
+            stamp = tick * minor
+            x = self.x(stamp)
+            long_tick = tick % 5 == 0
+            painter.setPen(theme.qcolor(theme.TEXT3))
+            painter.drawLine(QPointF(x, bottom - (8 if long_tick else 4)), QPointF(x, bottom))
+            if long_tick:
+                label = timecode(stamp, milliseconds=major < 1)
+                if x + 4 + metrics.horizontalAdvance(label) <= visible.right():
+                    painter.setPen(theme.qcolor(theme.TEXT1))
+                    painter.drawText(QRectF(x + 4, top + 2, label_width, RULER_HEIGHT - 9),
+                                     Qt.AlignVCenter, label)
+        painter.restore()
+        painter.setPen(theme.qcolor(theme.BORDER))
+        painter.drawLine(QPointF(visible.left(), bottom), QPointF(visible.right(), bottom))
+
+    def paint_block(self, painter, item, rect, main, canvas, dragging):
+        info = self.project['media'].get(item.get('source'), {})
+        kind = 'main' if main else item['kind']
+        color = theme.ACCENT if kind in ('main', 'video') else theme.SUCCESS if kind == 'audio' else '#936cd5'
+        selected = item['id'] == self.selection
+        painter.setBrush(theme.qcolor(theme.mix(theme.CONTENT, color, .34 if selected else .21)))
+        painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG), 2 if selected else 1))
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        peaks = info.get('peaks', [])
+        if peaks and not dragging:
+            painter.save()
+            painter.setClipRect(rect.intersected(canvas))
+            wave = QColor(theme.qcolor(color))
+            wave.setAlpha(175)
+            painter.setPen(wave)
+            for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):
+                source = (item['start'] if main else item.get('in', 0)) + (x - rect.left()) / self.scale * item.get('speed', 1)
+                index = min(len(peaks) - 1, max(0, int(source / max(.001, info['duration']) * len(peaks))))
+                y = rect.bottom() - 4
+                painter.drawLine(QPointF(x, y), QPointF(x, y - peaks[index] * 15))
+            painter.restore()
+        label = info.get('title', '') if main else {'text': '文字', 'image': '贴纸', 'video': '画中画',
+                                                   'audio': '音频', 'subtitle': '字幕'}[kind]
+        if kind in ('text', 'subtitle'):
+            label += ' · ' + item['text']
+        label_rect = rect.adjusted(7, 4, -5, -4).intersected(canvas)
+        painter.setPen(theme.qcolor(theme.TEXT1))
+        painter.drawText(label_rect, Qt.AlignTop | Qt.AlignLeft,
+                         painter.fontMetrics().elidedText(label, Qt.ElideRight, max(0, int(label_rect.width()))))
+
+    def drag_rect(self, rect):
+        move = self.drag
+        if not move['moved']:
+            return None
+        draft = QRectF(rect)
+        x = self.x(move['preview'])
+        if move['edge'] == 'left':
+            draft.setLeft(min(x, draft.right() - 5))
+        elif move['edge'] == 'right':
+            draft.setRight(max(x, draft.left() + 5))
+        else:
+            draft.moveTo(x, self.row_top(move['row']))
+        return draft
+
+    def scrub(self, event):
+        stamp = self.seconds(max(event.position().x(), self.visible_window().left() + HEADER_WIDTH))
+        if event.modifiers() & Qt.ShiftModifier:
+            stamp = self.snapped(stamp, include_playhead=False)
+        self.seekRequested.emit(min(self.length, stamp))
 
     def mousePressEvent(self, event):
-        if not self.project or event.button() != Qt.LeftButton:
-            return
+        if self.project is None or event.button() != Qt.LeftButton:
+            return super().mousePressEvent(event)
         self.setFocus()
+        visible = self.visible_window()
         point = event.position()
+        if point.x() < visible.left() + HEADER_WIDTH:
+            return
+        if point.y() < visible.top() + RULER_HEIGHT:
+            self.scrubbing = True
+            self.scrub(event)
+            return
         hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
-        if hit is None or point.y() < 26:
-            self.seekRequested.emit(min(duration(self.project), self.seconds(point.x())))
+        if hit is None:
+            self.scrub(event)
             return
         item, start, end, rect, main = hit
         self.selection = item['id']
         self.selected.emit(item['id'])
-        edge = 'left' if abs(point.x()-rect.left()) < 7 else 'right' if abs(point.x()-rect.right()) < 7 else 'move'
+        edge = 'left' if abs(point.x() - rect.left()) < 7 else 'right' if abs(point.x() - rect.right()) < 7 else 'move'
         self.drag = {'id': item['id'], 'edge': edge, 'main': main, 'start': start, 'end': end,
-                     'origin': self.seconds(point.x()), 'origin_y': point.y(), 'preview': start}
+                     'origin': point, 'preview': start, 'row': self.row_index(point.y()), 'moved': False}
         self.update()
 
+    def update_drag(self, point):
+        move = self.drag
+        delta = point - move['origin']
+        move['moved'] = abs(delta.x()) > 3 or abs(delta.y()) > 12
+        initial = move['end'] if move['edge'] == 'right' else move['start']
+        move['preview'] = self.snapped(initial + delta.x() / self.scale, move['id'])
+        move['row'] = self.row_index(point.y())
+
     def mouseMoveEvent(self, event):
-        if self.drag:
-            delta = self.seconds(event.position().x()) - self.drag['origin']
-            initial = self.drag['end'] if self.drag['edge'] == 'right' else self.drag['start']
-            self.drag['preview'] = self.snapped(initial + delta, self.drag['id'])
+        if self.scrubbing:
+            self.scrub(event)
+        elif self.drag:
+            self.update_drag(event.position())
             self.update()
 
     def mouseReleaseEvent(self, event):
-        if self.drag:
-            move = self.drag
-            self.drag = None
-            if abs(self.seconds(event.position().x()) - move['origin']) * self.scale > 3 or abs(event.position().y()-move['origin_y']) > 12:
+        if event.button() != Qt.LeftButton:
+            return super().mouseReleaseEvent(event)
+        if self.scrubbing:
+            self.scrubbing = False
+            self.scrub(event)
+        elif self.drag:
+            self.update_drag(event.position())
+            move, self.drag = self.drag, None
+            if move['moved']:
                 if move['edge'] == 'move':
-                    index = max(0, min(len(self.rows)-1, int((event.position().y()-30)//46)))
-                    move['target_kind'], move['track'] = self.rows[index]
+                    move['target_kind'], move['track'] = self.rows[move['row']]
                 self.editRequested.emit(move)
             self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and (self.drag or self.scrubbing):
+            self.drag, self.scrubbing = None, False
+            self.update()
+        else:
+            super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if event.modifiers() & Qt.ControlModifier and delta and self.project is not None:
+            anchor = max(self.visible_window().left() + HEADER_WIDTH, event.position().x())
+            self.zoomRequested.emit(1.25 ** (delta / 120), self.seconds(anchor))
+            event.accept()
+        else:
+            super().wheelEvent(event)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
