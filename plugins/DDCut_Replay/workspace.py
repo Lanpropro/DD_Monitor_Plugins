@@ -164,19 +164,22 @@ class Workspace(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 10)
         root.setSpacing(10)
-        header = QHBoxLayout()
-        title = QLabel('录制与切片')
-        title.setObjectName('SettingsTitle')
-        header.addWidget(title)
-        header.addStretch()
-        self.back_button = button('返回画面墙', self.close, header)
-        button('录制设置', self.settings, header)
-        self.task_button = button('后台任务', self.toggle_tasks, header)
-        self.projects_button = button('剪辑工程', self.show_projects, header)
-        button('封面制作', self.open_cover, header)
-        button('外部输入', self.show_inputs, header)
+        self.header = QHBoxLayout()
+        self.header_title = QLabel('录制与切片')
+        self.header_title.setObjectName('SettingsTitle')
+        self.header.addWidget(self.header_title, 1)
+        self.header_actions = QWidget()
+        actions = QHBoxLayout(self.header_actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        self.back_button = button('返回画面墙', self.close, actions)
+        button('录制设置', self.settings, actions)
+        self.task_button = button('后台任务', self.toggle_tasks, actions)
+        self.projects_button = button('剪辑工程', self.show_projects, actions)
+        button('封面制作', self.open_cover, actions)
+        button('外部输入', self.show_inputs, actions)
         self.task_button.setCheckable(True)
-        root.addLayout(header)
+        self.header.addWidget(self.header_actions)
+        root.addLayout(self.header)
         self.content = QSplitter(Qt.Horizontal)
         root.addWidget(self.content, 1)
         self.tabs = QTabWidget()
@@ -895,6 +898,9 @@ class Workspace(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        available = self.contentsRect().width() - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
+        required = self.header_title.sizeHint().width() + self.header_actions.sizeHint().width() + self.header.spacing()
+        self.header.setDirection(QHBoxLayout.TopToBottom if available < required else QHBoxLayout.LeftToRight)
         if hasattr(self, 'task_panel'):
             self.update_media_layout()
 
@@ -913,6 +919,7 @@ class Workspace(QWidget):
         if self.preview.core:
             self.preview.core.pause = True
         if returning_from_review:
+            self.report('')
             target = self.library_stack.currentWidget()
             (target if isinstance(target, MediaGrid) else self.search).setFocus()
 

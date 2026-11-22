@@ -21,7 +21,7 @@ class LibraryHeader(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         heading = QHBoxLayout()
-        heading.addLayout(page_header('录像库', '查看录制中的画面、历史录播和生成的切片。'), 1)
+        heading.addLayout(page_header('录像库', ''), 1)
         for label, callback in [('导入录像', import_media), ('刷新', refresh)]:
             action = ActionButton(label)
             action.clicked.connect(callback)
@@ -127,7 +127,9 @@ class MediaCard(QWidget):
         super().resizeEvent(event)
         width = max(1, self.width() - 20)
         height = round(width * 9 / 16)
-        self.image.setFixedHeight(height)
+        if self.image.height() != height:
+            self.image.setFixedHeight(height)
+            self.layout().activate()
         if self.cover is not None:
             scaled = self.cover.scaled(width, height, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             self.image.setPixmap(scaled.copy((scaled.width() - width) // 2, (scaled.height() - height) // 2, width, height))
@@ -151,8 +153,9 @@ class MediaGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        available = max(1, self.viewport().width() - 12)
-        columns = max(1, available // 288)
+        # Keep card dimensions stable while a refresh clears and repopulates the list.
+        available = max(1, self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 12)
+        columns = max(1, available // 272)
         width = min(360, max(240, available // columns - 12))
         size = QSize(width, round((width - 20) * 9 / 16) + 134)
         if self.gridSize() != size + QSize(12, 12):
