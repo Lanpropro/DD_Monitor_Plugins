@@ -1308,7 +1308,7 @@ class Workspace(QWidget):
         self.guard(self.hub.save)
         self.sync_home_review()
 
-    def open_plugin_settings(self, *, preview=False):
+    def open_plugin_settings(self, *, preview=False, recording=False):
         from .home_settings import HomeSettings
         dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
         if dialog is None:
@@ -1320,6 +1320,8 @@ class Workspace(QWidget):
             dialog.activateWindow()
         if preview:
             dialog.show_preview_layout()
+        elif recording:
+            dialog.show_recording_settings()
 
     def seek_home(self, position):
         watch = self.home.watch
@@ -1716,7 +1718,7 @@ class Workspace(QWidget):
             self.open_folder(self.reported_export)
 
     def settings(self):
-        self.guard(self.service.open_settings)
+        self.open_plugin_settings(recording=True)
 
     def guard(self, callback):
         try:

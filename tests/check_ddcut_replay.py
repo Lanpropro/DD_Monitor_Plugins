@@ -352,7 +352,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertIsInstance(settings.super_chat, ToggleSwitch)
             self.assertIsInstance(settings, SettingsWindow)
             self.assertEqual(settings.windowModality(), Qt.NonModal)
-            self.assertEqual(settings.navigation.currentItem().text(), '录制')
+            self.assertEqual(settings.navigation.currentItem().text(), '总览外观')
             settings.super_chat.setChecked(False)
             self.assertFalse(reopened.preferences['home_sc_enabled'])
             settings.volume.setValue(63)

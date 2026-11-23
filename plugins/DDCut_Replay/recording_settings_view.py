@@ -1,4 +1,4 @@
-"""Full recording page presentation using the host's bound recording inputs."""
+"""DDCut settings layout for capture routing, native recording and HLS options."""
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from ddm.ui import StepperControl
@@ -26,9 +26,23 @@ def build_recording_view(options, controls):
         options.mode.setItemText(index, title)
     options.add_takeover_row(routing)
     settings_row(routing, '格子录制方式', '录制或缓存运行时不能切换方式。', options.mode)
-    settings_row(routing, '启用格子录制', '在直播格子中提供开始和停止录制。', controls['recording_enabled'])
-    settings_row(routing, '锁定可用最高画质', '在本体录像开始时锁定当前直播可用的最高画质。', controls['lock_quality'])
-    settings_row(routing, '磁盘空间警戒线', '剩余空间低于设定值时停止录制。', controls['min_free_stepper'], 'MB')
+
+    if controls is not None:
+        add_native_groups(page, options, controls)
+
+    _, clips = page.group('切片录制', '仅切片与同时录制使用这些参数。')
+    settings_row(clips, '切片保存目录', '留空时沿用本体录像保存位置。', directory_field(options.directory, options.browse_button))
+    settings_row(clips, 'HLS 目标分段时长', '分段在关键帧封口，实际时长可能超过设定值。', StepperControl(options.segment))
+    settings_row(clips, '采集弹幕', '保存用于录像回看和亮点分析的弹幕。', options.danmaku)
+    page.body.addStretch(1)
+    return page
+
+
+def add_native_groups(page, options, controls):
+    _, capture = page.group('本体录制开关与磁盘', '设置格子录制和录制时的磁盘保护。')
+    settings_row(capture, '启用格子录制', '在直播格子中提供开始和停止录制。', controls['recording_enabled'])
+    settings_row(capture, '锁定可用最高画质', '在本体录像开始时锁定当前直播可用的最高画质。', controls['lock_quality'])
+    settings_row(capture, '磁盘空间警戒线', '剩余空间低于设定值时停止录制。', controls['min_free_stepper'], 'MB')
 
     _, original = page.group('本体录像', '仅本体与同时录制使用这些参数。')
     settings_row(original, '保存目录', '本体录像和即时回放的保存位置。',
@@ -42,11 +56,6 @@ def build_recording_view(options, controls):
             ('segment_stepper', '自动分段', '达到设定时长后保存当前文件并开始下一段。', '分钟')):
         settings_row(original, title, hint, controls[key], unit)
 
-    _, clips = page.group('切片录制', '仅切片与同时录制使用这些参数。')
-    settings_row(clips, '切片保存目录', '留空时沿用本体录像保存位置。', directory_field(options.directory, options.browse_button))
-    settings_row(clips, 'HLS 目标分段时长', '分段在关键帧封口，实际时长可能超过设定值。', StepperControl(options.segment))
-    settings_row(clips, '采集弹幕', '保存用于录像回看和亮点分析的弹幕。', options.danmaku)
-
     _, replay = page.group('本体即时回放', '设置本体直播格子的即时回放缓存。')
     for key, title, hint, unit in (
             ('replay_enabled', '启用即时回放', '启用直播格子的即时回放缓存。', ''),
@@ -54,7 +63,4 @@ def build_recording_view(options, controls):
             ('replay_max_stepper', '缓存格子上限', '在所有播放格子模式下生效。', ''),
             ('replay_minutes_stepper', '保留最近', '设置即时回放保留的时间。', '分钟')):
         settings_row(replay, title, hint, controls[key], unit)
-    options.mode_cards = {original.parentWidget(): 'clip', clips.parentWidget(): 'original',
-                          replay.parentWidget(): 'clip'}
-    page.body.addStretch(1)
-    return page
+    options.native_cards = [rows.parentWidget() for rows in (capture, original, replay)]

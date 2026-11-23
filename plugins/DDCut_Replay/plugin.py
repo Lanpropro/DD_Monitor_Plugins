@@ -30,7 +30,6 @@ from .workspace import Workspace
 class DDCutReplay(api.Plugin):
     name = '录制与切片'
     version = '0.1.3'
-    recording_settings_title = '切片录制'
 
     def __init__(self):
         super().__init__()
@@ -99,6 +98,12 @@ class DDCutReplay(api.Plugin):
                 selected = self.backends[1] if self.capture_mode == 'both' else self.backends[0]
                 self.service.register_backend(selected, enabled=self.capture_mode != 'original')
                 self._register_background_clip_backend()
+            if self.takes_over_recording_settings():
+                try:
+                    self.context.set_recording_settings_managed(True)
+                except RuntimeError as error:
+                    self.hub.preferences['manage_host_recording_settings'] = False
+                    self.context.log(str(error))
             self.timer = QTimer(action)
             self.timer.setInterval(250)
             self.timer.timeout.connect(self.poll)
@@ -150,24 +155,24 @@ class DDCutReplay(api.Plugin):
         for panel in self.settings_panels:
             panel.sync()
 
-    def recording_settings(self, parent):
-        if self.service is None:
-            return None
+    def create_recording_settings_panel(self, parent):
         from .recording_settings import RecordingOptions
         panel = RecordingOptions(self, parent)
         self.settings_panels.add(panel)
         return panel
 
-    def recording_settings_view(self, parent, controls):
-        if self.service is None or not self.takes_over_recording_settings():
-            return None
-        from .recording_settings import RecordingOptions
-        panel = RecordingOptions(self, parent, controls=controls)
-        self.settings_panels.add(panel)
-        return panel
-
     def takes_over_recording_settings(self):
-        return self.hub.preferences.get('takeover_recording_settings', True)
+        return (hasattr(self.context, 'set_recording_settings_managed')
+                and self.hub.preferences.get('manage_host_recording_settings', False))
+
+    def set_recording_settings_takeover(self, enabled):
+        previous = self.takes_over_recording_settings()
+        self.context.set_recording_settings_managed(enabled)
+        try:
+            self.save_presentation_preference('manage_host_recording_settings', enabled)
+        except OSError:
+            self.context.set_recording_settings_managed(previous)
+            raise
 
     def independent_window_enabled(self):
         return self.hub.preferences.get('independent_window', False)

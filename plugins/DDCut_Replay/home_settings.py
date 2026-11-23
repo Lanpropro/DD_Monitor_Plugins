@@ -1,15 +1,15 @@
 """Settings for the recording workspace overview and quick playback."""
-from PySide6.QtCore import QByteArray, QPoint, QRectF, QSize, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+                               QMessageBox, QStackedWidget, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from ddm import theme
 from ddm.settings_navigation import ICONS
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
-from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel
+from ddm.ui import HintLabel, SettingsSlider, SettingsValueLabel
 
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import ReviewLayoutSettings
@@ -58,6 +58,7 @@ class HomeSettings(SettingsWindow):
     def __init__(self, view):
         super().__init__(view)
         self.setObjectName('replayPluginSettings')
+        self.setProperty('skinPart', 'settings')
         self.view = view
         self.setWindowTitle('录制与切片 · 插件设置')
         self.setMinimumSize(560, 470)
@@ -79,14 +80,13 @@ class HomeSettings(SettingsWindow):
         self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.navigation.setAccessibleName('插件设置分类')
         pages.addWidget(self.navigation)
+        self.settings_pages = QStackedWidget()
+        pages.addWidget(self.settings_pages, 1)
         self.groups = SettingsGroups('录制与总览')
-        pages.addWidget(self.groups, 1)
-        self.anchors = []
-
-        recording = self.group('录制', ICONS['recording'], '在本体设置中管理录制方式和保存参数。')
-        recording_page = ActionButton('打开录制页')
-        recording_page.clicked.connect(self.open_recording)
-        settings_row(recording, '本体录制设置', '管理格子录制、原版录像、切片归档和即时回放。', recording_page)
+        self.settings_pages.addWidget(self.groups)
+        self.recording_options = None
+        self.anchors = [None]
+        self.add_category('录制', ICONS['recording'])
 
         appearance = self.group('总览外观', ICONS['appearance'], '设置插件窗口和总览背景。')
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
@@ -94,7 +94,7 @@ class HomeSettings(SettingsWindow):
         settings_row(appearance, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
-        settings_row(appearance, '背景材质', '跟随本体外观，或单独为总览选择背景。', self.material)
+        settings_row(appearance, '总览背景材质', '用于插件总览。此设置窗口沿用本体设置页的材质。', self.material)
         self.opacity_row, self.opacity = self.slider(opacity)
         settings_row(appearance, '毛玻璃不透明度', '调低时会透出更多背景。选择毛玻璃后可调。', self.opacity_row)
 
@@ -133,8 +133,8 @@ class HomeSettings(SettingsWindow):
         preview.addWidget(self.review_layout)
         self.groups.body.addStretch(1)
 
-        self.navigation.currentRowChanged.connect(self.scroll_to_group)
-        self.navigation.setCurrentRow(0)
+        self.navigation.currentRowChanged.connect(self.show_category)
+        self.navigation.setCurrentRow(1)
         self.navigation.setFocus()
         self.material.currentIndexChanged.connect(self.save_appearance)
         self.opacity.valueChanged.connect(self.save_appearance)
@@ -142,6 +142,19 @@ class HomeSettings(SettingsWindow):
         self.visible.toggled.connect(self.refresh_sample)
         theme.signals().changed.connect(self.apply_theme)
         self.apply_theme()
+        self.sync_host_presentation()
+
+    def sync_host_presentation(self):
+        read = getattr(self.view.owner.context, 'settings_presentation', None)
+        if read is not None:
+            presentation = read()
+            self.set_material(presentation)
+            self.input_focus.set_wheel_speed(presentation['settings_wheel_speed'])
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
+            self.sync_host_presentation()
+        super().changeEvent(event)
 
     def slider(self, level):
         widget = QWidget()
@@ -162,13 +175,26 @@ class HomeSettings(SettingsWindow):
     def group(self, title, icon, hint):
         heading, rows = self.groups.group(title, hint)
         self.anchors.append(heading)
+        self.add_category(title, icon)
+        return rows
+
+    def add_category(self, title, icon):
         item = QListWidgetItem(title, self.navigation)
         item.setData(Qt.UserRole, icon)
         item.setSizeHint(QSize(128, 39))
-        return rows
+
+    def show_category(self, index):
+        if index == 0:
+            if self.recording_options is None:
+                self.recording_options = self.view.owner.create_recording_settings_panel(self.settings_pages)
+                self.settings_pages.addWidget(self.recording_options)
+            self.settings_pages.setCurrentWidget(self.recording_options)
+        elif index > 0:
+            self.settings_pages.setCurrentWidget(self.groups)
+            self.scroll_to_group(index)
 
     def scroll_to_group(self, index):
-        if 0 <= index < len(self.anchors):
+        if 0 < index < len(self.anchors):
             y = self.anchors[index].mapTo(self.groups.widget(), QPoint()).y()
             self.groups.verticalScrollBar().setValue(y - 8)
 
@@ -176,9 +202,8 @@ class HomeSettings(SettingsWindow):
         self.navigation.setCurrentRow(self.preview_category)
         QTimer.singleShot(0, self, lambda: self.scroll_to_group(self.preview_category))
 
-    def open_recording(self):
-        self.accept()
-        QTimer.singleShot(0, self.view, self.view.settings)
+    def show_recording_settings(self):
+        self.navigation.setCurrentRow(0)
 
     def set_independent_window(self, enabled):
         try:
@@ -195,6 +220,9 @@ class HomeSettings(SettingsWindow):
             self.view.guard(self.view.hub.save)
 
     def done(self, result):
+        if self.recording_options is not None and not self.recording_options.flush():
+            self.show_recording_settings()
+            return
         self.flush_volume()
         super().done(result)
 

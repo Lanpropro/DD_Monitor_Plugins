@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1] if Path(__file__).parent.name == 'tes
 sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QAction, QColor, QImage, QPainter
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QAction, QColor, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QMainWindow, QPushButton, QStyle, QVBoxLayout,
                                QStyleOptionViewItem, QWidget)
@@ -167,23 +167,15 @@ class SettingsTests(unittest.TestCase):
             theme.set_skin_active(False)
 
     def test_recording_page_saves_syncs_rejects_busy_and_unloads(self):
+        from ddcut_settings_check.home_settings import HomeSettings
         view = self.owner.workspace = module.Workspace(self.owner)
-        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True,
-            plugin_manager=SimpleNamespace(plugins=[self.owner]))
+        dialog = HomeSettings(view)
         try:
             self.assertFalse(self.owner.settings_panels)
-            page = dialog.recording_page
+            dialog.show_recording_settings()
             panel, = tuple(self.owner.settings_panels)
-            if hasattr(page, 'use_recording_view'):
-                APP.processEvents()
-                self.assertIs(page.layout().itemAt(0).widget(), panel)
-                self.assertTrue(panel.isAncestorOf(page.directory))
-                page.directory.setText('replacement-output')
-                self.assertEqual(dialog.settings()['recording_dir'], 'replacement-output')
-            else:
-                self.assertIs(panel.parentWidget().parentWidget(), page.sections)
-                self.assertEqual(page.sections.entries[-1][0], 'plugin_ddcut_replay')
-                self.assertEqual(page.recording_mode_layout.indexOf(panel.mode_row), 0)
+            self.assertIs(dialog.settings_pages.currentWidget(), panel)
+            self.assertFalse(panel.takeover.isEnabled())
             panel.mode.setCurrentIndex(panel.mode.findData('clip'))
             self.assertTrue(self.backend)
             self.assertEqual(self.owner.hub.preferences['capture_mode'], 'clip')
@@ -206,17 +198,11 @@ class SettingsTests(unittest.TestCase):
             panel.mode.setCurrentIndex(panel.mode.findData('both'))
             self.assertEqual(panel.mode.currentData(), 'original')
             self.assertEqual(self.owner.capture_mode, 'original')
-            page.reset()
-            self.assertEqual(page.values()['recording_dir'], DEFAULT_SETTINGS['recording_dir'])
             self.assertEqual(len(self.owner.settings_panels), 1)
             self.assertEqual(panel.mode.currentData(), 'original')
             APP.setStyleSheet(theme.qss())
-            dialog.nav.setCurrentRow(3)
             dialog.setAttribute(Qt.WA_DontShowOnScreen)
             dialog.show()
-            APP.processEvents()
-            if not hasattr(page, 'use_recording_view'):
-                page.scroll.ensureWidgetVisible(panel)
             APP.processEvents()
             if args.screenshots:
                 dialog.grab().save(str(args.screenshots/'recording-settings.png'))
@@ -379,43 +365,117 @@ class SettingsTests(unittest.TestCase):
                 view.close()
                 view.deleteLater()
 
-    def test_recording_takeover_can_be_disabled_without_changing_how_tiles_record(self):
-        if not hasattr(SettingsDialog, '_refresh_recording_settings_page'):
-            self.skipTest('Recording settings cannot refresh in place on this host')
-        manager = SimpleNamespace(plugins=[self.owner])
-        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True, plugin_manager=manager)
+    def test_plugin_settings_uses_host_material_and_detented_wheel_speed(self):
+        from ddm.plugins import PluginContext, PluginManager
+        if not hasattr(PluginContext, 'settings_presentation'):
+            self.skipTest('Host does not publish settings presentation preferences')
+        self.host.settings = dict(DEFAULT_SETTINGS, settings_glass_enabled=True,
+                                  settings_glass_opacity=35, settings_no_shadows=True, settings_wheel_speed=3)
+        manager = PluginManager(window=self.host, plugins_dir=str(Path(self.temp.name) / 'plugins'), enabled=[])
+        self.owner.context = PluginContext(manager, 'ddcut_replay')
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.show()
+        native = SettingsDialog(self.host.settings, {}, preview=True)
+        native.nav.setCurrentRow(native.PAGE_INDEX['recording'])
+        native.resize(760, 470)
+        native.show()
+        view.home.plugin_settings.click()
+        plugin = view.findChild(QDialog, 'replayPluginSettings')
+        plugin.resize(700, 470)
+        try:
+            APP.processEvents()
+            for key in ('skinPart', 'settings_glass_enabled', 'settings_glass_opacity',
+                        'settings_no_shadows', 'settings_wheel_speed'):
+                self.assertEqual(plugin.property(key), native.property(key), key)
+            self.assertEqual(plugin.material.currentData(), 'follow')
+            plugin.material.setCurrentIndex(plugin.material.findData('solid'))
+            self.assertEqual(plugin.property('settings_glass_opacity'), 35)
+            movements = []
+            for scroll in (native.recording_page.scroll, plugin.groups):
+                bar = scroll.verticalScrollBar()
+                self.assertGreaterEqual(bar.maximum(), bar.singleStep() * 3)
+                bar.setValue(0)
+                wheel = QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(), QPoint(0, -120),
+                                    Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+                APP.sendEvent(scroll.viewport(), wheel)
+                movements.append(bar.value())
+            self.assertEqual(movements[0], movements[1])
+            self.assertGreater(movements[0], 0)
+
+            self.host.settings['settings_wheel_speed'] = 4
+            self.host.settings['settings_glass_enabled'] = False
+            with patch.object(plugin, 'isActiveWindow', return_value=True):
+                APP.sendEvent(plugin, QEvent(QEvent.ActivationChange))
+            self.assertEqual(plugin.property('settings_wheel_speed'), 4)
+            self.assertFalse(plugin.property('settings_glass_enabled'))
+            self.assertEqual(plugin.material.currentData(), 'solid')
+        finally:
+            plugin.close()
+            native.close()
+            native.deleteLater()
+            view.close()
+
+    def test_plugin_owns_recording_settings_only_after_opt_in_and_keeps_capture_mode(self):
+        from ddm.plugins import PluginContext, PluginManager
+        from ddcut_settings_check.home_settings import HomeSettings
+        if not hasattr(PluginContext, 'create_recording_preferences_editor'):
+            self.skipTest('Host does not support plugin recording preferences editors')
+        self.host.settings = dict(DEFAULT_SETTINGS, recording_dir='native-output')
+        self.host.state = {}
+        self.host.current_state = lambda: {'settings': dict(self.host.settings)}
+        self.host._sync_recording_switch = lambda: None
+        self.host._sync_replay_scope = lambda: None
+        manager = PluginManager(window=self.host, plugins_dir=str(Path(self.temp.name) / 'plugins'), enabled=[])
+        self.owner.context = PluginContext(manager, 'ddcut_replay')
+        manager.plugins.append(self.owner)
+        self.owner.hub.preferences['takeover_recording_settings'] = True
+        view = self.owner.workspace = module.Workspace(self.owner)
+        settings = HomeSettings(view)
+        dialog = SettingsDialog(self.host.settings, {}, preview=True, plugin_manager=manager)
         try:
             page = dialog.recording_page
-            panel = page.findChild(QWidget, 'replayRecordingOptions')
-            self.assertTrue(panel.takeover.isChecked())
+            self.assertIsNone(page.findChild(QWidget, 'replayRecordingOptions'))
+            self.assertTrue(page.directory.isEnabled())
+            settings.show_recording_settings()
+            panel = settings.recording_options
+            self.assertFalse(panel.takeover.isChecked())
+            self.assertFalse(panel.editor.directory.isEnabled())
             self.owner.set_capture_mode('clip')
-            page.directory.setText('preserve-output')
             self.busy = True
-            panel.takeover.setChecked(False)
+            panel.takeover.setChecked(True)
             APP.processEvents()
+            locked = dialog.recording_page
+            self.assertTrue(locked.scroll.isAncestorOf(locked.directory))
+            self.assertFalse(locked.directory.isEnabled())
+            self.assertIsNone(locked.findChild(QWidget, 'replayRecordingOptions'))
+            self.assertTrue(panel.editor.directory.isEnabled())
+
+            with patch('ddm.recording_preferences.config.save') as save:
+                panel.editor.directory.setText('plugin-output')
+                panel.editor.bitrate.setValue(7500)
+                QTest.qWait(320)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args[0]['settings']['recording_dir'], 'plugin-output')
+            self.assertEqual(locked.directory.text(), 'plugin-output')
+            self.assertEqual(self.host.settings['recording_codec'], 'h264')
+            locked.reset()
+            self.assertEqual(locked.directory.text(), 'plugin-output')
+
+            panel.takeover.setChecked(False)
             native = dialog.recording_page
-            self.assertIsNot(page, native)
-            self.assertTrue(native.scroll.isAncestorOf(native.directory))
             self.assertTrue(native.directory.isEnabled())
-            self.assertEqual(native.directory.text(), 'preserve-output')
+            self.assertEqual(native.directory.text(), 'plugin-output')
+            self.assertFalse(panel.editor.directory.isEnabled())
+            saved = json.loads(self.owner.hub.state_file.read_text(encoding='utf-8'))['preferences']
+            self.assertFalse(saved['manage_host_recording_settings'])
             self.assertEqual(self.owner.capture_mode, 'clip')
             self.assertTrue(self.backend)
-            saved = json.loads(self.owner.hub.state_file.read_text(encoding='utf-8'))['preferences']
-            self.assertFalse(saved['takeover_recording_settings'])
-
-            native.directory.setText('native-output')
-            legacy = native.findChild(QWidget, 'replayRecordingOptions')
-            self.assertEqual(legacy.mode.currentData(), 'clip')
-            legacy.takeover.setChecked(True)
-            APP.processEvents()
-            taken_over = dialog.recording_page
-            self.assertIsNot(taken_over, native)
-            panel = taken_over.findChild(QWidget, 'replayRecordingOptions')
-            self.assertTrue(panel.isAncestorOf(taken_over.directory))
-            self.assertEqual(taken_over.directory.text(), 'native-output')
-            self.assertEqual(self.owner.capture_mode, 'clip')
         finally:
+            settings.close()
+            settings.deleteLater()
             dialog.deleteLater()
+            view.close()
 
 
 if __name__ == '__main__':
