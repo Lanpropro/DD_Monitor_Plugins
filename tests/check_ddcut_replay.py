@@ -797,7 +797,7 @@ class DDCutReplayTests(unittest.TestCase):
                     settings.grab().save(str(args.screenshots / 'ddcut-settings-pane-order.png'))
                 settings.settings_pages.currentWidget().verticalScrollBar().setValue(0)
                 previous_width = assets.width()
-                view.resize(1920, 900)
+                host.resize(1920, 900)
                 APP.processEvents()
                 self.assertGreater(assets.width(), previous_width)
                 self.assertIs(assets.parentWidget(), layout.upper)

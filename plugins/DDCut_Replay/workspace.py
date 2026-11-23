@@ -844,6 +844,7 @@ class Workspace(QWidget):
         self.highlights_page = highlights
         tools.addTab(self.highlights_page, '亮点')
         self.review_layout.finish(timeline_panel, self.review_assets, middle, self.inspector)
+        self.review_layout.upper.splitterMoved.connect(controls.arrange)
         self.review_layout.configurationChanged.connect(self.fit_review)
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
