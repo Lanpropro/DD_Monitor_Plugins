@@ -93,6 +93,22 @@ class DDCutReplayTests(unittest.TestCase):
         self.hub.close()
         self.temp.cleanup()
 
+    def test_host_shortcut_opens_recording_settings_and_reuses_active_workspace(self):
+        plugin = module.DDCutReplay()
+        workspace = SimpleNamespace(isVisible=lambda: True, isMinimized=lambda: False)
+        plugin.action = SimpleNamespace(isChecked=lambda: True)
+        events = []
+        workspace.settings = lambda: events.append('recording')
+
+        def open_workspace():
+            events.append('workspace')
+            plugin.workspace = workspace
+
+        plugin.open = open_workspace
+        plugin.open_managed_recording_settings()
+        plugin.open_managed_recording_settings()
+        self.assertEqual(events, ['workspace', 'recording', 'recording'])
+
     def test_precise_and_copy_export_have_real_decodable_results(self):
         for mode, suffix in [('precise', '.mp4'), ('copy', '.mkv')]:
             target = self.root / ('clip-' + mode + suffix)

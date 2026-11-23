@@ -251,6 +251,12 @@ class DDCutReplay(api.Plugin):
         else:
             self.action.setChecked(False)
 
+    def open_managed_recording_settings(self):
+        if self.workspace is None or not self.workspace.isVisible() or self.workspace.isMinimized():
+            self.open()
+        if self.workspace is not None and self.action.isChecked():
+            self.workspace.settings()
+
     def toggle(self, checked):
         if checked:
             self.open()
