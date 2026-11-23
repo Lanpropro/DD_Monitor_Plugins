@@ -46,6 +46,10 @@ def wait_for(predicate, timeout=12):
     raise AssertionError('Native integration timed out')
 
 
+def item_for_path(grid, path):
+    return next((grid.item(i) for i in range(grid.count()) if grid.item(i).data(Qt.UserRole) == path), None)
+
+
 with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_window_tasks(), ExitStack() as cleanup:
     root = Path(directory)
     cleanup.enter_context(patch.object(images, 'REPO', str(root)))
@@ -105,16 +109,24 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         plugin.hub.add_entry({'path': str(other), 'title': '第二份素材', 'created_at': time.time() - 30})
         view.refresh_library()
         assets = view.home.assets
-        second = next(assets.item(i) for i in range(assets.count()) if assets.item(i).data(Qt.UserRole) == str(other))
-        assets.scrollToItem(second)
+        assets.scrollToItem(item_for_path(assets, str(other)))
         app.processEvents()
+        second = item_for_path(assets, str(other))
         assert assets.itemWidget(second).image.height() >= 100
         QTest.mouseClick(assets.viewport(), Qt.LeftButton, pos=assets.visualItemRect(second).center())
         wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
         assert view.library_review.currentWidget() is view.home and view.current['path'] == str(other)
         assert quick.preview.core.pause and quick.preview.position() < .1
         paused_picture = root / 'home-paused.png'
-        quick.preview.core.command('screenshot-to-file', str(paused_picture), 'video')
+
+        def capture_paused_picture():
+            try:
+                quick.preview.core.command('screenshot-to-file', str(paused_picture), 'video')
+                return True
+            except SystemError:
+                return False  # mpv can publish time-pos before its first frame is ready.
+
+        wait_for(capture_paused_picture)
         paused_frame = QImage(str(paused_picture))
         assert paused_frame.size() == image.size()
         assert paused_frame.pixelColor(20, 20) != paused_frame.pixelColor(280, 20)
@@ -265,12 +277,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         plugin.open()
         view.show_library()
         view.category.setValue('archive')
-        wait_for(lambda: (plugin.poll() or True) and any(
-            view.library.item(i).data(Qt.UserRole) == live_path for i in range(view.library.count())))
-        item = next(view.library.item(i) for i in range(view.library.count())
-                    if view.library.item(i).data(Qt.UserRole) == live_path)
-        view.library.scrollToItem(item)
+        wait_for(lambda: (plugin.poll() or True) and item_for_path(view.library, live_path))
+        view.library.scrollToItem(item_for_path(view.library, live_path))
         app.processEvents()
+        item = item_for_path(view.library, live_path)
         QTest.mouseClick(view.library.viewport(), Qt.LeftButton, pos=view.library.visualItemRect(item).center())
         view.open_button.click()
         wait_for(lambda: view.current and view.current['path'] == live_path and view.preview.position() > .1)
