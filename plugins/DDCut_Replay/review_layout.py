@@ -1,7 +1,7 @@
 """Resizable material review panes and their saved proportions."""
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSlider, QSplitter, QTabBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSlider, QSplitter, QTabBar, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.playback_badges import PauseIndicator
@@ -149,59 +149,101 @@ class PlaybackRateSlider(QSlider):
 
 
 class ReviewPlaybackBar(QWidget):
-    def __init__(self):
+    def __init__(self, picture):
         super().__init__()
         self.setObjectName('replayPlaybackBar')
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setSpacing(4)
-        self.grid.setColumnStretch(0, 1)
-        self.grid.setColumnStretch(2, 1)
-        self.clock = QWidget()
-        self.controls = QWidget()
-        self.annotations = QWidget()
-        self.zoom = QWidget()
-        self.overlays = QWidget()
+        self.picture = picture
+        self.clock = QWidget(self)
+        self.audio = QWidget(self)
+        self.controls = QWidget(self)
+        self.speed = QWidget(self)
+        self.annotations = QWidget(self)
+        self.zoom = QWidget(self)
+        self.overlays = QWidget(self)
         self.time = QHBoxLayout(self.clock)
+        self.audio_tools = QHBoxLayout(self.audio)
         self.transport = QHBoxLayout(self.controls)
+        self.rate_tools = QHBoxLayout(self.speed)
         self.annotation_tools = QHBoxLayout(self.annotations)
         self.zoom_tools = QHBoxLayout(self.zoom)
         self.options = QHBoxLayout(self.overlays)
-        for row in (self.time, self.transport, self.annotation_tools, self.zoom_tools, self.options):
+        for row in (self.time, self.audio_tools, self.transport, self.rate_tools,
+                    self.annotation_tools, self.zoom_tools, self.options):
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(4)
-        self.compact = None
-        self.arrange(2)
+        self.alignment_timer = QTimer(self, singleShot=True, interval=0)
+        self.alignment_timer.timeout.connect(self.arrange)
+        for widget in (picture, picture.parentWidget()):
+            widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide):
+            self.alignment_timer.start()
+        return super().eventFilter(watched, event)
+
+    def event(self, event):
+        if event.type() in (QEvent.LayoutRequest, QEvent.Move, QEvent.Show) and hasattr(self, 'alignment_timer'):
+            self.alignment_timer.start()
+        return super().event(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        width = self.width()
-        self.arrange(2 if width < 650 else 1 if width < 1070 else 0)
+        self.arrange()
 
-    def arrange(self, compact):
-        if self.compact == compact:
-            return
-        self.compact = compact
-        for widget in (self.clock, self.controls, self.annotations, self.zoom, self.overlays):
-            self.grid.removeWidget(widget)
-        if compact == 2:
-            self.grid.addWidget(self.controls, 0, 0, 1, 5, Qt.AlignHCenter)
-            self.grid.addWidget(self.annotations, 1, 0, 1, 2, Qt.AlignLeft)
-            self.grid.addWidget(self.zoom, 1, 2, 1, 3, Qt.AlignRight)
-            self.grid.addWidget(self.clock, 2, 0, 1, 3)
-            self.grid.addWidget(self.overlays, 2, 3, 1, 2, Qt.AlignRight)
-        elif compact == 1:
-            self.grid.addWidget(self.clock, 0, 0)
-            self.grid.addWidget(self.controls, 0, 1, 1, 3, Qt.AlignHCenter)
-            self.grid.addWidget(self.overlays, 0, 4, Qt.AlignRight)
-            self.grid.addWidget(self.annotations, 1, 0, 1, 2, Qt.AlignLeft)
-            self.grid.addWidget(self.zoom, 1, 3, 1, 2, Qt.AlignRight)
+    def arrange(self):
+        gap = 4
+        groups = (self.clock, self.audio, self.controls, self.speed, self.annotations, self.zoom, self.overlays)
+        sizes = {group: group.sizeHint() for group in groups}
+        width = self.width()
+        height = max(34, *(size.height() for size in sizes.values()))
+        step = height + gap
+        center = width // 2
+        if not self.picture.parentWidget().isHidden():
+            picture_center = self.picture.mapToGlobal(QPoint(self.picture.width() // 2, 0))
+            center = self.mapFromGlobal(picture_center).x()
+        play_width = sizes[self.controls].width()
+        left = max(0, min(width - play_width, center - play_width // 2))
+        right = left + play_width
+        options_x = max(0, width - sizes[self.overlays].width())
+        zoom_x = max(0, options_x - gap - sizes[self.zoom].width())
+        clock_min = max(84, sizes[self.clock].width() + 64)
+
+        def place(group, x, y, span=None):
+            group.setGeometry(x, y, sizes[group].width() if span is None else span, height)
+
+        place(self.controls, left, 0)
+        audio_x = left - gap - sizes[self.audio].width()
+        speed_x = right + gap
+        annotations_x = speed_x + sizes[self.speed].width() + gap
+        if audio_x >= clock_min + gap and annotations_x + sizes[self.annotations].width() + gap <= zoom_x:
+            place(self.clock, 0, 0, audio_x - gap)
+            place(self.audio, audio_x, 0)
+            place(self.speed, speed_x, 0)
+            place(self.annotations, annotations_x, 0)
+            last_row = 0
+            rail_row = 0
         else:
-            self.grid.addWidget(self.clock, 0, 0)
-            self.grid.addWidget(self.controls, 0, 1, Qt.AlignHCenter)
-            self.grid.addWidget(self.annotations, 0, 2, Qt.AlignHCenter)
-            self.grid.addWidget(self.zoom, 0, 3, Qt.AlignHCenter)
-            self.grid.addWidget(self.overlays, 0, 4, Qt.AlignRight)
+            rail_row = 0 if right + gap <= zoom_x else step
+            x, y = 0, step
+            if left >= clock_min:
+                place(self.clock, 0, 0, left - gap)
+            else:
+                if y == rail_row and clock_min + gap > zoom_x:
+                    y += step
+                place(self.clock, 0, y, clock_min)
+                x = clock_min + gap
+            for group in (self.audio, self.speed, self.annotations):
+                limit = zoom_x - gap if y == rail_row else width
+                if x + sizes[group].width() > limit:
+                    x, y = 0, y + step
+                place(group, x, y)
+                x += sizes[group].width() + gap
+            last_row = max(y, rail_row)
+        place(self.zoom, zoom_x, rail_row)
+        place(self.overlays, options_x, rail_row)
+        target = last_row + height
+        if self.minimumHeight() != target:
+            self.setFixedHeight(target)
 
 
 class ReviewLayout(QSplitter):

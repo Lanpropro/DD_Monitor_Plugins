@@ -186,6 +186,7 @@ class Preview(QWidget):
 
 class Workspace(QWidget):
     review_chat_style_changed = Signal(object)
+    review_sc_changed = Signal(bool)
     review_source_changed = Signal()
     closed = Signal()
 
@@ -618,7 +619,7 @@ class Workspace(QWidget):
         self.preview.positionChanged.connect(self.update_review_playhead)
         self.review_screen = ReviewScreen(self.preview)
         middle_box.addWidget(self.review_screen, 1)
-        self.review_playback = controls = ReviewPlaybackBar()
+        self.review_playback = controls = ReviewPlaybackBar(self.review_screen)
         transport, overlays = controls.transport, controls.options
         self.review_skip_back = HomeReview.add_button(transport, '后退 5 秒（长按连跳）', 'skip_back',
                                                       lambda: self.skip_review(-5))
@@ -629,19 +630,20 @@ class Workspace(QWidget):
             step.setAutoRepeat(True)
             step.setAutoRepeatDelay(340)
             step.setAutoRepeatInterval(125)
-        self.mute_button = HomeReview.add_button(transport, '开启声音', 'speaker_muted', self.toggle_mute)
+        audio = controls.audio_tools
+        self.mute_button = HomeReview.add_button(audio, '开启声音', 'speaker_muted', self.toggle_mute)
         self.review_volume = SettingsSlider(fixed_width=False)
         self.review_volume.setRange(0, 100)
         self.review_volume.setFixedWidth(64)
         self.review_volume.setValue(int(self.hub.preferences.get('review_volume', 50)))
         self.review_volume.setAccessibleName('素材预览音量')
         self.review_volume.valueChanged.connect(self.set_review_volume)
-        transport.addWidget(self.review_volume)
+        audio.addWidget(self.review_volume)
         self.review_volume_value = SettingsValueLabel(f'{self.review_volume.value()}%')
-        transport.addWidget(self.review_volume_value)
+        audio.addWidget(self.review_volume_value)
         self.playback_rate = PlaybackRateSlider()
         self.playback_rate.valueChanged.connect(self.change_playback_rate)
-        transport.addWidget(self.playback_rate)
+        controls.rate_tools.addWidget(self.playback_rate)
         self.position_label = ElidedLabel('00:00:00.000 / 00:00:00.000')
         self.position_label.setMinimumWidth(0)
         self.position_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -1300,7 +1302,7 @@ class Workspace(QWidget):
         if self.preview is self.home.watch.preview and self.current:
             self.sync_chat_layers()
 
-    def open_plugin_settings(self, *, preview=False, recording=False):
+    def open_plugin_settings(self, *, preview=False, recording=False, preview_chat=False):
         from .home_settings import HomeSettings
         dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
         if dialog is None:
@@ -1310,7 +1312,9 @@ class Workspace(QWidget):
         else:
             dialog.raise_()
             dialog.activateWindow()
-        if preview:
+        if preview_chat:
+            dialog.show_preview_chat()
+        elif preview:
             dialog.show_preview_layout()
         elif recording:
             dialog.show_recording_settings()
@@ -1445,6 +1449,7 @@ class Workspace(QWidget):
                     titlebar.insertWidget(titlebar.indexOf(self.review_tasks), control)
             control.setVisible(not expanded)
         self.tools.setVisible(inspector)
+        self.review_playback.alignment_timer.start()
 
     def refresh_review_materials(self):
         if self.library_review.currentWidget() is not self.review_panel:
@@ -2634,6 +2639,7 @@ class Workspace(QWidget):
     def set_review_sc(self, enabled):
         self.hub.preferences['review_sc_enabled'] = enabled
         self.sync_review_chat()
+        self.review_sc_changed.emit(enabled)
         self.guard(self.hub.save)
 
     def set_review_chat_style(self, key, value):

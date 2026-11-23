@@ -3,7 +3,7 @@ from PySide6.QtCore import QPoint, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QMenu, QWidget, QWidgetAction
 
 from ddm.playback_material import style_menu
-from ddm.ui import SettingsSlider, SettingsValueLabel
+from ddm.ui import SettingsSlider, SettingsValueLabel, ToggleSwitch
 
 
 STYLE_ROWS = (
@@ -63,16 +63,37 @@ class ReviewChatPopup(QMenu):
         holder = QWidget(self)
         layout = QGridLayout(holder)
         layout.setContentsMargins(14, 12, 14, 12)
-        layout.addWidget(QLabel('画面弹幕', objectName='SectionLabel'))
-        layout.addWidget(self.controls)
+        layout.addWidget(QLabel('画面弹幕', objectName='SectionLabel'), 0, 0, 1, 2)
+        layout.addWidget(self.controls, 1, 0, 1, 2)
+        sc_label = QLabel('显示醒目留言（SC）')
+        self.sc_toggle = ToggleSwitch('显示醒目留言（SC）')
+        self.sc_toggle.setAccessibleName('显示醒目留言（SC）')
+        sc_label.setBuddy(self.sc_toggle)
+        layout.addWidget(sc_label, 2, 0)
+        layout.addWidget(self.sc_toggle, 2, 1, Qt.AlignRight)
+        layout.setColumnStretch(0, 1)
         action.setDefaultWidget(holder)
         self.addAction(action)
+        self.addSeparator()
+        self.more_settings = self.addAction('更多弹幕设置')
+        self.more_settings.triggered.connect(self.open_settings)
         self.controls.changed.connect(view.set_review_chat_style)
+        self.sc_toggle.toggled.connect(view.set_review_sc)
         view.review_chat_style_changed.connect(self.controls.set_values)
+        view.review_sc_changed.connect(self.sync_sc)
         self.view = view
+
+    def sync_sc(self, enabled):
+        with QSignalBlocker(self.sc_toggle):
+            self.sc_toggle.setChecked(enabled)
+
+    def open_settings(self):
+        self.close()
+        self.view.open_plugin_settings(preview_chat=True)
 
     def open_at(self, button):
         self.controls.set_values(self.view.review_chat_style())
+        self.sync_sc(self.view.hub.preferences.get('review_sc_enabled', True))
         style_menu(self, None)
         self.ensurePolished()
         bounds = button.screen().availableGeometry()

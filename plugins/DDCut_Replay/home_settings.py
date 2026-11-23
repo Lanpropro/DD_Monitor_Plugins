@@ -95,10 +95,11 @@ class HomeSettings(SettingsWindow):
         _, pane_rows = review.group('面板排布', '拖动缩略图中的面板换位。时间轴固定在下方。')
         self.pane_thumbnail = PaneOrderThumbnail(view.review_layout)
         pane_rows.addWidget(self.pane_thumbnail)
-        _, preview = review.group('预览弹幕', '')
+        self.preview_chat_heading, preview = review.group('预览弹幕', '')
         preferences = view.hub.preferences
         self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
         self.review_super_chat.toggled.connect(view.set_review_sc)
+        view.review_sc_changed.connect(self.sync_review_sc)
         settings_row(preview, '显示醒目留言（SC）', '随素材预览的弹幕开关一起关闭。', self.review_super_chat)
         self.preview_chat_sliders = ReviewChatSliders()
         self.preview_chat_sliders.setContentsMargins(0, 6, 0, 8)
@@ -284,6 +285,16 @@ class HomeSettings(SettingsWindow):
         self.navigation.setCurrentRow(2)
         self.subnavigation.setCurrentRow(0)
         self.settings_pages.currentWidget().verticalScrollBar().setValue(0)
+
+    def show_preview_chat(self):
+        self.show_preview_layout()
+        page = self.settings_pages.currentWidget()
+        top = self.preview_chat_heading.mapTo(page.widget(), QPoint()).y()
+        page.verticalScrollBar().setValue(top - 8)
+
+    def sync_review_sc(self, enabled):
+        with QSignalBlocker(self.review_super_chat):
+            self.review_super_chat.setChecked(enabled)
 
     @staticmethod
     def number_option(low, high, *, decimals=0, suffix=''):
