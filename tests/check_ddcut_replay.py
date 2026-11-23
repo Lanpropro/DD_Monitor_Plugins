@@ -33,7 +33,7 @@ from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import SelectControl, ToggleSwitch
+from ddm.ui import ToggleSwitch
 
 spec = importlib.util.spec_from_file_location('ddcut_test_plugin', ROOT / 'plugins/DDCut_Replay/plugin.py')
 module = importlib.util.module_from_spec(spec)
@@ -296,7 +296,7 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
         self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
-        self.assertEqual(view.markers.objectName(), 'FollowList')
+        self.assertEqual([view.tools.tabText(i) for i in range(view.tools.count())], ['选区', '弹幕', '亮点'])
         try:
             host.show()
             QTest.mouseClick(view.shortcuts.buttons[0], Qt.LeftButton)
@@ -611,8 +611,10 @@ class DDCutReplayTests(unittest.TestCase):
                     self.assertAlmostEqual(label.geometry().center().y(), view.review_title.geometry().center().y(), delta=2)
                 self.assertTrue(view.status.isHidden())
                 playback = view.review_playback
-                self.assertIs(playback.parentWidget(), view.review_player)
-                self.assertGreater(playback.y(), view.review_screen.geometry().bottom())
+                self.assertIs(playback.parentWidget(), view.review_layout.widget(1))
+                self.assertLess(playback.y(), view.timeline.y())
+                self.assertIs(view.review_mark.parentWidget(), playback.annotations)
+                self.assertIs(view.review_zoom_fit.parentWidget(), playback.zoom)
                 for widget in (view.play_button, view.mute_button, view.review_volume, view.playback_rate):
                     self.assertIs(widget.parentWidget(), playback.controls)
                 rate = view.playback_rate
@@ -651,28 +653,52 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(view.timeline.zoom, 1)
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())
+                view.timeline.setFocus()
+                with patch.object(view.preview, 'position', return_value=.5):
+                    QTest.keyClick(view.timeline, Qt.Key_M)
+                    QTest.keyClick(view.timeline, Qt.Key_I)
+                with patch.object(view.preview, 'position', return_value=1.5):
+                    QTest.keyClick(view.timeline, Qt.Key_O)
+                self.assertEqual(view.current['markers'][-1]['time'], .5)
+                self.assertEqual((view.inpoint.value(), view.outpoint.value()), (.5, 1.5))
+                marker_count = len(view.current['markers'])
+                view.tools.setCurrentIndex(1)
+                view.chat_search.setFocus()
+                QTest.keyClicks(view.chat_search, 'mio')
+                self.assertEqual(view.chat_search.text(), 'mio')
+                self.assertEqual(len(view.current['markers']), marker_count)
+                self.assertEqual((view.inpoint.value(), view.outpoint.value()), (.5, 1.5))
+                view.chat_search.clear()
+                view.tools.setCurrentIndex(0)
+                view.timeline.select_annotation(marker=len(view.current['markers']) - 1)
+                view.review_clear.click()
+                view.select_range(view.current['selected_range'])
+                QTest.mouseClick(view.review_chat_settings, Qt.LeftButton)
+                APP.processEvents()
+                self.assertTrue(view.review_chat_popup.isVisible())
+                self.assertIsNone(view.findChild(QDialog, 'replayPluginSettings'))
+                popup = view.review_chat_popup.controls.controls
+                popup['review_chat_size'][0].setValue(54)
+                popup['review_chat_speed'][0].setValue(150)
+                view.review_chat_popup.close()
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
                 settings = view.findChild(QDialog, 'replayPluginSettings')
                 self.assertTrue(settings.isVisible())
                 self.assertEqual(settings.navigation.currentItem().text(), '创作')
                 self.assertEqual(settings.subnavigation.currentItem().text(), '素材预览')
                 self.assertEqual(settings.windowModality(), Qt.NonModal)
-                QTest.mouseClick(view.review_chat_settings, Qt.LeftButton)
-                APP.processEvents()
-                self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
-                self.assertEqual(settings.navigation.currentItem().text(), '创作')
-                self.assertEqual(settings.subnavigation.currentItem().text(), '素材预览')
-                page = settings.settings_pages.currentWidget()
-                self.assertGreater(page.verticalScrollBar().value(), 0)
-                self.assertTrue(page.viewport().rect().contains(settings.preview_chat_heading.mapTo(page.viewport(), QPoint())))
                 self.assertTrue(settings.review_super_chat.isVisible())
                 renderer = view.preview.chat
-                for key, value in (('review_chat_size', 54), ('review_chat_speed', 1.5), ('review_chat_area', 33)):
-                    control = settings.findChild(SelectControl, key)
-                    control.setCurrentIndex(control.findData(value))
-                    self.assertEqual(self.hub.preferences[key], value)
+                controls = settings.preview_chat_sliders.controls
+                self.assertEqual(controls['review_chat_size'][0].value(), 54)
+                self.assertEqual(controls['review_chat_speed'][0].value(), 150)
+                controls['review_chat_area'][0].setValue(33)
+                self.assertEqual(popup['review_chat_area'][0].value(), 33)
                 self.assertEqual((renderer.font_size, renderer.speed, renderer.area), (54, 1.5, .33))
-                self.assertEqual((view.current['chat_size'], view.current['chat_speed']), (36, 1))
+                self.assertEqual((view.material_chat_option('chat_size'), view.material_chat_option('chat_speed')), (36, 1))
+                settings.sc_weight.setChecked(False)
+                self.assertFalse(settings.sc_scores['highlight_sc_amount'].isEnabled())
+                self.assertFalse(self.hub.preferences['highlight_sc_enabled'])
                 settings.review_super_chat.setChecked(False)
                 self.assertFalse(self.hub.preferences['review_sc_enabled'])
                 self.assertFalse(hasattr(view, 'review_sc'))
@@ -814,7 +840,7 @@ class DDCutReplayTests(unittest.TestCase):
                 choose(first['path'])
                 self.assertFalse(assets.isVisible())
                 self.assertTrue(view.review_player.isVisible())
-                self.assertIs(view.review_playback.parentWidget(), view.review_player)
+                self.assertIs(view.review_playback.parentWidget(), layout.widget(1))
                 self.assertEqual(view.current['path'], first['path'])
                 view.review(generated)
                 self.assertIsNone(assets.list.currentItem())

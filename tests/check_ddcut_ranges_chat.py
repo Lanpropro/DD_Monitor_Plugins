@@ -27,7 +27,7 @@ os.environ['QT_QPA_PLATFORM'] = 'windows' if args.native else 'offscreen'
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QMainWindow, QListWidgetItem
+from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtTest import QTest
 from ddm import images
 
@@ -256,11 +256,8 @@ class RangeChatTests(unittest.TestCase):
                 until(lambda: view.chat_model.rowCount() == 4)
                 self.assertEqual(view.current['ranges'], [])
                 for peak in ({'start': 1, 'end': 4}, {'start': 7, 'end': 9}):
-                    item = QListWidgetItem('peak')
-                    item.setData(Qt.UserRole, peak)
-                    view.heat_results.addItem(item)
-                view.add_all_highlights()
-                view.add_all_highlights()
+                    view.save_highlight(peak)
+                    view.save_highlight(peak)
                 self.assertEqual(len(view.current['ranges']), 2)
                 view.remove_range()
                 view.remove_range()
@@ -298,14 +295,14 @@ class RangeChatTests(unittest.TestCase):
                 view.chat_search.setText('Bob')
                 self.assertEqual(view.chat_model.rowCount(), 1)
                 self.assertEqual(view.chat_model.index(0).data(Qt.UserRole)['kind'], 'super_chat')
-                view.chat_offset.setValue(2)
+                view.set_material_chat_option('danmaku_offset', 2)
                 self.assertEqual(view.chat_model.times, [5])
                 view.chat_search.clear()
                 self.assertEqual(view.chat_model.rowCount(), 4)
                 view.chat_kind.setCurrentIndex(1)
                 self.assertEqual(view.chat_model.rowCount(), 3)
-                view.tools.setCurrentIndex(2)
-                self.assertEqual(view.tools.tabText(1), '标记')
+                view.tools.setCurrentIndex(1)
+                self.assertEqual(view.tools.tabText(1), '弹幕')
                 for size in ((920, 600), (1440, 900)):
                     host.resize(*size)
                     app.processEvents()

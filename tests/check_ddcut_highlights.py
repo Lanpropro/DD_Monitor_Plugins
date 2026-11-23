@@ -92,6 +92,26 @@ class HighlightTests(unittest.TestCase):
         self.assertEqual(len(result['peaks']), 1)
         self.assertEqual(result['matched'], 30)
 
+    def test_paid_messages_add_count_and_amount_to_the_window_score(self):
+        ordinary = [(40 + i / 10, '普通热度') for i in range(65)]
+        ordinary += [(126 + i / 10, '这里开始有意思了') for i in range(42)]
+        paid = [(130, '第一条', 100), (131, '第二条', 100), (132, '第三条', 60)]
+        weights = heat.sc_weights({})
+        result = heat.detect_peaks(ordinary, 200, super_chats=paid, weights=weights)
+        first, second = result['peaks']
+        self.assertEqual((first['count'], first['sc_count'], first['sc_amount'], first['score']), (42, 3, 260, 77))
+        self.assertEqual(second['score'], 65)
+        self.assertEqual(max(point['count'] for point in result['points']), 65)
+        disabled = heat.detect_peaks(ordinary, 200, super_chats=paid, weights=heat.sc_weights({'highlight_sc_enabled': False}))
+        self.assertEqual(disabled['peaks'][0]['score'], 65)
+        self.assertEqual(heat.detect_peaks(ordinary, 200, super_chats=paid, weights=(3, 0))['peaks'][0]['score'], 65)
+        short = heat.detect_peaks([], 10, super_chats=[(1, '只有 SC', 30)], weights=weights)['peaks'][0]
+        self.assertEqual(short['score'], 6)
+        self.assertLessEqual(short['start'], 1)
+        self.assertGreater(short['end'], 1)
+        tail = heat.detect_peaks([], 92, super_chats=[(91, '末尾 SC', 30)], weights=weights)['peaks'][0]
+        self.assertGreater(tail['end'], 91)
+
     def test_incremental_reader_and_reconnect_media_time(self):
         with tempfile.TemporaryDirectory(prefix='ddcut-chat-reader-') as temporary:
             path = Path(temporary) / 'danmaku.jsonl'
@@ -208,17 +228,24 @@ class HighlightTests(unittest.TestCase):
                     until(lambda: view.heat_results.count() > 0)
                     self.assertIs(view.tools.currentWidget(), view.highlights_page)
                     self.assertTrue(view.heat_results.isVisible())
+                    widths = [tabs.tabRect(index).width() for index in range(tabs.count())]
+                    self.assertLessEqual(max(widths) - min(widths), 1)
+                    self.assertGreaterEqual(sum(widths), view.tools.width() - 4)
                     self.assertEqual(len(view.timeline.heat_points), 13)
-                    rect = view.heat_results.visualItemRect(view.heat_results.item(0))
-                    QTest.mouseClick(view.heat_results.viewport(), Qt.LeftButton, pos=rect.center())
+                    card = view.heat_results.itemWidget(view.heat_results.item(0))
+                    QTest.mouseClick(card, Qt.LeftButton, pos=card.rect().center())
                     self.assertGreater(view.inpoint.value(), 0)
                     self.assertGreater(view.outpoint.value(), view.inpoint.value())
                     self.assertTrue(view.export_button.isEnabled())
+                    self.assertFalse(view.current['ranges'])
                     if args.native:
                         until(lambda: abs(view.preview.position() - view.inpoint.value()) < .8)
                         view.preview.core.pause = True
                         self.assertIs(view.preview.core, original_core)
                     saved = [view.inpoint.value(), view.outpoint.value()]
+                    QTest.mouseClick(card.save, Qt.LeftButton)
+                    self.assertEqual(len(view.current['ranges']), 1)
+                    self.assertFalse(card.save.isEnabled())
                     if args.screenshots:
                         args.screenshots.mkdir(parents=True, exist_ok=True)
                         for mode in ('dark', 'light'):
@@ -226,13 +253,11 @@ class HighlightTests(unittest.TestCase):
                             host.setStyleSheet(ui.theme.qss())
                             app.processEvents()
                             host.grab().save(str(args.screenshots / f'ddcut-highlights-{mode}.png'))
-                    view.heat_keywords.setText('不存在')
-                    view.save_heat_options()
+                    view.set_material_heat_option('heat_keywords', '不存在')
                     until(lambda: view.heat_future is None and view.heat_results.count() == 0)
                     self.assertFalse(view.timeline.heat_points)
                     self.assertEqual([view.inpoint.value(), view.outpoint.value()], saved)
-                    view.heat_keywords.clear()
-                    view.save_heat_options()
+                    view.set_material_heat_option('heat_keywords', '')
                     until(lambda: view.heat_results.count() > 0)
                     job = hub.submit('highlight export', 'export', media.export_clip, ffmpeg, view.current,
                         *saved, 'precise', root / 'highlight.mp4', root / 'work')

@@ -1,6 +1,7 @@
 """Settings for the recording workspace overview and quick playback."""
 from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt
-from PySide6.QtWidgets import (QApplication, QBoxLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMessageBox, QSpinBox, QVBoxLayout, QWidget)
 
 from ddm import theme
 from ddm.motion import SettingsStack
@@ -10,8 +11,10 @@ from ddm.sidebar_navigation import PATHS
 from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel
 
 from .chat_render import CHAT_SPEEDS
+from .highlights import SC_DEFAULT_WEIGHTS
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
+from .review_chat_settings import ReviewChatSliders
 from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
 from .settings_navigation import SettingsIsland, SettingsRail
@@ -95,31 +98,74 @@ class HomeSettings(SettingsWindow):
         pane_rows.addSpacing(12)
         pane_rows.addWidget(self.pane_thumbnail)
         pane_rows.addSpacing(12)
-        self.preview_chat_heading, preview = review.group('预览弹幕', '')
+        _, preview = review.group('预览弹幕', '')
         preferences = view.hub.preferences
         self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
         self.review_super_chat.toggled.connect(view.set_review_sc)
         settings_row(preview, '显示醒目留言（SC）', '随素材预览的弹幕开关一起关闭。', self.review_super_chat)
-        sizes = [(f'{size} px', size) for size in range(18, 73, 6)]
-        speeds = [(f'{speed:g}×', speed) for speed in CHAT_SPEEDS]
-        for key, title, description, options in (
-            ('review_chat_size', '弹幕字号', '以 1080p 画面为基准，随画面缩放。', sizes),
-            ('review_chat_speed', '弹幕速度', '调整弹幕在画面中的滚动速度。', speeds),
-            ('review_chat_area', '弹幕显示区域', '从画面顶端向下计算所占高度。',
-             [(f'{area}%', area) for area in (25, 33, 50, 65, 75, 100)]),
+        self.preview_chat_sliders = ReviewChatSliders()
+        self.preview_chat_sliders.setContentsMargins(0, 6, 0, 8)
+        self.preview_chat_sliders.set_values(view.review_chat_style())
+        self.preview_chat_sliders.changed.connect(view.set_review_chat_style)
+        view.review_chat_style_changed.connect(self.preview_chat_sliders.set_values)
+        preview.addWidget(self.preview_chat_sliders)
+        reset = ActionButton('恢复默认')
+        reset.setToolTip('字号、速度和透明度恢复跟随素材，显示区域恢复为 65%。')
+        reset.clicked.connect(view.reset_review_chat_style)
+        preview.addWidget(reset, 0, Qt.AlignRight)
+        follow = settings_toggle('列表跟随播放', preferences.get('review_chat_follow', True))
+        follow.toggled.connect(self.set_review_chat_follow)
+        settings_row(preview, '列表跟随播放', '在弹幕列表中跟踪当前播放位置。', follow)
+
+        _, material = review.group('当前素材弹幕', '这些参数保存在当前素材中，也用于弹幕导出。')
+        self.material_chat = {}
+        offset = self.number_option(-120, 120, decimals=1, suffix=' 秒')
+        size = self.number_option(18, 72, suffix=' px')
+        opacity = self.number_option(10, 100, suffix='%')
+        speed = settings_choice([(f'{value:g}×', value) for value in CHAT_SPEEDS], 1)
+        for key, title, description, control in (
+            ('danmaku_offset', '时间偏移', '正值延后，负值提前。影响预览、亮点和导出。', offset),
+            ('chat_size', '素材字号', '用于导出和未覆盖的预览样式。', size),
+            ('chat_opacity', '素材不透明度', '用于导出和未覆盖的预览样式。', opacity),
+            ('chat_speed', '素材速度', '用于烧录和未覆盖的预览样式。', speed),
         ):
-            if key == 'review_chat_area':
-                value = preferences.get(key, 65)
+            self.material_chat[key] = control
+            if control is speed:
+                speed.currentIndexChanged.connect(lambda _index: view.set_material_chat_option('chat_speed', speed.currentData()))
             else:
-                value = preferences.get(key)
-                options = [('跟随素材', None), *options]
-            control = settings_choice(options, value)
-            control.setObjectName(key)
-            control.currentIndexChanged.connect(
-                lambda _index, key=key, control=control: view.set_review_chat_style(key, control.currentData()))
-            settings_row(preview, title, description, control)
+                control.valueChanged.connect(lambda value, key=key: view.set_material_chat_option(key, value))
+            settings_row(material, title, description, control)
+
+        _, highlights = review.group('亮点推荐', '按 30 秒窗口评分，普通弹幕每条 1 分。')
+        self.sc_weight = settings_toggle('SC 参与排序', preferences.get('highlight_sc_enabled', True))
+        self.sc_weight.toggled.connect(self.set_sc_weight_enabled)
+        settings_row(highlights, 'SC 参与排序', '把条数与金额计入亮点推荐分数。', self.sc_weight)
+        self.sc_scores = {}
+        for key, title, default, maximum in (
+            ('highlight_sc_count', '每条 SC', SC_DEFAULT_WEIGHTS[0], 50),
+            ('highlight_sc_amount', '每 ¥10', SC_DEFAULT_WEIGHTS[1], 30),
+        ):
+            control = self.number_option(0, maximum, decimals=1, suffix=' 分')
+            control.setValue(preferences.get(key, default))
+            control.setEnabled(self.sc_weight.isChecked())
+            control.valueChanged.connect(lambda value, key=key: view.set_highlight_weight(key, value))
+            self.sc_scores[key] = control
+            settings_row(highlights, title, '加到所在统计窗口的亮点分数。', control)
+        self.heat_threshold = self.number_option(50, 100, suffix='%')
+        self.heat_threshold.valueChanged.connect(lambda value: view.set_material_heat_option('heat_threshold', value))
+        settings_row(highlights, '当前素材峰值阈值', '相对最高分的百分比。', self.heat_threshold)
+        self.heat_keywords = QLineEdit()
+        self.heat_keywords.setPlaceholderText('全部弹幕')
+        self.heat_keywords.setMaximumWidth(160)
+        self.heat_keywords.editingFinished.connect(
+            lambda: view.set_material_heat_option('heat_keywords', self.heat_keywords.text()))
+        settings_row(highlights, '当前素材关键词', '可用逗号分隔。', self.heat_keywords)
+        view.review_source_changed.connect(self.sync_material_options)
+        self.sync_material_options()
 
         _, wheel_rows = review.group('时间轴快捷键', '鼠标位于素材预览时间轴上时生效。')
+        for shortcut, title in (('M', '添加标记'), ('I', '设置入点'), ('O', '设置出点')):
+            settings_row(wheel_rows, title, '素材预览快捷键。', QLabel(shortcut, objectName='SettingsHint'))
         self.wheel_shortcuts = {}
         for action, title, description in (
             ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
@@ -240,11 +286,41 @@ class HomeSettings(SettingsWindow):
         self.subnavigation.setCurrentRow(0)
         self.settings_pages.currentWidget().verticalScrollBar().setValue(0)
 
-    def show_preview_chat(self):
-        self.show_preview_layout()
-        page = self.settings_pages.currentWidget()
-        top = self.preview_chat_heading.mapTo(page.widget(), QPoint()).y()
-        page.verticalScrollBar().setValue(top)
+    @staticmethod
+    def number_option(low, high, *, decimals=0, suffix=''):
+        control = QDoubleSpinBox() if decimals else QSpinBox()
+        if decimals:
+            control.setDecimals(decimals)
+        control.setRange(low, high)
+        control.setSuffix(suffix)
+        control.setKeyboardTracking(False)
+        control.setMinimumWidth(94)
+        return control
+
+    def sync_material_options(self):
+        current = self.view.current or {}
+        for key, control in self.material_chat.items():
+            value = self.view.material_chat_option(key)
+            with QSignalBlocker(control):
+                if key == 'chat_speed':
+                    control.setCurrentIndex(max(0, control.findData(value)))
+                else:
+                    control.setValue(value)
+                control.setEnabled(bool(current))
+        with QSignalBlocker(self.heat_keywords), QSignalBlocker(self.heat_threshold):
+            self.heat_keywords.setText(current.get('heat_keywords', ''))
+            self.heat_threshold.setValue(current.get('heat_threshold', 80))
+            self.heat_keywords.setEnabled(bool(current))
+            self.heat_threshold.setEnabled(bool(current))
+
+    def set_review_chat_follow(self, enabled):
+        self.view.hub.preferences['review_chat_follow'] = enabled
+        self.view.guard(self.view.hub.save)
+
+    def set_sc_weight_enabled(self, enabled):
+        for control in self.sc_scores.values():
+            control.setEnabled(enabled)
+        self.view.set_highlight_weight('highlight_sc_enabled', enabled)
 
     def show_recording_settings(self):
         self.navigation.setCurrentRow(0)

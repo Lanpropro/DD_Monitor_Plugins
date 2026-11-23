@@ -194,7 +194,7 @@ class ReviewToolButton(NavigationButton):
     def _paint_icon(self, painter):
         if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
                              'chat', 'speaker', 'speaker_muted', 'clear_all', 'zoom_in', 'zoom_out', 'zoom_fit',
-                             'move_up', 'move_down'):
+                             'move_up', 'move_down', 'range_saved', 'save_range'):
             return super()._paint_icon(painter)
         color = icon_color(self)
         if self.kind in ('skip_back', 'skip_forward'):
@@ -216,7 +216,13 @@ class ReviewToolButton(NavigationButton):
             return
         painter.setPen(QPen(color, 1.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
-        if self.kind in ('zoom_in', 'zoom_out'):
+        if self.kind == 'range_saved':
+            painter.drawPolyline(QPolygonF([QPointF(-6, 0), QPointF(-2, 4), QPointF(6, -4)]))
+        elif self.kind == 'save_range':
+            painter.drawRoundedRect(QRectF(-7, -7, 14, 14), 2, 2)
+            painter.drawPolyline(QPolygonF([QPointF(-4, 5), QPointF(-4, 0), QPointF(4, 0), QPointF(4, 5)]))
+            painter.drawLine(QPointF(2, -6), QPointF(2, -3))
+        elif self.kind in ('zoom_in', 'zoom_out'):
             painter.drawEllipse(QRectF(-7, -7, 11, 11))
             painter.drawLine(QPointF(2.5, 2.5), QPointF(7.5, 7.5))
             painter.drawLine(QPointF(-4, -1.5), QPointF(1, -1.5))

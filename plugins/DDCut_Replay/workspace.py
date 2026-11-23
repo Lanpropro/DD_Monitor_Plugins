@@ -6,9 +6,9 @@ import time
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QSize, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFrame, QLineEdit,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-    QListView, QListWidget, QListWidgetItem, QPushButton, QScrollBar, QSizePolicy, QSlider, QSpinBox, QDoubleSpinBox, QSplitter, QStackedWidget, QTabWidget,
+    QListView, QListWidget, QListWidgetItem, QPushButton, QScrollBar, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QMessageBox)
 
 from ddm import theme
@@ -24,16 +24,18 @@ from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, me
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
 from .review_library import ReviewAvatar, ReviewLibrary
-from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewLayout, ReviewPlaybackBar, ReviewScreen,
-                            ReviewSurface, inspector_page)
+from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs, ReviewLayout,
+                            ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page)
 from .review_timeline import ReviewTimeline
 from .review_audio import ReviewAudio
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
-from .highlights import HighlightReader
+from .highlights import HighlightReader, sc_weights
+from .review_highlight_cards import ReviewHighlightCards
+from .review_chat_settings import MATERIAL_CHAT_DEFAULTS, ReviewChatPopup
 from .selections import restore_ranges, enabled_ranges
 from .chat import ChatReader, trim_events, write_json, write_ass
-from .chat_render import CHAT_SPEEDS, ReplayChat
+from .chat_render import ReplayChat
 from .replay_diagnostics import replay_trace
 from .chat_model import ChatDelegate, ChatModel
 
@@ -182,6 +184,8 @@ class Preview(QWidget):
 
 
 class Workspace(QWidget):
+    review_chat_style_changed = Signal(object)
+    review_source_changed = Signal()
     closed = Signal()
 
     def __init__(self, owner):
@@ -246,6 +250,7 @@ class Workspace(QWidget):
         self.library_review.currentChanged.connect(self.cancel_pending_review)
         self.library_review.currentChanged.connect(self.leave_home_review)
         self.library_review.currentChanged.connect(self.leave_review_audio)
+        self.library_review.currentChanged.connect(lambda _index: self.review_source_changed.emit())
         self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
@@ -265,8 +270,8 @@ class Workspace(QWidget):
         self.home_volume_timer = QTimer(self)
         self.home_volume_timer.setSingleShot(True)
         self.home_volume_timer.timeout.connect(lambda: self.guard(self.hub.save))
-        self.review_volume_timer = QTimer(self, singleShot=True, interval=350)
-        self.review_volume_timer.timeout.connect(lambda: self.guard(self.hub.save))
+        self.review_preferences_timer = QTimer(self, singleShot=True, interval=350)
+        self.review_preferences_timer.timeout.connect(lambda: self.guard(self.hub.save))
         self.preview_timer = QTimer(self)
         self.preview_timer.setInterval(200)
         self.preview_timer.timeout.connect(self.tick_preview)
@@ -338,7 +343,18 @@ class Workspace(QWidget):
             }}
             #replaySelection {{background: {panel};}}
             #replayReview QTabWidget::pane {{border: none; background: {panel};}}
+            #replayInspector QTabBar::tab {{
+                margin: 0; padding: 6px 0; background: {theme.CONTENT_HOVER};
+                border: 1px solid {panel}; border-radius: 5px;
+            }}
+            #replayInspector QTabBar::tab:selected {{color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};}}
             #replayReview QListWidget#FollowList, #replayReview QListView#FollowList {{border-radius: 8px;}}
+            #replayHighlightCards {{background: transparent; border: 0; outline: none;}}
+            #replayHighlightCards::item, #replayHighlightCards::item:selected {{background: transparent;}}
+            #replayHighlightCard {{
+                background: {theme.CONTENT_HOVER}; border: 1px solid {theme.BORDER}; border-radius: 6px;
+            }}
+            #replayHighlightCard[selected="true"] {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
             #replayWorkspace QTreeWidget {{
                 background: {theme.CONTENT}; color: {theme.TEXT1};
                 border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
@@ -638,7 +654,6 @@ class Workspace(QWidget):
         controls.time.addWidget(self.position_label, 1)
         self.live_button = button('跳到最新', self.seek_live_edge, controls.time)
         self.live_button.hide()
-        middle_box.addWidget(controls)
         self.heat_status = QLabel('弹幕热度：尚未打开录像')
         self.heat_status.setObjectName('SettingsHint')
         self.heat_status.setWordWrap(True)
@@ -653,28 +668,26 @@ class Workspace(QWidget):
         timeline_box = QVBoxLayout(timeline_panel)
         timeline_box.setContentsMargins(8, 6, 8, 6)
         timeline_box.setSpacing(3)
-        title = QHBoxLayout()
-        title.addWidget(TitleLabel('时间轴'))
-        HomeReview.add_button(title, '添加标记（M）', 'pin', self.add_review_marker)
-        HomeReview.add_button(title, '设为入点（I）', 'in_point', lambda: self.set_review_point(0))
-        HomeReview.add_button(title, '设为出点（O）', 'out_point', lambda: self.set_review_point(1))
-        self.review_clear = HomeReview.add_button(title, '清除所选', 'clear', self.clear_review_annotations)
-        self.review_clear_all = HomeReview.add_button(title, '清除全部标记与当前选区', 'clear_all',
+        timeline_box.addWidget(controls)
+        marks, zoom = controls.annotation_tools, controls.zoom_tools
+        self.review_mark = HomeReview.add_button(marks, '添加标记（M）', 'pin', self.add_review_marker)
+        self.review_in = HomeReview.add_button(marks, '设为入点（I）', 'in_point', lambda: self.set_review_point(0))
+        self.review_out = HomeReview.add_button(marks, '设为出点（O）', 'out_point', lambda: self.set_review_point(1))
+        self.review_clear = HomeReview.add_button(marks, '清除所选', 'clear', self.clear_review_annotations)
+        self.review_clear_all = HomeReview.add_button(marks, '清除全部标记与当前选区', 'clear_all',
                                                        lambda: self.clear_review_annotations(all_items=True))
         self.timeline.annotationsChanged.connect(self.update_review_annotation_tools)
         self.update_review_annotation_tools()
-        title.addStretch()
-        self.review_zoom_out = HomeReview.add_button(title, '缩小时间轴', 'zoom_out',
+        self.review_zoom_out = HomeReview.add_button(zoom, '缩小时间轴', 'zoom_out',
                                                      lambda: self.timeline.set_zoom(self.timeline.zoom / 2))
         self.zoom_label = QLabel('1×')
         self.zoom_label.setFixedWidth(44)
         self.zoom_label.setAlignment(Qt.AlignCenter)
-        title.addWidget(self.zoom_label)
-        self.review_zoom_in = HomeReview.add_button(title, '放大时间轴', 'zoom_in',
+        zoom.addWidget(self.zoom_label)
+        self.review_zoom_in = HomeReview.add_button(zoom, '放大时间轴', 'zoom_in',
                                                     lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
-        self.review_zoom_fit = HomeReview.add_button(title, '显示完整素材（1×）', 'zoom_fit',
+        self.review_zoom_fit = HomeReview.add_button(zoom, '显示完整素材（1×）', 'zoom_fit',
                                                      lambda: self.timeline.set_zoom(1))
-        timeline_box.addLayout(title)
         timeline_box.addWidget(self.timeline, 1)
         self.timeline_scroll = QScrollBar(Qt.Horizontal)
         self.timeline_scroll.setAccessibleName('时间轴可见范围')
@@ -696,6 +709,7 @@ class Workspace(QWidget):
         inspector_layout.addLayout(inspector_header)
         self.tools = tools = QTabWidget()
         tools.setObjectName('PluginTabs')
+        tools.setTabBar(ReviewInspectorTabs())
         inspector_layout.addWidget(tools, 1)
         inspector = QWidget()
         inspector.setObjectName('replaySelection')
@@ -713,18 +727,19 @@ class Workspace(QWidget):
             spin.setKeyboardTracking(True)
             spin.valueChanged.connect(lambda _value, index=index: self.review_input_changed(index))
             row = QHBoxLayout()
-            row.addWidget(spin, 1)
             HomeReview.add_button(row, f'用播放位置设置{label}（{key}）', icon,
                                   lambda _checked=False, index=index: self.set_review_point(index))
-            form.addRow(label, row)
+            row.addWidget(spin, 1)
+            form.addRow(row)
         inspector_box.addLayout(form)
         self.selection_label = QLabel('尚未选择素材', objectName='SettingsHint')
         self.selection_label.setWordWrap(True)
         inspector_box.addWidget(self.selection_label)
         row = QHBoxLayout()
-        self.new_range_button = button('新建选区', self.add_range, row)
+        row.addStretch()
+        self.new_range_button = HomeReview.add_button(row, '新建选区', 'plus', self.add_range)
         self.new_range_button.setEnabled(False)
-        self.apply_range_button = button('保存修改', self.apply_range, row)
+        self.apply_range_button = HomeReview.add_button(row, '保存修改', 'save_range', self.apply_range)
         self.apply_range_button.setEnabled(False)
         inspector_box.addLayout(row)
 
@@ -770,17 +785,8 @@ class Workspace(QWidget):
         inspector_box.addStretch()
         self.inspector_scroll = inspector_page(inspector)
         tools.addTab(self.inspector_scroll, '选区')
-        markers_page = QWidget()
-        markers_box = QVBoxLayout(markers_page)
-        self.markers = QListWidget()
-        self.markers.setObjectName('FollowList')
-        self.markers.itemDoubleClicked.connect(self.seek_marker)
-        markers_box.addWidget(self.markers, 1)
-        button('添加标记 M', self.add_marker, markers_box)
-        button('移除所选标记', self.remove_marker, markers_box)
-        tools.addTab(markers_page, '标记')
         inspector_actions = QHBoxLayout()
-        self.review_project = button('新建工程', self.project_from_ranges, inspector_actions)
+        self.review_project = HomeReview.add_button(inspector_actions, '新建工程', 'open_folder', self.project_from_ranges)
         self.review_project.setToolTip('用已启用选区新建工程')
         self.review_project.setEnabled(False)
         self.export_button = button('生成切片…', self.open_cut_export, inspector_actions)
@@ -792,52 +798,24 @@ class Workspace(QWidget):
         inspector_layout.addLayout(inspector_actions)
         chat_page = QWidget()
         chat_box = QVBoxLayout(chat_page)
-        self.chat_enabled = QCheckBox('画面弹幕')
-        self.chat_enabled.setChecked(True)
-        self.chat_enabled.toggled.connect(self.save_chat_options)
-        chat_box.addWidget(self.chat_enabled)
         self.review_chat = HomeReview.add_button(overlays, '画面弹幕', 'chat',
-                                                 lambda: self.chat_enabled.setChecked(self.review_chat.isChecked()))
+                                                 lambda: self.set_review_chat_enabled(self.review_chat.isChecked()))
         self.review_chat.setCheckable(True)
         self.review_chat.setToolTip('显示插件弹幕和已启用的醒目留言')
-        self.review_chat_settings = HomeReview.add_button(overlays, '弹幕设置', 'settings',
-                                                           lambda: self.open_plugin_settings(chat=True))
-        form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        self.chat_offset = QDoubleSpinBox()
-        self.chat_offset.setRange(-120, 120)
-        self.chat_offset.setDecimals(1)
-        self.chat_offset.setSuffix(' 秒')
-        self.chat_offset.setKeyboardTracking(False)
-        self.chat_offset.setToolTip('正值延后显示弹幕，负值提前；同时作用于热度、列表、回放和导出。')
-        self.chat_size = QSpinBox()
-        self.chat_size.setRange(18, 72)
-        self.chat_size.setValue(36)
-        self.chat_opacity = QSpinBox()
-        self.chat_opacity.setRange(10, 100)
-        self.chat_opacity.setValue(80)
-        self.chat_opacity.setSuffix('%')
-        self.chat_speed = QComboBox()
-        self.chat_speed.setAccessibleName('弹幕移动速度')
-        for speed in CHAT_SPEEDS:
-            self.chat_speed.addItem(f'{speed:g}×', speed)
-        self.chat_speed.setCurrentIndex(2)
-        self.chat_speed.currentIndexChanged.connect(self.save_chat_options)
-        form.addRow('素材弹幕速度', self.chat_speed)
-        for label, widget in [('时间偏移', self.chat_offset), ('素材字号（1080p）', self.chat_size), ('不透明度', self.chat_opacity)]:
-            widget.setMinimumHeight(theme.CONTROL_HEIGHT)
-            widget.valueChanged.connect(self.save_chat_options)
-            form.addRow(label, widget)
-        chat_box.addLayout(form)
+        self.review_chat_popup = ReviewChatPopup(self)
+        self.review_chat_settings = HomeReview.add_button(overlays, '弹幕快捷设置', 'settings',
+            lambda: self.review_chat_popup.open_at(self.review_chat_settings))
+        filter_row = QHBoxLayout()
         self.chat_search = QLineEdit()
         self.chat_search.setPlaceholderText('搜索弹幕 / SC / 发送者')
         self.chat_search.textChanged.connect(self.filter_chat)
-        chat_box.addWidget(self.chat_search)
+        filter_row.addWidget(self.chat_search, 1)
         self.chat_kind = QComboBox()
         for label, kind in [('全部弹幕', 'all'), ('普通弹幕', 'danmaku'), ('SC 醒目留言', 'super_chat')]:
             self.chat_kind.addItem(label, kind)
         self.chat_kind.currentIndexChanged.connect(self.filter_chat)
-        chat_box.addWidget(self.chat_kind)
+        filter_row.addWidget(self.chat_kind)
+        chat_box.addLayout(filter_row)
         self.chat_count = QLabel('暂无弹幕记录')
         self.chat_count.setObjectName('SettingsHint')
         self.chat_count.setWordWrap(True)
@@ -851,9 +829,6 @@ class Workspace(QWidget):
         self.chat_list.setItemDelegate(ChatDelegate(self.chat_list))
         self.chat_list.clicked.connect(self.seek_chat)
         chat_box.addWidget(self.chat_list, 1)
-        self.chat_follow = QCheckBox('列表跟随播放')
-        self.chat_follow.setChecked(True)
-        chat_box.addWidget(self.chat_follow)
         self.chat_scope = QComboBox()
         self.chat_scope.addItem('导出整份录像弹幕', 'all')
         self.chat_scope.addItem('导出当前选区弹幕', 'selection')
@@ -865,52 +840,26 @@ class Workspace(QWidget):
         tools.addTab(inspector_page(chat_page), '弹幕')
         highlights = QWidget()
         heat_box = QVBoxLayout(highlights)
-        self.heat_heading = QLabel('亮点推荐')
-        self.heat_heading.setObjectName('SettingsTitle')
-        heat_box.addWidget(self.heat_heading)
         heat_box.addWidget(self.heat_status)
-        button('全部添加亮点', self.add_all_highlights, heat_box)
-        hint = QLabel('基于弹幕热度发现候选片段。每5秒统计30秒窗口，选择后请回看确认。')
-        hint.setObjectName('SettingsHint')
-        hint.setWordWrap(True)
-        heat_box.addWidget(hint)
-        self.heat_keywords = QLineEdit()
-        self.heat_keywords.setPlaceholderText('关键词，逗号分隔；留空统计全部弹幕')
-        self.heat_keywords.setAccessibleName('亮点关键词过滤')
-        self.heat_keywords.editingFinished.connect(self.save_heat_options)
-        heat_box.addWidget(self.heat_keywords)
-        self.heat_threshold_label = QLabel('峰值阈值 80%')
-        heat_box.addWidget(self.heat_threshold_label)
-        self.heat_threshold = QSlider(Qt.Horizontal)
-        self.heat_threshold.setRange(50, 100)
-        self.heat_threshold.setValue(80)
-        self.heat_threshold.setAccessibleName('弹幕峰值阈值百分比')
-        self.heat_threshold.valueChanged.connect(self.save_heat_options)
-        heat_box.addWidget(self.heat_threshold)
-        self.heat_results = QListWidget()
-        self.heat_results.setObjectName('FollowList')
-        self.heat_results.setAccessibleName('弹幕亮点推荐区间')
-        self.heat_results.setWordWrap(True)
-        self.heat_results.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.heat_results.setMinimumHeight(68)
-        self.heat_results.setMaximumHeight(220)
-        self.heat_results.itemClicked.connect(lambda *_: self.apply_highlight())
-        self.heat_results.itemActivated.connect(lambda *_: self.apply_highlight())
-        heat_box.addWidget(self.heat_results)
-        button('应用所选亮点为选区', self.apply_highlight, heat_box)
-        heat_box.addStretch()
-        self.highlights_page = inspector_page(highlights)
+        self.heat_results = ReviewHighlightCards()
+        self.heat_results.selected.connect(self.apply_highlight)
+        self.heat_results.save_requested.connect(self.save_highlight)
+        heat_box.addWidget(self.heat_results, 1)
+        self.highlights_page = highlights
         tools.addTab(self.highlights_page, '亮点')
         self.review_layout.finish(timeline_panel, self.review_assets, middle, self.inspector)
         self.review_layout.configurationChanged.connect(self.fit_review)
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
         for area in (middle, timeline_panel):
-            for key, callback in [('Space', self.toggle_play), ('I', lambda: self.set_review_point(0)),
-                                  ('O', lambda: self.set_review_point(1)), ('M', self.add_review_marker)]:
-                shortcut = QShortcut(QKeySequence(key), area)
-                shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-                shortcut.activated.connect(callback)
+            shortcut = QShortcut(QKeySequence('Space'), area)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.toggle_play)
+        for key, control in (('M', self.review_mark), ('I', self.review_in), ('O', self.review_out)):
+            shortcut = QShortcut(QKeySequence(key), self.review_panel)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda control=control: self.trigger_review_tool(control))
         middle.setFocusPolicy(Qt.StrongFocus)
 
     def build_projects(self):
@@ -1360,7 +1309,7 @@ class Workspace(QWidget):
         if self.preview is self.home.watch.preview and self.current:
             self.sync_chat_layers()
 
-    def open_plugin_settings(self, *, preview=False, recording=False, chat=False):
+    def open_plugin_settings(self, *, preview=False, recording=False):
         from .home_settings import HomeSettings
         dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
         if dialog is None:
@@ -1370,9 +1319,7 @@ class Workspace(QWidget):
         else:
             dialog.raise_()
             dialog.activateWindow()
-        if chat:
-            dialog.show_preview_chat()
-        elif preview:
+        if preview:
             dialog.show_preview_layout()
         elif recording:
             dialog.show_recording_settings()
@@ -1390,7 +1337,7 @@ class Workspace(QWidget):
 
     def toggle_home_chat(self, checked):
         if self.home.watch.ready:
-            self.chat_enabled.setChecked(checked)
+            self.set_review_chat_enabled(checked)
             self.sync_home_review()
 
     def set_home_point(self, index, position=None):
@@ -1460,7 +1407,7 @@ class Workspace(QWidget):
         timeline.heat_points = self.timeline.heat_points if watch.heat.isChecked() else []
         watch.heat.setToolTip(self.heat_status.text())
         watch.chat.blockSignals(True)
-        watch.chat.setChecked(self.chat_enabled.isChecked() and not self.current.get('chat_burned'))
+        watch.chat.setChecked(self.current.get('chat_enabled', True) and not self.current.get('chat_burned'))
         watch.chat.setEnabled(bool(self.current.get('danmaku_path')) and not self.current.get('chat_burned'))
         watch.chat.blockSignals(False)
         timeline.endpoints = tuple(watch.draft)
@@ -1506,10 +1453,6 @@ class Workspace(QWidget):
                 else:
                     titlebar.insertWidget(titlebar.indexOf(self.review_tasks), control)
             control.setVisible(not expanded)
-        playback_panel = self.review_player if player else self.review_layout.widget(1)
-        if self.review_playback.parentWidget() is not playback_panel:
-            playback_panel.layout().insertWidget(playback_panel.layout().count() if player else 0, self.review_playback)
-            self.review_playback.show()
         self.tools.setVisible(inspector)
 
     def refresh_review_materials(self):
@@ -1567,13 +1510,20 @@ class Workspace(QWidget):
         finally:
             menu.deleteLater()
 
-    def save_heat_options(self, *_):
-        self.heat_threshold_label.setText(f'峰值阈值 {self.heat_threshold.value()}%')
+    def set_material_heat_option(self, key, value):
         if self.current:
-            self.current['heat_threshold'] = self.heat_threshold.value()
-            self.current['heat_keywords'] = self.heat_keywords.text()
-            self.hub.save()
+            self.current[key] = value
             self.heat_next_check = 0
+            self.guard(self.hub.save)
+
+    def set_highlight_weight(self, key, value):
+        self.hub.preferences[key] = value
+        self.heat_next_check = 0
+        self.guard(self.hub.save)
+
+    def highlight_options(self):
+        return (self.current.get('heat_threshold', 80), self.current.get('heat_keywords', ''),
+                self.material_chat_option('danmaku_offset'), sc_weights(self.hub.preferences))
 
     def refresh_highlights(self):
         if not self.current:
@@ -1591,13 +1541,11 @@ class Workspace(QWidget):
             except Exception as error:
                 self.heat_status.setText('弹幕分析失败：' + str(error))
                 return
-            options = (self.heat_threshold.value(), self.heat_keywords.text(), self.chat_offset.value())
+            options = self.highlight_options()
             if reader is self.heat_reader and options == self.heat_requested_options:
                 if result.get('video_burned') and not self.current.get('chat_burned'):
                     self.current['chat_burned'] = True
                     self.current['chat_enabled'] = False
-                    with QSignalBlocker(self.chat_enabled):
-                        self.chat_enabled.setChecked(False)
                     self.sync_chat_layers()
                     self.burn_chat.setChecked(False)
                     self.burn_chat.setEnabled(False)
@@ -1609,21 +1557,14 @@ class Workspace(QWidget):
                 self.timeline.heat_points = result['points']
                 self.timeline.heat_threshold = result['threshold']
                 self.timeline.update()
-                self.heat_results.clear()
-                for peak in result['peaks']:
-                    item = QListWidgetItem(f"{timecode(peak['start'])} → {timecode(peak['end'])}\n峰值 {peak['count']} 条 / 30秒 · 点击设为选区")
-                    item.setData(Qt.UserRole, peak)
-                    self.heat_results.addItem(item)
-                row_height = max(56, self.heat_results.fontMetrics().lineSpacing() * 2 + 20)
-                self.heat_results.setFixedHeight(max(68, min(220, self.heat_results.count() * row_height + 4)))
-                if result['total']:
-                    status = f"弹幕热度：{result['total']}条，匹配{result['matched']}条 · {len(result['peaks'])}个候选亮点"
+                self.heat_results.replace(result['peaks'], self.current['ranges'])
+                self.heat_results.setVisible(bool(result['peaks']))
+                if result['peaks']:
+                    status = f"{len(result['peaks'])} 个亮点"
                 elif result['events']:
-                    status = '已录制醒目留言，亮点统计需要普通弹幕。'
+                    status = '暂无符合条件的亮点'
                 else:
                     status = '这段录像未收到可回放的弹幕。'
-                if self.current['duration'] < 30:
-                    status += ' · 可读录像满30秒后生成推荐。'
                 self.heat_status.setText(status)
         if time.monotonic() < self.heat_next_check:
             return
@@ -1637,7 +1578,7 @@ class Workspace(QWidget):
         except OSError as error:
             self.heat_status.setText('无法读取弹幕记录：' + str(error))
             return
-        options = (self.heat_threshold.value(), self.heat_keywords.text(), self.chat_offset.value())
+        options = self.highlight_options()
         signature = (path, info.st_size, info.st_mtime_ns, self.current['duration'], options)
         if signature == self.heat_signature:
             return
@@ -1649,15 +1590,29 @@ class Workspace(QWidget):
             self.heat_status.setText('正在分析弹幕…')
         self.heat_future = self.hub.pool.submit(self.heat_reader.analyze, path,
             list(self.current.get('segments', [])), self.current['duration'], options[0],
-            [word.strip() for word in keywords if word.strip()], options[2])
+            [word.strip() for word in keywords if word.strip()], options[2], options[3])
 
-    def apply_highlight(self):
-        item = self.heat_results.currentItem()
-        if self.current and item is not None:
-            peak = item.data(Qt.UserRole)
-            self.add_range(peak['start'], min(self.current['duration'], peak['end']))
-            self.seek_position(peak['start'])
-            self.report('已将推荐亮点设为选区；可调整入出点，再生成切片。')
+    def apply_highlight(self, peak):
+        if not self.current or peak is None:
+            return
+        self.select_range(-1)
+        self.review_endpoints = {0, 1}
+        self.set_range_inputs(peak['start'], min(self.current['duration'], peak['end']))
+        self.refresh_selection()
+        self.seek_position(peak['start'])
+
+    def save_highlight(self, peak):
+        if not self.current:
+            return
+        start, end = peak['start'], min(self.current['duration'], peak['end'])
+        match = next((index for index, item in enumerate(self.current['ranges'])
+                      if round(item['start'], 3) == round(start, 3) and round(item['end'], 3) == round(end, 3)), None)
+        if match is None:
+            self.add_range(start, end)
+            self.report('已创建亮点选区')
+        else:
+            self.select_range(match)
+        self.seek_position(start)
 
     def fill_identity(self, grid, item, entry):
         room = entry.get('room') or {}
@@ -2206,18 +2161,10 @@ class Workspace(QWidget):
         self.preview.chat.set_events([])
         self.chat_model.events = []
         self.chat_model.filter()
-        self.chat_speed.blockSignals(True)
-        speed = self.chat_speed.findData(entry.get('chat_speed', 1))
-        self.chat_speed.setCurrentIndex(speed if speed >= 0 else 2)
-        self.chat_speed.blockSignals(False)
-        for widget, value in [(self.chat_enabled, entry.get('chat_enabled', not entry.get('chat_burned', False))),
-                              (self.chat_offset, entry.get('danmaku_offset', 0)),
-                              (self.chat_size, entry.get('chat_size', 36)),
-                              (self.chat_opacity, entry.get('chat_opacity', 80))]:
-            widget.blockSignals(True)
-            widget.setChecked(value) if isinstance(widget, QCheckBox) else widget.setValue(value)
-            widget.blockSignals(False)
-        self.save_chat_options()
+        self.sync_chat_layers()
+        self.filter_chat()
+        self.review_source_changed.emit()
+        self.review_chat_style_changed.emit(self.review_chat_style())
         if self.heat_future is not None:
             self.heat_future.cancel()
         self.heat_future = None
@@ -2225,13 +2172,9 @@ class Workspace(QWidget):
         self.heat_signature = None
         self.heat_next_check = 0
         self.heat_results.clear()
+        self.heat_results.hide()
         self.timeline.heat_points = []
         self.timeline.heat_threshold = 0
-        self.heat_keywords.setText(entry.get('heat_keywords', ''))
-        self.heat_threshold.blockSignals(True)
-        self.heat_threshold.setValue(entry.get('heat_threshold', 80))
-        self.heat_threshold.blockSignals(False)
-        self.heat_threshold_label.setText(f'峰值阈值 {self.heat_threshold.value()}%')
         self.heat_status.setText('正在读取弹幕热度…')
         self.refresh_highlights()
         self.loaded_duration = duration
@@ -2307,6 +2250,7 @@ class Workspace(QWidget):
         self.selection_label.setVisible(changed or selected < 0)
         self.range_summary.setText(f'已启用 {len(active)}/{len(ranges)} 段 · 合计 {total:.3f} 秒')
         self.range_summary.setVisible(bool(ranges))
+        self.heat_results.sync_saved(ranges)
         self.remove_range_button.setEnabled(selected >= 0)
         self.move_range_up.setEnabled(selected > 0)
         self.move_range_down.setEnabled(0 <= selected < len(ranges) - 1)
@@ -2409,6 +2353,10 @@ class Workspace(QWidget):
     def add_review_marker(self):
         self.add_marker(instant=True)
 
+    def trigger_review_tool(self, control):
+        if not isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox)):
+            control.click()
+
     def update_review_annotation_tools(self):
         timeline = self.timeline
         timeline.selected_markers.intersection_update(range(len(timeline.markers)))
@@ -2476,13 +2424,6 @@ class Workspace(QWidget):
                 item['enabled'] = checked
             self.refresh_ranges()
 
-    def add_all_highlights(self):
-        for index in range(self.heat_results.count()):
-            peak = self.heat_results.item(index).data(Qt.UserRole)
-            if self.current and not any(abs(item['start'] - peak['start']) < .001 and abs(item['end'] - peak['end']) < .001
-                                        for item in self.current['ranges']):
-                self.add_range(peak['start'], peak['end'])
-
     def export_scope_changed(self, *_):
         precise = self.export_scope.currentData() == 'merge' or self.burn_chat.isChecked()
         self.mode.model().item(0).setEnabled(not precise)
@@ -2498,26 +2439,27 @@ class Workspace(QWidget):
         self.export_scope_changed()
         self.mode_changed()
 
-    def save_chat_options(self, *_):
-        renderer = self.preview.chat
-        renderer.offset = self.chat_offset.value()
-        renderer.font_size = self.chat_size.value()
-        renderer.opacity = self.chat_opacity.value()
-        renderer.speed = self.chat_speed.currentData()
-        renderer.signature = None
-        renderer.frame = None
+    def material_chat_option(self, key):
+        return (self.current or {}).get(key, MATERIAL_CHAT_DEFAULTS[key])
+
+    def set_material_chat_option(self, key, value):
         if self.current:
-            self.current.update(chat_enabled=self.chat_enabled.isChecked(), danmaku_offset=renderer.offset,
-                                chat_size=renderer.font_size, chat_opacity=renderer.opacity, chat_speed=renderer.speed)
-        self.sync_chat_layers()
+            self.current[key] = value
+            self.sync_chat_layers()
+            self.review_chat_style_changed.emit(self.review_chat_style())
+            if key == 'danmaku_offset':
+                self.heat_next_check = 0
+                self.filter_chat()
+            self.guard(self.hub.save)
+
+    def set_review_chat_enabled(self, enabled):
         if self.current:
-            self.hub.save()
-            self.heat_next_check = 0
-        if hasattr(self, 'chat_model'):
-            self.filter_chat()
+            self.current['chat_enabled'] = enabled
+            self.sync_chat_layers()
+            self.guard(self.hub.save)
 
     def filter_chat(self, *_):
-        self.chat_model.filter(self.chat_search.text(), self.chat_kind.currentData(), self.chat_offset.value())
+        self.chat_model.filter(self.chat_search.text(), self.chat_kind.currentData(), self.material_chat_option('danmaku_offset'))
         if self.chat_anchor is not None:
             index = self.chat_model.index_for_event(self.chat_anchor)
             if index.isValid():
@@ -2528,16 +2470,16 @@ class Workspace(QWidget):
     def seek_chat(self, index):
         event = index.data(Qt.UserRole)
         if event and self.current:
-            self.seek_position(event['time'] + self.chat_offset.value())
+            self.seek_position(event['time'] + self.material_chat_option('danmaku_offset'))
             self.chat_anchor = event
             self.chat_list.setCurrentIndex(index)
 
     def follow_chat(self, position):
         core = self.preview.core
-        if not self.chat_follow.isChecked() or core is None or core.seeking or self.resume_position is not None:
+        if not self.hub.preferences.get('review_chat_follow', True) or core is None or core.seeking or self.resume_position is not None:
             return
         if self.chat_anchor is not None:
-            target = max(0, min(self.current['duration'], self.chat_anchor['time'] + self.chat_offset.value()))
+            target = max(0, min(self.current['duration'], self.chat_anchor['time'] + self.material_chat_option('danmaku_offset')))
             # Keep the clicked row while paused, including seeks to equal timestamps.
             if core.pause or position <= target + .12:
                 return
@@ -2564,11 +2506,12 @@ class Workspace(QWidget):
         def save():
             if Path(target).exists():
                 raise FileExistsError('目标已存在，请使用新文件名')
-            events = trim_events(self.chat_model.events, start, end, shift=self.chat_offset.value())
+            events = trim_events(self.chat_model.events, start, end, shift=self.material_chat_option('danmaku_offset'))
             if extension == 'json':
                 write_json(target, events, video_burned=self.current.get('chat_burned', False))
             else:
-                write_ass(target, events, font_size=self.chat_size.value(), opacity=self.chat_opacity.value())
+                write_ass(target, events, font_size=self.material_chat_option('chat_size'),
+                          opacity=self.material_chat_option('chat_opacity'))
             self.report('弹幕已导出：' + target)
         self.guard(save)
 
@@ -2579,7 +2522,7 @@ class Workspace(QWidget):
     def mode_changed(self, *_):
         self.encoding.setEnabled(self.mode.currentData() == 'precise')
         if hasattr(self, 'burn_chat') and self.burn_chat.isChecked():
-            self.mode_help.setText('将文字弹幕、表情与SC合成到MP4，另保留弹幕文件。沿用弹幕页字号、透明度和时间偏移；重编码可能改变画质，变帧率录像按探测帧率输出。')
+            self.mode_help.setText('将文字弹幕、表情与SC合成到MP4，另保留弹幕文件。沿用插件设置中的当前素材弹幕参数；重编码可能改变画质，变帧率录像按探测帧率输出。')
             return
         self.mode_help.setText('保留编码，输出 MKV。起止可能按关键帧扩展，成品时长可能超过选区；侧车弹幕按请求选区裁剪，可能与视频偏移，需同步时请选择精确切片。'
             if self.mode.currentData() == 'copy' else '输出 MP4，使用下方视频编码与AAC音频；需要更多时间，画质可能变化。')
@@ -2658,26 +2601,8 @@ class Workspace(QWidget):
                 self.report(f'已添加标记 · {clock(position)}')
 
     def refresh_markers(self):
-        self.markers.clear()
         self.timeline.markers = self.current.get('markers', []) if self.current else []
         self.timeline.update()
-        if self.current:
-            for marker in self.current.get('markers', []):
-                self.markers.addItem(clock(marker['time']) + '  ' + marker['title'])
-
-    def seek_marker(self, _item):
-        if self.current:
-            marker = self.current.get('markers', [])[self.markers.currentRow()]
-            self.seek_position(marker['time'])
-
-    def remove_marker(self):
-        index = self.markers.currentRow()
-        markers = self.current.get('markers', []) if self.current else []
-        if 0 <= index < len(markers):
-            markers.pop(index)
-            self.hub.save()
-            self.refresh_markers()
-            self.sync_home_review()
 
     def toggle_play(self):
         if self.preview.core:
@@ -2713,7 +2638,7 @@ class Workspace(QWidget):
             self.full_preview.core.mute = False
             self.update_review_audio_icon(False)
         self.hub.preferences['review_volume'] = value
-        self.review_volume_timer.start()
+        self.review_preferences_timer.start()
 
     def set_review_sc(self, enabled):
         self.hub.preferences['review_sc_enabled'] = enabled
@@ -2723,7 +2648,22 @@ class Workspace(QWidget):
     def set_review_chat_style(self, key, value):
         self.hub.preferences[key] = value
         self.sync_review_chat()
+        self.review_chat_style_changed.emit(self.review_chat_style())
+        self.review_preferences_timer.start()
+
+    def reset_review_chat_style(self):
+        for key in self.review_chat_style():
+            self.hub.preferences.pop(key, None)
+        self.sync_review_chat()
+        self.review_chat_style_changed.emit(self.review_chat_style())
         self.guard(self.hub.save)
+
+    def review_chat_style(self):
+        prefs = self.hub.preferences
+        values = {f'review_{key}': prefs.get(f'review_{key}') or self.material_chat_option(key)
+                  for key in ('chat_size', 'chat_opacity', 'chat_speed')}
+        values['review_chat_area'] = prefs.get('review_chat_area', 65)
+        return values
 
     def sync_review_chat(self):
         if self.preview is self.full_preview and self.current:
@@ -2731,15 +2671,21 @@ class Workspace(QWidget):
 
     def sync_chat_layers(self):
         has_chat = bool(self.current and self.current.get('danmaku_path') and not self.current.get('chat_burned'))
-        enabled = has_chat and self.chat_enabled.isChecked()
+        enabled = has_chat and self.current.get('chat_enabled', True)
         renderer = self.preview.chat
         renderer.enabled = enabled
         prefs = self.hub.preferences
         full = self.preview is self.full_preview
+        renderer.offset = self.material_chat_option('danmaku_offset')
+        renderer.font_size = self.material_chat_option('chat_size')
+        renderer.opacity = self.material_chat_option('chat_opacity')
+        renderer.speed = self.material_chat_option('chat_speed')
         if full:
-            renderer.font_size = prefs.get('review_chat_size') or self.chat_size.value()
-            renderer.speed = prefs.get('review_chat_speed') or self.chat_speed.currentData()
-            renderer.area = prefs.get('review_chat_area', 65) / 100
+            style = self.review_chat_style()
+            renderer.font_size = style['review_chat_size']
+            renderer.speed = style['review_chat_speed']
+            renderer.opacity = style['review_chat_opacity']
+            renderer.area = style['review_chat_area'] / 100
             with QSignalBlocker(self.review_chat):
                 self.review_chat.setChecked(enabled)
                 self.review_chat.setEnabled(has_chat)
@@ -2862,9 +2808,10 @@ class Workspace(QWidget):
         for dialog in self.findChildren(HomeSettings):
             if dialog.isVisible():
                 dialog.reject()
-        if self.review_layout.save_timer.isActive() or self.review_volume_timer.isActive():
+        self.review_chat_popup.close()
+        if self.review_layout.save_timer.isActive() or self.review_preferences_timer.isActive():
             self.review_layout.save_timer.stop()
-            self.review_volume_timer.stop()
+            self.review_preferences_timer.stop()
             self.guard(self.hub.save)
         if self.home_volume_timer.isActive():
             self.home_volume_timer.stop()

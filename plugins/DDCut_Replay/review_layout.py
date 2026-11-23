@@ -1,7 +1,7 @@
 """Resizable material review panes and their saved proportions."""
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSlider, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSlider, QSplitter, QTabBar, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.playback_badges import PauseIndicator
@@ -50,6 +50,29 @@ def inspector_page(content):
     scroll.setFrameShape(QFrame.NoFrame)
     scroll.setWidget(content)
     return scroll
+
+
+class ReviewInspectorTabs(QTabBar):
+    def __init__(self):
+        super().__init__()
+        self.setExpanding(True)
+        self.setUsesScrollButtons(False)
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        owner = self.parentWidget()
+        if owner is not None:
+            size.setWidth(owner.contentsRect().width())
+        return size
+
+    def tabSizeHint(self, index):
+        size = super().tabSizeHint(index)
+        if self.count():
+            owner = self.parentWidget()
+            width = owner.contentsRect().width() if owner is not None else self.width()
+            base, remainder = divmod(width, self.count())
+            size.setWidth(max(size.width(), base + (index < remainder)))
+        return size
 
 
 class PlaybackRateSlider(QSlider):
@@ -136,34 +159,49 @@ class ReviewPlaybackBar(QWidget):
         self.grid.setColumnStretch(2, 1)
         self.clock = QWidget()
         self.controls = QWidget()
+        self.annotations = QWidget()
+        self.zoom = QWidget()
         self.overlays = QWidget()
         self.time = QHBoxLayout(self.clock)
         self.transport = QHBoxLayout(self.controls)
+        self.annotation_tools = QHBoxLayout(self.annotations)
+        self.zoom_tools = QHBoxLayout(self.zoom)
         self.options = QHBoxLayout(self.overlays)
-        for row in (self.time, self.transport, self.options):
+        for row in (self.time, self.transport, self.annotation_tools, self.zoom_tools, self.options):
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(4)
         self.compact = None
-        self.arrange(False)
+        self.arrange(2)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.arrange(self.width() < 640)
+        width = self.width()
+        self.arrange(2 if width < 650 else 1 if width < 1070 else 0)
 
     def arrange(self, compact):
         if self.compact == compact:
             return
         self.compact = compact
-        for widget in (self.clock, self.controls, self.overlays):
+        for widget in (self.clock, self.controls, self.annotations, self.zoom, self.overlays):
             self.grid.removeWidget(widget)
-        if compact:
-            self.grid.addWidget(self.controls, 0, 0, 1, 3, Qt.AlignHCenter)
-            self.grid.addWidget(self.clock, 1, 0, 1, 2)
-            self.grid.addWidget(self.overlays, 1, 2, Qt.AlignRight)
+        if compact == 2:
+            self.grid.addWidget(self.controls, 0, 0, 1, 5, Qt.AlignHCenter)
+            self.grid.addWidget(self.annotations, 1, 0, 1, 2, Qt.AlignLeft)
+            self.grid.addWidget(self.zoom, 1, 2, 1, 3, Qt.AlignRight)
+            self.grid.addWidget(self.clock, 2, 0, 1, 3)
+            self.grid.addWidget(self.overlays, 2, 3, 1, 2, Qt.AlignRight)
+        elif compact == 1:
+            self.grid.addWidget(self.clock, 0, 0)
+            self.grid.addWidget(self.controls, 0, 1, 1, 3, Qt.AlignHCenter)
+            self.grid.addWidget(self.overlays, 0, 4, Qt.AlignRight)
+            self.grid.addWidget(self.annotations, 1, 0, 1, 2, Qt.AlignLeft)
+            self.grid.addWidget(self.zoom, 1, 3, 1, 2, Qt.AlignRight)
         else:
             self.grid.addWidget(self.clock, 0, 0)
             self.grid.addWidget(self.controls, 0, 1, Qt.AlignHCenter)
-            self.grid.addWidget(self.overlays, 0, 2, Qt.AlignRight)
+            self.grid.addWidget(self.annotations, 0, 2, Qt.AlignHCenter)
+            self.grid.addWidget(self.zoom, 0, 3, Qt.AlignHCenter)
+            self.grid.addWidget(self.overlays, 0, 4, Qt.AlignRight)
 
 
 class ReviewLayout(QSplitter):

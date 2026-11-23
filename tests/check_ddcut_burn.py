@@ -214,7 +214,7 @@ class BurnTests(unittest.TestCase):
                 view.burn_chat.setChecked(True)
                 self.assertEqual(view.mode.currentData(), 'precise')
                 self.assertFalse(view.mode.model().item(0).isEnabled())
-                view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
+                view.set_material_chat_option('chat_speed', 1.5)
                 view.add_range(4, 5)
                 target = self.root / 'ui-burn.mp4'
                 with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
@@ -226,7 +226,7 @@ class BurnTests(unittest.TestCase):
                 self.assert_scene(self.extract(target, .3, 'ui-burn-speed'), 4.3, view.current)
                 hub.add_export(job)
                 view.review(hub.entries[0])
-                self.assertFalse(view.chat_enabled.isChecked(), 'Baked video must not get duplicate preview overlays')
+                self.assertFalse(view.review_chat.isChecked(), 'Baked video must not get duplicate preview overlays')
                 self.assertFalse(view.burn_chat.isEnabled())
                 view.show_library()
                 fresh = {'path': str(target), 'title': '重新导入', 'created_at': time.time()}
@@ -235,7 +235,7 @@ class BurnTests(unittest.TestCase):
                 until(lambda: imported.future.done())
                 self.assertTrue(imported.result['chat_burned'])
                 view.review(imported.result)
-                self.assertFalse(view.chat_enabled.isChecked())
+                self.assertFalse(view.review_chat.isChecked())
                 view.toggle_tasks(False)
                 if not view.edit_button.isChecked():
                     self.assertTrue(view.edit_button.isVisible())

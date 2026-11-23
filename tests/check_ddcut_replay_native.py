@@ -273,7 +273,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.preview.core.command('keypress', 'MBTN_LEFT')
         wait_for(lambda: view.preview.core.pause and badge.isVisible())
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
-        assert not view.chat_enabled.isChecked()
+        assert not view.review_chat.isChecked()
         layout = view.review_layout
         preview_core = view.preview.core
         assert layout.widget(1).width() == layout.width()
@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert layout.upper.indexOf(view.review_player) == 1
         view.review_volume.setValue(57)
         assert round(preview_core.volume) == 57 and not preview_core.mute
-        view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
+        view.set_material_chat_option('chat_speed', 1.5)
         assert view.current['chat_speed'] == 1.5 and view.preview.chat.speed == 1.5
         assert not view.review_chat.isChecked() and not view.preview.super_chats.enabled
         view.review_chat.click()
