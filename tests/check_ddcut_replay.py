@@ -32,6 +32,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
 from ddm.settings_window import SettingsWindow
+from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ToggleSwitch
 
 spec = importlib.util.spec_from_file_location('ddcut_test_plugin', ROOT / 'plugins/DDCut_Replay/plugin.py')
@@ -502,11 +503,20 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertAlmostEqual(layout.upper.sizes()[0], remembered_width, delta=8)
                 self.assertEqual(view.hub.preferences['review_layout']['preset'], 'standard')
                 settings.accept()
-                QTest.mouseClick(assets.minimize, Qt.LeftButton)
-                self.assertTrue(assets.isHidden() and layout.widgets['materials'].restore.isVisible())
-                self.assertEqual(layout.widgets['materials'].width(), 34)
-                QTest.mouseClick(layout.widgets['materials'].restore, Qt.LeftButton)
-                self.assertTrue(assets.isVisible())
+                for key, minimize, name in (('materials', assets.minimize, '素材列表'),
+                                            ('inspector', view.inspector_minimize, '片段检查器')):
+                    pane = layout.widgets[key]
+                    QTest.mouseClick(minimize, Qt.LeftButton)
+                    APP.processEvents()
+                    restore = pane.restore
+                    self.assertTrue(pane.content.isHidden() and restore.isVisible())
+                    self.assertIsInstance(restore, NavigationButton)
+                    self.assertEqual((restore.text(), restore.accessibleName(), restore.toolTip()),
+                                     ('', '展开' + name, '展开' + name))
+                    self.assertEqual((pane.width(), restore.height(), restore.y()), (34, 34, 0))
+                    QTest.mouseClick(restore, Qt.LeftButton)
+                    self.assertTrue(pane.content.isVisible() and restore.isHidden())
+                self.assertNotEqual(layout.widgets['materials'].restore.kind, layout.widgets['inspector'].restore.kind)
                 self.assertEqual(assets.list.currentItem().data(Qt.UserRole), first['path'])
                 self.assertEqual(assets.list.count(), 2)
                 view.open_review_material('archive', generated['path'])

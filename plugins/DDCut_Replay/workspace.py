@@ -272,20 +272,16 @@ class Workspace(QWidget):
             #replayReviewHeader QPushButton:checked {{color: {theme.ACCENT}; border-bottom-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton:focus {{border-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton[breadcrumb="true"] {{color: {theme.ACCENT}; padding: 0 3px;}}
-            QPushButton#replayPaneRail, QPushButton#replayLayoutChoice {{
+            QPushButton#replayLayoutChoice {{
                 color: {theme.TEXT2}; background: {panel}; border: 1px solid {theme.BORDER_STRONG};
                 border-radius: {theme.RADIUS_MD}px; padding: 0;
             }}
-            QPushButton#replayPaneRail:hover, QPushButton#replayPaneRail:focus,
             QPushButton#replayLayoutChoice:hover, QPushButton#replayLayoutChoice:focus {{
                 border-color: {theme.ACCENT};
             }}
             QPushButton#replayLayoutChoice:checked {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
-                background: {theme.CONTENT_HOVER};
-            }}
-            QSplitter#replayReviewLayout::handle:hover, QSplitter#replayReviewPanes::handle:hover {{
-                background: {theme.ACCENT};
+                background: transparent; border: none;
             }}
             #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayReviewPlayer, #replayRecordingRow, #replayHomeSection {{
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;

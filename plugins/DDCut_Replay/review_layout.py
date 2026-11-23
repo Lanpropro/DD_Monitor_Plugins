@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from ddm.playback_badges import PauseIndicator
-from ddm.ui import ActionButton
+from ddm.sidebar_navigation import NavigationButton
 
 PRESETS = {
     'standard': ('标准', .19, .20, .27),
@@ -72,22 +72,18 @@ class ReviewPlaybackBar(QWidget):
 class ReviewPane(QWidget):
     restoreRequested = Signal()
 
-    def __init__(self, content, title):
+    def __init__(self, content, title, icon):
         super().__init__()
         self.content = content
         self.expanded = True
         self.setMinimumWidth(content.minimumWidth())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(content)
-        self.restore = ActionButton('＋\n' + '\n'.join(title))
-        self.restore.setObjectName('replayPaneRail')
-        self.restore.setAccessibleName('展开' + title)
-        self.restore.setToolTip('展开' + title)
-        self.restore.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-        self.restore.setFixedWidth(RAIL_WIDTH)
+        layout.addWidget(content, 1)
+        self.restore = NavigationButton('展开' + title, icon)
         self.restore.clicked.connect(self.restoreRequested)
         layout.addWidget(self.restore)
+        layout.addStretch()
         self.restore.hide()
 
     def set_expanded(self, expanded):
@@ -128,8 +124,9 @@ class ReviewLayout(QSplitter):
         self.save_timer.timeout.connect(save)
 
     def finish(self, timeline, materials, player, inspector):
-        self.widgets = {'materials': ReviewPane(materials, PANE_NAMES['materials']),
-                        'player': player, 'inspector': ReviewPane(inspector, PANE_NAMES['inspector'])}
+        self.widgets = {'materials': ReviewPane(materials, PANE_NAMES['materials'], 'filter_all'),
+                        'player': player,
+                        'inspector': ReviewPane(inspector, PANE_NAMES['inspector'], 'wall_settings')}
         for key in DEFAULT_ORDER:
             pane = self.widgets[key]
             self.upper.addWidget(pane)
