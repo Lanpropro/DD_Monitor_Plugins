@@ -30,6 +30,8 @@ from PySide6.QtGui import QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
+from ddm.settings_layout import SettingsSection
+from ddm.ui import ToggleSwitch
 
 spec = importlib.util.spec_from_file_location('ddcut_test_plugin', ROOT / 'plugins/DDCut_Replay/plugin.py')
 module = importlib.util.module_from_spec(spec)
@@ -326,6 +328,9 @@ class DDCutReplayTests(unittest.TestCase):
             home.plugin_settings.click()
             settings = view.findChild(QDialog, 'replayPluginSettings')
             self.assertTrue(settings.isVisible())
+            self.assertIsInstance(settings.visible, ToggleSwitch)
+            self.assertIsInstance(settings.super_chat, ToggleSwitch)
+            self.assertIsNotNone(settings.findChild(SettingsSection))
             settings.super_chat.setChecked(False)
             self.assertFalse(reopened.preferences['home_sc_enabled'])
             settings.volume.setValue(63)

@@ -1229,18 +1229,40 @@ class Workspace(QWidget):
         if self.home.watch.ready:
             self.chat_enabled.setChecked(checked)
 
-    def set_home_point(self, index):
+    def set_home_point(self, index, position=None):
         watch = self.home.watch
         if not watch.ready:
             return
         other = 1 - index
-        watch.draft[index] = watch.position
+        # Dragging a handle stops at its counterpart. The I/O command can start a new draft.
+        bound = watch.draft[other]
+        if position is not None and bound is not None and (position >= bound if index == 0 else position <= bound):
+            return
+        watch.draft[index] = watch.position if position is None else position
         start, end = watch.draft
         if start is not None and end is not None:
             if end > start:
                 self.set_selection(start, end)
             else:
                 watch.draft[other] = None
+        self.sync_home_review()
+
+    def clear_home_points(self, index=None):
+        watch = self.home.watch
+        if not watch.ready:
+            return
+        draft = watch.draft.copy()
+        if index is None:
+            draft = [None, None]
+        else:
+            draft[index] = None
+        selected = self.current['selected_range']
+        if selected >= 0:
+            self.current['ranges'].pop(selected)
+            self.current['selected_range'] = -1
+            self.refresh_ranges()
+        self.selection_playing = False
+        watch.draft = draft
         self.sync_home_review()
 
     def sync_home_review(self, *_):
@@ -1263,6 +1285,7 @@ class Workspace(QWidget):
                                              and not self.current.get('chat_burned', False))
         start, end = watch.draft
         timeline.endpoints = (start, end)
+        watch.delete_points.setEnabled(bool(timeline.markers) or start is not None or end is not None)
         marks = f'标记 {len(timeline.markers)} 项'
         inpoint = timecode(start) if start is not None else '未设'
         outpoint = timecode(end) if end is not None else '未设'
@@ -2281,12 +2304,14 @@ class Workspace(QWidget):
             marker = self.current.get('markers', [])[self.markers.currentRow()]
             self.seek_position(marker['time'])
 
-    def remove_marker(self):
-        index = self.markers.currentRow()
-        if self.current and index >= 0:
-            self.current['markers'].pop(index)
+    def remove_marker(self, *, index=None):
+        index = self.markers.currentRow() if index is None else index
+        markers = self.current.get('markers', []) if self.current else []
+        if 0 <= index < len(markers):
+            markers.pop(index)
             self.hub.save()
             self.refresh_markers()
+            self.sync_home_review()
 
     def toggle_play(self):
         if self.preview.core:
@@ -2326,7 +2351,8 @@ class Workspace(QWidget):
             if self.preview is self.home.watch.preview and self.preview.core is not None:
                 if self.resume_position is not None:
                     position = self.resume_position[0]
-                self.home.watch.update_position(position, paused=self.preview.core.pause)
+                if self.home.watch.timeline.dragging != 'seek':
+                    self.home.watch.update_position(position, paused=self.preview.core.pause)
                 self.sync_home_review()
         except Exception as error:
             self.report('播放器：' + str(error))

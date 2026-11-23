@@ -1,29 +1,88 @@
 """The compact controls for playback on the recording home page."""
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
+from ddm.ui import AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .timeline import Timeline, timecode
 
 
 class HomeTimeline(Timeline):
+    endpointMoved = Signal(int, float)
+
     def __init__(self):
         super().__init__()
         self.setMinimumWidth(0)
-        self.setFixedHeight(70)
+        self.setFixedHeight(101)
         self.endpoints = (None, None)
-        self.setAccessibleName('快捷回看时间轴，点击定位，拖动入点或出点')
+        self.setAccessibleName('快捷回看时间轴，上方拖动播放进度，下方拖动入出点')
+        self.setToolTip('上轨拖动播放进度，下轨拖动入出点。右键可删除标记或清除端点。')
 
     def track(self):
-        return QRectF(7, 28, max(1, self.width() - 14), 15)
+        return QRectF(10, 21, max(1, self.width() - 20), 22)
 
     def heat_track(self):
-        return QRectF(7, 4, max(1, self.width() - 14), 16)
+        return QRectF(self.track().left(), 3, self.track().width(), 15)
+
+    def range_track(self):
+        return QRectF(self.track().left(), 46, self.track().width(), 22)
+
+    def marker_y(self):
+        return 76
+
+    def endpoint_at(self, point):
+        lane = self.range_track()
+        if not lane.top() <= point.y() <= lane.bottom():
+            return None
+        hits = [(abs(point.x() - self.x_for(stamp)), index)
+                for index, stamp in enumerate(self.endpoints) if stamp is not None
+                and lane.left() <= self.x_for(stamp) <= lane.right()]
+        distance, index = min(hits, default=(float('inf'), None))
+        return index if distance <= 10 else None
+
+    def marker_at(self, point):
+        if abs(point.y() - self.marker_y()) > 7:
+            return None
+        distance, index = min(((abs(point.x() - self.x_for(row['time'])), index)
+                               for index, row in enumerate(self.markers)
+                               if self.track().left() <= self.x_for(row['time']) <= self.track().right()),
+                              default=(float('inf'), None))
+        return index if distance <= 8 else None
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton or not self.duration:
+            event.ignore()
+            return
+        point = event.position()
+        endpoint = self.endpoint_at(point)
+        self.setFocus(Qt.MouseFocusReason)
+        if endpoint is not None:
+            self.dragging = 'start' if endpoint == 0 else 'end'
+        elif self.track().top() <= point.y() <= self.track().bottom() or self.heat_track().contains(point):
+            self.dragging = 'seek'
+            self.seekRequested.emit(self.seconds_at(point.x()))
+        else:
+            marker = self.marker_at(point)
+            if marker is not None:
+                self.seekRequested.emit(self.markers[marker]['time'])
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        point = event.position()
+        if self.dragging in ('start', 'end'):
+            self.endpointMoved.emit(0 if self.dragging == 'start' else 1, self.seconds_at(point.x()))
+        elif self.dragging == 'seek':
+            self.seekRequested.emit(self.seconds_at(point.x()))
+        elif self.endpoint_at(point) is not None:
+            self.setCursor(Qt.SizeHorCursor)
+        elif self.track().contains(point) or self.marker_at(point) is not None:
+            self.setCursor(Qt.PointingHandCursor)
+        else:
+            self.unsetCursor()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -44,38 +103,44 @@ class HomeTimeline(Timeline):
                 color.setAlpha(175 if point['level'] == 'core' else 96)
                 painter.fillRect(QRectF(left, heat.bottom() - height, max(1, right - left - 1), height), color)
             painter.restore()
-        painter.fillRect(track, theme.qcolor(theme.BG))
-        painter.save()
-        painter.setClipRect(track.adjusted(-4, -4, 4, 4))
+        progress = QRectF(track.left(), track.center().y() - 2, track.width(), 4)
+        painter.fillRect(progress, theme.qcolor(theme.CONTENT_HOVER))
         position = self.x_for(self.position)
         width = max(0, min(track.width(), position - track.left()))
-        painter.fillRect(QRectF(track.left(), track.center().y() - 1, width, 2), accent)
-        start, end = self.endpoints
-        if start is not None and end is not None and start < end:
-            left, right = self.x_for(start), self.x_for(end)
-            fill = QColor(accent)
-            fill.setAlpha(82)
-            painter.fillRect(QRectF(left, track.top(), right - left, track.height()), fill)
+        painter.fillRect(QRectF(progress.left(), progress.top(), width, progress.height()), accent)
         if track.left() <= position <= track.right():
             painter.setBrush(theme.qcolor(theme.TEXT1))
-            painter.drawEllipse(QPointF(position, track.center().y()), 4, 4)
-        painter.restore()
+            painter.setPen(QPen(accent, 1.5))
+            painter.drawEllipse(QPointF(position, track.center().y()), 6.5, 6.5)
+        lane = self.range_track()
+        start, end = self.endpoints
+        painter.setPen(Qt.NoPen)
+        if start is not None or end is not None:
+            band = lane.adjusted(0, 7, 0, -3)
+            painter.fillRect(band, theme.qcolor(theme.BG))
+            if start is not None and end is not None and start < end:
+                left = max(lane.left(), self.x_for(start))
+                right = min(lane.right(), self.x_for(end))
+                fill = QColor(accent)
+                fill.setAlpha(82)
+                if left < right:
+                    painter.fillRect(QRectF(left, band.top(), right - left, band.height()), fill)
         painter.setBrush(accent)
         for value, direction in ((start, 1), (end, -1)):
             if value is not None:
-                x, y = self.x_for(value), track.top()
-                if track.left() <= x <= track.right():
-                    painter.fillRect(QRectF(x - 1, y - 5, 2, track.height() + 8), accent)
-                    painter.drawPolygon(QPolygonF([QPointF(x, y - 7), QPointF(x + direction * 7, y - 3),
-                                                    QPointF(x, y + 1)]))
+                x, y = self.x_for(value), lane.top()
+                if lane.left() <= x <= lane.right():
+                    painter.fillRect(QRectF(x - 1, y + 3, 2, lane.height() - 3), accent)
+                    painter.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x + direction * 7, y + 4),
+                                                    QPointF(x, y + 8)]))
         for marker in self.markers:
-            x, y = self.x_for(marker['time']), track.bottom() + 9
+            x, y = self.x_for(marker['time']), self.marker_y()
             if track.left() <= x <= track.right():
                 painter.drawPolygon(QPolygonF([QPointF(x, y - 4), QPointF(x + 4, y),
                                                 QPointF(x, y + 4), QPointF(x - 4, y)]))
         painter.setPen(theme.qcolor(theme.TEXT3))
-        painter.drawText(QRectF(track.left(), 53, 100, 16), Qt.AlignLeft, timecode(self.view_start))
-        painter.drawText(QRectF(track.right() - 100, 53, 100, 16), Qt.AlignRight,
+        painter.drawText(QRectF(track.left(), 83, 100, 16), Qt.AlignLeft, timecode(self.view_start))
+        painter.drawText(QRectF(track.right() - 100, 83, 100, 16), Qt.AlignRight,
                          timecode(min(self.duration, self.view_start + self.span)))
 
 
@@ -153,7 +218,9 @@ class HomeReview(QFrame):
         box.addWidget(self.surface, 1)
         self.timeline = HomeTimeline()
         self.timeline.seekRequested.connect(view.seek_home)
-        self.timeline.selectionChanged.connect(view.set_selection)
+        self.timeline.endpointMoved.connect(view.set_home_point)
+        self.timeline.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.timeline.customContextMenuRequested.connect(self.show_timeline_menu)
         box.addWidget(self.timeline)
         controls = QHBoxLayout()
         self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
@@ -177,6 +244,7 @@ class HomeReview(QFrame):
         self.marks = self.add_button(tools, '添加标记（M）', 'pin', lambda: view.add_marker(instant=True))
         self.in_point = self.add_button(tools, '设为入点（I）', 'in_point', lambda: view.set_home_point(0))
         self.out_point = self.add_button(tools, '设为出点（O）', 'out_point', lambda: view.set_home_point(1))
+        self.delete_points = self.add_button(tools, '删除标记或清除选区', 'clear', self.show_delete_menu)
         tools.addStretch()
         self.chat = self.add_button(tools, '画面弹幕', 'chat', view.toggle_home_chat)
         self.chat.setCheckable(True)
@@ -223,6 +291,7 @@ class HomeReview(QFrame):
             button.setEnabled(ready)
         self.play.setEnabled(bool(self.entry))
         self.full.setEnabled(bool(self.entry))
+        self.delete_points.setEnabled(False)
         if not ready:
             self.chat.setChecked(False)
         self.placeholder.setText('等待载入录像' if self.entry else '暂无录像素材')
@@ -230,7 +299,7 @@ class HomeReview(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.LeftToRight if self.width() >= 570 else QBoxLayout.TopToBottom
+        direction = QBoxLayout.LeftToRight if self.width() >= 610 else QBoxLayout.TopToBottom
         if self.control_rows.direction() != direction:
             self.control_rows.setDirection(direction)
 
@@ -256,3 +325,33 @@ class HomeReview(QFrame):
         self.mute.setToolTip(label)
         self.mute.kind = 'speaker_muted' if muted else 'speaker'
         self.mute.update()
+
+    def show_delete_menu(self):
+        self.open_delete_menu(self.delete_points.mapToGlobal(self.delete_points.rect().bottomLeft()))
+
+    def show_timeline_menu(self, point):
+        self.open_delete_menu(self.timeline.mapToGlobal(point), marker=self.timeline.marker_at(point),
+                              endpoint=self.timeline.endpoint_at(point))
+
+    def open_delete_menu(self, position, *, marker=None, endpoint=None):
+        if not self.delete_points.isEnabled():
+            return
+        menu = AnimatedMenu(self)
+        marks = self.timeline.markers
+        if marker is not None:
+            menu.addAction('删除此标记', lambda: self.view.remove_marker(index=marker))
+        elif endpoint is None and marks:
+            submenu = menu.addMenu('删除标记')
+            for index, item in enumerate(marks):
+                submenu.addAction(f"{timecode(item['time'], milliseconds=True)}  {item['title']}",
+                                  lambda checked=False, row=index: self.view.remove_marker(index=row))
+        if marker is None:
+            for index, name in enumerate(('清除入点', '清除出点')):
+                if self.draft[index] is not None and (endpoint is None or endpoint == index):
+                    menu.addAction(name, lambda checked=False, point=index: self.view.clear_home_points(point))
+            if any(stamp is not None for stamp in self.draft):
+                menu.addAction('清除选区', lambda: self.view.clear_home_points())
+        try:
+            menu.exec(position)
+        finally:
+            menu.deleteLater()

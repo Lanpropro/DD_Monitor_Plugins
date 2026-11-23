@@ -20,10 +20,10 @@ os.environ['QT_QPA_PLATFORM'] = 'windows'
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QContextMenuEvent, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu
 from ddm.app import MainWindow
 from ddm.config import DEFAULT_SETTINGS
 from ddm.plugins import PluginContext, PluginManager
@@ -48,6 +48,23 @@ def wait_for(predicate, timeout=12):
 
 def item_for_path(grid, path):
     return next((grid.item(i) for i in range(grid.count()) if grid.item(i).data(Qt.UserRole) == path), None)
+
+
+def pick_menu_action(parent, opened, title):
+    selected = []
+
+    def select():
+        menus = [menu for menu in parent.findChildren(QMenu) if menu.isVisible()]
+        for menu in menus:
+            action = next((action for action in menu.actions() if action.text() == title), None)
+            if action is not None:
+                action.trigger()
+                selected.append(action.text())
+            menu.close()
+
+    QTimer.singleShot(80, select)
+    opened()
+    assert selected == [title]
 
 
 with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_window_tasks(), ExitStack() as cleanup:
@@ -165,18 +182,52 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.timeline.endpoints[0] is not None and quick.timeline.endpoints[1] is None
         assert not view.current['ranges']
         marker_x = quick.timeline.x_for(quick.timeline.endpoints[0])
-        marker_y = quick.timeline.track().top()
+        marker_y = quick.timeline.range_track().top()
         shot = quick.timeline.grab()
         ratio = shot.devicePixelRatio()
         pixels = shot.toImage()
         accent = ui.theme.qcolor(ui.theme.ACCENT).rgb()
         assert any(pixels.pixelColor(x, y).rgb() == accent
                    for x in range(round((marker_x - 3) * ratio), round((marker_x + 7) * ratio))
-                   for y in range(round((marker_y - 8) * ratio), round((marker_y + 8) * ratio)))
+                   for y in range(round(marker_y * ratio), round((marker_y + 12) * ratio)))
         view.seek_home(5)
         wait_for(lambda: abs(quick.position - 5) < .1)
         quick.out_point.click()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
+        timeline = quick.timeline
+        original = dict(view.current['ranges'][0])
+        progress_y = round(timeline.track().center().y())
+        QTest.mousePress(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(original['end'])), progress_y))
+        assert timeline.dragging == 'seek'
+        QTest.mouseMove(timeline, QPoint(round(timeline.x_for(7)), progress_y))
+        QTest.mouseRelease(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(7)), progress_y))
+        wait_for(lambda: abs(quick.position - 7) < .15)
+        assert view.current['ranges'][0] == original
+        range_y = round(timeline.range_track().center().y())
+        QTest.mousePress(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(original['start'])), range_y))
+        assert timeline.dragging == 'start'
+        QTest.mouseMove(timeline, QPoint(round(timeline.x_for(3)), range_y))
+        QTest.mouseRelease(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(3)), range_y))
+        assert abs(view.current['ranges'][0]['start'] - 3) < .15
+        assert abs(quick.position - 7) < .15
+        mark = QPoint(round(timeline.x_for(timeline.markers[0]['time'])), timeline.marker_y())
+        pick_menu_action(quick, lambda: QApplication.sendEvent(
+            timeline, QContextMenuEvent(QContextMenuEvent.Mouse, mark, timeline.mapToGlobal(mark))), '删除此标记')
+        assert not view.current['markers'] and not timeline.markers
+        pick_menu_action(quick, quick.delete_points.click, '清除出点')
+        assert not view.current['ranges'] and timeline.endpoints[0] is not None and timeline.endpoints[1] is None
+        pick_menu_action(quick, quick.delete_points.click, '清除选区')
+        assert timeline.endpoints == (None, None) and not quick.delete_points.isEnabled()
+        stored = json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))
+        changed = next(item for item in stored['entries'] if item['path'] == str(other))
+        assert not changed['markers'] and not changed['ranges']
+        view.seek_home(2)
+        wait_for(lambda: abs(quick.position - 2) < .1)
+        quick.marks.click()
+        quick.in_point.click()
+        view.seek_home(5)
+        wait_for(lambda: abs(quick.position - 5) < .1)
+        quick.out_point.click()
         wait_for(lambda: bool(quick.timeline.heat_points))
         quick.heat.click()
         assert not quick.timeline.heat_points
