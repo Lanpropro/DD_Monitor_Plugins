@@ -22,7 +22,7 @@ os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 from ddm.app import MainWindow
 from ddm.config import DEFAULT_SETTINGS
@@ -110,8 +110,11 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert saved == {'path': str(source), 'position': quick.position}
         other = root / 'alternate.mp4'
         shutil.copyfile(source, other)
-        ui.write_json(other.with_suffix('.danmaku.json'),
-                      [{'time': 2 + i / 10, 'text': '本地回看测试', 'mode': 1, 'color': '#ffffff'} for i in range(24)])
+        events = [{'time': 2 + i / 10, 'text': '本地回看测试', 'mode': 1, 'color': '#ffffff'} for i in range(24)]
+        events.append({'kind': 'super_chat', 'id': 'home-sc', 'time': 1.6, 'duration': 15, 'price': 30,
+                       'uname': '本地用户', 'text': '独立醒目留言', 'face': 'https://offline.invalid/avatar.png'})
+        cleanup.enter_context(patch('ddm.super_chat.load_cached_image', return_value=QPixmap.fromImage(image)))
+        ui.write_json(other.with_suffix('.danmaku.json'), events)
         plugin.hub.add_entry({'path': str(other), 'title': '第二份素材', 'created_at': time.time() - 30})
         view.refresh_library()
         assets = view.home.assets
@@ -147,6 +150,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert not quick.preview.core.mute and quick.mute.accessibleName() == '静音'
         quick.mute.click()
         assert quick.preview.core.mute
+        quick.volume.setValue(67)
+        assert round(quick.preview.core.volume) == 67 and not quick.preview.core.mute
+        assert quick.volume_label.text() == '67%'
+        assert quick.play.objectName() == quick.mute.objectName() == quick.chat.objectName()
         quick.play.click()
         wait_for(lambda: quick.preview.position() > .2)
         quick.play.click()
@@ -155,6 +162,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: abs(quick.position - 2) < .1)
         quick.marks.click()
         quick.in_point.click()
+        assert quick.timeline.endpoints[0] is not None and quick.timeline.endpoints[1] is None
+        assert not view.current['ranges']
+        marker_x = quick.timeline.x_for(quick.timeline.endpoints[0])
+        marker_y = quick.timeline.track().top()
+        shot = quick.timeline.grab()
+        ratio = shot.devicePixelRatio()
+        pixels = shot.toImage()
+        accent = ui.theme.qcolor(ui.theme.ACCENT).rgb()
+        assert any(pixels.pixelColor(x, y).rgb() == accent
+                   for x in range(round((marker_x - 3) * ratio), round((marker_x + 7) * ratio))
+                   for y in range(round((marker_y - 8) * ratio), round((marker_y + 8) * ratio)))
         view.seek_home(5)
         wait_for(lambda: abs(quick.position - 5) < .1)
         quick.out_point.click()
@@ -166,6 +184,18 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.timeline.heat_points
         quick.chat.click()
         assert not view.preview.chat.enabled
+        layer = quick.preview.super_chats
+        wait_for(lambda: layer.isVisible() and 'home-sc' in layer.cards)
+        card = layer.cards['home-sc']
+        assert card.name.text() == '本地用户' and card.avatar_image.pixmap is not None
+        assert card.close_button.isVisible()
+        assert all(event['kind'] != 'super_chat' for event in quick.preview.chat.events)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            assert layer.grab().save(str(args.screenshots / 'ddcut-home-super-chat.png'))
+        QTest.mouseClick(card.close_button, Qt.LeftButton)
+        wait_for(lambda: not layer.isVisible())
+        assert 'home-sc' in layer.dismissed
         quick.full.click()
         wait_for(lambda: view.resume_position is None and view.preview.position() > 4.8)
         assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()

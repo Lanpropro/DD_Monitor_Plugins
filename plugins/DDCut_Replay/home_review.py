@@ -1,13 +1,12 @@
 """The compact controls for playback on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
-from ddm.playback_controls import PauseButton, VolumeButton
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ElidedLabel, TitleLabel
+from ddm.ui import ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .timeline import Timeline, timecode
 
@@ -17,6 +16,7 @@ class HomeTimeline(Timeline):
         super().__init__()
         self.setMinimumWidth(0)
         self.setFixedHeight(70)
+        self.endpoints = (None, None)
         self.setAccessibleName('快捷回看时间轴，点击定位，拖动入点或出点')
 
     def track(self):
@@ -50,18 +50,24 @@ class HomeTimeline(Timeline):
         position = self.x_for(self.position)
         width = max(0, min(track.width(), position - track.left()))
         painter.fillRect(QRectF(track.left(), track.center().y() - 1, width, 2), accent)
-        if self.selected_range >= 0:
-            left, right = self.x_for(self.start), self.x_for(self.end)
+        start, end = self.endpoints
+        if start is not None and end is not None and start < end:
+            left, right = self.x_for(start), self.x_for(end)
             fill = QColor(accent)
             fill.setAlpha(82)
             painter.fillRect(QRectF(left, track.top(), right - left, track.height()), fill)
-            for x in (left, right):
-                painter.fillRect(QRectF(x - 2, track.top() - 2, 4, track.height() + 4), accent)
         if track.left() <= position <= track.right():
             painter.setBrush(theme.qcolor(theme.TEXT1))
             painter.drawEllipse(QPointF(position, track.center().y()), 4, 4)
         painter.restore()
         painter.setBrush(accent)
+        for value, direction in ((start, 1), (end, -1)):
+            if value is not None:
+                x, y = self.x_for(value), track.top()
+                if track.left() <= x <= track.right():
+                    painter.fillRect(QRectF(x - 1, y - 5, 2, track.height() + 8), accent)
+                    painter.drawPolygon(QPolygonF([QPointF(x, y - 7), QPointF(x + direction * 7, y - 3),
+                                                    QPointF(x, y + 1)]))
         for marker in self.markers:
             x, y = self.x_for(marker['time']), track.bottom() + 9
             if track.left() <= x <= track.right():
@@ -74,18 +80,40 @@ class HomeTimeline(Timeline):
 
 
 class ReviewToolButton(NavigationButton):
-    """The three review tools without an icon in the host rail."""
+    """Use the rail's icon treatment for playback and editing tools."""
 
     def _paint_icon(self, painter):
-        if self.kind not in ('in_point', 'out_point', 'chat'):
+        if self.kind not in ('play', 'pause', 'in_point', 'out_point', 'chat', 'speaker', 'speaker_muted'):
             return super()._paint_icon(painter)
-        painter.setPen(QPen(icon_color(self), 1.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        color = icon_color(self)
+        if self.kind in ('play', 'pause'):
+            painter.setBrush(color)
+            painter.setPen(Qt.NoPen)
+            if self.kind == 'play':
+                painter.drawPolygon(QPolygonF([QPointF(-4, -6.5), QPointF(7, 0), QPointF(-4, 6.5)]))
+            else:
+                for x in (-5, 2):
+                    painter.drawRoundedRect(QRectF(x, -6.5, 3, 13), 1, 1)
+            return
+        painter.setPen(QPen(color, 1.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         if self.kind == 'chat':
             painter.drawRoundedRect(QRectF(-7.5, -6, 15, 11), 2, 2)
             painter.drawLine(QPointF(-4, -2.5), QPointF(4.5, -2.5))
             painter.drawLine(QPointF(-4, .7), QPointF(2, .7))
             painter.drawLine(QPointF(-4, 5), QPointF(-5.5, 7.5))
+        elif self.kind in ('speaker', 'speaker_muted'):
+            speaker = QPainterPath(QPointF(-8, -2.5))
+            for x, y in ((-5, -2.5), (-1, -6), (-1, 6), (-5, 2.5), (-8, 2.5)):
+                speaker.lineTo(x, y)
+            speaker.closeSubpath()
+            painter.drawPath(speaker)
+            if self.kind == 'speaker_muted':
+                painter.drawLine(QPointF(2.5, -2.5), QPointF(7.5, 2.5))
+                painter.drawLine(QPointF(2.5, 2.5), QPointF(7.5, -2.5))
+            else:
+                painter.drawArc(QRectF(-3.5, -4, 9, 8), -55 * 16, 110 * 16)
+                painter.drawArc(QRectF(-4.5, -7, 14, 14), -52 * 16, 104 * 16)
         else:
             if self.kind == 'out_point':
                 painter.scale(-1, 1)
@@ -128,17 +156,18 @@ class HomeReview(QFrame):
         self.timeline.selectionChanged.connect(view.set_selection)
         box.addWidget(self.timeline)
         controls = QHBoxLayout()
-        self.play = PauseButton(size=34)
-        self.play.setObjectName('IconButton')
-        self.play.setFixedSize(34, 34)
-        self.play.clicked.connect(view.toggle_home_play)
-        controls.addWidget(self.play)
-        self.mute = VolumeButton(size=34)
-        self.mute.setObjectName('IconButton')
-        self.mute.clicked.connect(view.toggle_home_mute)
-        self.mute.volumeChanged.connect(view.set_home_volume)
-        controls.addWidget(self.mute)
-        self.set_audio(True, 50)
+        self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
+        self.play.setToolTip('播放（空格）')
+        self.mute = self.add_button(controls, '开启声音', 'speaker_muted', view.toggle_home_mute)
+        self.volume = SettingsSlider(fixed_width=False)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(82)
+        self.volume.setAccessibleName('快捷回看音量')
+        self.volume.valueChanged.connect(view.set_home_volume)
+        controls.addWidget(self.volume)
+        self.volume_label = SettingsValueLabel()
+        controls.addWidget(self.volume_label)
+        self.set_audio(True, view.home_volume())
         self.stamp = ElidedLabel()
         self.stamp.setObjectName('SettingsHint')
         controls.addWidget(self.stamp, 1)
@@ -181,6 +210,7 @@ class HomeReview(QFrame):
             self.title.setToolTip('')
         self.timeline.markers = []
         self.timeline.selected_range = -1
+        self.timeline.endpoints = (None, None)
         self.timeline.heat_points = []
         self.timeline.set_duration((entry.get('duration') or 0) if entry else 0, reset=True)
         self.set_active(False)
@@ -189,7 +219,7 @@ class HomeReview(QFrame):
     def set_active(self, ready):
         self.ready = ready
         self.surface.setCurrentWidget(self.preview if ready else self.placeholder)
-        for button in (self.marks, self.in_point, self.out_point, self.chat, self.mute):
+        for button in (self.marks, self.in_point, self.out_point, self.chat, self.mute, self.volume):
             button.setEnabled(ready)
         self.play.setEnabled(bool(self.entry))
         self.full.setEnabled(bool(self.entry))
@@ -200,7 +230,7 @@ class HomeReview(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.LeftToRight if self.width() >= 495 else QBoxLayout.TopToBottom
+        direction = QBoxLayout.LeftToRight if self.width() >= 570 else QBoxLayout.TopToBottom
         if self.control_rows.direction() != direction:
             self.control_rows.setDirection(direction)
 
@@ -208,13 +238,21 @@ class HomeReview(QFrame):
         self.position = position
         self.timeline.set_position(position)
         self.stamp.setText(f'{timecode(position)} / {timecode(self.timeline.duration)}')
-        if self.play.paused != paused or not self.play.accessibleName():
-            self.play.set_paused(paused)
+        kind = 'play' if paused else 'pause'
+        if self.play.kind != kind:
+            self.play.kind = kind
             self.play.setAccessibleName('播放' if paused else '暂停')
             self.play.setToolTip('播放（空格）' if paused else '暂停（空格）')
+            self.play.update()
 
     def set_audio(self, muted, volume):
-        self.mute.set_state(muted, round(volume) if volume is not None else self.mute.level)
+        level = self.volume.value() if volume is None else round(volume)
+        blocked = self.volume.blockSignals(True)
+        self.volume.setValue(level)
+        self.volume.blockSignals(blocked)
+        self.volume_label.setText(f'{level}%')
         label = '开启声音' if muted else '静音'
         self.mute.setAccessibleName(label)
-        self.mute.setToolTip(label + ' · 滚轮调音量')
+        self.mute.setToolTip(label)
+        self.mute.kind = 'speaker_muted' if muted else 'speaker'
+        self.mute.update()

@@ -27,7 +27,7 @@ os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QPalette
-from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
 
@@ -323,6 +323,15 @@ class DDCutReplayTests(unittest.TestCase):
             home.show_watch.click()
             self.assertTrue(home.watch.isVisible())
             self.assertTrue(reopened.preferences['home_watch_visible'])
+            home.plugin_settings.click()
+            settings = view.findChild(QDialog, 'replayPluginSettings')
+            self.assertTrue(settings.isVisible())
+            settings.super_chat.setChecked(False)
+            self.assertFalse(reopened.preferences['home_sc_enabled'])
+            settings.volume.setValue(63)
+            self.assertEqual(home.watch.volume.value(), 63)
+            self.assertEqual(reopened.preferences['home_volume'], 63)
+            settings.accept()
             view.select_home_entry(missing)
             self.assertEqual(home.watch.placeholder.text(), '无法读取录像')
             view.refresh_home()

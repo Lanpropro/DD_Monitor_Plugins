@@ -71,7 +71,7 @@ def table(headers):
 class Preview(QWidget):
     clicked = Signal()
 
-    def __init__(self, source_url, interactive=False):
+    def __init__(self, source_url, interactive=False, *, separate_super_chat=False):
         super().__init__()
         self.source_url = source_url
         self.interactive = interactive
@@ -84,6 +84,10 @@ class Preview(QWidget):
         self.setAttribute(Qt.WA_NativeWindow)
         self.core = None
         self.start_paused = False
+        self.super_chats = None
+        if separate_super_chat:
+            from .replay_super_chat import ReplaySuperChats
+            self.super_chats = ReplaySuperChats(self)
         self.chat = ReplayChat(self)
         self.chat_error = ''
         self.chat_timer = QTimer(self)
@@ -100,10 +104,18 @@ class Preview(QWidget):
     def tick_chat(self):
         if self.core is not None and self.isVisible():
             try:
-                self.chat.update(self.position())
+                position = self.position()
+                self.chat.update(position)
+                if self.super_chats is not None:
+                    self.super_chats.update_at(position - self.chat.offset)
                 self.chat_error = ''
             except Exception as error:
                 self.chat_error = str(error)
+
+    def hideEvent(self, event):
+        if self.super_chats is not None:
+            self.super_chats.hide()
+        super().hideEvent(event)
 
     def load(self, path):
         self.stop()
@@ -126,6 +138,8 @@ class Preview(QWidget):
 
     def stop(self):
         self.chat_timer.stop()
+        if self.super_chats is not None:
+            self.super_chats.reset()
         if self.core is not None:
             self.chat.clear()
             self.core.command("stop")
@@ -218,6 +232,9 @@ class Workspace(QWidget):
         self.home_frame_timer = QTimer(self)
         self.home_frame_timer.setSingleShot(True)
         self.home_frame_timer.timeout.connect(self.load_home_frame)
+        self.home_volume_timer = QTimer(self)
+        self.home_volume_timer.setSingleShot(True)
+        self.home_volume_timer.timeout.connect(lambda: self.guard(self.hub.save))
         self.preview_timer = QTimer(self)
         self.preview_timer.setInterval(200)
         self.preview_timer.timeout.connect(self.tick_preview)
@@ -375,7 +392,7 @@ class Workspace(QWidget):
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.library_review, 1)
-        home_preview = Preview(self.owner.preview_server.source_url)
+        home_preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True)
         home_preview.setMinimumSize(0, 0)
         self.home = RecordingHome(self, home_preview)
         self.library_review.addWidget(self.home)
@@ -1172,11 +1189,30 @@ class Workspace(QWidget):
         if self.preview.core:
             self.home.watch.set_audio(self.preview.core.mute, self.preview.core.volume)
 
-    def set_home_volume(self, level):
-        if self.home.watch.ready and self.preview.core:
-            self.preview.core.volume = level
-            self.preview.core.mute = not level
-            self.home.watch.set_audio(not level, level)
+    def home_volume(self):
+        return self.hub.preferences.get('home_volume', 50)
+
+    def set_home_volume(self, level, *, unmute=True):
+        self.hub.preferences['home_volume'] = level
+        self.home_volume_timer.start(300)
+        watch = self.home.watch
+        core = watch.preview.core if watch.ready else None
+        muted = not level or (True if core is None else not unmute and core.mute)
+        if core is not None:
+            core.volume = level
+            core.mute = muted
+        watch.set_audio(muted, level)
+
+    def set_home_sc_enabled(self, enabled):
+        self.hub.preferences['home_sc_enabled'] = enabled
+        self.guard(self.hub.save)
+        self.sync_home_review()
+
+    def open_home_settings(self):
+        from .home_settings import HomeSettings
+        dialog = HomeSettings(self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.open()
 
     def seek_home(self, position):
         watch = self.home.watch
@@ -1223,7 +1259,10 @@ class Workspace(QWidget):
         watch.chat.setChecked(self.chat_enabled.isChecked() and not self.current.get('chat_burned'))
         watch.chat.setEnabled(bool(self.current.get('danmaku_path')) and not self.current.get('chat_burned'))
         watch.chat.blockSignals(False)
+        watch.preview.super_chats.enabled = (self.hub.preferences.get('home_sc_enabled', True)
+                                             and not self.current.get('chat_burned', False))
         start, end = watch.draft
+        timeline.endpoints = (start, end)
         marks = f'标记 {len(timeline.markers)} 项'
         inpoint = timecode(start) if start is not None else '未设'
         outpoint = timecode(end) if end is not None else '未设'
@@ -1935,7 +1974,10 @@ class Workspace(QWidget):
             if self.preview.core is None:
                 watch.placeholder.setText('无法打开播放器')
             watch.draft = list(self.current['selection']) if self.current['selected_range'] >= 0 else [None, None]
-            watch.set_audio(True, 50)
+            level = self.home_volume()
+            if self.preview.core is not None:
+                self.preview.core.volume = level
+            watch.set_audio(True, level)
             self.sync_home_review()
             watch.update_position(start if seeking_on_load else 0, paused=paused or self.preview.core is None)
 
@@ -2337,6 +2379,9 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        if self.home_volume_timer.isActive():
+            self.home_volume_timer.stop()
+            self.guard(self.hub.save)
         self.home_frame_timer.stop()
         self.cancel_pending_review()
         self.save_last_review()

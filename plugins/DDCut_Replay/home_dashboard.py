@@ -120,7 +120,12 @@ class RecordingHome(QScrollArea):
         source_box.addStretch()
         self.middle.addWidget(sources, 5)
         shortcuts, shortcuts_box = section()
-        shortcuts_box.addWidget(TitleLabel('常用功能'))
+        function_header = QHBoxLayout()
+        function_header.addWidget(TitleLabel('常用功能'), 1)
+        self.plugin_settings = NavigationButton('插件设置', 'settings')
+        self.plugin_settings.clicked.connect(view.open_home_settings)
+        function_header.addWidget(self.plugin_settings)
+        shortcuts_box.addLayout(function_header)
         self.shortcuts = WorkspaceShortcuts([
             ('剪辑工程', 'cut', view.show_projects), ('封面制作', 'image', view.open_cover),
             ('外部输入', 'input', view.show_inputs), ('录制设置', 'settings', view.settings),

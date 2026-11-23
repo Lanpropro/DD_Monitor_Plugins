@@ -30,7 +30,12 @@ class ReplayChat(QObject):
         self.frame = None
 
     def set_events(self, events):
-        self.events = events
+        super_chats = getattr(self.preview, 'super_chats', None)
+        if super_chats is None:
+            self.events = events
+        else:
+            super_chats.set_events([event for event in events if event.get('kind') == 'super_chat'])
+            self.events = [event for event in events if event.get('kind') != 'super_chat']
         self.signature = None
         self.frame = None
 
