@@ -2,7 +2,6 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -183,11 +182,10 @@ class RecordingHome(QScrollArea):
         self.lower.addWidget(recent, 4)
         self.watch = HomeReview(view, preview)
         self.watch_visible = bool(view.hub.preferences.get('home_watch_visible', True))
-        for key, control in (('Space', self.watch.play), ('M', self.watch.marks),
-                             ('I', self.watch.in_point), ('O', self.watch.out_point)):
-            shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(lambda button=control: self.use_watch_shortcut(button))
+        for key, control in (('play', self.watch.play), ('mark', self.watch.marks),
+                             ('in', self.watch.in_point), ('out', self.watch.out_point)):
+            view.keyboard.bind(key, self, lambda button=control: self.use_watch_shortcut(button))
+        self.watch.timeline.bind_seek_shortcuts(view.keyboard)
         self.lower.addWidget(self.watch, 7)
         self.assets_by_path = {}
         self.signature = None

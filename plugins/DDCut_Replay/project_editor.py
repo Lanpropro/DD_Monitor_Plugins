@@ -3,7 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal, QSize
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QScrollArea,
     QSizePolicy, QSpinBox, QSplitter, QTabWidget, QVBoxLayout, QWidget)
@@ -264,15 +264,13 @@ class ProjectEditor(QWidget):
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
-        for key, callback in [('Space', self.toggle_play), ('S', self.split), ('Delete', self.remove),
-                              ('Ctrl+D', self.duplicate),
-                              ('Ctrl+Z', lambda: self.history(False)), ('Ctrl+Shift+Z', lambda: self.history(True))]:
-            shortcut = QShortcut(QKeySequence(key), self.timeline)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(callback)
-        shortcut = QShortcut(QKeySequence('Ctrl+S'), self)
-        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-        shortcut.activated.connect(self.save)
+        for key, callback in (
+            ('project_play', self.toggle_play), ('project_split', self.split),
+            ('project_remove', self.remove), ('project_duplicate', self.duplicate),
+            ('project_undo', lambda: self.history(False)), ('project_redo', lambda: self.history(True)),
+        ):
+            workspace.keyboard.bind(key, self.timeline, callback)
+        workspace.keyboard.bind('project_save', self, self.save)
 
     def guard(self, function):
         try:

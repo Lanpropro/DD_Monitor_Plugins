@@ -12,7 +12,6 @@ from .graphic_geometry import geometry
 class CoverCanvas(QWidget):
     selected = Signal(str)
     editRequested = Signal(str, dict)
-    deleteRequested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -149,8 +148,6 @@ class CoverCanvas(QWidget):
         if event.key() == Qt.Key_Escape:
             self.drag = None
             self.update()
-        elif event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
-            self.deleteRequested.emit()
         else:
             super().keyPressEvent(event)
 

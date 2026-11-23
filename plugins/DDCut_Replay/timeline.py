@@ -251,11 +251,7 @@ class Timeline(QWidget):
             self.set_zoom(self.zoom * (1.25 if event.angleDelta().y() > 0 else .8))
             event.accept()
 
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right):
-            delta = (10 if event.modifiers() & Qt.ShiftModifier else 1)
-            if event.key() == Qt.Key_Left:
-                delta = -delta
-            self.seekRequested.emit(max(0, min(self.duration, self.position + delta)))
-        else:
-            super().keyPressEvent(event)
+    def bind_seek_shortcuts(self, bindings):
+        for key, delta in (('back', -1), ('forward', 1), ('back_long', -10), ('forward_long', 10)):
+            bindings.bind(key, self, lambda delta=delta:
+                          self.seekRequested.emit(max(0, min(self.duration, self.position + delta))))

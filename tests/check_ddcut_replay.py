@@ -27,7 +27,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QImage, QPalette, QWheelEvent
+from PySide6.QtGui import QFont, QFontDatabase, QImage, QKeySequence, QPalette, QWheelEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
@@ -458,7 +458,7 @@ class DDCutReplayTests(unittest.TestCase):
             home.plugin_settings.click()
             settings = view.findChild(QDialog, 'replayPluginSettings')
             self.assertTrue(settings.isVisible())
-            self.assertIs(settings.review_layout.layout_model, view.review_layout)
+            self.assertIs(settings.pane_thumbnail.layout_model, view.review_layout)
             self.assertIsInstance(settings.visible, ToggleSwitch)
             self.assertIsInstance(settings.super_chat, ToggleSwitch)
             self.assertIsInstance(settings, SettingsWindow)
@@ -717,6 +717,10 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(self.hub.preferences['review_sc_enabled'])
                 self.assertFalse(hasattr(view, 'review_sc'))
                 zoom = settings.wheel_shortcuts['zoom']
+                settings.navigation.setCurrentRow(3)
+                settings.subnavigation.setCurrentRow(2)
+                self.assertEqual(settings.subnavigation.currentItem().text(), '快捷键')
+                self.assertTrue(zoom.isVisible())
                 zoom.setCurrentIndex(zoom.findData('Shift'))
                 self.assertEqual(settings.wheel_shortcuts['pan'].currentData(), 'Alt')
                 self.assertEqual(self.hub.preferences['review_timeline_wheel'], {'zoom': 'Shift', 'pan': 'Alt'})
@@ -725,17 +729,18 @@ class DDCutReplayTests(unittest.TestCase):
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
                 self.assertEqual(settings.subnavigation.currentItem().text(), '素材预览')
                 self.assertEqual(settings.settings_pages.currentWidget().verticalScrollBar().value(), 0)
-                choices = settings.review_layout.choices
                 layout = view.review_layout
                 APP.processEvents()
                 self.assertEqual(settings.settings_pages.currentWidget().horizontalScrollBar().maximum(), 0)
+                self.assertNotIn('布局预设', [label.text() for label in settings.findChildren(ui.QLabel)])
+                self.assertEqual(settings.material_chat['danmaku_offset'].parentWidget().objectName(), 'CompactStepper')
+                self.assertEqual(settings.heat_threshold.parentWidget().objectName(), 'CompactStepper')
+                self.assertGreater(settings.heat_keywords.width(), settings.heat_threshold.parentWidget().width())
+                settings.heat_keywords.setText('好看,高能')
+                settings.heat_keywords.editingFinished.emit()
+                self.assertEqual(view.current['heat_keywords'], '好看,高能')
                 if args.screenshots:
                     settings.grab().save(str(args.screenshots / 'ddcut-settings-material-preview.png'))
-                self.assertEqual(len(settings.review_layout.thumbnails), 3)
-                for thumbnail in settings.review_layout.thumbnails:
-                    card_button = thumbnail.parentWidget()
-                    self.assertTrue(card_button.rect().contains(thumbnail.geometry()))
-                    self.assertTrue(card_button.rect().contains(card_button.findChild(ui.QLabel).geometry()))
                 self.assertEqual(layout.upper.indexOf(assets), 0)
                 settings.settings_pages.currentWidget().ensureWidgetVisible(settings.pane_thumbnail)
                 APP.processEvents()
@@ -774,26 +779,25 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertIs(assets.parentWidget(), layout.upper)
                 self.assertEqual(layout.widget(1).width(), layout.width())
                 self.assertLess(assets.mapTo(layout, assets.rect().bottomLeft()).y(), layout.widget(1).y())
-                standard_height = layout.sizes()[1]
-                QTest.mouseClick(choices['timeline'], Qt.LeftButton)
-                APP.processEvents()
-                self.assertGreater(layout.sizes()[1], standard_height)
-                QTest.mouseClick(choices['video'], Qt.LeftButton)
-                self.assertTrue(assets.isHidden() and view.inspector.isHidden())
-                QTest.mouseClick(choices['standard'], Qt.LeftButton)
-                APP.processEvents()
                 before = layout.upper.sizes()
                 layout.upper.moveSplitter(before[0]+35, 1)
                 self.assertGreater(layout.upper.sizes()[0], before[0])
-                remembered_width = layout.upper.sizes()[0]
                 layout.moveSplitter(layout.sizes()[0]-35, 1)
                 self.assertIn('bottom', view.hub.preferences['review_layout']['standard'])
-                QTest.mouseClick(choices['video'], Qt.LeftButton)
-                QTest.mouseClick(choices['standard'], Qt.LeftButton)
-                APP.processEvents()
-                self.assertAlmostEqual(layout.upper.sizes()[0], remembered_width, delta=8)
                 self.assertEqual(view.hub.preferences['review_layout']['preset'], 'standard')
+                settings.navigation.setCurrentRow(3)
+                settings.subnavigation.setCurrentRow(2)
+                settings.settings_pages.currentWidget().edits['mark'].setKeySequence(QKeySequence('J'))
                 settings.accept()
+                host.activateWindow()
+                view.timeline.setFocus()
+                APP.processEvents()
+                marker_count = len(view.current['markers'])
+                with patch.object(view.preview, 'position', return_value=2.5):
+                    QTest.keyClick(view.timeline, Qt.Key_M)
+                    self.assertEqual(len(view.current['markers']), marker_count)
+                    QTest.keyClick(view.timeline, Qt.Key_J)
+                self.assertEqual(len(view.current['markers']), marker_count + 1)
                 for key, minimize, name in (('materials', assets.minimize, '素材列表'),
                                             ('inspector', view.inspector_minimize, '片段检查器')):
                     pane = layout.widgets[key]

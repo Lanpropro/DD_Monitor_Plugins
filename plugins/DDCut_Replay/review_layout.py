@@ -254,15 +254,6 @@ class ReviewLayout(QSplitter):
         profile = profile or self.profile
         return self.state.get(profile, {}).get('panels', {}).get(key, profile != 'video')
 
-    def set_preset(self, profile):
-        if self.profile == profile:
-            return
-        self.profile = profile
-        self.narrow_panel = None
-        self.applied = None
-        self._remember()
-        self.configurationChanged.emit()
-
     def swap_pane(self, position, key):
         order = list(self.order())
         old_position = order.index(key)

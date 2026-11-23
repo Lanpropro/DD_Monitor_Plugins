@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QSize, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFrame, QLineEdit,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QListView, QListWidget, QListWidgetItem, QPushButton, QScrollBar, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
@@ -27,6 +27,7 @@ from .review_library import ReviewAvatar, ReviewLibrary
 from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs, ReviewLayout,
                             ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page)
 from .review_timeline import ReviewTimeline
+from .shortcut_bindings import ShortcutBindings
 from .review_audio import ReviewAudio
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
@@ -193,6 +194,7 @@ class Workspace(QWidget):
         self.owner = owner
         self.service = owner.service
         self.hub = owner.hub
+        self.keyboard = ShortcutBindings(self.hub.preferences, self.hub.save, getattr(owner, 'action', None))
         self.current = None
         self.pending_review = ''
         self.pending_entry = None
@@ -302,14 +304,6 @@ class Workspace(QWidget):
             #replayReviewHeader QPushButton:checked {{color: {theme.ACCENT}; border-bottom-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton:focus {{border-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton[breadcrumb="true"] {{color: {theme.ACCENT}; padding: 0 3px;}}
-            QPushButton#replayLayoutChoice {{
-                color: {theme.TEXT2}; background: {panel}; border: 1px solid {theme.BORDER_STRONG};
-                border-radius: {theme.RADIUS_MD}px; padding: 0;
-            }}
-            QPushButton#replayLayoutChoice:hover, QPushButton#replayLayoutChoice:focus {{
-                border-color: {theme.ACCENT};
-            }}
-            QPushButton#replayLayoutChoice:checked {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
                 background: transparent; border: none;
             }}
@@ -670,9 +664,9 @@ class Workspace(QWidget):
         timeline_box.setSpacing(3)
         timeline_box.addWidget(controls)
         marks, zoom = controls.annotation_tools, controls.zoom_tools
-        self.review_mark = HomeReview.add_button(marks, '添加标记（M）', 'pin', self.add_review_marker)
-        self.review_in = HomeReview.add_button(marks, '设为入点（I）', 'in_point', lambda: self.set_review_point(0))
-        self.review_out = HomeReview.add_button(marks, '设为出点（O）', 'out_point', lambda: self.set_review_point(1))
+        self.review_mark = HomeReview.add_button(marks, '添加标记', 'pin', self.add_review_marker)
+        self.review_in = HomeReview.add_button(marks, '设为入点', 'in_point', lambda: self.set_review_point(0))
+        self.review_out = HomeReview.add_button(marks, '设为出点', 'out_point', lambda: self.set_review_point(1))
         self.review_clear = HomeReview.add_button(marks, '清除所选', 'clear', self.clear_review_annotations)
         self.review_clear_all = HomeReview.add_button(marks, '清除全部标记与当前选区', 'clear_all',
                                                        lambda: self.clear_review_annotations(all_items=True))
@@ -852,14 +846,11 @@ class Workspace(QWidget):
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
         for area in (middle, timeline_panel):
-            shortcut = QShortcut(QKeySequence('Space'), area)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(self.toggle_play)
-        for key, control in (('M', self.review_mark), ('I', self.review_in), ('O', self.review_out)):
-            shortcut = QShortcut(QKeySequence(key), self.review_panel)
-            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.setAutoRepeat(False)
-            shortcut.activated.connect(lambda control=control: self.trigger_review_tool(control))
+            self.keyboard.bind('play', area, self.toggle_play)
+        for key, control in (('mark', self.review_mark), ('in', self.review_in), ('out', self.review_out)):
+            self.keyboard.bind(key, self.review_panel, lambda control=control: self.trigger_review_tool(control),
+                               repeat=False)
+        self.timeline.bind_seek_shortcuts(self.keyboard)
         middle.setFocusPolicy(Qt.StrongFocus)
 
     def build_projects(self):
@@ -2742,7 +2733,7 @@ class Workspace(QWidget):
                 if self.play_button.kind != kind:
                     self.play_button.kind = kind
                     self.play_button.setAccessibleName('播放' if paused else '暂停')
-                    self.play_button.setToolTip('播放（空格）' if paused else '暂停（空格）')
+                    self.play_button.setToolTip('播放' if paused else '暂停')
                     self.play_button.update()
             if self.preview is self.home.watch.preview and self.preview.core is not None:
                 self.timeline.set_position(position)

@@ -306,7 +306,7 @@ class HomeReview(QFrame):
         box.addWidget(self.timeline)
         controls = QHBoxLayout()
         self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
-        self.play.setToolTip('播放（空格）')
+        self.play.setToolTip('播放')
         self.mute = self.add_button(controls, '开启声音', 'speaker_muted', view.toggle_home_mute)
         self.volume = SettingsSlider(fixed_width=False)
         self.volume.setRange(0, 100)
@@ -323,9 +323,9 @@ class HomeReview(QFrame):
         self.control_rows = QBoxLayout(QBoxLayout.TopToBottom)
         self.control_rows.addLayout(controls, 1)
         tools = QHBoxLayout()
-        self.marks = self.add_button(tools, '添加标记（M）', 'pin', lambda: view.add_marker(instant=True))
-        self.in_point = self.add_button(tools, '设为入点（I）', 'in_point', lambda: view.set_home_point(0))
-        self.out_point = self.add_button(tools, '设为出点（O）', 'out_point', lambda: view.set_home_point(1))
+        self.marks = self.add_button(tools, '添加标记', 'pin', lambda: view.add_marker(instant=True))
+        self.in_point = self.add_button(tools, '设为入点', 'in_point', lambda: view.set_home_point(0))
+        self.out_point = self.add_button(tools, '设为出点', 'out_point', lambda: view.set_home_point(1))
         self.delete_points = self.add_button(tools, '清除所选', 'clear', lambda: view.clear_home_annotations())
         self.clear_all = self.add_button(tools, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
         self.clear_all.setToolTip('清除全部标记与当前选区')
@@ -408,7 +408,7 @@ class HomeReview(QFrame):
         if self.play.kind != kind:
             self.play.kind = kind
             self.play.setAccessibleName('播放' if paused else '暂停')
-            self.play.setToolTip('播放（空格）' if paused else '暂停（空格）')
+            self.play.setToolTip('播放' if paused else '暂停')
             self.play.update()
 
     def set_audio(self, muted, volume):

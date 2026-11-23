@@ -2,7 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
     QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QVBoxLayout, QWidget)
@@ -109,7 +109,6 @@ class CoverEditor(QWidget):
         self.canvas = CoverCanvas()
         self.canvas.selected.connect(self.select)
         self.canvas.editRequested.connect(self.apply_gesture)
-        self.canvas.deleteRequested.connect(self.remove)
         splitter.addWidget(self.canvas)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -165,9 +164,10 @@ class CoverEditor(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.tick)
-        for key, callback in [('Ctrl+Z', lambda: self.history(False)), ('Ctrl+Shift+Z', lambda: self.history(True))]:
-            shortcut = QShortcut(QKeySequence(key), self.canvas)
-            shortcut.activated.connect(callback)
+        for key, callback in (('cover_undo', lambda: self.history(False)), ('cover_redo', lambda: self.history(True))):
+            workspace.keyboard.bind(key, self.canvas, callback, context=Qt.WindowShortcut)
+        for key in ('cover_remove', 'cover_remove_alt'):
+            workspace.keyboard.bind(key, self.canvas, self.remove, context=Qt.WidgetShortcut)
 
     def button(self, title, callback, layout):
         button = QPushButton(title)

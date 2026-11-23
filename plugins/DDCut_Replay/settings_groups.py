@@ -37,9 +37,7 @@ class SettingsGroups(QScrollArea):
         return heading, rows
 
 
-def settings_row(rows, title, description, control, unit=''):
-    line = QHBoxLayout()
-    line.setSpacing(12)
+def settings_row(rows, title, description, control, unit='', *, stacked=False):
     labels = QVBoxLayout()
     labels.setSpacing(3)
     label = QLabel(title)
@@ -49,6 +47,12 @@ def settings_row(rows, title, description, control, unit=''):
     labels.addWidget(label)
     if description:
         labels.addWidget(HintLabel(description))
+    if stacked:
+        labels.addWidget(control)
+        rows.addLayout(labels)
+        return
+    line = QHBoxLayout()
+    line.setSpacing(12)
     line.addLayout(labels, 1)
     line.addWidget(control, 0, Qt.AlignVCenter)
     if unit:

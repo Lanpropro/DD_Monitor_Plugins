@@ -6,7 +6,7 @@ from weakref import WeakSet
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QTimer, Qt
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMessageBox, QStyle, QToolBar, QToolButton
 
 from ddm import config
@@ -24,6 +24,7 @@ __package__ = __name__
 from .media import TaskHub
 from .preview_server import ArchiveServer
 from .recorder import ReplayRecordingSession
+from .shortcut_bindings import sequence, set_entry_shortcut
 from .workspace import Workspace
 
 
@@ -52,7 +53,6 @@ class DDCutReplay(api.Plugin):
             self.service = None
         action = self.action = QAction('录制切片', context.window)
         action.setCheckable(True)
-        action.setToolTip('录制切片：回看正在录制的内容、时间轴与快速切片（Ctrl+Shift+R）')
         glyph = QPixmap(36, 36)
         glyph.setDevicePixelRatio(2)
         glyph.fill(Qt.transparent)
@@ -65,7 +65,7 @@ class DDCutReplay(api.Plugin):
         painter.drawLine(12, 12, 4, 3)
         painter.end()
         action.setIcon(QIcon(glyph))
-        action.setShortcut(QKeySequence('Ctrl+Shift+R'))
+        set_entry_shortcut(action, sequence({}, 'open'))
         action.setShortcutContext(Qt.ApplicationShortcut)
         action.triggered.connect(self.toggle)
         context.window.addAction(action)
@@ -86,6 +86,7 @@ class DDCutReplay(api.Plugin):
         if self.service is not None:
             self.preview_server = ArchiveServer()
             self.hub = TaskHub(Path(config.data_root()) / 'ddcut_replay')
+            set_entry_shortcut(action, sequence(self.hub.preferences, 'open'))
             from .rtmp_inputs import RtmpInputs, InputRecordingService
             self.inputs = RtmpInputs(self.service,self.hub)
             self.service = InputRecordingService(self.service,self.inputs)

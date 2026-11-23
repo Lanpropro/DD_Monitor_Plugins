@@ -21,7 +21,7 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QAction, QColor, QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QAction, QColor, QImage, QKeySequence, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QMainWindow, QPushButton, QStyle, QVBoxLayout,
                                QStyleOptionViewItem, QWidget)
@@ -312,6 +312,10 @@ class SettingsTests(unittest.TestCase):
             dialog.opacity.setValue(41)
             self.assertEqual(home.dashboard.opacity, 41)
             self.assertEqual(home.dashboard.image.width(), 48)
+            glass = home.dashboard.render_glass(QSize(160, 90))
+            self.assertLess(glass.pixelColor(0, 45).alpha(), 15)
+            self.assertLess(glass.pixelColor(80, 0).alpha(), 15)
+            self.assertEqual(glass.pixelColor(80, 45).alpha(), 255)
             dialog.navigation.setCurrentRow(1)
             self.assertTrue(dialog.placement.isVisible())
             dialog.placement.setCurrentIndex(dialog.placement.findData('watch'))
@@ -332,6 +336,45 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_volume'], 61)
         finally:
             dialog.close()
+            view.close()
+
+    def test_shortcut_editor_rebinds_the_running_workspace_and_persists(self):
+        self.owner.action = QAction(self.host)
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.show()
+        try:
+            view.home.plugin_settings.click()
+            dialog = view.findChild(QDialog, 'replayPluginSettings')
+            dialog.navigation.setCurrentRow(3)
+            dialog.subnavigation.setCurrentRow(2)
+            page = dialog.settings_pages.currentWidget()
+            self.assertEqual(dialog.subnavigation.currentItem().text(), '快捷键')
+            edit = page.edits['mark']
+            self.assertEqual(edit.objectName(), 'ShortcutEdit')
+            self.assertEqual(edit.keySequence(), QKeySequence('M'))
+            edit.setFocus()
+            QTest.keyClick(edit, Qt.Key_J)
+            QTest.qWait(10)
+            self.assertEqual(edit.keySequence(), QKeySequence('J'))
+            self.assertEqual([target.key().toString() for target in view.keyboard.targets['mark']], ['J', 'J'])
+            page.edits['in'].setKeySequence(QKeySequence('J'))
+            self.assertEqual(page.edits['in'].keySequence(), QKeySequence('I'))
+            self.assertIn('添加标记', page.feedback.text())
+            page.edits['open'].setKeySequence(QKeySequence('Ctrl+Alt+J'))
+            self.assertEqual(self.owner.action.shortcut(), QKeySequence('Ctrl+Alt+J'))
+            page.edits['cover_remove_alt'].clear()
+            self.assertTrue(view.keyboard.targets['cover_remove_alt'][0].key().isEmpty())
+            saved = json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']
+            from ddcut_settings_check.shortcut_bindings import sequence
+            self.assertEqual(sequence(saved, 'mark'), QKeySequence('J'))
+            self.assertTrue(sequence(saved, 'cover_remove_alt').isEmpty())
+            next(button for button in page.findChildren(QPushButton)
+                 if button.accessibleName() == '恢复快捷回看与素材预览的添加标记快捷键').click()
+            self.assertEqual(edit.keySequence(), QKeySequence('M'))
+            self.assertEqual(view.keyboard.targets['mark'][0].key(), QKeySequence('M'))
+            dialog.close()
+        finally:
             view.close()
 
     def test_overview_settings_stays_modeless_and_draws_no_native_focus_box(self):

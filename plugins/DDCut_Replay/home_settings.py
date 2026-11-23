@@ -8,17 +8,18 @@ from ddm.motion import SettingsStack
 from ddm.settings_navigation import ICONS
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
-from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel
+from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel, StepperControl
 
 from .chat_render import CHAT_SPEEDS
 from .highlights import SC_DEFAULT_WEIGHTS
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
-from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
+from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
 from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
 from .settings_island_follow import NativeIslandFollow
 from .settings_navigation import SettingsIsland, SettingsRail
+from .shortcut_settings import ShortcutSettings
 
 
 class HomeSettings(SettingsWindow):
@@ -91,9 +92,6 @@ class HomeSettings(SettingsWindow):
         self.settings_pages.addWidget(quick_review)
 
         review = SettingsGroups('素材预览')
-        _, preset_rows = review.group('布局预设', '')
-        self.review_layout = ReviewLayoutSettings(view.review_layout)
-        preset_rows.addWidget(self.review_layout)
         _, pane_rows = review.group('面板排布', '拖动缩略图中的面板换位。时间轴固定在下方。')
         self.pane_thumbnail = PaneOrderThumbnail(view.review_layout)
         pane_rows.addWidget(self.pane_thumbnail)
@@ -131,9 +129,10 @@ class HomeSettings(SettingsWindow):
             self.material_chat[key] = control
             if control is speed:
                 speed.currentIndexChanged.connect(lambda _index: view.set_material_chat_option('chat_speed', speed.currentData()))
+                settings_row(material, title, description, control)
             else:
                 control.valueChanged.connect(lambda value, key=key: view.set_material_chat_option(key, value))
-            settings_row(material, title, description, control)
+                self.number_row(material, title, description, control)
 
         _, highlights = review.group('亮点推荐', '按 30 秒窗口评分，普通弹幕每条 1 分。')
         self.sc_weight = settings_toggle('SC 参与排序', preferences.get('highlight_sc_enabled', True))
@@ -146,25 +145,24 @@ class HomeSettings(SettingsWindow):
         ):
             control = self.number_option(0, maximum, decimals=1, suffix=' 分')
             control.setValue(preferences.get(key, default))
-            control.setEnabled(self.sc_weight.isChecked())
             control.valueChanged.connect(lambda value, key=key: view.set_highlight_weight(key, value))
             self.sc_scores[key] = control
-            settings_row(highlights, title, '加到所在统计窗口的亮点分数。', control)
+            self.number_row(highlights, title, '加到所在统计窗口的亮点分数。', control)
+            control.parentWidget().setEnabled(self.sc_weight.isChecked())
         self.heat_threshold = self.number_option(50, 100, suffix='%')
         self.heat_threshold.valueChanged.connect(lambda value: view.set_material_heat_option('heat_threshold', value))
-        settings_row(highlights, '当前素材峰值阈值', '相对最高分的百分比。', self.heat_threshold)
+        self.number_row(highlights, '当前素材峰值阈值', '相对最高分的百分比。', self.heat_threshold)
         self.heat_keywords = QLineEdit()
         self.heat_keywords.setPlaceholderText('全部弹幕')
-        self.heat_keywords.setMaximumWidth(160)
+        self.heat_keywords.setClearButtonEnabled(True)
         self.heat_keywords.editingFinished.connect(
             lambda: view.set_material_heat_option('heat_keywords', self.heat_keywords.text()))
-        settings_row(highlights, '当前素材关键词', '可用逗号分隔。', self.heat_keywords)
+        settings_row(highlights, '当前素材关键词', '可用逗号分隔。', self.heat_keywords, stacked=True)
         view.review_source_changed.connect(self.sync_material_options)
         self.sync_material_options()
 
-        _, wheel_rows = review.group('时间轴快捷键', '鼠标位于素材预览时间轴上时生效。')
-        for shortcut, title in (('M', '添加标记'), ('I', '设置入点'), ('O', '设置出点')):
-            settings_row(wheel_rows, title, '素材预览快捷键。', QLabel(shortcut, objectName='SettingsHint'))
+        shortcuts = ShortcutSettings(view.keyboard)
+        _, wheel_rows = shortcuts.group('素材预览时间轴', '鼠标位于素材预览时间轴上时生效。')
         self.wheel_shortcuts = {}
         for action, title, description in (
             ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
@@ -177,6 +175,8 @@ class HomeSettings(SettingsWindow):
             settings_row(wheel_rows, title, description, control)
         review.body.addStretch(1)
         self.settings_pages.addWidget(review)
+        shortcuts.body.addStretch(1)
+        self.settings_pages.addWidget(shortcuts)
         project = self.make_workflow_page('剪辑工程', '画幅、轨道和导出参数在各自的工程中调整。', view.show_projects)
         cover = self.make_workflow_page('封面制作', '画布、图层和导出格式在封面制作中调整。', view.open_cover)
 
@@ -188,7 +188,8 @@ class HomeSettings(SettingsWindow):
                                      ('剪辑工程', PATHS['wall_settings'], project),
                                      ('封面制作', ICONS['appearance'], cover))),
             ('通用', PATHS['settings'], (('独立窗口', PATHS['pip'], window),
-                                       ('外观', ICONS['appearance'], backdrop))),
+                                       ('外观', ICONS['appearance'], backdrop),
+                                       ('快捷键', ICONS['shortcuts'], shortcuts))),
         )
         self.last_subpage = [0] * len(self.catalog)
         self.navigation.fill(self.catalog)
@@ -292,8 +293,12 @@ class HomeSettings(SettingsWindow):
         control.setRange(low, high)
         control.setSuffix(suffix)
         control.setKeyboardTracking(False)
-        control.setMinimumWidth(94)
         return control
+
+    @staticmethod
+    def number_row(rows, title, description, control):
+        control.setAccessibleName(title)
+        settings_row(rows, title, description, StepperControl(control))
 
     def sync_material_options(self):
         current = self.view.current or {}
@@ -302,14 +307,15 @@ class HomeSettings(SettingsWindow):
             with QSignalBlocker(control):
                 if key == 'chat_speed':
                     control.setCurrentIndex(max(0, control.findData(value)))
+                    control.setEnabled(bool(current))
                 else:
                     control.setValue(value)
-                control.setEnabled(bool(current))
+                    control.parentWidget().setEnabled(bool(current))
         with QSignalBlocker(self.heat_keywords), QSignalBlocker(self.heat_threshold):
             self.heat_keywords.setText(current.get('heat_keywords', ''))
             self.heat_threshold.setValue(current.get('heat_threshold', 80))
             self.heat_keywords.setEnabled(bool(current))
-            self.heat_threshold.setEnabled(bool(current))
+            self.heat_threshold.parentWidget().setEnabled(bool(current))
 
     def set_review_chat_follow(self, enabled):
         self.view.hub.preferences['review_chat_follow'] = enabled
@@ -317,7 +323,7 @@ class HomeSettings(SettingsWindow):
 
     def set_sc_weight_enabled(self, enabled):
         for control in self.sc_scores.values():
-            control.setEnabled(enabled)
+            control.parentWidget().setEnabled(enabled)
         self.view.set_highlight_weight('highlight_sc_enabled', enabled)
 
     def show_recording_settings(self):
