@@ -59,6 +59,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
     cleanup.callback(window.close)
     window.setAttribute(Qt.WA_ShowWithoutActivating)
     window.move(-30000, -30000)
+    window.resize(1440, 900)
     window.show()
     manager = PluginManager(window=window, plugins_dir=str(root / 'plugins'), enabled=['ddcut_replay'])
     assert manager.install_zip(str(args.package.resolve())) == 'ddcut_replay'
@@ -108,7 +109,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.new_range_button.click()
         assert view.current['selection'] == [.5, 2] and view.export_button.isEnabled()
         assert view.tabs.count() == 1 and view.review_page is view.library_page
-        assert view.tools.isVisible() and view.listing.isHidden() and view.filters.isHidden()
+        assert view.review_assets.isVisible() and view.tools.isVisible()
+        assert view.listing.isHidden() and view.filters.isHidden()
         view.edit_button.click()
         app.processEvents()
         assert view.tools.isHidden()
