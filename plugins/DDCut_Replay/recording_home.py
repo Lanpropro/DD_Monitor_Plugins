@@ -22,6 +22,9 @@ class RecordingRow(QFrame):
         self.setObjectName('replayRecordingRow')
         room = entry['room']
         self.start = entry['created_at']
+        self.opened = opened if action else None
+        if self.opened:
+            self.setCursor(Qt.PointingHandCursor)
         row = QHBoxLayout(self)
         row.setContentsMargins(*(5, 2, 7, 2) if compact else (7, 4, 7, 4))
         row.setSpacing(6)
@@ -63,7 +66,7 @@ class RecordingRow(QFrame):
         self.action = None
         self.elapsed = QLabel(objectName='AppSubtitle')
         self.elapsed.setAccessibleName('录制时长')
-        self.elapsed.setVisible(bool(self.start) and not compact)
+        self.elapsed.setVisible(bool(self.start))
         status = QVBoxLayout()
         status.setSpacing(1)
         status.setAlignment(Qt.AlignVCenter)
@@ -90,6 +93,13 @@ class RecordingRow(QFrame):
     def tick(self):
         if self.start and not self.elapsed.isHidden():
             self.elapsed.setText(timecode(time.time() - self.start))
+
+    def mouseReleaseEvent(self, event):
+        if self.opened and event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            event.accept()
+            self.opened()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class MonitorOverflow(ActionButton):

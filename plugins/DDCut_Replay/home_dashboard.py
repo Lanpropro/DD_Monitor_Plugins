@@ -123,7 +123,7 @@ class RecordingHome(QScrollArea):
         function_header = QHBoxLayout()
         function_header.addWidget(TitleLabel('常用功能'), 1)
         self.plugin_settings = NavigationButton('插件设置', 'settings')
-        self.plugin_settings.clicked.connect(view.open_home_settings)
+        self.plugin_settings.clicked.connect(view.open_plugin_settings)
         function_header.addWidget(self.plugin_settings)
         shortcuts_box.addLayout(function_header)
         self.shortcuts = WorkspaceShortcuts([

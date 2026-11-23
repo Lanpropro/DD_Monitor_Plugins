@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-streamer-modes-') as directory:
             wait_for(lambda: recorder.sessions[clip].review_info() is not None)
             entry, = [row for row in plugin.service.sources() if row.get('recording_mode') == 'clip']
             view = SimpleNamespace(source=lambda: entry, owner=SimpleNamespace(capture_mode='original'),
-                                   service=plugin.service, open_recording=Mock())
+                                   service=plugin.service, open_recording=Mock(), cancel_pending_review=Mock())
             view._is_original_source = lambda row: Workspace._is_original_source(view, row)
             Workspace.prepare_review(view, entry)
             view.open_recording.assert_called_once_with(entry)

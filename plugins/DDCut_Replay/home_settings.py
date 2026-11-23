@@ -8,7 +8,7 @@ from ddm.ui import ActionButton, SettingsSlider, SettingsValueLabel, ToggleSwitc
 from .review_layout_settings import ReviewLayoutSettings
 
 
-class HomeSettings(QDialog):
+class PluginSettings(QDialog):
     def __init__(self, view):
         super().__init__(view, objectName='replayPluginSettings')
         self.setWindowTitle('录制与切片 · 插件设置')

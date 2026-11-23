@@ -532,7 +532,7 @@ class Workspace(QWidget):
         self.review_settings = DanmakuSettingsButton()
         self.review_settings.setAccessibleName('插件设置')
         self.review_settings.setToolTip('插件设置')
-        self.review_settings.clicked.connect(self.open_home_settings)
+        self.review_settings.clicked.connect(self.open_plugin_settings)
         row.addWidget(self.review_settings)
         layout.addWidget(header)
         self.review_layout = ReviewLayout(self.hub.preferences, lambda: self.guard(self.hub.save))
@@ -1189,12 +1189,16 @@ class Workspace(QWidget):
     def cancel_pending_review(self, *_):
         self.pending_review = ''
         self.pending_entry = None
+        self.pending_live = None
 
     def fail_review_request(self):
         home = self.pending_entry and self.pending_entry[2]
+        snapshot = self.pending_review and not self.pending_entry
         self.cancel_pending_review()
         if home:
             self.home.watch.placeholder.setText('无法读取录像')
+        elif snapshot:
+            self.review_state.setText('无法准备已写完的录制分段')
 
     def refresh_home(self):
         previous = self.home.watch.entry
@@ -1288,9 +1292,13 @@ class Workspace(QWidget):
         self.guard(self.hub.save)
         self.sync_home_review()
 
-    def open_home_settings(self):
-        from .home_settings import HomeSettings
-        dialog = HomeSettings(self)
+    def open_plugin_settings(self):
+        from .home_settings import PluginSettings
+        dialog = self.findChild(PluginSettings)
+        if dialog is not None and dialog.isVisible():
+            dialog.raise_()
+            return
+        dialog = PluginSettings(self)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.open()
 
@@ -1308,6 +1316,7 @@ class Workspace(QWidget):
     def toggle_home_chat(self, checked):
         if self.home.watch.ready:
             self.chat_enabled.setChecked(checked)
+            self.sync_home_review()
 
     def set_home_point(self, index, position=None):
         watch = self.home.watch
@@ -1379,8 +1388,10 @@ class Workspace(QWidget):
         watch.chat.setChecked(self.chat_enabled.isChecked() and not self.current.get('chat_burned'))
         watch.chat.setEnabled(bool(self.current.get('danmaku_path')) and not self.current.get('chat_burned'))
         watch.chat.blockSignals(False)
-        watch.preview.super_chats.enabled = (self.hub.preferences.get('home_sc_enabled', True)
-                                             and not self.current.get('chat_burned', False))
+        layer = watch.preview.super_chats
+        layer.enabled = watch.chat.isChecked() and self.hub.preferences.get('home_sc_enabled', True)
+        if not layer.enabled:
+            layer.hide()
         timeline.endpoints = tuple(watch.draft)
         watch.update_annotation_controls()
         timeline.update()
@@ -1436,10 +1447,6 @@ class Workspace(QWidget):
         if kind == 'live':
             entry = self.active_sources.get(identity)
             if not entry:
-                return
-            if self._is_original_source(entry):
-                self.open_recording_task(identity, entry['session_id'])
-                self.review_assets.filter()
                 return
             self.prepare_review(entry)
         else:
@@ -1723,7 +1730,7 @@ class Workspace(QWidget):
                 entry = {**entry, **{key: info[key] for key in ('cover_path', 'path') if key in info}}
                 self.active_sources[entry['source_id']] = entry
                 active_rooms.add(str(entry['room'].get('room_id') or ''))
-                records.append((entry, mode, STATES[entry['state']], '详情' if original else '回看'))
+                records.append((entry, mode, STATES[entry['state']], '回看'))
             read_monitors = getattr(self.service, 'monitoring_status', None)
             if read_monitors:
                 for monitor in read_monitors():
@@ -1745,14 +1752,7 @@ class Workspace(QWidget):
         if not entry or entry['session_id'] != session_id:
             self.report('录制任务已变化，请刷新后重试。')
             return
-        if self._is_original_source(entry):
-            room = entry['room']
-            title = room.get('title') or room.get('uname') or '当前录制'
-            elapsed = timecode(time.time() - entry['created_at']) if entry['created_at'] else '—'
-            QMessageBox.information(self, title,
-                f"原版录制 · {STATES[entry['state']]}\n已经过 {elapsed}\n结束并保存后可在历史记录中回看。")
-        else:
-            self.prepare_review(entry)
+        self.prepare_review(entry)
 
     def _is_original_source(self, entry):
         if entry['source_id'].startswith('rtmp:'):
@@ -1767,51 +1767,76 @@ class Workspace(QWidget):
             entry = next(iter(self.active_sources.values()), None)
         if not entry:
             return
-        if self._is_original_source(entry):
-            self.report('原版录制中；停止后可回看完整录像。')
-            return
         self.cancel_pending_review()
+        self.open_recording(entry)
+
+    def show_waiting_recording(self, entry, message):
+        self.save_last_review()
+        self.preview.stop()
+        self.home.watch.set_active(False)
+        self.preview = self.full_preview
+        self.current = self.live_source = self.resume_position = None
+        self.review_screen.set_paused(False)
+        self.live_button.hide()
+        self.review_folder.setEnabled(False)
+        self.review_layout.widget(1).setEnabled(False)
+        self.inspector.setEnabled(False)
+        room = entry['room']
+        self.review_title.setText(room.get('title') or room.get('uname') or '当前录制')
+        self.review_title.setToolTip('')
+        self.review_avatar.set_author(entry, room)
+        self.review_state.setText(message)
+        self.show_review_page('live', entry['source_id'])
+        self.report(message)
+
+    def open_recording_snapshot(self, entry):
+        identity = (entry['source_id'], entry['session_id'])
+        try:
+            snapshot = self.service.snapshot(*identity)
+        except RuntimeError as error:
+            if str(error) == '尚无已封口分段，请稍后重试':
+                if self.pending_live != identity:
+                    self.show_waiting_recording(entry, '录制正在继续，正在等待首段写完…')
+                self.pending_live = identity
+                return
+            self.pending_live = None
+            self.report(error)
+            return
         self.pending_live = None
-        if hasattr(self.service, 'live_recording'):
-            self.open_recording(entry)
-            return
-        snapshot = self.guard(lambda: self.service.snapshot(entry['source_id'], entry['session_id']))
-        if snapshot is None:
-            return
         try:
             options = self.service.options()
             destination = Path(options['directory']) / 'ddcut_replay'
+            self.show_waiting_recording(entry, '录制正在继续，正在准备已写完的分段…')
             job = self.hub.submit('生成回看副本', 'snapshot', prepare_snapshot,
                 options['ffmpeg'], snapshot, destination, self.hub.root / 'work', lease=snapshot['lease'])
             self.pending_review = job.id
-            self.toggle_tasks(True)
-            self.report('正在生成已封口分段的稳定副本；尾部未封口内容不在本次范围内。')
         except Exception as error:
             self.service.release(snapshot['lease'])
+            self.review_state.setText('无法准备已写完的录制分段')
             self.report(error)
 
     def open_current_recording(self):
         if self.library_review.currentWidget() in (self.project_page, self.project_editor, self.cover_editor,self.rtmp_page):
             return
         entry = next(iter(self.active_sources.values()), None)
-        if entry is not None and self._is_original_source(entry):
-            self.report('原版录制中；停止后可在本页回看完整录像。')
-            return
         if entry is not None:
             if self.live_source != (entry['source_id'], entry['session_id']):
-                self.open_recording(entry)
+                self.prepare_review(entry)
             else:
-                self.tabs.setCurrentWidget(self.library_page)
-                self.library_review.setCurrentWidget(self.review_panel)
-                self.filters.hide()
-                self.fit_review()
+                self.show_review_page('live', entry['source_id'])
         elif self.current is None:
             self.tabs.setCurrentWidget(self.library_page)
 
     def open_recording(self, entry):
+        if self._is_original_source(entry) or not hasattr(self.service, 'live_recording'):
+            self.open_recording_snapshot(entry)
+            return
         info = self.guard(lambda: self.service.live_recording(entry['source_id'], entry['session_id']))
         if info is None:
-            self.pending_live = (entry['source_id'], entry['session_id'])
+            identity = (entry['source_id'], entry['session_id'])
+            if self.pending_live != identity:
+                self.show_waiting_recording(entry, '录制正在继续，正在等待可回看的分段…')
+            self.pending_live = identity
             return
         self.hub.add_entry(info)
         info = next(item for item in self.hub.entries if item['path'] == info['path'])
@@ -1821,11 +1846,14 @@ class Workspace(QWidget):
     def refresh_live(self):
         if self.pending_live is not None:
             source_id, session_id = self.pending_live
-            entry = self.sources_data.get(source_id)
+            entry = self.active_sources.get(source_id)
             if entry and entry['session_id'] == session_id:
                 self.open_recording(entry)
             else:
                 self.pending_live = None
+                if self.library_review.currentWidget() is self.review_panel:
+                    self.review_state.setText('录制已结束，可在历史记录中查看保存的录像')
+                    self.report(self.review_state.text())
             return
         if self.live_source is None or self.current is None:
             return
@@ -2005,9 +2033,10 @@ class Workspace(QWidget):
             self.review(entry, start=start, home=home, paused=paused)
         else:
             self.review(entry)
+            if kind == 'snapshot':
+                self.report('正在回看点击时已写完的分段。再次选择正在录制的素材可打开更新的分段。')
 
-    def review(self, entry, *, live_source=None, start=0, home=False, paused=False):
-        self.save_last_review()
+    def show_review_page(self, kind, identity):
         page = self.library_review.currentWidget()
         if page is not self.review_panel:
             self.review_origin = self.listing if page is self.listing else self.home
@@ -2015,6 +2044,15 @@ class Workspace(QWidget):
         self.review_home_link.setVisible(from_library)
         self.review_home_separator.setVisible(from_library)
         self.review_back.setText('录像库' if from_library else '首页')
+        self.tabs.setCurrentWidget(self.library_page)
+        self.library_review.setCurrentWidget(self.review_panel)
+        self.filters.hide()
+        self.refresh_review_materials()
+        self.review_assets.select(kind, identity)
+        self.fit_review()
+
+    def review(self, entry, *, live_source=None, start=0, home=False, paused=False):
+        self.save_last_review()
         self.chat_anchor = None
         self.live_source = live_source
         self.pending_review = ''
@@ -2102,12 +2140,10 @@ class Workspace(QWidget):
         if home:
             watch.set_active(True)
         else:
-            self.tabs.setCurrentWidget(self.library_page)
-            self.library_review.setCurrentWidget(self.review_panel)
-            self.filters.hide()
-            self.refresh_review_materials()
-            self.review_assets.select('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
-            self.fit_review()
+            self.review_folder.setEnabled(True)
+            self.review_layout.widget(1).setEnabled(True)
+            self.inspector.setEnabled(True)
+            self.show_review_page('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
         self.preview.show()
         self.report('' if home else '已打开回看；默认静音。时间轴使用媒体时间，断流间隔不计入时长。')
         seeking_on_load = 0 < start < duration

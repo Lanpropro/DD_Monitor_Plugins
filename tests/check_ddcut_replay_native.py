@@ -236,10 +236,13 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert not quick.timeline.heat_points
         quick.heat.click()
         assert quick.timeline.heat_points
-        quick.chat.click()
-        assert not view.preview.chat.enabled
         layer = quick.preview.super_chats
         wait_for(lambda: layer.isVisible() and 'home-sc' in layer.cards)
+        quick.chat.click()
+        assert not view.preview.chat.enabled and not layer.enabled and not layer.isVisible()
+        quick.chat.click()
+        assert view.preview.chat.enabled and layer.enabled
+        wait_for(layer.isVisible)
         card = layer.cards['home-sc']
         assert card.name.text() == '本地用户' and card.avatar_image.pixmap is not None
         assert card.close_button.isVisible()
@@ -250,6 +253,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         QTest.mouseClick(card.close_button, Qt.LeftButton)
         wait_for(lambda: not layer.isVisible())
         assert 'home-sc' in layer.dismissed
+        quick.chat.click()
+        assert not layer.enabled
         shortcut = view.home.shortcuts.buttons[0]
         assert shortcut.accessibleName() == '素材预览'
         assert shortcut.x() < view.home.shortcuts.buttons[1].x()
@@ -452,6 +457,32 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert apartment() == baseline
         view.close()
         assert apartment() == baseline, f'Closing saved HLS changed Qt COM: {baseline} -> {apartment()}'
+        plugin.set_capture_mode('original')
+        window.settings.update(recording_format='mp4', recording_codec='copy')
+        with patch('ddm.recording.input_args', side_effect=lambda url, headers: ['-re', *input_args(url, headers)]):
+            tile.recording_button.click()
+            session = window.recorder.sessions[tile]
+            plugin.open()
+            view.show_home()
+            view.refresh_sources()
+            row = view.recording_panel.rows[0]
+            assert row.elapsed.isVisible() and row.action.accessibleName().startswith('回看')
+            QMessageBox = ui.QMessageBox
+            with patch.object(QMessageBox, 'information') as details:
+                QTest.mouseClick(row, Qt.LeftButton)
+            details.assert_not_called()
+            assert view.review_panel.isVisible() and view.review_assets.category.value() == 'live'
+            assert view.pending_live and not view.task_panel.isVisible()
+            wait_for(lambda: (plugin.poll() or True) and view.current and view.current.get('kind') == 'snapshot', timeout=22)
+            wait_for(lambda: view.preview.position() > .1)
+            assert view.current['session_id'] == session.session_id
+            assert 0 < view.current['duration'] < 38 and view.live_source is None
+            assert not view.task_panel.isVisible() and not window.recorder._part_leases
+            assert session.process.poll() is None and not session.stopping
+            view.close()
+            assert apartment() == baseline
+            tile.recording_button.click()
+            wait_for(lambda: tile not in window.recorder.sessions)
         manager.unload()
         assert plugin.hub.closed and not window.recorder._part_leases
     window.close()
