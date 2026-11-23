@@ -1,6 +1,6 @@
 """Settings for the recording workspace overview and quick playback."""
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QPainter, QPainterPath, QPen, QRegion
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget)
 
 from ddm import theme
@@ -15,7 +15,7 @@ from ddm.ui import HintLabel, SettingsSlider, SettingsValueLabel
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
-from .settings_navigation import SettingsRail
+from .settings_navigation import SettingsIsland, SettingsRail
 
 
 class HomeSettings(SettingsWindow):
@@ -32,7 +32,7 @@ class HomeSettings(SettingsWindow):
         self.layout().setContentsMargins(self.PANEL_LEFT, 8, 8, 8)
         self.window_header.row.setContentsMargins(24, 6, 24, 6)
         pages = self.body_layout
-        pages.setContentsMargins(92, 12, 16, 14)
+        pages.setContentsMargins(14, 12, 16, 14)
         pages.setSpacing(14)
         self.navigation = SettingsRail('插件设置大类', primary=True, parent=self)
         self.subnavigation = SettingsRail('插件设置子页')
@@ -40,6 +40,8 @@ class HomeSettings(SettingsWindow):
         self.settings_pages = SettingsStack()
         self.settings_pages.setObjectName('SettingsStack')
         pages.addWidget(self.settings_pages, 1)
+        self.navigation_island = SettingsIsland(self.navigation, self)
+        self.navigation.expansionChanged.connect(self.sync_navigation_island)
         self.recording_options = None
 
         window, window_rows = self.make_page('独立窗口')
@@ -185,14 +187,38 @@ class HomeSettings(SettingsWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, 'navigation'):
+        if hasattr(self, 'navigation_island'):
             self.navigation.move(17, (self.height() - self.navigation.height()) // 2)
             self.navigation.raise_()
+            self.navigation_island.stackUnder(self.navigation)
+            self.sync_navigation_island()
+
+    def _sync_frame(self):
+        super()._sync_frame()
+        self.sync_navigation_island()
+
+    def panel_outline(self):
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(self.PANEL_LEFT, 1, -1, -1), 22, 22)
+        return path
+
+    def sync_navigation_island(self):
+        island = self.navigation_island
+        island.setGeometry(self.navigation.geometry().adjusted(-7, -7, 10, 11))
+        island.update()
+        if self._native_glass:
+            # DWM paints the backdrop throughout the HWND, including transparent Qt pixels.
+            panel = QRegion(self.panel_outline().toFillPolygon().toPolygon())
+            rail = QRegion(island.outline().toFillPolygon().toPolygon()).translated(island.pos())
+            region = panel.united(rail).united(rail.translated(2, 4))
+            if self.mask() != region:
+                self.setMask(region)
+        elif not self.mask().isEmpty():
+            self.clearMask()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        panel = QRectF(self.rect()).adjusted(self.PANEL_LEFT, 1, -1, -1)
         tint = window_background_tint(self)
         if self._native_glass:
             background = glass_tint(self, tint)
@@ -202,15 +228,7 @@ class HomeSettings(SettingsWindow):
             background.setAlpha(255)
         painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(panel, 22, 22)
-        island = QRectF(self.navigation.geometry()).adjusted(-7, -7, 7, 6)
-        radius = 27 - 6 * self.navigation.expansion
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(10, 12, 16, 42))
-        painter.drawRoundedRect(island.translated(2, 4), radius, radius)
-        painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
-        painter.setBrush(theme.qcolor(theme.ELEVATED))
-        painter.drawRoundedRect(island, radius, radius)
+        painter.drawPath(self.panel_outline())
 
     def set_independent_window(self, enabled):
         try:
@@ -257,4 +275,5 @@ class HomeSettings(SettingsWindow):
         self.setProperty('appearanceLight', theme.is_light())
         self.navigation.refresh_icons()
         self.subnavigation.refresh_icons()
+        self.navigation_island.update()
         self.refresh_sample()

@@ -1,8 +1,8 @@
 """The floating category rail and the settings page rail."""
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QIcon, QInputDevice, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal, QVariantAnimation
+from PySide6.QtGui import QColor, QIcon, QInputDevice, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
+from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget
 
 from ddm import theme
 from ddm.motion import CONTROL_FEEDBACK_MS, THEME_WAVE_EASING, enabled as motion_enabled
@@ -52,6 +52,7 @@ class RailDelegate(QStyledItemDelegate):
 
 
 class SettingsRail(QListWidget):
+    expansionChanged = Signal()
     COMPACT_WIDTH = 44
     EXPANDED_WIDTH = 138
 
@@ -104,9 +105,8 @@ class SettingsRail(QListWidget):
 
     def _set_expansion(self, progress):
         self.expansion = progress
-        before = self.geometry()
         self.setFixedWidth(round(self.COMPACT_WIDTH + (self.EXPANDED_WIDTH - self.COMPACT_WIDTH) * progress))
-        self.parentWidget().update(before.united(self.geometry()).adjusted(-9, -9, 10, 12))
+        self.expansionChanged.emit()
         self.viewport().update()
 
     def enterEvent(self, event):
@@ -138,3 +138,27 @@ class SettingsRail(QListWidget):
         if self.primary:
             self._mouse_inside = self._keyboard_focus = False
             self.set_expanded(False, animate=False)
+
+
+class SettingsIsland(QWidget):
+    """Paint the floating surface above the inner navigation."""
+
+    def __init__(self, rail, parent):
+        super().__init__(parent)
+        self.rail = rail
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def outline(self):
+        radius = 27 - 6 * self.rail.expansion
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(0, 0, -3, -5), radius, radius)
+        return path
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        outline = self.outline()
+        painter.fillPath(outline.translated(2, 4), QColor(10, 12, 16, 42))
+        painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
+        painter.setBrush(theme.qcolor(theme.ELEVATED))
+        painter.drawPath(outline)

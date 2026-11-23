@@ -394,6 +394,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual(settings.navigation.width(), settings.navigation.COMPACT_WIDTH)
             self.assertLess(settings.navigation.x(), settings.PANEL_LEFT)
             self.assertLess(settings.navigation.geometry().right(), settings.subnavigation.geometry().left())
+            self.assertTrue(settings.mask().isEmpty())
             QTest.mouseClick(settings.navigation.viewport(), Qt.LeftButton,
                              pos=settings.navigation.visualItemRect(settings.navigation.item(2)).center())
             self.assertEqual(settings.subnavigation.currentItem().text(), '显示与布局')
@@ -420,9 +421,24 @@ class DDCutReplayTests(unittest.TestCase):
                 rail._expand.setCurrentTime(rail._expand.duration())
                 self.assertEqual(rail.width(), rail.COMPACT_WIDTH)
             with patch.object(motion_module, 'motion_enabled', return_value=False):
+                settings._native_glass = True
+                settings.sync_navigation_island()
+                mask = settings.mask()
+                middle = rail.geometry().center().y()
+                self.assertTrue(mask.contains(QPoint(18, middle)))
+                self.assertTrue(mask.contains(QPoint(settings.PANEL_LEFT + 30, 42)))
+                self.assertFalse(mask.contains(QPoint(18, 42)))
+                self.assertFalse(mask.contains(QPoint(18, settings.height() - 42)))
                 rail.set_expanded(True, animate=True)
                 self.assertEqual(rail.width(), rail.EXPANDED_WIDTH)
+                self.assertGreater(rail.geometry().right(), settings.subnavigation.geometry().left())
+                self.assertLess(rail.geometry().right(), settings.subnavigation.geometry().right())
+                self.assertNotEqual(settings.mask(), mask)
                 rail.set_expanded(False, animate=True)
+                self.assertEqual(settings.mask(), mask)
+                settings._native_glass = False
+                settings.sync_navigation_island()
+                self.assertTrue(settings.mask().isEmpty())
             settings.super_chat.setChecked(False)
             self.assertFalse(reopened.preferences['home_sc_enabled'])
             settings.volume.setValue(63)
