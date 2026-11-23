@@ -38,6 +38,55 @@ APP = QApplication.instance() or QApplication([])
 
 
 class SettingsTests(unittest.TestCase):
+    def test_island_follows_proposed_native_position_and_reconciles_after_drag(self):
+        import ctypes
+        from ctypes import wintypes
+        from unittest.mock import Mock
+
+        follower_module = sys.modules['ddcut_settings_check.settings_island_follow']
+        user = Mock()
+        user.MonitorFromRect.return_value = 1
+        user.SetWindowPos.return_value = True
+
+        def work_area(_monitor, info):
+            info._obj.work = wintypes.RECT(-1440, 0, 0, 900)
+            return True
+
+        user.GetMonitorInfoW.side_effect = work_area
+        with patch.object(ctypes, 'WinDLL', return_value=user, create=True):
+            follower = follower_module.NativeIslandFollow()
+        owner = SimpleNamespace(navigation_island=Mock(), devicePixelRatioF=lambda: 1.5,
+                                width=lambda: 660, height=lambda: 540, ISLAND_OVERHANG=64,
+                                island_vertical_offset=lambda: 130, sync_navigation_island=Mock())
+        owner.navigation_island.isVisible.return_value = True
+        owner.navigation_island.winId.return_value = 17
+
+        def dispatch(event, position=None):
+            native = wintypes.MSG()
+            native.message = event
+            if position is not None:
+                native.lParam = ctypes.addressof(position)
+            follower.handle(owner, ctypes.addressof(native))
+
+        move = follower_module.WM_WINDOWPOSCHANGING
+        position = follower_module.WindowPos(x=-1400, y=40, cx=990, cy=810, flags=0)
+        dispatch(move, position)
+        user.SetWindowPos.assert_not_called()
+        dispatch(follower_module.WM_ENTERSIZEMOVE)
+        dispatch(move, position)
+        user.SetWindowPos.assert_called_once_with(17, None, -1440, 235, 0, 0, 0x15)
+        self.assertTrue(follower.moved)
+        position.x = -1200
+        dispatch(move, position)
+        user.SetWindowPos.assert_called_with(17, None, -1296, 235, 0, 0, 0x15)
+        position.cx = 1020
+        dispatch(move, position)
+        self.assertFalse(follower.moved)
+        self.assertEqual(user.SetWindowPos.call_count, 2)
+        dispatch(follower_module.WM_EXITSIZEMOVE)
+        self.assertFalse(follower.dragging)
+        owner.sync_navigation_island.assert_called_once()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='ddcut-settings-')
         self.owner = module.DDCutReplay()
@@ -248,18 +297,23 @@ class SettingsTests(unittest.TestCase):
                 self.assertFalse(any(edge_pixels), 'A category glyph must fit inside its icon box')
                 self.assertTrue(any(icon.pixelColor(x, y).alpha() for x in range(width) for y in range(height)))
             dialog.navigation.setCurrentRow(1)
-            dialog.subnavigation.setCurrentRow(1)
             self.assertEqual(dialog.subnavigation.currentItem().text(), '快捷回看')
             self.assertEqual(dialog.settings_pages.currentWidget().horizontalScrollBar().maximum(), 0)
             home = view.home
             preview = home.watch.preview
             self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
+            dialog.navigation.setCurrentRow(3)
+            dialog.subnavigation.setCurrentRow(1)
+            self.assertEqual(dialog.subnavigation.currentItem().text(), '外观')
+            self.assertTrue(dialog.material.isVisible())
             self.assertFalse(dialog.opacity.isEnabled())
             dialog.material.setCurrentIndex(dialog.material.findData('glass'))
             self.assertTrue(dialog.opacity.isEnabled())
             dialog.opacity.setValue(41)
             self.assertEqual(home.dashboard.opacity, 41)
             self.assertEqual(home.dashboard.image.width(), 48)
+            dialog.navigation.setCurrentRow(1)
+            self.assertTrue(dialog.placement.isVisible())
             dialog.placement.setCurrentIndex(dialog.placement.findData('watch'))
             self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
             self.assertIs(home.watch.preview, preview)

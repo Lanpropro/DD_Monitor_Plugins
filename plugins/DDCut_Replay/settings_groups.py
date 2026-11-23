@@ -2,7 +2,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from ddm import theme
 from ddm.ui import HintLabel, SelectControl, SettingsSurface, TitleLabel, ToggleSwitch
 
 
@@ -10,42 +9,37 @@ class SettingsGroups(QScrollArea):
     def __init__(self, title, parent=None):
         super().__init__(parent)
         self.setFrameShape(QFrame.NoFrame)
+        self.setObjectName('SettingsPage')
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         content = QWidget()
         self.setWidget(content)
         self.body = QVBoxLayout(content)
         self.body.setContentsMargins(0, 0, 6, 2)
-        self.body.setSpacing(12)
+        self.body.setSpacing(16)
         self.title = TitleLabel(title)
         self.body.addWidget(self.title)
-        self.setStyleSheet(f'QFrame[ddcutSettingsDivider="true"] {{background: {theme.BORDER}; border: none;}}')
 
     def group(self, title, hint, *, body=None):
         if body is None:
             body = self.body
-        heading = QLabel(title, objectName='SectionLabel') if title else None
-        if heading is not None:
-            body.addWidget(heading)
-        if hint:
-            body.addWidget(HintLabel(hint))
         card = SettingsSurface()
+        card.setObjectName('SettingsSection')
         rows = QVBoxLayout(card)
-        rows.setContentsMargins(18, 0, 18, 0)
-        rows.setSpacing(0)
+        rows.setContentsMargins(18, 16, 18, 18)
+        rows.setSpacing(12)
+        heading = QLabel(title, objectName='SettingsSectionTitle') if title else None
+        if heading is not None:
+            rows.addWidget(heading)
+        if hint:
+            rows.addWidget(HintLabel(hint))
         body.addWidget(card)
         return heading, rows
 
 
 def settings_row(rows, title, description, control, unit=''):
-    if rows.count():
-        divider = QFrame()
-        divider.setProperty('ddcutSettingsDivider', True)
-        divider.setFixedHeight(1)
-        rows.addWidget(divider)
     line = QHBoxLayout()
-    line.setContentsMargins(0, 12, 0, 12)
-    line.setSpacing(14)
+    line.setSpacing(12)
     labels = QVBoxLayout()
     labels.setSpacing(3)
     label = QLabel(title)
@@ -53,7 +47,8 @@ def settings_row(rows, title, description, control, unit=''):
     label.setBuddy(control)
     control.setAccessibleName(title)
     labels.addWidget(label)
-    labels.addWidget(HintLabel(description))
+    if description:
+        labels.addWidget(HintLabel(description))
     line.addLayout(labels, 1)
     line.addWidget(control, 0, Qt.AlignVCenter)
     if unit:
