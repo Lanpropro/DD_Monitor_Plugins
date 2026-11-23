@@ -1,11 +1,14 @@
 """Independent material navigation inside the recording review page."""
+from datetime import datetime
+
 from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
 
 from ddm.search import matches_query
+from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap
 
-from .library_widgets import MediaCover, media_type, picture
+from .library_widgets import MediaCover, date_range, media_type, picture
 from .timeline import timecode
 
 
@@ -29,7 +32,7 @@ class ReviewAvatar(QLabel):
 
 
 class ReviewMaterialCard(QFrame):
-    def __init__(self, title, name, status, duration, artwork, room, *, live):
+    def __init__(self, title, name, status, duration, artwork, room, stamp, *, live):
         super().__init__(objectName='replayMaterialCard')
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         row = QHBoxLayout(self)
@@ -60,6 +63,9 @@ class ReviewMaterialCard(QFrame):
         badge = QLabel(status, objectName='replayMaterialKind')
         badge.setProperty('live', live)
         labels.addWidget(badge, 0, Qt.AlignLeft)
+        self.recorded_at = ElidedLabel(stamp)
+        self.recorded_at.setObjectName('replayMaterialRecordedAt')
+        labels.addWidget(self.recorded_at)
         row.addWidget(details, 1)
 
     def set_active(self, active):
@@ -77,7 +83,7 @@ class ReviewLibrary(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName('replayLibrarySidebar')
-        self.setMinimumWidth(245)
+        self.setMinimumWidth(270)
         self.entries = {'archive': (), 'live': ()}
         self.scroll = {}
         self.shown_kind = 'archive'
@@ -88,6 +94,8 @@ class ReviewLibrary(QFrame):
         heading.addWidget(TitleLabel('素材列表'), 1)
         self.count = HintLabel()
         heading.addWidget(self.count)
+        self.minimize = NavigationButton('最小化素材列表', 'collapse')
+        heading.addWidget(self.minimize)
         box.addLayout(heading)
         self.search = QLineEdit()
         self.search.setPlaceholderText('搜索标题、主播或文件名')
@@ -98,13 +106,16 @@ class ReviewLibrary(QFrame):
         self.category = SegmentedControl([('archive', '历史记录'), ('live', '正在录制')], 'archive')
         self.category.setAccessibleName('回看素材分类')
         self.category.valueChanged.connect(self.render)
-        box.addWidget(self.category)
+        filters = QHBoxLayout()
+        filters.setSpacing(5)
+        filters.addWidget(self.category, 1)
         self.kind = QComboBox()
         self.kind.setAccessibleName('素材类型')
         for label in ('全部类型', '原版录像', '切片素材', '即时重放', '本地视频'):
             self.kind.addItem(label, label if label != '全部类型' else '')
         self.kind.currentIndexChanged.connect(self.filter)
-        box.addWidget(self.kind)
+        filters.addWidget(self.kind)
+        box.addLayout(filters)
         self.list = QListWidget()
         self.list.setObjectName('replayMaterialList')
         self.list.setAccessibleName('回看素材')
@@ -139,25 +150,28 @@ class ReviewLibrary(QFrame):
         duration = timecode(entry['duration']) if not live and entry.get('duration') else ''
         query = ' '.join(str(value) for value in (title, name, entry.get('path', ''), room.get('room_id', '')))
         artwork = {key: entry[key] for key in ('cover_path', 'avatar_path') if key in entry}
-        return (identity, title, name, status, duration, query, artwork, room)
+        created = entry.get('created_at')
+        stamp = datetime.fromtimestamp(created).strftime('%m-%d %H:%M') if created else '时间未知'
+        return (identity, title, name, status, duration, query, artwork, room, stamp, date_range(entry))
 
     def render(self, *_):
         bar = self.list.verticalScrollBar()
         self.scroll[self.shown_kind] = bar.value()
         self.shown_kind = self.category.value()
-        self.kind.setVisible(self.shown_kind == 'archive')
+        self.kind.setEnabled(self.shown_kind == 'archive')
         self.list.clear()
-        for identity, title, name, status, duration, query, artwork, room in self.entries[self.shown_kind]:
+        for identity, title, name, status, duration, query, artwork, room, stamp, date in self.entries[self.shown_kind]:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, identity)
             item.setData(Qt.UserRole + 1, query)
             item.setData(Qt.UserRole + 2, status)
-            details = tuple(filter(None, (title, name, status, duration)))
+            details = tuple(filter(None, (title, name, status, duration, date)))
             item.setData(Qt.AccessibleTextRole, ' · '.join(details))
             item.setToolTip('\n'.join(details))
-            item.setSizeHint(QSize(0, 70))
+            item.setSizeHint(QSize(0, 80))
             self.list.addItem(item)
-            card = ReviewMaterialCard(title, name, status, duration, artwork, room, live=self.shown_kind == 'live')
+            card = ReviewMaterialCard(title, name, status, duration, artwork, room, stamp,
+                                      live=self.shown_kind == 'live')
             self.list.setItemWidget(item, card)
         self.filter()
         self.list.doItemsLayout()

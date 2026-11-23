@@ -201,8 +201,10 @@ class HighlightTests(unittest.TestCase):
                     if args.native:
                         until(lambda: view.preview.position() > .1)
                         original_core = view.preview.core
-                    view.edit_button.click()
-                    view.highlights_button.click()
+                    view.inspector_minimize.click()
+                    view.review_layout.widgets['inspector'].restore.click()
+                    tabs = view.tools.tabBar()
+                    QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(view.tools.indexOf(view.highlights_page)).center())
                     until(lambda: view.heat_results.count() > 0)
                     self.assertIs(view.tools.currentWidget(), view.highlights_page)
                     self.assertTrue(view.heat_results.isVisible())
@@ -241,7 +243,7 @@ class HighlightTests(unittest.TestCase):
                     view.review({**entry, 'danmaku_path': '', 'title': '旧录像'})
                     self.assertEqual(view.heat_results.count(), 0)
                     self.assertFalse(view.timeline.heat_points)
-                    view.highlights_button.click()
+                    QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(view.tools.indexOf(view.highlights_page)).center())
                     self.assertTrue(view.heat_status.isVisible())
                     self.assertIn('没有弹幕记录', view.heat_status.text())
                     self.assertIsNotNone(view.current)

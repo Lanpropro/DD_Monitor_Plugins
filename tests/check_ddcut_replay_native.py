@@ -282,6 +282,14 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         QTest.mouseRelease(vertical, Qt.LeftButton, pos=vertical.rect().center())
         assert layout.sizes()[1] > initial_height
         assert view.preview.core is preview_core
+        native_handle = int(view.preview.winId())
+        layout.swap_pane(0, 'player')
+        app.processEvents()
+        assert layout.upper.indexOf(view.review_player) == 0
+        assert view.preview.core is preview_core and int(view.preview.winId()) == native_handle
+        layout.swap_pane(0, 'materials')
+        app.processEvents()
+        assert layout.upper.indexOf(view.review_player) == 1
         view.review_volume.setValue(57)
         assert round(preview_core.volume) == 57 and not preview_core.mute
         view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
@@ -331,10 +339,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert view.tabs.count() == 1 and view.review_page is view.library_page
         assert view.review_assets.isVisible() and view.tools.isVisible()
         assert view.listing.isHidden() and view.filters.isHidden()
-        view.edit_button.click()
+        view.inspector_minimize.click()
         app.processEvents()
         assert view.tools.isHidden()
-        view.edit_button.click()
+        view.review_layout.widgets['inspector'].restore.click()
         assert view.tools.isVisible()
         view.play_selection()
         wait_for(lambda: not view.selection_playing and view.preview.core.pause)
@@ -395,9 +403,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             chat = Path(session.review_info()['danmaku_path'])
             assert 'local highlight check' in chat.read_text(encoding='utf-8')
             assert all('wall_start' in part for part in session.review_info()['segments'])
-            view.show_highlights()
+            view.toggle_editor(True)
+            view.tools.setCurrentWidget(view.highlights_page)
             assert view.tools.currentWidget() is view.highlights_page and view.tools.isVisible()
-            view.edit_button.click()
+            view.inspector_minimize.click()
             original_core = view.preview.core
             view.tabs.setCurrentWidget(view.library_page)
             app.processEvents()

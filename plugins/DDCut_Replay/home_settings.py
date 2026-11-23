@@ -5,16 +5,20 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 from ddm.settings_layout import SettingsSection
 from ddm.ui import ActionButton, SettingsSlider, SettingsValueLabel, ToggleSwitch, page_header
 
+from .review_layout_settings import ReviewLayoutSettings
+
 
 class HomeSettings(QDialog):
     def __init__(self, view):
         super().__init__(view, objectName='replayPluginSettings')
         self.setWindowTitle('录制与切片 · 插件设置')
-        self.setMinimumWidth(435)
+        self.setMinimumWidth(500)
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 16, 18, 16)
         box.setSpacing(12)
         box.addLayout(page_header('插件设置', ''))
+        self.review_layout = ReviewLayoutSettings(view.review_layout)
+        box.addWidget(self.review_layout)
         section = SettingsSection('快捷回看')
         box.addWidget(section)
         grid = section.grid

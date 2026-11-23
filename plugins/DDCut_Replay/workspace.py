@@ -23,7 +23,7 @@ from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, me
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
 from .review_library import ReviewAvatar, ReviewLibrary
-from .review_layout import PRESETS, WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
+from .review_layout import WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
 from .review_timeline import ReviewTimeline
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
@@ -272,8 +272,15 @@ class Workspace(QWidget):
             #replayReviewHeader QPushButton:checked {{color: {theme.ACCENT}; border-bottom-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton:focus {{border-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton[breadcrumb="true"] {{color: {theme.ACCENT}; padding: 0 3px;}}
-            #replayReviewHeader QComboBox {{background: transparent; border: 1px solid transparent;}}
-            #replayReviewHeader QComboBox:hover, #replayReviewHeader QComboBox:focus {{border-color: {theme.BORDER_STRONG};}}
+            QPushButton#replayPaneRail, QPushButton#replayLayoutChoice {{
+                color: {theme.TEXT2}; background: {panel}; border: 1px solid {theme.BORDER_STRONG};
+                border-radius: {theme.RADIUS_MD}px; padding: 0;
+            }}
+            QPushButton#replayPaneRail:hover, QPushButton#replayPaneRail:focus,
+            QPushButton#replayLayoutChoice:hover, QPushButton#replayLayoutChoice:focus {{
+                border-color: {theme.ACCENT};
+            }}
+            QPushButton#replayLayoutChoice:checked {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
                 background: {theme.CONTENT_HOVER};
             }}
@@ -361,6 +368,7 @@ class Workspace(QWidget):
                 color: {theme.TEXT2}; background: {theme.CONTENT_HOVER}; border-radius: 4px; padding: 0 5px;
             }}
             #replayMaterialKind[live="true"] {{color: {theme.PINK};}}
+            #replayMaterialRecordedAt {{color: {theme.TEXT3}; font-size: 11px;}}
             #replayReviewAvatar[placeholder="true"] {{
                 background: {theme.CONTENT_HOVER}; color: {theme.TEXT2}; border-radius: 8px; font-weight: 650;
             }}
@@ -519,17 +527,6 @@ class Workspace(QWidget):
         heading = ElidedLabel('素材预览')
         heading.setObjectName('SettingsBreadcrumb')
         row.addWidget(heading, 1)
-        self.material_button = HomeReview.add_button(row, '素材列表', 'layout', self.toggle_review_materials)
-        self.material_button.setCheckable(True)
-        self.edit_button = HomeReview.add_button(row, '检查器', 'wall_settings', self.toggle_editor)
-        self.edit_button.setCheckable(True)
-        self.highlights_button = HomeReview.add_button(row, '弹幕亮点', 'monitor', self.show_highlights)
-        row.addWidget(QLabel('布局', objectName='SettingsHint'))
-        self.review_preset = QComboBox()
-        self.review_preset.setAccessibleName('素材预览布局')
-        for key, (label, *_ratios) in PRESETS.items():
-            self.review_preset.addItem(label, key)
-        row.addWidget(self.review_preset)
         self.review_tasks = button('后台任务', self.toggle_tasks, row)
         self.review_tasks.setCheckable(True)
         self.review_settings = DanmakuSettingsButton()
@@ -539,14 +536,11 @@ class Workspace(QWidget):
         row.addWidget(self.review_settings)
         layout.addWidget(header)
         self.review_layout = ReviewLayout(self.hub.preferences, lambda: self.guard(self.hub.save))
-        self.review_preset.setCurrentIndex(self.review_preset.findData(self.review_layout.profile))
-        self.review_preset.currentIndexChanged.connect(self.change_review_preset)
-        self.review_split = split = self.review_layout.upper
         layout.addWidget(self.review_layout, 1)
         self.review_assets = ReviewLibrary()
         self.review_assets.openRequested.connect(self.open_review_material)
         self.review_assets.menuRequested.connect(self.show_review_material_menu)
-        split.addWidget(self.review_assets)
+        self.review_assets.minimize.clicked.connect(lambda: self.toggle_review_materials(False))
         middle = QFrame(objectName='replayReviewPlayer')
         self.review_player = middle
         middle_box = QVBoxLayout(middle)
@@ -630,8 +624,6 @@ class Workspace(QWidget):
         self.timeline_scroll.valueChanged.connect(self.timeline.set_view_start)
         self.timeline.viewChanged.connect(self.update_timeline_view)
         timeline_box.addWidget(self.timeline_scroll)
-        self.review_layout.finish(timeline_panel)
-        split.addWidget(middle)
         self.inspector = QFrame()
         self.inspector.setObjectName('replayInspector')
         self.inspector.setMinimumWidth(300)
@@ -640,7 +632,11 @@ class Workspace(QWidget):
         inspector_layout.setSpacing(10)
         heading = QLabel('片段检查器')
         heading.setObjectName('SettingsTitle')
-        inspector_layout.addWidget(heading)
+        inspector_header = QHBoxLayout()
+        inspector_header.addWidget(heading, 1)
+        self.inspector_minimize = HomeReview.add_button(inspector_header, '最小化片段检查器', 'collapse',
+                                                        lambda: self.toggle_editor(False))
+        inspector_layout.addLayout(inspector_header)
         self.tools = tools = QTabWidget()
         tools.setObjectName('PluginTabs')
         inspector_layout.addWidget(tools, 1)
@@ -837,9 +833,9 @@ class Workspace(QWidget):
         self.playback_rate.setAccessibleName('回看播放速度')
         self.playback_rate.currentIndexChanged.connect(self.change_playback_rate)
         playback.addWidget(self.playback_rate)
-        split.addWidget(self.inspector)
-        split.setSizes([300, 650, 320])
-        split.setStretchFactor(1, 1)
+        self.review_layout.finish(timeline_panel, self.review_assets, middle, self.inspector)
+        self.review_layout.configurationChanged.connect(self.fit_review)
+        self.review_layout.panelRequested.connect(self.restore_review_panel)
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
         for area in (middle, timeline_panel):
@@ -1407,25 +1403,25 @@ class Workspace(QWidget):
             self.load_entry(watch.entry, start=watch.position, paused=True)
 
     def toggle_editor(self, checked):
-        self.review_layout.set_panel(1, checked, self.review_panel.width())
-        self.fit_review()
+        if checked and not self.task_panel.isHidden():
+            self.toggle_tasks(False)
+        self.review_layout.set_panel('inspector', checked, self.review_panel.width())
 
     def toggle_review_materials(self, checked):
-        self.review_layout.set_panel(0, checked, self.review_panel.width())
-        self.fit_review()
+        self.review_layout.set_panel('materials', checked, self.review_panel.width())
         (self.review_assets.search if checked else self.review_player).setFocus()
 
-    def change_review_preset(self, *_):
-        self.review_layout.set_preset(self.review_preset.currentData())
-        self.fit_review()
+    def restore_review_panel(self, key):
+        if key == 'materials':
+            self.toggle_review_materials(True)
+        else:
+            self.toggle_editor(True)
 
     def fit_review(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
-        materials, _player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
+        _materials, _player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
         self.tools.setVisible(inspector)
-        self.material_button.setChecked(materials)
-        self.edit_button.setChecked(inspector)
 
     def refresh_review_materials(self):
         if self.library_review.currentWidget() is not self.review_panel:
@@ -1473,13 +1469,6 @@ class Workspace(QWidget):
             menu.exec(position)
         finally:
             menu.deleteLater()
-
-    def show_highlights(self):
-        self.toggle_tasks(False)
-        self.toggle_editor(True)
-        self.tools.setCurrentWidget(self.highlights_page)
-        self.heat_next_check = 0
-        self.refresh_highlights()
 
     def save_heat_options(self, *_):
         self.heat_threshold_label.setText(f'峰值阈值 {self.heat_threshold.value()}%')
