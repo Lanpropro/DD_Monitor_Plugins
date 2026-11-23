@@ -485,7 +485,7 @@ class RangeChatTests(unittest.TestCase):
             self.assertFalse(preview.chat_error, preview.chat_error)
             preview.stop()
             self.assertIsNone(preview.core)
-            self.assertFalse(preview.chat.cache)
+            self.assertTrue(preview.chat.canvas.isNull())
         finally:
             preview.stop()
             host.close()

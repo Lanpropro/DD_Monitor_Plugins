@@ -1,4 +1,4 @@
-"""Full review timeline with independent seek, heat, range and marker hit areas."""
+"""Full review timeline with markers on the seek track."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
@@ -15,12 +15,12 @@ class ReviewTimeline(HomeTimeline):
         super().__init__()
         self.setMinimumHeight(145)
         self.setMaximumHeight(16777215)
-        self.setAccessibleName('素材时间轴，播放进度、弹幕热度、选区和标记')
-        self.setToolTip('拖动播放进度定位。点击或拖动选区端点，Ctrl＋点击可多选标记和端点。')
+        self.setAccessibleName('素材时间轴，含标记的播放进度、弹幕热度和选区')
+        self.setToolTip('拖动播放进度定位。点击标记选中，双击定位，Ctrl＋点击可多选。')
         self.endpoint_dragged = False
 
     def lane(self, index):
-        height = max(22, (self.height() - 30) / 4)
+        height = max(22, (self.height() - 30) / 3)
         return QRectF(83, 27 + index * height, max(1, self.width() - 95), height - 4)
 
     def track(self):
@@ -33,12 +33,18 @@ class ReviewTimeline(HomeTimeline):
         return self.lane(2)
 
     def marker_y(self):
-        return round(self.lane(3).top() + 8)
+        return round(self.track().top() + 23)
 
     def mousePressEvent(self, event):
         point = event.position()
         if not self.track().left() <= point.x() <= self.track().right():
             event.ignore()
+            return
+        marker = self.marker_at(point)
+        if event.button() == Qt.LeftButton and marker is not None:
+            self.setFocus(Qt.MouseFocusReason)
+            self.select_annotation(marker=marker, additive=bool(event.modifiers() & Qt.ControlModifier))
+            event.accept()
             return
         if (event.button() == Qt.LeftButton and not event.modifiers() & Qt.ControlModifier
                 and self.range_track().contains(point) and self.endpoint_at(point) is None):
@@ -70,7 +76,7 @@ class ReviewTimeline(HomeTimeline):
         text = theme.qcolor(theme.TEXT1)
         muted = theme.qcolor(theme.TEXT3)
         track = self.track()
-        for index, label in enumerate(('播放进度', '弹幕热度', '选区', '标记')):
+        for index, label in enumerate(('播放进度', '弹幕热度', '选区')):
             lane = self.lane(index)
             painter.setPen(muted)
             painter.drawText(QRectF(8, lane.y(), 68, lane.height()), Qt.AlignVCenter, label)
@@ -87,15 +93,17 @@ class ReviewTimeline(HomeTimeline):
             x = min(track.right() - label_width, max(track.left(), self.x_for(value) - label_width / 2))
             painter.drawText(QRectF(x, 0, label_width, 24), align | Qt.AlignVCenter,
                              timecode(value, milliseconds=precise))
-        y = track.center().y()
+        y = track.top() + 9
         position = self.x_for(self.position)
-        painter.fillRect(QRectF(track.left(), y-2, track.width(), 4), theme.qcolor(theme.CONTENT_HOVER))
+        painter.fillRect(QRectF(track.left(), y-3, track.width(), 6), theme.qcolor(theme.CONTENT_HOVER))
         width = max(0, min(track.width(), position - track.left()))
-        painter.fillRect(QRectF(track.left(), y-2, width, 4), accent)
+        painter.fillRect(QRectF(track.left(), y-3, width, 6), accent)
         if track.left() <= position <= track.right():
+            painter.fillRect(QRectF(position - 1, track.top(), 2, track.height()), text)
             painter.setBrush(text)
-            painter.setPen(QPen(accent, 1.5))
-            painter.drawEllipse(QPointF(position, y), 6, 6)
+            painter.setPen(Qt.NoPen)
+            painter.drawPolygon(QPolygonF([QPointF(position - 5, track.top()), QPointF(position + 5, track.top()),
+                                           QPointF(position, track.top() + 6)]))
 
         heat = self.heat_track()
         painter.save()
@@ -138,18 +146,19 @@ class ReviewTimeline(HomeTimeline):
 
         last_label = -100
         for index, marker in enumerate(self.markers):
-            x, y = self.x_for(marker['time']), self.marker_y()
+            x, marker_y = self.x_for(marker['time']), self.marker_y()
             if not track.left() <= x <= track.right():
                 continue
             selected = index in self.selected_markers
+            painter.fillRect(QRectF(x - .5, y + 3, 1, marker_y - y - 3), text if selected else accent)
             painter.setBrush(accent)
             painter.setPen(QPen(text, 1.5) if selected else Qt.NoPen)
-            painter.drawPolygon(QPolygonF([QPointF(x, y-4), QPointF(x+4, y),
-                                            QPointF(x, y+4), QPointF(x-4, y)]))
+            painter.drawPolygon(QPolygonF([QPointF(x, marker_y-4), QPointF(x+4, marker_y),
+                                            QPointF(x, marker_y+4), QPointF(x-4, marker_y)]))
             if x - last_label >= 75:
                 painter.setPen(text if selected else muted)
-                painter.drawText(QRectF(max(track.left(), min(x-28, track.right()-70)), y+4, 70, 16),
-                                 Qt.AlignCenter, painter.fontMetrics().elidedText(marker['title'], Qt.ElideRight, 68))
+                label = QRectF(max(track.left(), min(x+7, track.right()-70)), marker_y-8, 70, 16)
+                painter.drawText(label, Qt.AlignVCenter, painter.fontMetrics().elidedText(marker['title'], Qt.ElideRight, 68))
                 last_label = x
 
     def draw_range(self, painter, start, end, title, color):

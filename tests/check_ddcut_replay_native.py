@@ -246,6 +246,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         card = layer.cards['home-sc']
         assert card.name.text() == '本地用户' and card.avatar_image.pixmap is not None
         assert card.close_button.isVisible()
+        layer.presentation.configure({'super_chat_collapse_delay': 1})
+        wait_for(lambda: layer.presentation.is_collapsed('home-sc') and card.message.isHidden())
+        QTest.mouseClick(card.header, Qt.LeftButton)
+        wait_for(lambda: card.message.isVisible())
         assert all(event['kind'] != 'super_chat' for event in quick.preview.chat.events)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,8 @@ from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, me
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
 from .review_library import ReviewAvatar, ReviewLibrary
-from .review_layout import PANE_NAMES, WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
+from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewLayout, ReviewPlaybackBar, ReviewScreen,
+                            ReviewSurface, inspector_page)
 from .review_timeline import ReviewTimeline
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
@@ -95,7 +96,8 @@ class Preview(QWidget):
         self.chat = ReplayChat(self, replay_trace(trace_surface))
         self.chat_error = ''
         self.chat_timer = QTimer(self)
-        self.chat_timer.setInterval(33)
+        self.chat_timer.setTimerType(Qt.PreciseTimer)
+        self.chat_timer.setInterval(16)
         self.chat_timer.timeout.connect(self.tick_chat)
 
     def mouseReleaseEvent(self, event):
@@ -131,7 +133,8 @@ class Preview(QWidget):
             finally:
                 if trace:
                     trace.finish(position, enabled=self.chat.enabled, events=len(self.chat.events),
-                                 overlays=len(self.chat.visible), error=bool(self.chat_error))
+                                 overlays=len(self.chat.visible), layers=self.chat.layer_count,
+                                 error=bool(self.chat_error))
 
     def hideEvent(self, event):
         if self.super_chats is not None:
@@ -605,9 +608,15 @@ class Workspace(QWidget):
         middle_box.addWidget(self.review_screen, 1)
         self.review_playback = controls = ReviewPlaybackBar()
         transport, overlays = controls.transport, controls.options
-        button('−5', lambda: self.seek_position(self.preview.position() - 5), transport).setToolTip('后退 5 秒')
+        self.review_skip_back = HomeReview.add_button(transport, '后退 5 秒（长按连跳）', 'skip_back',
+                                                      lambda: self.skip_review(-5))
         self.play_button = HomeReview.add_button(transport, '播放', 'play', self.toggle_play)
-        button('+5', lambda: self.seek_position(self.preview.position() + 5), transport).setToolTip('前进 5 秒')
+        self.review_skip_forward = HomeReview.add_button(transport, '前进 5 秒（长按连跳）', 'skip_forward',
+                                                         lambda: self.skip_review(5))
+        for step in (self.review_skip_back, self.review_skip_forward):
+            step.setAutoRepeat(True)
+            step.setAutoRepeatDelay(340)
+            step.setAutoRepeatInterval(125)
         self.mute_button = HomeReview.add_button(transport, '开启声音', 'speaker_muted', self.toggle_mute)
         self.review_volume = SettingsSlider(fixed_width=False)
         self.review_volume.setRange(0, 100)
@@ -618,12 +627,8 @@ class Workspace(QWidget):
         transport.addWidget(self.review_volume)
         self.review_volume_value = SettingsValueLabel(f'{self.review_volume.value()}%')
         transport.addWidget(self.review_volume_value)
-        self.playback_rate = QComboBox()
-        for rate in (.5, 1, 1.5, 2, 5):
-            self.playback_rate.addItem(f'{rate:g}倍', rate)
-        self.playback_rate.setCurrentIndex(1)
-        self.playback_rate.setAccessibleName('回看播放速度')
-        self.playback_rate.currentIndexChanged.connect(self.change_playback_rate)
+        self.playback_rate = PlaybackRateSlider()
+        self.playback_rate.valueChanged.connect(self.change_playback_rate)
         transport.addWidget(self.playback_rate)
         self.position_label = ElidedLabel('00:00:00.000 / 00:00:00.000')
         self.position_label.setMinimumWidth(0)
@@ -1984,6 +1989,12 @@ class Workspace(QWidget):
         else:
             self.guard(lambda: self.preview.seek(position))
 
+    def skip_review(self, seconds):
+        if self.current:
+            target = max(0, min(self.current['duration'], self.timeline.position + seconds))
+            if target != self.timeline.position:
+                self.seek_position(target)
+
     def scan(self):
         def submit():
             options = self.service.options()
@@ -2521,7 +2532,7 @@ class Workspace(QWidget):
 
     def change_playback_rate(self, *_):
         if self.preview.core is not None:
-            self.preview.core.speed = self.playback_rate.currentData()
+            self.preview.core.speed = self.playback_rate.rate()
 
     def mode_changed(self, *_):
         self.encoding.setEnabled(self.mode.currentData() == 'precise')
@@ -2671,6 +2682,7 @@ class Workspace(QWidget):
 
     def update_review_playhead(self, position):
         if (self.current and self.preview is self.full_preview and self.timeline.dragging != 'seek'
+                and not (self.review_skip_back.isDown() or self.review_skip_forward.isDown())
                 and self.timeline.position != position):
             self.show_review_position(position)
 

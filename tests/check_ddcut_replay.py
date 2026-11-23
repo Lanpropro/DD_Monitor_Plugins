@@ -74,6 +74,30 @@ class ReplayDiagnosticsTests(unittest.TestCase):
             with patch.dict(os.environ, {'DDCUT_REPLAY_TRACE': '0'}):
                 self.assertIsNone(diagnostics.replay_trace('material'))
 
+    def test_review_markers_share_the_progress_track_without_blocking_seek(self):
+        timeline = ui.ReviewTimeline()
+        timeline.resize(720, 160)
+        timeline.set_duration(40)
+        timeline.markers = [{'time': 10, 'title': '标记 1'}, {'time': 20, 'title': '标记 2'}]
+        timeline.setAttribute(Qt.WA_DontShowOnScreen)
+        timeline.show()
+        try:
+            targets = []
+            timeline.seekRequested.connect(targets.append)
+            marks = [QPoint(round(timeline.x_for(row['time'])), timeline.marker_y()) for row in timeline.markers]
+            self.assertTrue(all(timeline.track().contains(point.x(), point.y()) for point in marks))
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=marks[0])
+            QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, pos=marks[1])
+            self.assertEqual(timeline.selected_markers, {0, 1})
+            self.assertFalse(targets)
+            QTest.mouseDClick(timeline, Qt.LeftButton, pos=marks[0])
+            self.assertEqual(targets, [10])
+            seek_point = QPoint(marks[1].x(), round(timeline.track().top() + 9))
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=seek_point)
+            self.assertAlmostEqual(targets[-1], 20, delta=.05)
+        finally:
+            timeline.close()
+
 
 class DDCutReplayTests(unittest.TestCase):
     def setUp(self):
@@ -482,6 +506,29 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertGreater(playback.y(), view.review_screen.geometry().bottom())
                 for widget in (view.play_button, view.mute_button, view.review_volume, view.playback_rate):
                     self.assertIs(widget.parentWidget(), playback.controls)
+                rate = view.playback_rate
+                self.assertEqual(rate.rate(), 1)
+                QTest.mouseClick(rate, Qt.LeftButton, pos=QPoint(rate.width() - rate.PADDING, 10))
+                self.assertEqual(rate.rate(), 5)
+                one = rate.PADDING + round((rate.width() - 2 * rate.PADDING) / rate.maximum())
+                QTest.mouseClick(rate, Qt.LeftButton, pos=QPoint(one, 10))
+                self.assertEqual(rate.rate(), 1)
+                with (patch.dict(view.current, {'duration': 40}), patch.object(view, 'loaded_duration', 40),
+                      patch.object(view.preview, 'seek') as seek):
+                    view.timeline.set_duration(40)
+                    view.show_review_position(0)
+                    step = view.review_skip_forward
+                    self.assertEqual(step.size(), view.play_button.size())
+                    QTest.mousePress(step, Qt.LeftButton)
+                    QTest.qWait(650)
+                    QTest.mouseRelease(step, Qt.LeftButton)
+                    targets = [call.args[0] for call in seek.call_args_list]
+                    self.assertGreaterEqual(len(targets), 3)
+                    self.assertEqual(targets, list(range(5, 5 * (len(targets) + 1), 5)))
+                    view.review_skip_back.click()
+                    seek.assert_called_with(targets[-1] - 5)
+                view.timeline.set_duration(first['duration'])
+                view.show_review_position(0)
                 self.assertIs(view.review_chat.parentWidget(), playback.overlays)
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())

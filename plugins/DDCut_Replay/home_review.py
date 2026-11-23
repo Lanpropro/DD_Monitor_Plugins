@@ -1,6 +1,6 @@
 """The compact controls for playback on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
@@ -192,9 +192,18 @@ class ReviewToolButton(NavigationButton):
     """Use the rail's icon treatment for playback and editing tools."""
 
     def _paint_icon(self, painter):
-        if self.kind not in ('play', 'pause', 'in_point', 'out_point', 'chat', 'speaker', 'speaker_muted', 'clear_all'):
+        if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
+                             'chat', 'speaker', 'speaker_muted', 'clear_all'):
             return super()._paint_icon(painter)
         color = icon_color(self)
+        if self.kind in ('skip_back', 'skip_forward'):
+            font = painter.font()
+            font.setPixelSize(12)
+            font.setWeight(QFont.DemiBold)
+            painter.setFont(font)
+            painter.setPen(color)
+            painter.drawText(QRectF(-10, -8, 20, 16), Qt.AlignCenter, '−5' if self.kind == 'skip_back' else '+5')
+            return
         if self.kind in ('play', 'pause'):
             painter.setBrush(color)
             painter.setPen(Qt.NoPen)
