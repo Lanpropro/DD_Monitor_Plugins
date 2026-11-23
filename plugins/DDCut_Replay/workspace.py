@@ -1356,7 +1356,8 @@ class Workspace(QWidget):
 
     def open_full_from_home(self):
         watch = self.home.watch
-        if not watch.entry:
+        if not watch.entry or not Path(watch.entry['path']).is_file():
+            self.browse_library('archive')
             return
         if watch.ready:
             paused = self.resume_position[1] if self.resume_position is not None else self.preview.core.pause

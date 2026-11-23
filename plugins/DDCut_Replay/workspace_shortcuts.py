@@ -36,6 +36,9 @@ class ShortcutIcon(QWidget):
             painter.drawEllipse(QRectF(2, 11, 5, 5))
             lines((6, 6), (16, 15))
             lines((6, 12), (16, 3))
+        elif self.kind == 'play':
+            painter.drawRoundedRect(QRectF(1.5, 2.5, 15, 13), 2, 2)
+            lines((7, 6), (12, 9), (7, 12), (7, 6))
         elif self.kind == 'image':
             painter.drawRoundedRect(QRectF(1.5, 2.5, 15, 13), 2, 2)
             painter.drawEllipse(QRectF(5, 5, 2, 2))

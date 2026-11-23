@@ -250,7 +250,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         QTest.mouseClick(card.close_button, Qt.LeftButton)
         wait_for(lambda: not layer.isVisible())
         assert 'home-sc' in layer.dismissed
-        quick.full.click()
+        shortcut = view.home.shortcuts.buttons[0]
+        assert shortcut.accessibleName() == '回看'
+        assert shortcut.x() < view.home.shortcuts.buttons[1].x()
+        QTest.mouseClick(shortcut, Qt.LeftButton)
         wait_for(lambda: view.resume_position is None and view.preview.position() > 4.8)
         assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1

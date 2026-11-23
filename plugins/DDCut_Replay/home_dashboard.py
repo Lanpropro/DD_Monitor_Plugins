@@ -127,8 +127,9 @@ class RecordingHome(QScrollArea):
         function_header.addWidget(self.plugin_settings)
         shortcuts_box.addLayout(function_header)
         self.shortcuts = WorkspaceShortcuts([
+            ('回看', 'play', view.open_full_from_home),
             ('剪辑工程', 'cut', view.show_projects), ('封面制作', 'image', view.open_cover),
-            ('外部输入', 'input', view.show_inputs), ('录制设置', 'settings', view.settings),
+            ('外部输入', 'input', view.show_inputs),
             ('后台任务', 'tasks', lambda checked=False: view.toggle_tasks()),
         ])
         shortcuts_box.addWidget(self.shortcuts)

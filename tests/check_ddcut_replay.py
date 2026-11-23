@@ -179,13 +179,17 @@ class DDCutReplayTests(unittest.TestCase):
         host.setCentralWidget(view)
         host.resize(2048, 1152)
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
-                         ['剪辑工程', '封面制作', '外部输入', '录制设置', '后台任务'])
+                         ['回看', '剪辑工程', '封面制作', '外部输入', '后台任务'])
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
         self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
         self.assertEqual(view.markers.objectName(), 'FollowList')
         try:
             host.show()
+            QTest.mouseClick(view.shortcuts.buttons[0], Qt.LeftButton)
+            self.assertIs(view.library_review.currentWidget(), view.listing)
+            self.assertEqual(view.category.value(), 'archive')
+            view.show_home()
             panel = view.recording_panel
             for mode in ('dark', 'light'):
                 ui.theme.apply(mode)
@@ -313,6 +317,10 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual(home.assets.max_columns, 4)
             self.assertGreater(home.assets.width(), width_before * 2)
             self.assertFalse(reopened.preferences['home_watch_visible'])
+            with patch.object(view, 'load_entry') as load:
+                QTest.mouseClick(home.shortcuts.buttons[0], Qt.LeftButton)
+                load.assert_called_once_with(home.watch.entry, start=home.watch.position, paused=True)
+            self.assertFalse(home.watch.isVisible())
             home.search.setFocus()
             QTest.keyClicks(home.search, 'recording-4')
             self.assertEqual(home.search.text(), 'recording-4')
