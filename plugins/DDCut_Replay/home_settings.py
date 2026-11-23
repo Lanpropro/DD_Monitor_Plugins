@@ -17,6 +17,7 @@ from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
 from .review_chat_settings import ReviewChatSliders
 from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
+from .settings_island_follow import NativeIslandFollow
 from .settings_navigation import SettingsIsland, SettingsRail
 
 
@@ -42,6 +43,7 @@ class HomeSettings(SettingsWindow):
         self.settings_pages.setObjectName('SettingsStack')
         pages.addWidget(self.settings_pages, 1)
         self.navigation_island = SettingsIsland(self)
+        self._island_follow = NativeIslandFollow() if QApplication.platformName() == 'windows' else None
         self.navigation = self.navigation_island.rail
         self.recording_options = None
 
@@ -49,7 +51,7 @@ class HomeSettings(SettingsWindow):
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
         self.independent_window.toggled.connect(self.set_independent_window)
         settings_row(window_rows, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
-        backdrop, appearance = self.make_page('总览背景')
+        backdrop, appearance = self.make_page('外观', section='总览背景')
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
         settings_row(appearance, '总览背景材质', '用于插件总览。此设置窗口沿用本体设置页的材质。', self.material)
@@ -75,7 +77,6 @@ class HomeSettings(SettingsWindow):
             label.setMargin(8)
             self.sample_columns.addWidget(label, width)
         playback.addWidget(self.sample)
-        playback.addSpacing(10)
 
         _, audio_rows = quick_review.group('弹幕与音量', '')
         self.super_chat = settings_toggle('显示醒目留言（SC）', view.hub.preferences.get('home_sc_enabled', True))
@@ -95,9 +96,7 @@ class HomeSettings(SettingsWindow):
         preset_rows.addWidget(self.review_layout)
         _, pane_rows = review.group('面板排布', '拖动缩略图中的面板换位。时间轴固定在下方。')
         self.pane_thumbnail = PaneOrderThumbnail(view.review_layout)
-        pane_rows.addSpacing(12)
         pane_rows.addWidget(self.pane_thumbnail)
-        pane_rows.addSpacing(12)
         _, preview = review.group('预览弹幕', '')
         preferences = view.hub.preferences
         self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
@@ -184,12 +183,12 @@ class HomeSettings(SettingsWindow):
         self.catalog = (
             ('录制', ICONS['recording'], (('本体录制', PATHS['monitor'], None),
                                        ('切片录制', PATHS['open_folder'], None))),
-            ('总览', PATHS['functions'], (('总览背景', ICONS['appearance'], backdrop),
-                                       ('快捷回看', PATHS['filter_all'], quick_review))),
+            ('总览', PATHS['functions'], (('快捷回看', PATHS['filter_all'], quick_review),)),
             ('创作', PATHS['layout'], (('素材预览', PATHS['filter_all'], review),
                                      ('剪辑工程', PATHS['wall_settings'], project),
                                      ('封面制作', ICONS['appearance'], cover))),
-            ('通用', PATHS['settings'], (('独立窗口', PATHS['pip'], window),)),
+            ('通用', PATHS['settings'], (('独立窗口', PATHS['pip'], window),
+                                       ('外观', ICONS['appearance'], backdrop))),
         )
         self.last_subpage = [0] * len(self.catalog)
         self.navigation.fill(self.catalog)
@@ -236,9 +235,9 @@ class HomeSettings(SettingsWindow):
         widget.setFocusProxy(control)
         return widget, control
 
-    def make_page(self, title, intro=''):
+    def make_page(self, title, intro='', *, section=''):
         page = SettingsGroups(title)
-        _, rows = page.group('', intro)
+        _, rows = page.group(section, intro)
         page.body.addStretch(1)
         self.settings_pages.addWidget(page)
         return page, rows
@@ -246,7 +245,6 @@ class HomeSettings(SettingsWindow):
     def make_workflow_page(self, title, intro, open_workspace):
         page, rows = self.make_page(title, intro)
         button = ActionButton('打开' + title)
-        rows.setContentsMargins(18, 12, 18, 12)
         rows.addWidget(button, 0, Qt.AlignLeft)
 
         def open_page():
@@ -333,14 +331,23 @@ class HomeSettings(SettingsWindow):
 
     def moveEvent(self, event):
         super().moveEvent(event)
-        if hasattr(self, 'navigation_island'):
+        follower = getattr(self, '_island_follow', None)
+        if hasattr(self, 'navigation_island') and not (follower and follower.moved):
             self.sync_navigation_island()
+
+    def nativeEvent(self, event_type, message):
+        follower = getattr(self, '_island_follow', None)
+        if follower is not None:
+            follower.handle(self, int(message))
+        return super().nativeEvent(event_type, message)
 
     def showEvent(self, event):
         super().showEvent(event)
         self.sync_navigation_island()
 
     def hideEvent(self, event):
+        if self._island_follow is not None:
+            self._island_follow.reset()
         self.navigation_island.hide()
         super().hideEvent(event)
 
@@ -352,6 +359,9 @@ class HomeSettings(SettingsWindow):
             return True
         return super().focusNextPrevChild(next)
 
+    def island_vertical_offset(self):
+        return (self.height() - self.navigation.height()) // 2 - 7
+
     def sync_navigation_island(self):
         island = self.navigation_island
         frame = self.frameGeometry()
@@ -359,8 +369,10 @@ class HomeSettings(SettingsWindow):
         area = self.screen().availableGeometry()
         if frame.intersects(area):
             x = max(x, area.left())
-        island.move(x, frame.top() + (self.height() - self.navigation.height()) // 2 - 7)
-        island.setVisible(self.isVisible() and not self.isMinimized())
+        island.move(x, frame.top() + self.island_vertical_offset())
+        visible = self.isVisible() and not self.isMinimized()
+        if visible != island.isVisible():
+            island.setVisible(visible)
 
     def save_wheel_shortcut(self, action):
         bindings = self.view.timeline.set_wheel_modifier(action, self.wheel_shortcuts[action].currentData())
