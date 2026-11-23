@@ -251,11 +251,18 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: not layer.isVisible())
         assert 'home-sc' in layer.dismissed
         shortcut = view.home.shortcuts.buttons[0]
-        assert shortcut.accessibleName() == '回看'
+        assert shortcut.accessibleName() == '素材预览'
         assert shortcut.x() < view.home.shortcuts.buttons[1].x()
         QTest.mouseClick(shortcut, Qt.LeftButton)
         wait_for(lambda: view.resume_position is None and view.preview.position() > 4.8)
         assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()
+        badge = view.review_screen.pause
+        wait_for(badge.isVisible)
+        assert (badge.geometry().center() - view.preview.geometry().center()).manhattanLength() <= 2
+        QTest.mouseClick(view.preview, Qt.LeftButton, pos=view.preview.rect().center())
+        wait_for(lambda: not view.preview.core.pause and badge.isHidden())
+        view.preview.core.command('keypress', 'MBTN_LEFT')
+        wait_for(lambda: view.preview.core.pause and badge.isVisible())
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
         assert not view.chat_enabled.isChecked()
         layout = view.review_layout

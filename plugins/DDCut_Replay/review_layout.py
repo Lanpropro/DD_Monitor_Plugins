@@ -1,6 +1,8 @@
 """Resizable material review panes and their saved proportions."""
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QScrollArea, QSplitter, QWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout, QWidget
+
+from ddm.playback_badges import PauseIndicator
 
 PRESETS = {
     'standard': ('标准', .19, .20, .27),
@@ -8,6 +10,33 @@ PRESETS = {
     'video': ('画面优先', 0, 0, .25),
 }
 WIDE_REVIEW = 990
+
+
+class ReviewSurface(QWidget):
+    resized = Signal()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resized.emit()
+
+
+class ReviewScreen(QWidget):
+    def __init__(self, preview):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(preview)
+        self.pause = PauseIndicator(self)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.pause.move((self.width() - self.pause.width()) // 2, (self.height() - self.pause.height()) // 2)
+
+    def set_paused(self, paused):
+        if paused and self.pause.isHidden():
+            self.pause.start()
+        elif not paused and not self.pause.isHidden():
+            self.pause.stop()
 
 
 def inspector_page(content):

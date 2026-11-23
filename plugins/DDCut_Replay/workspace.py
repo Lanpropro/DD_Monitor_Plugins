@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, 
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QMessageBox)
 
 from ddm import theme
+from ddm.playback_controls import DanmakuSettingsButton
 from ddm.search import matches_query
 from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
@@ -21,8 +22,8 @@ from .timeline import TimeInput, timecode
 from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, media_kind, media_type
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
-from .review_library import ReviewLibrary, ReviewSurface
-from .review_layout import PRESETS, WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, inspector_page
+from .review_library import ReviewAvatar, ReviewLibrary
+from .review_layout import PRESETS, WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
 from .review_timeline import ReviewTimeline
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
@@ -263,7 +264,16 @@ class Workspace(QWidget):
             QLabel#replayWorkspaceTitle {{
                 color: {theme.TEXT1}; font-size: {theme.FONT_HEADING + 4}px; font-weight: 700;
             }}
-            #replayReview {{background: {stage};}}
+            #replayReview, #replayReviewHeader {{background: transparent; border: none;}}
+            #replayReviewHeader QPushButton {{
+                background: transparent; border: 1px solid transparent; border-radius: 6px; color: {theme.TEXT2};
+            }}
+            #replayReviewHeader QPushButton:hover {{background: {theme.CONTENT_HOVER};}}
+            #replayReviewHeader QPushButton:checked {{color: {theme.ACCENT}; border-bottom-color: {theme.ACCENT};}}
+            #replayReviewHeader QPushButton:focus {{border-color: {theme.ACCENT};}}
+            #replayReviewHeader QPushButton[breadcrumb="true"] {{color: {theme.ACCENT}; padding: 0 3px;}}
+            #replayReviewHeader QComboBox {{background: transparent; border: 1px solid transparent;}}
+            #replayReviewHeader QComboBox:hover, #replayReviewHeader QComboBox:focus {{border-color: {theme.BORDER_STRONG};}}
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
                 background: {theme.CONTENT_HOVER};
             }}
@@ -336,15 +346,24 @@ class Workspace(QWidget):
             QLabel#replayShortcutText {{color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 600;}}
             QLabel#replayShortcutArrow {{color: {theme.TEXT2}; font-size: {theme.FONT_HEADING}px;}}
             QListWidget#replayMaterialList {{
-                background: {theme.CONTENT}; border: 0; outline: none;
+                background: transparent; border: 0; outline: none;
                 font-size: {theme.FONT_BODY}px;
             }}
-            QListWidget#replayMaterialList::item {{
-                padding: 7px; border-radius: {theme.RADIUS_MD}px;
-                color: {theme.TEXT1};
+            QListWidget#replayMaterialList::item, QListWidget#replayMaterialList::item:selected {{
+                background: transparent; border: none;
             }}
-            QListWidget#replayMaterialList::item:hover {{background: {theme.CONTENT_HOVER};}}
-            QListWidget#replayMaterialList::item:selected {{background: {theme.ACCENT_SOFT}; color: {theme.TEXT1};}}
+            #replayMaterialCard {{
+                background: {stage}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
+            }}
+            #replayMaterialCard[active="true"] {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
+            #replayMaterialTitle {{color: {theme.TEXT1}; font-weight: 650;}}
+            #replayMaterialKind {{
+                color: {theme.TEXT2}; background: {theme.CONTENT_HOVER}; border-radius: 4px; padding: 0 5px;
+            }}
+            #replayMaterialKind[live="true"] {{color: {theme.PINK};}}
+            #replayReviewAvatar[placeholder="true"] {{
+                background: {theme.CONTENT_HOVER}; color: {theme.TEXT2}; border-radius: 8px; font-weight: 650;
+            }}
             QLabel#replayMediaCover {{
                 background: {theme.BG}; color: {theme.TEXT3};
                 border-radius: {theme.RADIUS_MD}px;
@@ -484,17 +503,28 @@ class Workspace(QWidget):
         layout.setSpacing(8)
         self.library_review.addWidget(self.review_panel)
         self.review_panel.hide()
-        row = QHBoxLayout()
-        self.review_back = button('← 首页', self.return_from_review, row)
+        header = QWidget(objectName='replayReviewHeader')
+        row = QHBoxLayout(header)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(5)
+        self.review_home_link = button('首页', self.show_home, row)
+        self.review_home_link.setProperty('breadcrumb', True)
+        self.review_home_separator = QLabel('›', objectName='SettingsHint')
+        row.addWidget(self.review_home_separator)
+        self.review_home_link.hide()
+        self.review_home_separator.hide()
+        self.review_back = button('首页', self.return_from_review, row)
+        self.review_back.setProperty('breadcrumb', True)
+        row.addWidget(QLabel('›', objectName='SettingsHint'))
         heading = ElidedLabel('素材预览')
-        heading.setObjectName('SettingsTitle')
+        heading.setObjectName('SettingsBreadcrumb')
         row.addWidget(heading, 1)
-        self.material_button = button('素材列表', self.toggle_review_materials, row)
+        self.material_button = HomeReview.add_button(row, '素材列表', 'layout', self.toggle_review_materials)
         self.material_button.setCheckable(True)
-        self.edit_button = button('检查器', self.toggle_editor, row)
+        self.edit_button = HomeReview.add_button(row, '检查器', 'wall_settings', self.toggle_editor)
         self.edit_button.setCheckable(True)
-        self.highlights_button = button('弹幕亮点', self.show_highlights, row)
-        row.addWidget(QLabel('布局'))
+        self.highlights_button = HomeReview.add_button(row, '弹幕亮点', 'monitor', self.show_highlights)
+        row.addWidget(QLabel('布局', objectName='SettingsHint'))
         self.review_preset = QComboBox()
         self.review_preset.setAccessibleName('素材预览布局')
         for key, (label, *_ratios) in PRESETS.items():
@@ -502,7 +532,12 @@ class Workspace(QWidget):
         row.addWidget(self.review_preset)
         self.review_tasks = button('后台任务', self.toggle_tasks, row)
         self.review_tasks.setCheckable(True)
-        layout.addLayout(row)
+        self.review_settings = DanmakuSettingsButton()
+        self.review_settings.setAccessibleName('插件设置')
+        self.review_settings.setToolTip('插件设置')
+        self.review_settings.clicked.connect(self.open_home_settings)
+        row.addWidget(self.review_settings)
+        layout.addWidget(header)
         self.review_layout = ReviewLayout(self.hub.preferences, lambda: self.guard(self.hub.save))
         self.review_preset.setCurrentIndex(self.review_preset.findData(self.review_layout.profile))
         self.review_preset.currentIndexChanged.connect(self.change_review_preset)
@@ -525,12 +560,18 @@ class Workspace(QWidget):
         middle_box.addLayout(identity)
         self.review_state = ElidedLabel('请先选择素材')
         self.review_state.setObjectName('SettingsHint')
-        middle_box.addWidget(self.review_state)
+        author = QHBoxLayout()
+        self.review_avatar = ReviewAvatar(18, middle)
+        self.review_avatar.hide()
+        author.addWidget(self.review_avatar)
+        author.addWidget(self.review_state, 1)
+        middle_box.addLayout(author)
         self.full_preview = self.preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True)
         self.preview.setMinimumSize(0, 80)
         self.preview.clicked.connect(self.toggle_play)
         self.preview.positionChanged.connect(self.update_review_playhead)
-        middle_box.addWidget(self.preview, 1)
+        self.review_screen = ReviewScreen(self.preview)
+        middle_box.addWidget(self.review_screen, 1)
         controls = ReviewPlaybackBar()
         transport, playback = controls.transport, controls.options
         self.play_button = HomeReview.add_button(transport, '播放', 'play', self.toggle_play)
@@ -1981,7 +2022,10 @@ class Workspace(QWidget):
         page = self.library_review.currentWidget()
         if page is not self.review_panel:
             self.review_origin = self.listing if page is self.listing else self.home
-        self.review_back.setText('← 录像库' if self.review_origin is self.listing else '← 首页')
+        from_library = self.review_origin is self.listing
+        self.review_home_link.setVisible(from_library)
+        self.review_home_separator.setVisible(from_library)
+        self.review_back.setText('录像库' if from_library else '首页')
         self.chat_anchor = None
         self.live_source = live_source
         self.pending_review = ''
@@ -1989,6 +2033,7 @@ class Workspace(QWidget):
         self.pending_live = None
         self.resume_position = None
         self.current = None
+        self.review_screen.set_paused(False)
         self.preview.stop()
         watch = self.home.watch
         if home:
@@ -2000,6 +2045,7 @@ class Workspace(QWidget):
         self.review_title.setText(entry['title'])
         self.review_title.setToolTip(entry['path'])
         room = entry.get('room') or {}
+        self.review_avatar.set_author(entry, room)
         mode = '录制中 · 时间轴持续增长' if live_source else media_type(entry)
         self.review_state.setText(' · '.join(filter(None, (room.get('uname'), mode, date_range(entry).split('\n')[0],
                                                          '画面已含弹幕' if entry.get('chat_burned') else ''))))
@@ -2496,7 +2542,12 @@ class Workspace(QWidget):
 
     def toggle_play(self):
         if self.preview.core:
-            self.guard(lambda: setattr(self.preview.core, 'pause', not self.preview.core.pause))
+            def toggle():
+                core = self.preview.core
+                core.pause = not core.pause
+                if self.preview is self.full_preview:
+                    self.review_screen.set_paused(core.pause)
+            self.guard(toggle)
 
     def toggle_mute(self):
         if self.preview.core:
@@ -2564,6 +2615,7 @@ class Workspace(QWidget):
                 self.chat_count.setText('画面弹幕：' + self.preview.chat_error)
             if self.preview.core and self.preview is self.full_preview:
                 paused = self.preview.core.pause
+                self.review_screen.set_paused(paused)
                 kind = 'play' if paused else 'pause'
                 if self.play_button.kind != kind:
                     self.play_button.kind = kind

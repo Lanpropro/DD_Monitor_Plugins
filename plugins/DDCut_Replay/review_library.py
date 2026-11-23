@@ -1,22 +1,73 @@
 """Independent material navigation inside the recording review page."""
 from PySide6.QtCore import Qt, QSize, Signal
-from PySide6.QtGui import QBrush, QIcon
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
 
-from ddm import theme
 from ddm.search import matches_query
-from ddm.ui import HintLabel, SegmentedControl, TitleLabel
+from ddm.ui import ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap
 
-from .library_widgets import media_type, picture
+from .library_widgets import MediaCover, media_type, picture
 from .timeline import timecode
 
 
-class ReviewSurface(QWidget):
-    resized = Signal()
+class ReviewAvatar(QLabel):
+    def __init__(self, size, parent):
+        super().__init__(parent, objectName='replayReviewAvatar')
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignCenter)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.resized.emit()
+    def set_author(self, artwork, room):
+        name = str(room.get('uname') or '')
+        face = picture(artwork, 'avatar_path', room) if name else None
+        self.setVisible(bool(name))
+        if face and not face.isNull():
+            self.setPixmap(circular_pixmap(face, self.width()))
+        else:
+            self.setText(name[:1])
+        self.setProperty('placeholder', bool(name and not face))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
+class ReviewMaterialCard(QFrame):
+    def __init__(self, title, name, status, duration, artwork, room, *, live):
+        super().__init__(objectName='replayMaterialCard')
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(9)
+        self.thumbnail = MediaCover(picture(artwork, 'cover_path', room), '', duration)
+        self.thumbnail.setFixedSize(96, 54)
+        self.thumbnail.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        row.addWidget(self.thumbnail)
+        details = QWidget()
+        details.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        labels = QVBoxLayout(details)
+        labels.setContentsMargins(0, 0, 0, 0)
+        labels.setSpacing(0)
+        self.title = ElidedLabel(title)
+        self.title.setObjectName('replayMaterialTitle')
+        labels.addWidget(self.title)
+        author = QHBoxLayout()
+        author.setSpacing(4)
+        self.avatar = ReviewAvatar(16, self)
+        self.avatar.set_author(artwork, room)
+        author.addWidget(self.avatar)
+        author_label = ElidedLabel(name)
+        author_label.setObjectName('SettingsHint')
+        author_label.setVisible(bool(name))
+        author.addWidget(author_label, 1)
+        labels.addLayout(author)
+        badge = QLabel(status, objectName='replayMaterialKind')
+        badge.setProperty('live', live)
+        labels.addWidget(badge, 0, Qt.AlignLeft)
+        row.addWidget(details, 1)
+
+    def set_active(self, active):
+        if self.property('active') == active:
+            return
+        self.setProperty('active', active)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
 
 class ReviewLibrary(QFrame):
@@ -57,7 +108,6 @@ class ReviewLibrary(QFrame):
         self.list = QListWidget()
         self.list.setObjectName('replayMaterialList')
         self.list.setAccessibleName('回看素材')
-        self.list.setIconSize(QSize(84, 48))
         self.list.setSpacing(3)
         self.list.setTextElideMode(Qt.ElideRight)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -70,7 +120,6 @@ class ReviewLibrary(QFrame):
         self.empty.setAlignment(Qt.AlignCenter)
         box.addWidget(self.empty, 1)
         self.filter()
-        theme.signals().changed.connect(self.filter)
 
     def set_entries(self, archive, live):
         entries = {'archive': tuple(self.describe(row['path'], row, False) for row in archive),
@@ -89,7 +138,7 @@ class ReviewLibrary(QFrame):
         status = entry.get('state_label', '正在录制') if live else media_type(entry)
         duration = timecode(entry['duration']) if not live and entry.get('duration') else ''
         query = ' '.join(str(value) for value in (title, name, entry.get('path', ''), room.get('room_id', '')))
-        artwork = {key: entry[key] for key in ('cover_path',) if key in entry}
+        artwork = {key: entry[key] for key in ('cover_path', 'avatar_path') if key in entry}
         return (identity, title, name, status, duration, query, artwork, room)
 
     def render(self, *_):
@@ -99,16 +148,17 @@ class ReviewLibrary(QFrame):
         self.kind.setVisible(self.shown_kind == 'archive')
         self.list.clear()
         for identity, title, name, status, duration, query, artwork, room in self.entries[self.shown_kind]:
-            item = QListWidgetItem(title + '\n' + ' · '.join(filter(None, (name, status, duration))))
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, identity)
             item.setData(Qt.UserRole + 1, query)
             item.setData(Qt.UserRole + 2, status)
-            item.setSizeHint(QSize(0, 60))
-            item.setToolTip('\n'.join(filter(None, (title, name, status, duration))))
-            cover = picture(artwork, 'cover_path', room)
-            if cover and not cover.isNull():
-                item.setIcon(QIcon(cover))
+            details = tuple(filter(None, (title, name, status, duration)))
+            item.setData(Qt.AccessibleTextRole, ' · '.join(details))
+            item.setToolTip('\n'.join(details))
+            item.setSizeHint(QSize(0, 70))
             self.list.addItem(item)
+            card = ReviewMaterialCard(title, name, status, duration, artwork, room, live=self.shown_kind == 'live')
+            self.list.setItemWidget(item, card)
         self.filter()
         self.list.doItemsLayout()
         bar.setValue(self.scroll.get(self.shown_kind, 0))
@@ -123,7 +173,7 @@ class ReviewLibrary(QFrame):
             visible = current or ((not kind or kind == item.data(Qt.UserRole + 2))
                                   and matches_query(item.data(Qt.UserRole + 1), query))
             item.setHidden(not visible)
-            item.setBackground(QBrush(theme.qcolor(theme.ACCENT_SOFT)) if current else QBrush())
+            self.list.itemWidget(item).set_active(current)
             count += visible
             if current:
                 self.list.setCurrentItem(item)

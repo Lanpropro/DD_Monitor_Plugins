@@ -26,7 +26,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QPalette
+from PySide6.QtGui import QFont, QFontDatabase, QImage, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
@@ -179,7 +179,7 @@ class DDCutReplayTests(unittest.TestCase):
         host.setCentralWidget(view)
         host.resize(2048, 1152)
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
-                         ['回看', '剪辑工程', '封面制作', '外部输入', '后台任务'])
+                         ['素材预览', '剪辑工程', '封面制作', '外部输入', '后台任务'])
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
         self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
@@ -382,6 +382,13 @@ class DDCutReplayTests(unittest.TestCase):
                  'segments': [dict(duration=4)]}
         other = {**self.entry, 'path': str(self.root/'second.m3u8'), 'title': '第二段录像',
                  'segments': [dict(duration=4)]}
+        for entry, (width, height) in ((first, (48, 96)), (other, (160, 56))):
+            image = QImage(width, height, QImage.Format_RGB32)
+            image.fill(Qt.cyan)
+            path = self.root / f'cover-{width}.png'
+            self.assertTrue(image.save(str(path)))
+            entry['cover_path'] = str(path)
+        first.update(room={'uname': '本地主播'}, avatar_path=first['cover_path'])
         generated = {**other, 'path': str(self.root/'generated.mp4'), 'title': '已导出成品', 'kind': 'clip'}
         current = {**other, 'path': str(self.root/'active.m3u8'), 'title': '正在录制'}
         source = dict(source_id='live', session_id='active', state='recording', room={'uname': '当前主播'},
@@ -409,7 +416,21 @@ class DDCutReplayTests(unittest.TestCase):
                 assets = view.review_assets
                 self.assertTrue(assets.isVisible() and view.review_player.isVisible() and view.inspector.isVisible())
                 self.assertGreaterEqual(assets.width(), 270)
-                self.assertGreaterEqual(assets.list.iconSize().width(), 80)
+                cards = [assets.list.itemWidget(assets.list.item(index)) for index in range(assets.list.count())]
+                self.assertEqual({(card.thumbnail.width(), card.thumbnail.height()) for card in cards}, {(96, 54)})
+                for card in cards:
+                    self.assertEqual(card.thumbnail.x(), card.layout().contentsRect().left())
+                    self.assertGreater(card.title.mapTo(card, QPoint()).x(), card.thumbnail.geometry().right())
+                card = assets.list.itemWidget(assets.list.currentItem())
+                self.assertTrue(card.property('active') and card.avatar.isVisible())
+                self.assertFalse(card.avatar.pixmap().isNull())
+                self.assertFalse(view.review_avatar.pixmap().isNull())
+                self.assertEqual(view.review_back.text(), '首页')
+                self.assertTrue(view.review_home_link.isHidden())
+                QTest.mouseClick(view.review_settings, Qt.LeftButton)
+                settings = view.findChild(QDialog, 'replayPluginSettings')
+                self.assertTrue(settings.isVisible())
+                settings.accept()
                 previous_width = assets.width()
                 view.resize(1920, 900)
                 APP.processEvents()
@@ -546,6 +567,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(view.listing.isHidden())
                 self.assertTrue(view.filters.isHidden())
                 self.assertTrue(view.inspector.isVisible())
+                self.assertEqual(view.review_back.text(), '录像库')
+                self.assertTrue(view.review_home_link.isVisible())
                 self.assertGreater(view.preview.width(), view.review_panel.width() * .5)
                 self.assertLess(view.timeline.track().bottom(), view.timeline.heat_track().top())
                 self.assertLess(view.timeline.heat_track().bottom(), view.timeline.range_track().top())
