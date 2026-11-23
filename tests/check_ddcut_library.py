@@ -150,6 +150,35 @@ class LibraryTests(unittest.TestCase):
             data.deletion_plan([dict(path=str(foreign))], [])
         self.assertTrue(foreign.exists())
 
+    def test_hls_delete_can_retry_after_a_file_is_locked(self):
+        archive = self.archive()
+        playlist = Path(archive['path'])
+        metadata = playlist.with_name('recording.json')
+        part = playlist.with_name('part.ts')
+        unlink = Path.unlink
+
+        def remove(path, **kwargs):
+            if path == locked:
+                raise PermissionError('file is in use')
+            unlink(path, **kwargs)
+
+        for locked in (playlist, metadata):
+            with self.subTest(locked=locked.name):
+                plans = data.deletion_plan([archive], [archive])
+                with patch.object(Path, 'unlink', remove):
+                    result = data.delete_files(media.Job('delete', 'library_delete'), plans)
+                self.assertTrue(result['errors'])
+                self.assertFalse(result['removed'])
+                self.assertTrue(metadata.is_file())
+                self.assertEqual(playlist.is_file(), locked == playlist)
+                self.assertFalse(part.is_file())
+
+        plans = data.deletion_plan([archive], [archive])
+        result = data.delete_files(media.Job('retry', 'library_delete'), plans)
+        self.assertEqual(result['removed'], [archive['path']])
+        self.assertFalse(result['errors'])
+        self.assertFalse(metadata.exists())
+
     def test_cancel_failure_retains_unfinished_entries_and_reimport_survives_restart(self):
         first, second = self.entry('one'), self.entry('two')
         hub = media.TaskHub(self.root/'hub')

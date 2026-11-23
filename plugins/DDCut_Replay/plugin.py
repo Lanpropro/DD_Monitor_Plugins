@@ -1,15 +1,22 @@
 """DDCut Replay entry point for the host's single-file loader."""
+import json
 import os
 import sys
 from weakref import WeakSet
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QRect, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMessageBox, QStyle, QToolBar, QToolButton
 
 from ddm import config
 from ddm import plugins as api
+from ddm.online import version_key
+from ddm.version import VERSION as APP_VERSION
+
+_minimum_app_version = json.loads(Path(__file__).with_name('plugin.json').read_text(encoding='utf-8'))['min_app_version']
+if version_key(APP_VERSION) < version_key(_minimum_app_version):
+    raise RuntimeError(f'此插件需要本体 {_minimum_app_version} 或更高版本')
 
 __path__ = [os.path.dirname(__file__)]
 __package__ = __name__
@@ -151,6 +158,44 @@ class DDCutReplay(api.Plugin):
         self.settings_panels.add(panel)
         return panel
 
+    def recording_settings_view(self, parent, controls):
+        if self.service is None or not self.takes_over_recording_settings():
+            return None
+        from .recording_settings import RecordingOptions
+        panel = RecordingOptions(self, parent, controls=controls)
+        self.settings_panels.add(panel)
+        return panel
+
+    def takes_over_recording_settings(self):
+        return self.hub.preferences.get('takeover_recording_settings', True)
+
+    def independent_window_enabled(self):
+        return self.hub.preferences.get('independent_window', False)
+
+    def save_presentation_preference(self, key, enabled):
+        preferences = self.hub.preferences
+        had_preference = key in preferences
+        previous = preferences.get(key)
+        preferences[key] = enabled
+        try:
+            self.hub.save()
+        except OSError:
+            if had_preference:
+                preferences[key] = previous
+            else:
+                del preferences[key]
+            raise
+
+    def set_independent_window(self, enabled):
+        self.save_presentation_preference('independent_window', enabled)
+        if self.workspace is not None and self.workspace.isVisible():
+            QTimer.singleShot(0, self.workspace, self._apply_window_mode)
+
+    def _apply_window_mode(self):
+        if self.workspace is not None and self.workspace.isVisible():
+            if self.workspace.isWindow() != self.independent_window_enabled():
+                self.open()
+
     def on_event(self, event, payload):
         if event != api.EVENT_DANMAKU or self.hub is None or self.hub.closed:
             return
@@ -169,19 +214,35 @@ class DDCutReplay(api.Plugin):
             QMessageBox.information(self.context.window, '需要配套开发版本',
                 '本体缺少录制服务接口 v1。请使用 DDCut Replay 配套本体源码；仅安装插件不会增加宿主接口。')
             return
-        show = getattr(self.context, 'show_workspace', None)
-        if show is None:
+        independent = self.independent_window_enabled()
+        show_embedded = getattr(self.context, 'show_workspace', None)
+        if not independent and show_embedded is None:
             self.action.setChecked(False)
             QMessageBox.information(self.context.window, '需要配套开发版本', '本体缺少嵌入式工作区接口，请更新配套本体。')
             return
         if self.workspace is None:
             self.workspace = Workspace(self)
             self.workspace.closed.connect(self._workspace_closed)
-        if show(self.workspace):
+        workspace = self.workspace
+        if workspace.isVisible() and workspace.isWindow() != independent:
+            workspace.close()
+        if independent:
+            if not workspace.isWindow():
+                workspace.setParent(None, Qt.Window)
+                area = self.context.window.screen().availableGeometry()
+                bounds = QRect(0, 0, min(area.width(), 1200), min(area.height() - 48, 800))
+                bounds.moveCenter(area.center())
+                workspace.setGeometry(bounds)
+            if workspace.isMinimized():
+                workspace.setWindowState(workspace.windowState() & ~Qt.WindowMinimized)
+            workspace.show()
+            workspace.raise_()
+            workspace.activateWindow()
+        if independent or show_embedded(workspace):
             self.action.setChecked(True)
-            self.workspace.refresh_sources()
-            self.workspace.scan()
-            self.workspace.show_home()
+            workspace.refresh_sources()
+            workspace.scan()
+            workspace.show_home()
         else:
             self.action.setChecked(False)
 

@@ -53,13 +53,7 @@ class RealtimeTests(unittest.TestCase):
         owner = SimpleNamespace(context=SimpleNamespace(window=host),hub=hub,
             service=SimpleNamespace(sources=lambda:[],options=lambda:{'ffmpeg':ffmpeg}),
             preview_server=SimpleNamespace(source_url=lambda path:path))
-        def headless(view,path):
-            from ddm.player import EMBEDDED_OPTIONS
-            import mpv
-            view.stop()
-            view.core = mpv.MPV(**EMBEDDED_OPTIONS,vo='null',ao='null',pause=True,keep_open=True)
-            view.core.play(str(path))
-        with nullcontext() if args.native else patch.object(ui.Preview,'load',headless):
+        with nullcontext() if args.native else patch.object(ui.Preview, 'load', fixtures.load_headless_preview):
             view = ui.Workspace(owner)
             host.setCentralWidget(view)
             host.resize(1440,900)

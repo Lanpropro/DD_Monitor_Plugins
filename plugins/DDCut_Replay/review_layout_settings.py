@@ -1,11 +1,10 @@
 """Visual presets and position selectors for the material preview workspace."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ddm import theme
-from ddm.settings_layout import SettingsSection
-from ddm.ui import ActionButton, HintLabel
+from ddm.ui import ActionButton, HintLabel, SelectControl
 
 from .review_layout import PANE_NAMES, PRESETS
 
@@ -64,15 +63,17 @@ class LayoutThumbnail(QWidget):
             p.drawLine(int(timeline.left()+5), int(y), int(timeline.right()-5), int(y))
 
 
-class ReviewLayoutSettings(SettingsSection):
+class ReviewLayoutSettings(QWidget):
     def __init__(self, layout):
-        super().__init__('素材预览布局')
+        super().__init__()
         self.layout_model = layout
         self.choices = {}
         self.thumbnails = []
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 12, 0, 12)
         cards = QHBoxLayout()
         cards.setSpacing(8)
-        self.grid.addLayout(cards, 0, 0, 1, 3)
+        grid.addLayout(cards, 0, 0, 1, 3)
         for profile, (label, *_ratios) in PRESETS.items():
             card = ActionButton()
             card.setObjectName('replayLayoutChoice')
@@ -97,15 +98,15 @@ class ReviewLayoutSettings(SettingsSection):
 
         self.positions = []
         for position, title in enumerate(('左侧', '中间', '右侧')):
-            self.grid.addWidget(HintLabel(title), 1, position)
-            control = QComboBox()
+            grid.addWidget(HintLabel(title), 1, position)
+            control = SelectControl()
             control.setAccessibleName(title + '面板')
             for key, name in PANE_NAMES.items():
                 control.addItem(name, key)
             control.currentIndexChanged.connect(lambda _, position=position, control=control:
                                                 layout.swap_pane(position, control.currentData()))
-            self.grid.addWidget(control, 2, position)
-            self.grid.setColumnStretch(position, 1)
+            grid.addWidget(control, 2, position)
+            grid.setColumnStretch(position, 1)
             self.positions.append(control)
         layout.configurationChanged.connect(self.sync)
         self.sync()

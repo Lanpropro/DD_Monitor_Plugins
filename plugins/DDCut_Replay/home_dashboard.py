@@ -6,6 +6,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from ddm import theme
 from ddm.search import matches_query
 from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ActionButton, ElidedLabel, HintLabel, TitleLabel
@@ -14,6 +15,7 @@ from ddm.ui.progress import SettingsProgressBar
 from .library_data import human_size
 from .library_widgets import MediaCard, MediaGrid, media_kind
 from .home_review import HomeReview
+from .home_appearance import OverviewSurface, overview_appearance, translucent
 from .recording_home import RecordingPanel
 from .timeline import timecode
 from .workspace_shortcuts import ShortcutIcon, WorkspaceShortcuts
@@ -91,7 +93,8 @@ class RecordingHome(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.view = view
-        dashboard = QWidget(objectName='replayDashboard')
+        dashboard = self.dashboard = OverviewSurface(view.owner.context)
+        dashboard.setObjectName('replayDashboard')
         self.setWidget(dashboard)
         box = QVBoxLayout(dashboard)
         box.setContentsMargins(0, 0, 4, 4)
@@ -191,9 +194,18 @@ class RecordingHome(QScrollArea):
         self.placement = None
         self.disk = None
         self.set_watch_visible(self.watch_visible)
+        self.apply_overview_appearance()
+        theme.signals().changed.connect(self.apply_overview_appearance)
         self.search.textChanged.connect(self.filter_assets)
         self.kind.currentIndexChanged.connect(self.filter_assets)
         self.fit()
+
+    def apply_overview_appearance(self, *_):
+        material, opacity, placement = overview_appearance(self.view.hub.preferences)
+        self.lower.setDirection(QBoxLayout.RightToLeft if placement == 'watch' else QBoxLayout.LeftToRight)
+        self.dashboard.set_material(material, opacity)
+        panel = translucent(theme.CONTENT, max(52, opacity)) if material == 'glass' else ''
+        self.setStyleSheet(f'#replayHomeSection, #replayOverviewMetric {{background: {panel};}}' if panel else '')
 
     def fit(self):
         width = self.viewport().width()

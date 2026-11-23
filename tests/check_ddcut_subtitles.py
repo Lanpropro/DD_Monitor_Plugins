@@ -153,6 +153,10 @@ assert not any(name.startswith('PySide6') for name in sys.modules)
         self.assertFalse(list((self.root/'work').glob('project-*')))
 
     def test_subtitle_panel_srt_timeline_history_and_full_recording(self):
+        if not args.native:
+            preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
+            preview.start()
+            self.addCleanup(preview.stop)
         hub = media.TaskHub(self.root/'subtitle-ui')
         host = QMainWindow()
         host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)

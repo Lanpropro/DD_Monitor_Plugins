@@ -1,6 +1,7 @@
 """Actual Qt workspace foundation and host recording settings regression."""
 import argparse
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -19,9 +20,11 @@ ROOT = Path(__file__).resolve().parents[1] if Path(__file__).parent.name == 'tes
 sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
-from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QWidget
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QAction, QColor, QImage, QPainter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QMainWindow, QPushButton, QStyle, QVBoxLayout,
+                               QStyleOptionViewItem, QWidget)
 from ddm import theme
 from ddm.config import DEFAULT_SETTINGS
 from ddm.dialogs import SettingsDialog
@@ -171,9 +174,16 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(self.owner.settings_panels)
             page = dialog.recording_page
             panel, = tuple(self.owner.settings_panels)
-            self.assertIs(panel.parentWidget().parentWidget(), page.sections)
-            self.assertEqual(page.sections.entries[-1][0], 'plugin_ddcut_replay')
-            self.assertEqual(page.recording_mode_layout.indexOf(panel.mode_row), 0)
+            if hasattr(page, 'use_recording_view'):
+                APP.processEvents()
+                self.assertIs(page.layout().itemAt(0).widget(), panel)
+                self.assertTrue(panel.isAncestorOf(page.directory))
+                page.directory.setText('replacement-output')
+                self.assertEqual(dialog.settings()['recording_dir'], 'replacement-output')
+            else:
+                self.assertIs(panel.parentWidget().parentWidget(), page.sections)
+                self.assertEqual(page.sections.entries[-1][0], 'plugin_ddcut_replay')
+                self.assertEqual(page.recording_mode_layout.indexOf(panel.mode_row), 0)
             panel.mode.setCurrentIndex(panel.mode.findData('clip'))
             self.assertTrue(self.backend)
             self.assertEqual(self.owner.hub.preferences['capture_mode'], 'clip')
@@ -197,6 +207,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(panel.mode.currentData(), 'original')
             self.assertEqual(self.owner.capture_mode, 'original')
             page.reset()
+            self.assertEqual(page.values()['recording_dir'], DEFAULT_SETTINGS['recording_dir'])
             self.assertEqual(len(self.owner.settings_panels), 1)
             self.assertEqual(panel.mode.currentData(), 'original')
             APP.setStyleSheet(theme.qss())
@@ -204,7 +215,8 @@ class SettingsTests(unittest.TestCase):
             dialog.setAttribute(Qt.WA_DontShowOnScreen)
             dialog.show()
             APP.processEvents()
-            page.scroll.ensureWidgetVisible(panel)
+            if not hasattr(page, 'use_recording_view'):
+                page.scroll.ensureWidgetVisible(panel)
             APP.processEvents()
             if args.screenshots:
                 dialog.grab().save(str(args.screenshots/'recording-settings.png'))
@@ -217,6 +229,193 @@ class SettingsTests(unittest.TestCase):
             dialog.close()
             dialog.deleteLater()
             view.close()
+
+    def test_overview_settings_navigation_and_swap_preserve_the_player(self):
+        from ddcut_settings_check.home_settings import HomeSettings
+        background = QImage(128, 72, QImage.Format_RGB32)
+        background.fill(QColor('#3292b1'))
+        self.owner.context.workspace_background_image = lambda: background
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.resize(1000, 730)
+        self.host.show()
+        dialog = HomeSettings(view)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.resize(640, 530)
+        dialog.show()
+        try:
+            APP.processEvents()
+            self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
+            self.assertFalse(dialog.navigation.viewport().autoFillBackground())
+            self.assertIs(dialog.placement.parentWidget(), dialog.visible.parentWidget())
+            self.assertIs(dialog.sample.parentWidget(), dialog.visible.parentWidget())
+            self.assertIsNot(dialog.material.parentWidget(), dialog.visible.parentWidget())
+            self.assertNotIn('完成', [button.text() for button in dialog.findChildren(QPushButton)])
+            self.assertEqual([dialog.navigation.item(i).text() for i in range(dialog.navigation.count())],
+                             ['录制', '总览外观', '快捷回看', '素材预览'])
+            for i in range(dialog.navigation.count()):
+                icon = dialog.navigation.item(i).icon().pixmap(QSize(18, 18)).toImage()
+                width, height = icon.width(), icon.height()
+                edge_pixels = [icon.pixelColor(x, y).alpha()
+                               for x, y in ((0, height // 2), (width // 2, 0),
+                                            (width - 1, height // 2), (width // 2, height - 1))]
+                self.assertFalse(any(edge_pixels), 'A category glyph must fit inside its icon box')
+                self.assertTrue(any(icon.pixelColor(x, y).alpha() for x in range(width) for y in range(height)))
+            dialog.navigation.setCurrentRow(2)
+            self.assertGreater(dialog.groups.verticalScrollBar().value(), 0)
+            self.assertEqual(dialog.groups.horizontalScrollBar().maximum(), 0)
+            home = view.home
+            preview = home.watch.preview
+            self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
+            self.assertFalse(dialog.opacity.isEnabled())
+            dialog.material.setCurrentIndex(dialog.material.findData('glass'))
+            self.assertTrue(dialog.opacity.isEnabled())
+            dialog.opacity.setValue(41)
+            self.assertEqual(home.dashboard.opacity, 41)
+            self.assertEqual(home.dashboard.image.width(), 48)
+            dialog.placement.setCurrentIndex(dialog.placement.findData('watch'))
+            self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
+            self.assertIs(home.watch.preview, preview)
+            self.assertEqual(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_placement'], 'watch')
+            dialog.visible.setChecked(False)
+            self.assertFalse(dialog.placement.isEnabled())
+            self.assertTrue(home.watch.isHidden())
+            dialog.visible.setChecked(True)
+            self.assertTrue(dialog.placement.isEnabled())
+            self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
+            dialog.super_chat.setChecked(False)
+            self.assertFalse(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_sc_enabled'])
+            dialog.volume.setValue(61)
+            dialog.window_header.close_button.click()
+            self.assertFalse(dialog.isVisible())
+            self.assertEqual(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_volume'], 61)
+        finally:
+            dialog.close()
+            view.close()
+
+    def test_overview_settings_stays_modeless_and_draws_no_native_focus_box(self):
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.show()
+        try:
+            view.home.plugin_settings.click()
+            dialog = view.findChild(QDialog, 'replayPluginSettings')
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(dialog.windowModality(), Qt.NonModal)
+            self.assertIsNone(APP.activeModalWidget())
+            view.review_settings.click()
+            self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [dialog])
+            self.assertEqual(dialog.navigation.currentItem().text(), '素材预览')
+
+            nav = dialog.navigation
+            self.assertTrue(nav.property('customItemSurface'))
+            QTest.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(nav.item(1)).center())
+            self.assertEqual(nav.currentRow(), 1)
+            QTest.keyClick(nav, Qt.Key_Down)
+            self.assertEqual(nav.currentRow(), 2)
+            index = nav.currentIndex()
+            images = []
+            for state in (QStyle.State_Selected, QStyle.State_Selected | QStyle.State_HasFocus):
+                image = QImage(136, 39, QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                option = QStyleOptionViewItem()
+                option.rect = QRect(0, 0, image.width(), image.height())
+                option.state = state
+                painter = QPainter(image)
+                nav.itemDelegate().paint(painter, option, index)
+                painter.end()
+                images.append(image)
+            self.assertEqual(images[0], images[1])
+            self.assertEqual(images[0].pixelColor(0, 0).alpha(), 0)
+            self.assertEqual(images[0].pixelColor(120, 19).alpha(), theme.qcolor(theme.ACCENT_SOFT).alpha())
+            view.close()
+            self.assertFalse(dialog.isVisible())
+        finally:
+            if view.isVisible():
+                view.close()
+
+    def test_independent_window_switch_restores_wall_and_keeps_a_single_workspace(self):
+        container = QWidget()
+        wall = QWidget()
+        QVBoxLayout(container).addWidget(wall)
+        self.host.setCentralWidget(container)
+        self.host.show()
+        pages = WorkspacePages(container)
+        self.owner.context.show_workspace = lambda widget: pages.show_page('ddcut_replay', widget)
+        self.owner.action = QAction(self.host, checkable=True)
+
+        with patch.object(module.Workspace, 'scan'):
+            self.owner.open()
+            view = self.owner.workspace
+            try:
+                self.assertTrue(wall.isHidden())
+                self.assertFalse(view.isWindow())
+                view.home.plugin_settings.click()
+                dialog = view.findChild(QDialog, 'replayPluginSettings')
+                self.assertFalse(dialog.independent_window.isChecked())
+                dialog.independent_window.setChecked(True)
+                APP.processEvents()
+                self.assertIs(self.owner.workspace, view)
+                self.assertTrue(view.isWindow() and view.isVisible())
+                self.assertIsNone(view.parentWidget())
+                self.assertTrue(wall.isVisible())
+                self.assertIsNone(pages.active)
+                self.assertTrue(self.owner.action.isChecked())
+                saved = json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']
+                self.assertTrue(saved['independent_window'])
+
+                view.close()
+                self.assertFalse(self.owner.action.isChecked())
+                self.assertTrue(wall.isVisible())
+                self.owner.open()
+                self.assertTrue(view.isWindow() and view.isVisible())
+                self.owner.set_independent_window(False)
+                APP.processEvents()
+                self.assertIs(self.owner.workspace, view)
+                self.assertIs(view.parentWidget(), container)
+                self.assertFalse(view.isWindow())
+                self.assertTrue(wall.isHidden())
+            finally:
+                view.close()
+                view.deleteLater()
+
+    def test_recording_takeover_can_be_disabled_without_changing_how_tiles_record(self):
+        if not hasattr(SettingsDialog, '_refresh_recording_settings_page'):
+            self.skipTest('Recording settings cannot refresh in place on this host')
+        manager = SimpleNamespace(plugins=[self.owner])
+        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True, plugin_manager=manager)
+        try:
+            page = dialog.recording_page
+            panel = page.findChild(QWidget, 'replayRecordingOptions')
+            self.assertTrue(panel.takeover.isChecked())
+            self.owner.set_capture_mode('clip')
+            page.directory.setText('preserve-output')
+            self.busy = True
+            panel.takeover.setChecked(False)
+            APP.processEvents()
+            native = dialog.recording_page
+            self.assertIsNot(page, native)
+            self.assertTrue(native.scroll.isAncestorOf(native.directory))
+            self.assertTrue(native.directory.isEnabled())
+            self.assertEqual(native.directory.text(), 'preserve-output')
+            self.assertEqual(self.owner.capture_mode, 'clip')
+            self.assertTrue(self.backend)
+            saved = json.loads(self.owner.hub.state_file.read_text(encoding='utf-8'))['preferences']
+            self.assertFalse(saved['takeover_recording_settings'])
+
+            native.directory.setText('native-output')
+            legacy = native.findChild(QWidget, 'replayRecordingOptions')
+            self.assertEqual(legacy.mode.currentData(), 'clip')
+            legacy.takeover.setChecked(True)
+            APP.processEvents()
+            taken_over = dialog.recording_page
+            self.assertIsNot(taken_over, native)
+            panel = taken_over.findChild(QWidget, 'replayRecordingOptions')
+            self.assertTrue(panel.isAncestorOf(taken_over.directory))
+            self.assertEqual(taken_over.directory.text(), 'native-output')
+            self.assertEqual(self.owner.capture_mode, 'clip')
+        finally:
+            dialog.deleteLater()
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import check_ddcut_projects as fixtures
 from check_ddcut_projects import app, args, remainder, engine, media, project, run, ffmpeg, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
@@ -154,6 +155,10 @@ class TrackTests(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_real_qt_vertical_drag_buttons_history_and_export(self):
+        if not args.native:
+            preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
+            preview.start()
+            self.addCleanup(preview.stop)
         hub = media.TaskHub(self.root/'track-ui')
         host = QMainWindow()
         host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)

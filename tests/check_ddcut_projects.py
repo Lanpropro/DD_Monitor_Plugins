@@ -24,6 +24,14 @@ audio_preview = importlib.import_module('ddcut_ranges_test.project_audio')
 audio_preview.AudioClock.output_options = {'ao': 'null'}
 
 
+def load_headless_preview(view, path):
+    from ddm.player import EMBEDDED_OPTIONS
+    import mpv
+    view.stop()
+    view.core = mpv.MPV(**EMBEDDED_OPTIONS, vo='null', ao='null', pause=True, keep_open=True)
+    view.core.play(str(path))
+
+
 class ProjectTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -193,7 +201,7 @@ class ProjectTests(unittest.TestCase):
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
             service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
-        with (nullcontext() if args.native else patch.object(ui.Preview, 'load')):
+        with (nullcontext() if args.native else patch.object(ui.Preview, 'load', load_headless_preview)):
             view = ui.Workspace(owner)
             host.setCentralWidget(view)
             host.resize(1440, 900)

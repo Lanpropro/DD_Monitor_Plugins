@@ -532,7 +532,7 @@ class Workspace(QWidget):
         self.review_settings = DanmakuSettingsButton()
         self.review_settings.setAccessibleName('插件设置')
         self.review_settings.setToolTip('插件设置')
-        self.review_settings.clicked.connect(self.open_plugin_settings)
+        self.review_settings.clicked.connect(lambda: self.open_plugin_settings(preview=True))
         row.addWidget(self.review_settings)
         layout.addWidget(header)
         self.review_layout = ReviewLayout(self.hub.preferences, lambda: self.guard(self.hub.save))
@@ -1292,15 +1292,18 @@ class Workspace(QWidget):
         self.guard(self.hub.save)
         self.sync_home_review()
 
-    def open_plugin_settings(self):
-        from .home_settings import PluginSettings
-        dialog = self.findChild(PluginSettings)
-        if dialog is not None and dialog.isVisible():
+    def open_plugin_settings(self, *, preview=False):
+        from .home_settings import HomeSettings
+        dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
+        if dialog is None:
+            dialog = HomeSettings(self)
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.show()
+        else:
             dialog.raise_()
-            return
-        dialog = PluginSettings(self)
-        dialog.setAttribute(Qt.WA_DeleteOnClose)
-        dialog.open()
+            dialog.activateWindow()
+        if preview:
+            dialog.show_preview_layout()
 
     def seek_home(self, position):
         watch = self.home.watch
@@ -2706,6 +2709,10 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        from .home_settings import HomeSettings
+        for dialog in self.findChildren(HomeSettings):
+            if dialog.isVisible():
+                dialog.reject()
         if self.review_layout.save_timer.isActive() or self.review_volume_timer.isActive():
             self.review_layout.save_timer.stop()
             self.review_volume_timer.stop()

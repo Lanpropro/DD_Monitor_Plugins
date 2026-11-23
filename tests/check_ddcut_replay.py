@@ -31,7 +31,7 @@ from PySide6.QtGui import QFont, QFontDatabase, QImage, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
-from ddm.settings_layout import SettingsSection
+from ddm.settings_window import SettingsWindow
 from ddm.ui import ToggleSwitch
 
 spec = importlib.util.spec_from_file_location('ddcut_test_plugin', ROOT / 'plugins/DDCut_Replay/plugin.py')
@@ -289,6 +289,7 @@ class DDCutReplayTests(unittest.TestCase):
         self.hub.save()
         reopened = media.TaskHub(self.hub.root)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=reopened,
+            independent_window_enabled=lambda: False,
             service=SimpleNamespace(sources=lambda: [], options=lambda: {'directory': str(self.root)}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
         view = ui.Workspace(owner)
@@ -348,13 +349,16 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertIs(settings.review_layout.layout_model, view.review_layout)
             self.assertIsInstance(settings.visible, ToggleSwitch)
             self.assertIsInstance(settings.super_chat, ToggleSwitch)
-            self.assertIsNotNone(settings.findChild(SettingsSection))
+            self.assertIsInstance(settings, SettingsWindow)
+            self.assertEqual(settings.windowModality(), Qt.NonModal)
+            self.assertEqual(settings.navigation.currentItem().text(), '录制')
             settings.super_chat.setChecked(False)
             self.assertFalse(reopened.preferences['home_sc_enabled'])
             settings.volume.setValue(63)
             self.assertEqual(home.watch.volume.value(), 63)
             self.assertEqual(reopened.preferences['home_volume'], 63)
-            settings.accept()
+            settings.window_header.close_button.click()
+            self.assertFalse(settings.isVisible())
             view.select_home_entry(missing)
             self.assertEqual(home.watch.placeholder.text(), '无法读取录像')
             view.refresh_home()
@@ -407,6 +411,7 @@ class DDCutReplayTests(unittest.TestCase):
         self.hub.add_entry(other)
         self.hub.add_entry(generated)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            independent_window_enabled=lambda: False,
             service=SimpleNamespace(sources=lambda: [source], options=lambda: {},
                                     live_recording=lambda *_: current),
             preview_server=SimpleNamespace(source_url=lambda path: path))
@@ -443,10 +448,17 @@ class DDCutReplayTests(unittest.TestCase):
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
                 settings = view.findChild(QDialog, 'replayPluginSettings')
                 self.assertTrue(settings.isVisible())
+                self.assertEqual(settings.navigation.currentItem().text(), '素材预览')
+                self.assertEqual(settings.windowModality(), Qt.NonModal)
                 view.home.plugin_settings.click()
                 self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
                 choices = settings.review_layout.choices
                 layout = view.review_layout
+                APP.processEvents()
+                self.assertGreater(settings.groups.verticalScrollBar().value(), 0)
+                self.assertEqual(settings.groups.horizontalScrollBar().maximum(), 0)
+                if args.screenshots:
+                    settings.grab().save(str(args.screenshots / 'ddcut-settings-material-preview.png'))
                 self.assertEqual(len(settings.review_layout.thumbnails), 3)
                 for thumbnail in settings.review_layout.thumbnails:
                     card_button = thumbnail.parentWidget()

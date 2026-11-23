@@ -44,6 +44,9 @@ def archive_files(entry):
                 raise ValueError('归档包含外部链接，不能批量删除')
             if item.is_file():
                 files.append(item)
+        # Keep the index and ownership metadata until the media files are removed.
+        # Metadata goes last so a failed delete can still be retried.
+        files.sort(key=lambda item: (item == metadata, item == path))
         return files
     files = [path]
     for sidecar in (path.with_suffix(path.suffix + '.recording.json'), path.with_suffix('.danmaku.json')):
