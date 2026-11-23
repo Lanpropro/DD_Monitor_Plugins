@@ -13,6 +13,7 @@ WHEEL_DEFAULTS = {'zoom': 'Alt', 'pan': 'Shift'}
 
 
 class ReviewTimeline(HomeTimeline):
+    MIN_ZOOM = .5
     endpointDragFinished = Signal()
 
     def __init__(self, preferences=None):
@@ -91,6 +92,9 @@ class ReviewTimeline(HomeTimeline):
         if not self.track().left() <= point.x() <= self.track().right():
             event.ignore()
             return
+        if self.zoom < 1 and point.x() > self.x_for(self.duration) + 1:
+            event.ignore()
+            return
         marker = self.marker_at(point)
         if event.button() == Qt.LeftButton and marker is not None:
             self.setFocus(Qt.MouseFocusReason)
@@ -143,7 +147,8 @@ class ReviewTimeline(HomeTimeline):
             painter.drawRoundedRect(lane, 3, 3)
         painter.setPen(muted)
         precise = self.span < 25
-        label_width = painter.fontMetrics().horizontalAdvance(timecode(self.duration, milliseconds=precise)) + 10
+        label_width = painter.fontMetrics().horizontalAdvance(
+            timecode(self.view_start + self.span, milliseconds=precise)) + 10
         ticks = max(2, min(7, int(track.width() / (label_width + 18))))
         for i in range(ticks):
             value = self.view_start + self.span * i / (ticks - 1)
@@ -157,7 +162,8 @@ class ReviewTimeline(HomeTimeline):
 
         heat = self.heat_track()
         painter.save()
-        painter.setClipRect(heat)
+        media_right = min(track.right(), self.x_for(self.duration))
+        painter.setClipRect(heat.adjusted(0, 0, media_right - heat.right(), 0))
         peak = max((point['count'] for point in self.heat_points), default=0)
         if peak:
             for point in self.heat_points:
@@ -173,11 +179,14 @@ class ReviewTimeline(HomeTimeline):
 
         if self.duration:
             fill = theme.qcolor(theme.ACCENT_SOFT)
-            painter.fillRect(track, fill)
-            painter.fillRect(self.audio_track(), theme.qcolor(theme.CONTENT_HOVER))
+            video = track.adjusted(0, 0, media_right - track.right(), 0)
+            audio = self.audio_track()
+            audio.setRight(media_right)
+            painter.fillRect(video, fill)
+            painter.fillRect(audio, theme.qcolor(theme.CONTENT_HOVER))
             painter.setPen(accent)
-            painter.drawLine(track.topLeft(), track.topRight())
-            self.draw_audio(painter, accent, muted)
+            painter.drawLine(video.topLeft(), video.topRight())
+            self.draw_audio(painter, audio, accent, muted)
 
         lane = self.range_track()
         painter.save()
@@ -196,7 +205,7 @@ class ReviewTimeline(HomeTimeline):
                 ranges.append((start, end))
             ranges.extend((stamp, stamp) for stamp in self.endpoints if stamp is not None)
             first = min((left for left, right in ranges if right >= self.view_start),
-                        default=self.view_start + self.span)
+                        default=min(self.duration, self.view_start + self.span))
             caption = lane.adjusted(7, 0, min(0, self.x_for(first) - lane.right()) - 8, 0)
             if caption.width() >= 36:
                 painter.setPen(text)
@@ -237,8 +246,7 @@ class ReviewTimeline(HomeTimeline):
             painter.setPen(Qt.NoPen)
             painter.drawPolygon(QPolygonF([QPointF(position-5, 24), QPointF(position+5, 24), QPointF(position, 30)]))
 
-    def draw_audio(self, painter, accent, muted):
-        lane = self.audio_track()
+    def draw_audio(self, painter, lane, accent, muted):
         if not self.waveform:
             painter.setPen(muted)
             painter.drawText(lane.adjusted(7, 0, -7, 0), Qt.AlignVCenter, self.audio_message)
@@ -247,18 +255,21 @@ class ReviewTimeline(HomeTimeline):
         if self.waveform_key != key:
             rate = len(self.waveform) / self.duration
             first = max(0, int(self.view_start * rate))
-            last = min(len(self.waveform), int((self.view_start + self.span) * rate) + 1)
+            last = min(len(self.waveform), int((self.view_start + self.span) * rate) + 2)
+            baseline = lane.bottom() - 1
             path = QPainterPath()
+            path.moveTo(self.x_for(first / rate), baseline)
             for index in range(first, last):
                 x = self.x_for(index / rate)
-                height = max(.5, self.waveform[index] * (lane.height() / 2 - 2))
-                path.moveTo(x, lane.center().y() - height)
-                path.lineTo(x, lane.center().y() + height)
+                height = max(.75, self.waveform[index] * (lane.height() - 4))
+                path.lineTo(x, baseline - height)
+                path.lineTo(self.x_for((index + 1) / rate), baseline - height)
+            path.lineTo(self.x_for(last / rate), baseline)
+            path.closeSubpath()
             self.waveform_key, self.waveform_path = key, path
         painter.save()
         painter.setClipRect(lane)
-        painter.setPen(QPen(accent, 1))
-        painter.drawPath(self.waveform_path)
+        painter.fillPath(self.waveform_path, accent)
         painter.restore()
 
     def draw_range(self, painter, start, end, title, color):

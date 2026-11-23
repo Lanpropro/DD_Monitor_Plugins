@@ -193,7 +193,8 @@ class ReviewToolButton(NavigationButton):
 
     def _paint_icon(self, painter):
         if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
-                             'chat', 'speaker', 'speaker_muted', 'clear_all'):
+                             'chat', 'speaker', 'speaker_muted', 'clear_all', 'zoom_in', 'zoom_out', 'zoom_fit',
+                             'move_up', 'move_down'):
             return super()._paint_icon(painter)
         color = icon_color(self)
         if self.kind in ('skip_back', 'skip_forward'):
@@ -215,7 +216,24 @@ class ReviewToolButton(NavigationButton):
             return
         painter.setPen(QPen(color, 1.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
-        if self.kind == 'clear_all':
+        if self.kind in ('zoom_in', 'zoom_out'):
+            painter.drawEllipse(QRectF(-7, -7, 11, 11))
+            painter.drawLine(QPointF(2.5, 2.5), QPointF(7.5, 7.5))
+            painter.drawLine(QPointF(-4, -1.5), QPointF(1, -1.5))
+            if self.kind == 'zoom_in':
+                painter.drawLine(QPointF(-1.5, -4), QPointF(-1.5, 1))
+        elif self.kind == 'zoom_fit':
+            painter.drawLine(QPointF(-8, -6), QPointF(-8, 6))
+            painter.drawLine(QPointF(8, -6), QPointF(8, 6))
+            painter.drawLine(QPointF(-5, 0), QPointF(5, 0))
+            painter.drawPolyline(QPolygonF([QPointF(-2, -3), QPointF(-5, 0), QPointF(-2, 3)]))
+            painter.drawPolyline(QPolygonF([QPointF(2, -3), QPointF(5, 0), QPointF(2, 3)]))
+        elif self.kind in ('move_up', 'move_down'):
+            if self.kind == 'move_down':
+                painter.scale(1, -1)
+            painter.drawLine(QPointF(0, -6), QPointF(0, 6))
+            painter.drawPolyline(QPolygonF([QPointF(-4, -2), QPointF(0, -6), QPointF(4, -2)]))
+        elif self.kind == 'clear_all':
             eraser = QPolygonF([QPointF(-8, 1), QPointF(1, -8), QPointF(8, -1), QPointF(0, 7), QPointF(-3, 7)])
             painter.drawPolygon(eraser)
             painter.drawLine(QPointF(-4.5, -2.5), QPointF(3, 4.5))

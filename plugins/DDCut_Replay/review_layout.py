@@ -62,7 +62,7 @@ class PlaybackRateSlider(QSlider):
         self.setRange(0, len(self.RATES) - 1)
         self.setPageStep(1)
         self.setValue(self.RATES.index(1))
-        self.setFixedSize(134, 34)
+        self.setFixedSize(176, 34)
         self.setAccessibleName('回看播放速度')
         self.setCursor(Qt.PointingHandCursor)
         self.valueChanged.connect(self.describe_rate)
@@ -148,7 +148,7 @@ class ReviewPlaybackBar(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.arrange(self.width() < 600)
+        self.arrange(self.width() < 640)
 
     def arrange(self, compact):
         if self.compact == compact:

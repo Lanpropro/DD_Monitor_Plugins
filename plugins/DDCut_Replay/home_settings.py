@@ -1,5 +1,5 @@
 """Settings for the recording workspace overview and quick playback."""
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt
+from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget)
 
 from ddm import theme
@@ -95,7 +95,7 @@ class HomeSettings(SettingsWindow):
         pane_rows.addSpacing(12)
         pane_rows.addWidget(self.pane_thumbnail)
         pane_rows.addSpacing(12)
-        _, preview = review.group('预览弹幕', '')
+        self.preview_chat_heading, preview = review.group('预览弹幕', '')
         preferences = view.hub.preferences
         self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
         self.review_super_chat.toggled.connect(view.set_review_sc)
@@ -239,6 +239,12 @@ class HomeSettings(SettingsWindow):
         self.navigation.setCurrentRow(2)
         self.subnavigation.setCurrentRow(0)
         self.settings_pages.currentWidget().verticalScrollBar().setValue(0)
+
+    def show_preview_chat(self):
+        self.show_preview_layout()
+        page = self.settings_pages.currentWidget()
+        top = self.preview_chat_heading.mapTo(page.widget(), QPoint()).y()
+        page.verticalScrollBar().setValue(top)
 
     def show_recording_settings(self):
         self.navigation.setCurrentRow(0)
