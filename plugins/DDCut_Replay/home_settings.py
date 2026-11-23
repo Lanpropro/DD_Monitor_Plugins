@@ -1,6 +1,6 @@
 """Settings for the recording workspace overview and quick playback."""
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, Qt
-from PySide6.QtGui import QPainter, QPainterPath, QPen, QRegion
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget)
 
 from ddm import theme
@@ -19,29 +19,29 @@ from .settings_navigation import SettingsIsland, SettingsRail
 
 
 class HomeSettings(SettingsWindow):
-    PANEL_LEFT = 74
+    ISLAND_OVERHANG = 64
 
     def __init__(self, view):
         super().__init__(view)
+        self.setWindowFlag(Qt.NoDropShadowWindowHint, True)
         self.setObjectName('replayPluginSettings')
         self.setProperty('skinPart', 'settings')
         self.view = view
         self.setWindowTitle('录制与切片 · 插件设置')
-        self.setMinimumSize(720, 470)
-        self.resize(940, 740)
-        self.layout().setContentsMargins(self.PANEL_LEFT, 8, 8, 8)
+        self.setMinimumSize(646, 470)
+        self.resize(866, 740)
+        self.layout().setContentsMargins(0, 8, 8, 8)
         self.window_header.row.setContentsMargins(24, 6, 24, 6)
         pages = self.body_layout
         pages.setContentsMargins(14, 12, 16, 14)
         pages.setSpacing(14)
-        self.navigation = SettingsRail('插件设置大类', primary=True, parent=self)
         self.subnavigation = SettingsRail('插件设置子页')
         pages.addWidget(self.subnavigation, 0, Qt.AlignTop)
         self.settings_pages = SettingsStack()
         self.settings_pages.setObjectName('SettingsStack')
         pages.addWidget(self.settings_pages, 1)
-        self.navigation_island = SettingsIsland(self.navigation, self)
-        self.navigation.expansionChanged.connect(self.sync_navigation_island)
+        self.navigation_island = SettingsIsland(self)
+        self.navigation = self.navigation_island.rail
         self.recording_options = None
 
         window, window_rows = self.make_page('独立窗口')
@@ -106,6 +106,7 @@ class HomeSettings(SettingsWindow):
         )
         self.last_subpage = [0, 1, 0, 0]
         self.navigation.fill(self.catalog)
+        self.navigation_island.sync_size()
         self.navigation.currentRowChanged.connect(self.show_category)
         self.subnavigation.currentRowChanged.connect(self.show_subpage)
         self.navigation.setCurrentRow(1)
@@ -126,9 +127,11 @@ class HomeSettings(SettingsWindow):
             self.input_focus.set_wheel_speed(presentation['settings_wheel_speed'])
 
     def changeEvent(self, event):
+        super().changeEvent(event)
         if event.type() == QEvent.ActivationChange and self.isActiveWindow():
             self.sync_host_presentation()
-        super().changeEvent(event)
+        elif event.type() == QEvent.WindowStateChange and hasattr(self, 'navigation_island'):
+            self.sync_navigation_island()
 
     def slider(self, level):
         widget = QWidget()
@@ -188,33 +191,44 @@ class HomeSettings(SettingsWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, 'navigation_island'):
-            self.navigation.move(17, (self.height() - self.navigation.height()) // 2)
-            self.navigation.raise_()
-            self.navigation_island.stackUnder(self.navigation)
             self.sync_navigation_island()
 
-    def _sync_frame(self):
-        super()._sync_frame()
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if hasattr(self, 'navigation_island'):
+            self.sync_navigation_island()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if QApplication.platformName() == 'windows':
+            from ddm.window_fullscreen import _dwm_set
+            hwnd = int(self.winId())
+            # The system frame casts a shadow into the gap beside the panel. Qt draws the outline.
+            _dwm_set(hwnd, 2, 1)  # DWMWA_NCRENDERING_POLICY / DWMNCRP_DISABLED.
+            _dwm_set(hwnd, 33, 1)  # DWMWA_WINDOW_CORNER_PREFERENCE / DWMWCP_DONOTROUND.
         self.sync_navigation_island()
 
-    def panel_outline(self):
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(self.rect()).adjusted(self.PANEL_LEFT, 1, -1, -1), 22, 22)
-        return path
+    def hideEvent(self, event):
+        self.navigation_island.hide()
+        super().hideEvent(event)
+
+    def focusNextPrevChild(self, next):
+        focus = self.focusWidget()
+        boundary = self.window_header.close_button if next else self.subnavigation
+        if focus is boundary and self.navigation_island.isVisible():
+            self.navigation_island.focus_rail(Qt.TabFocusReason if next else Qt.BacktabFocusReason)
+            return True
+        return super().focusNextPrevChild(next)
 
     def sync_navigation_island(self):
         island = self.navigation_island
-        island.setGeometry(self.navigation.geometry().adjusted(-7, -7, 10, 11))
-        island.update()
-        if self._native_glass:
-            # DWM paints the backdrop throughout the HWND, including transparent Qt pixels.
-            panel = QRegion(self.panel_outline().toFillPolygon().toPolygon())
-            rail = QRegion(island.outline().toFillPolygon().toPolygon()).translated(island.pos())
-            region = panel.united(rail).united(rail.translated(2, 4))
-            if self.mask() != region:
-                self.setMask(region)
-        elif not self.mask().isEmpty():
-            self.clearMask()
+        frame = self.frameGeometry()
+        x = frame.left() - self.ISLAND_OVERHANG
+        area = self.screen().availableGeometry()
+        if frame.intersects(area):
+            x = max(x, area.left())
+        island.move(x, frame.top() + (self.height() - self.navigation.height()) // 2 - 7)
+        island.setVisible(self.isVisible() and not self.isMinimized())
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -228,7 +242,7 @@ class HomeSettings(SettingsWindow):
             background.setAlpha(255)
         painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
         painter.setBrush(background)
-        painter.drawPath(self.panel_outline())
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0, 1, -1, -1), 22, 22)
 
     def set_independent_window(self, enabled):
         try:

@@ -1,6 +1,6 @@
 """The floating category rail and the settings page rail."""
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QIcon, QInputDevice, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QInputDevice, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate, QWidget
 
@@ -141,12 +141,38 @@ class SettingsRail(QListWidget):
 
 
 class SettingsIsland(QWidget):
-    """Paint the floating surface above the inner navigation."""
+    """An owned tool window with its own transparent surface and no backdrop."""
 
-    def __init__(self, rail, parent):
-        super().__init__(parent)
-        self.rail = rail
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+    def __init__(self, parent):
+        super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.rail = SettingsRail('插件设置大类', primary=True, parent=self)
+        self.rail.move(7, 7)
+        self.rail.expansionChanged.connect(self.sync_size)
+        self.close_shortcut = QShortcut(Qt.Key_Escape, self)
+        self.close_shortcut.activated.connect(parent.reject)
+
+    def sync_size(self):
+        self.resize(self.rail.width() + 17, self.rail.height() + 18)
+        self.update()
+
+    def focus_rail(self, reason):
+        self.activateWindow()
+        self.rail.setFocus(reason)
+
+    def focusNextPrevChild(self, next):
+        owner = self.parentWidget()
+        target = owner.subnavigation if next else owner.window_header.close_button
+        owner.activateWindow()
+        target.setFocus(Qt.TabFocusReason if next else Qt.BacktabFocusReason)
+        return True
+
+    def closeEvent(self, event):
+        owner = self.parentWidget()
+        if owner.isVisible():
+            owner.reject()
+        event.setAccepted(not owner.isVisible())
 
     def outline(self):
         radius = 27 - 6 * self.rail.expansion
