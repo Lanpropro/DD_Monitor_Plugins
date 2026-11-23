@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 import time
 
-from PySide6.QtCore import Qt, QTimer, QUrl, QSize, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QSize, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, QLineEdit,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -27,12 +27,13 @@ from .review_library import ReviewAvatar, ReviewLibrary
 from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewLayout, ReviewPlaybackBar, ReviewScreen,
                             ReviewSurface, inspector_page)
 from .review_timeline import ReviewTimeline
+from .review_audio import ReviewAudio
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
 from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
 from .chat import ChatReader, trim_events, write_json, write_ass
-from .chat_render import ReplayChat
+from .chat_render import CHAT_SPEEDS, ReplayChat
 from .replay_diagnostics import replay_trace
 from .chat_model import ChatDelegate, ChatModel
 
@@ -244,6 +245,7 @@ class Workspace(QWidget):
         self.library_review.currentChanged.connect(self.update_workspace_header)
         self.library_review.currentChanged.connect(self.cancel_pending_review)
         self.library_review.currentChanged.connect(self.leave_home_review)
+        self.library_review.currentChanged.connect(self.leave_review_audio)
         self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
@@ -640,7 +642,8 @@ class Workspace(QWidget):
         self.heat_status = QLabel('弹幕热度：尚未打开录像')
         self.heat_status.setObjectName('SettingsHint')
         self.heat_status.setWordWrap(True)
-        self.timeline = ReviewTimeline()
+        self.timeline = ReviewTimeline(self.hub.preferences)
+        self.review_audio = ReviewAudio(self.hub, self.service, self.timeline)
         self.timeline.seekRequested.connect(self.seek_position)
         self.timeline.rangeRequested.connect(self.select_range)
         self.timeline.endpointMoved.connect(self.set_review_point)
@@ -769,13 +772,10 @@ class Workspace(QWidget):
         self.chat_enabled.setChecked(True)
         self.chat_enabled.toggled.connect(self.save_chat_options)
         chat_box.addWidget(self.chat_enabled)
-        self.review_chat = HomeReview.add_button(overlays, '画面弹幕', 'chat', self.chat_enabled.setChecked)
+        self.review_chat = HomeReview.add_button(overlays, '画面弹幕', 'chat',
+                                                 lambda: self.chat_enabled.setChecked(self.review_chat.isChecked()))
         self.review_chat.setCheckable(True)
-        self.chat_enabled.toggled.connect(self.review_chat.setChecked)
-        self.review_sc = button('SC', self.set_review_sc, overlays)
-        self.review_sc.setCheckable(True)
-        self.review_sc.setAccessibleName('显示醒目留言')
-        self.review_sc.setToolTip('显示醒目留言（SC）')
+        self.review_chat.setToolTip('显示插件弹幕和已启用的醒目留言')
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.chat_offset = QDoubleSpinBox()
@@ -793,12 +793,12 @@ class Workspace(QWidget):
         self.chat_opacity.setSuffix('%')
         self.chat_speed = QComboBox()
         self.chat_speed.setAccessibleName('弹幕移动速度')
-        for speed in (.5, .75, 1, 1.25, 1.5, 2):
+        for speed in CHAT_SPEEDS:
             self.chat_speed.addItem(f'{speed:g}×', speed)
         self.chat_speed.setCurrentIndex(2)
         self.chat_speed.currentIndexChanged.connect(self.save_chat_options)
-        form.addRow('弹幕速度', self.chat_speed)
-        for label, widget in [('时间偏移', self.chat_offset), ('字号（1080p）', self.chat_size), ('不透明度', self.chat_opacity)]:
+        form.addRow('素材弹幕速度', self.chat_speed)
+        for label, widget in [('时间偏移', self.chat_offset), ('素材字号（1080p）', self.chat_size), ('不透明度', self.chat_opacity)]:
             widget.setMinimumHeight(theme.CONTROL_HEIGHT)
             widget.valueChanged.connect(self.save_chat_options)
             form.addRow(label, widget)
@@ -1331,7 +1331,8 @@ class Workspace(QWidget):
     def set_home_sc_enabled(self, enabled):
         self.hub.preferences['home_sc_enabled'] = enabled
         self.guard(self.hub.save)
-        self.sync_home_review()
+        if self.preview is self.home.watch.preview and self.current:
+            self.sync_chat_layers()
 
     def open_plugin_settings(self, *, preview=False, recording=False):
         from .home_settings import HomeSettings
@@ -1434,10 +1435,6 @@ class Workspace(QWidget):
         watch.chat.setChecked(self.chat_enabled.isChecked() and not self.current.get('chat_burned'))
         watch.chat.setEnabled(bool(self.current.get('danmaku_path')) and not self.current.get('chat_burned'))
         watch.chat.blockSignals(False)
-        layer = watch.preview.super_chats
-        layer.enabled = watch.chat.isChecked() and self.hub.preferences.get('home_sc_enabled', True)
-        if not layer.enabled:
-            layer.hide()
         timeline.endpoints = tuple(watch.draft)
         watch.update_annotation_controls()
         timeline.update()
@@ -1570,7 +1567,10 @@ class Workspace(QWidget):
             if reader is self.heat_reader and options == self.heat_requested_options:
                 if result.get('video_burned') and not self.current.get('chat_burned'):
                     self.current['chat_burned'] = True
-                    self.chat_enabled.setChecked(False)
+                    self.current['chat_enabled'] = False
+                    with QSignalBlocker(self.chat_enabled):
+                        self.chat_enabled.setChecked(False)
+                    self.sync_chat_layers()
                     self.burn_chat.setChecked(False)
                     self.burn_chat.setEnabled(False)
                     self.review_state.setText(media_type(self.current) + ' · 画面已含弹幕')
@@ -1838,6 +1838,7 @@ class Workspace(QWidget):
     def show_waiting_recording(self, entry, message):
         self.save_last_review()
         self.preview.stop()
+        self.review_audio.reset()
         self.home.watch.set_active(False)
         self.preview = self.full_preview
         self.current = self.live_source = self.resume_position = None
@@ -1944,6 +1945,8 @@ class Workspace(QWidget):
             self.live_button.hide()
             self.review_state.setText('本段录制已保存')
             self.review_assets.select('archive', self.current['path'])
+            if self.library_review.currentWidget() is self.review_panel:
+                self.review_audio.start(self.current)
             self.report('本段录制已保存。可从录像库打开正在录制的新分段。')
             return
         if info['duration'] > self.timeline.duration or info.get('ended_at'):
@@ -1954,6 +1957,8 @@ class Workspace(QWidget):
             self.timeline.set_duration(info['duration'])
             self.hub.save()
             self.refresh_library()
+        if self.live_source is None and self.library_review.currentWidget() is self.review_panel:
+            self.review_audio.start(self.current)
         core = self.preview.core
         if self.current.get('index_format') == 'hls':
             # EVENT playlists grow inside the demuxer. Playback and seeking use
@@ -2126,6 +2131,7 @@ class Workspace(QWidget):
 
     def review(self, entry, *, live_source=None, start=0, home=False, paused=False):
         self.save_last_review()
+        self.review_audio.reset()
         self.chat_anchor = None
         self.live_source = live_source
         self.pending_review = ''
@@ -2182,13 +2188,6 @@ class Workspace(QWidget):
             widget.setChecked(value) if isinstance(widget, QCheckBox) else widget.setValue(value)
             widget.blockSignals(False)
         self.save_chat_options()
-        if not home:
-            has_chat = bool(entry.get('danmaku_path')) and not entry.get('chat_burned', False)
-            self.review_chat.setEnabled(has_chat)
-            self.review_chat.setChecked(self.chat_enabled.isChecked() and has_chat)
-            self.review_sc.setEnabled(has_chat)
-            self.review_sc.setChecked(self.hub.preferences.get('review_sc_enabled', True) and has_chat)
-            self.full_preview.super_chats.enabled = self.review_sc.isChecked()
         if self.heat_future is not None:
             self.heat_future.cancel()
         self.heat_future = None
@@ -2211,6 +2210,7 @@ class Workspace(QWidget):
         if home:
             watch.set_active(True)
         else:
+            self.review_audio.start(entry, live=bool(live_source))
             self.review_folder.setEnabled(True)
             self.review_playback.setEnabled(True)
             self.review_layout.widget(1).setEnabled(True)
@@ -2459,7 +2459,6 @@ class Workspace(QWidget):
 
     def save_chat_options(self, *_):
         renderer = self.preview.chat
-        renderer.enabled = self.chat_enabled.isChecked()
         renderer.offset = self.chat_offset.value()
         renderer.font_size = self.chat_size.value()
         renderer.opacity = self.chat_opacity.value()
@@ -2467,8 +2466,10 @@ class Workspace(QWidget):
         renderer.signature = None
         renderer.frame = None
         if self.current:
-            self.current.update(chat_enabled=renderer.enabled, danmaku_offset=renderer.offset,
+            self.current.update(chat_enabled=self.chat_enabled.isChecked(), danmaku_offset=renderer.offset,
                                 chat_size=renderer.font_size, chat_opacity=renderer.opacity, chat_speed=renderer.speed)
+        self.sync_chat_layers()
+        if self.current:
             self.hub.save()
             self.heat_next_check = 0
         if hasattr(self, 'chat_model'):
@@ -2674,11 +2675,45 @@ class Workspace(QWidget):
         self.review_volume_timer.start()
 
     def set_review_sc(self, enabled):
-        self.full_preview.super_chats.enabled = enabled
-        if not enabled:
-            self.full_preview.super_chats.hide()
         self.hub.preferences['review_sc_enabled'] = enabled
+        self.sync_review_chat()
         self.guard(self.hub.save)
+
+    def set_review_chat_style(self, key, value):
+        self.hub.preferences[key] = value
+        self.sync_review_chat()
+        self.guard(self.hub.save)
+
+    def sync_review_chat(self):
+        if self.preview is self.full_preview and self.current:
+            self.sync_chat_layers()
+
+    def sync_chat_layers(self):
+        has_chat = bool(self.current and self.current.get('danmaku_path') and not self.current.get('chat_burned'))
+        enabled = has_chat and self.chat_enabled.isChecked()
+        renderer = self.preview.chat
+        renderer.enabled = enabled
+        prefs = self.hub.preferences
+        full = self.preview is self.full_preview
+        if full:
+            renderer.font_size = prefs.get('review_chat_size') or self.chat_size.value()
+            renderer.speed = prefs.get('review_chat_speed') or self.chat_speed.currentData()
+            renderer.area = prefs.get('review_chat_area', 65) / 100
+            with QSignalBlocker(self.review_chat):
+                self.review_chat.setChecked(enabled)
+                self.review_chat.setEnabled(has_chat)
+        if not enabled:
+            renderer.clear()
+        layer = self.preview.super_chats
+        sc_key = 'review_sc_enabled' if full else 'home_sc_enabled'
+        layer.enabled = enabled and prefs.get(sc_key, True)
+        if not layer.enabled:
+            layer.hide()
+
+    def leave_review_audio(self, *_):
+        page = self.library_review.currentWidget()
+        if page not in (self.review_panel, self.cover_editor):
+            self.review_audio.reset()
 
     def update_review_playhead(self, position):
         if (self.current and self.preview is self.full_preview and self.timeline.dragging != 'seek'
@@ -2695,6 +2730,8 @@ class Workspace(QWidget):
             return
         if self.library_review.currentWidget() not in (self.review_panel, self.home):
             return
+        if self.library_review.currentWidget() is self.review_panel:
+            self.review_audio.poll()
         self.refresh_highlights()
         try:
             if self.resume_position is not None and self.preview.core is not None and self.preview.core.time_pos is not None:
@@ -2779,6 +2816,7 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        self.review_audio.stop()
         from .home_settings import HomeSettings
         for dialog in self.findChildren(HomeSettings):
             if dialog.isVisible():

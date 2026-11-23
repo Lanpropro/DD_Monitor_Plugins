@@ -303,9 +303,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert round(preview_core.volume) == 57 and not preview_core.mute
         view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
         assert view.current['chat_speed'] == 1.5 and view.preview.chat.speed == 1.5
-        assert view.review_sc.isChecked() and view.preview.super_chats.enabled
-        view.review_sc.click()
+        assert not view.review_chat.isChecked() and not view.preview.super_chats.enabled
+        view.review_chat.click()
+        assert view.preview.chat.enabled and view.preview.super_chats.enabled
+        wait_for(lambda: bool(view.preview.chat.visible) and view.preview.super_chats.isVisible())
+        view.review_chat.click()
+        assert not view.preview.chat.visible and not view.preview.super_chats.isVisible()
+        view.review_chat.click()
+        view.set_review_sc(False)
         assert not view.preview.super_chats.enabled
+        assert view.preview.chat.enabled
+        wait_for(lambda: bool(view.timeline.waveform))
         view.add_range(8, 9)
         view.select_range(0)
         view.review_back.click()

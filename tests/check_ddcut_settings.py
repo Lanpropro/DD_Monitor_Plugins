@@ -238,7 +238,7 @@ class SettingsTests(unittest.TestCase):
             self.assertIsNot(dialog.material.parentWidget(), dialog.visible.parentWidget())
             self.assertNotIn('完成', [button.text() for button in dialog.findChildren(QPushButton)])
             self.assertEqual([dialog.navigation.item(i).text() for i in range(dialog.navigation.count())],
-                             ['录制', '总览外观', '快捷回看', '素材预览'])
+                             ['录制', '总览外观', '快捷回看', '素材预览', '快捷键'])
             for i in range(dialog.navigation.count()):
                 icon = dialog.navigation.item(i).icon().pixmap(QSize(18, 18)).toImage()
                 width, height = icon.width(), icon.height()

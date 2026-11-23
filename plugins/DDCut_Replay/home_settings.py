@@ -11,8 +11,10 @@ from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
 from ddm.ui import HintLabel, SettingsSlider, SettingsValueLabel
 
+from .chat_render import CHAT_SPEEDS
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import ReviewLayoutSettings
+from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
 
 
@@ -128,9 +130,43 @@ class HomeSettings(SettingsWindow):
         settings_row(playback, '回看音量', '设置快捷回看的默认音量。', volume_row)
 
         self.preview_category = self.navigation.count()
-        preview = self.group('素材预览', PATHS['layout'], '选择工作区布局，调整三个面板的位置。')
+        preview = self.group('素材预览', PATHS['layout'], '调整工作区布局和预览画面的弹幕。')
         self.review_layout = ReviewLayoutSettings(view.review_layout)
         preview.addWidget(self.review_layout)
+        preferences = view.hub.preferences
+        self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
+        self.review_super_chat.toggled.connect(view.set_review_sc)
+        settings_row(preview, '显示醒目留言（SC）', '随素材预览的弹幕开关一起关闭。', self.review_super_chat)
+        sizes = [(f'{size} px', size) for size in range(18, 73, 6)]
+        speeds = [(f'{speed:g}×', speed) for speed in CHAT_SPEEDS]
+        for key, title, description, options in (
+            ('review_chat_size', '弹幕字号', '以 1080p 画面为基准，随画面缩放。', sizes),
+            ('review_chat_speed', '弹幕速度', '调整弹幕在画面中的滚动速度。', speeds),
+            ('review_chat_area', '弹幕显示区域', '从画面顶端向下计算所占高度。',
+             [(f'{area}%', area) for area in (25, 33, 50, 65, 75, 100)]),
+        ):
+            if key == 'review_chat_area':
+                value = preferences.get(key, 65)
+            else:
+                value = preferences.get(key)
+                options = [('跟随素材', None), *options]
+            control = settings_choice(options, value)
+            control.setObjectName(key)
+            control.currentIndexChanged.connect(
+                lambda _index, key=key, control=control: view.set_review_chat_style(key, control.currentData()))
+            settings_row(preview, title, description, control)
+
+        shortcuts = self.group('快捷键', ICONS['shortcuts'], '鼠标位于素材预览时间轴上时生效。')
+        self.wheel_shortcuts = {}
+        for action, title, description in (
+            ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
+            ('pan', '时间轴横移', '向左或向右滚动时间轴。'),
+        ):
+            control = settings_choice([(f'{key}＋滚轮', key) for key in WHEEL_MODIFIERS],
+                                      view.timeline.wheel_modifier(action))
+            control.currentIndexChanged.connect(lambda _index, action=action: self.save_wheel_shortcut(action))
+            self.wheel_shortcuts[action] = control
+            settings_row(shortcuts, title, description, control)
         self.groups.body.addStretch(1)
 
         self.navigation.currentRowChanged.connect(self.show_category)
@@ -204,6 +240,13 @@ class HomeSettings(SettingsWindow):
 
     def show_recording_settings(self):
         self.navigation.setCurrentRow(0)
+
+    def save_wheel_shortcut(self, action):
+        bindings = self.view.timeline.set_wheel_modifier(action, self.wheel_shortcuts[action].currentData())
+        for action, control in self.wheel_shortcuts.items():
+            with QSignalBlocker(control):
+                control.setCurrentIndex(control.findData(bindings[action]))
+        self.view.guard(self.view.hub.save)
 
     def set_independent_window(self, enabled):
         try:

@@ -7,6 +7,9 @@ from ddm import images, theme
 from .chat_scene import ChatScene
 
 
+CHAT_SPEEDS = (.5, .75, 1, 1.25, 1.5, 2)
+
+
 class ReplayChat(QObject):
     imagesChanged = Signal()
 
@@ -22,6 +25,7 @@ class ReplayChat(QObject):
         self.font_size = 36
         self.opacity = 80
         self.speed = 1
+        self.area = .65
         self.enabled = True
         self.images = {}
         self.loaders = {}
@@ -101,10 +105,10 @@ class ReplayChat(QObject):
         content_height = height - top - dimensions.get('mb', 0)
         if content_width <= 0 or content_height <= 0:
             return
-        signature = (content_width, content_height, self.font_size, self.opacity, self.speed)
+        signature = (content_width, content_height, self.font_size, self.opacity, self.speed, self.area)
         if signature != self.signature:
             self.scene = ChatScene(self.events, content_width, content_height,
-                                   self.font_size, self.opacity, self.images, speed=self.speed)
+                                   self.font_size, self.opacity, self.images, speed=self.speed, area=self.area)
             self.packets = self.scene.packets
             self.signature = signature
             if trace:
