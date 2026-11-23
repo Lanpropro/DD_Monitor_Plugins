@@ -440,7 +440,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertIsInstance(settings.super_chat, ToggleSwitch)
             self.assertIsInstance(settings, SettingsWindow)
             self.assertEqual(settings.windowModality(), Qt.NonModal)
-            self.assertEqual(settings.navigation.currentItem().text(), '工作区')
+            self.assertEqual(settings.navigation.currentItem().text(), '总览')
             self.assertEqual(settings.subnavigation.currentItem().text(), '总览背景')
             settings.move(settings.screen().availableGeometry().topLeft() + QPoint(150, 80))
             self.assertEqual(settings.navigation.width(), settings.navigation.COMPACT_WIDTH)
@@ -450,18 +450,16 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertIs(settings.subnavigation.window(), settings)
             self.assertLess(island.geometry().right(), settings.subnavigation.mapToGlobal(QPoint()).x())
             self.assertTrue(settings.mask().isEmpty())
-            QTest.mouseClick(settings.navigation.viewport(), Qt.LeftButton,
-                             pos=settings.navigation.visualItemRect(settings.navigation.item(2)).center())
-            self.assertEqual(settings.subnavigation.currentItem().text(), '显示与布局')
-            self.assertTrue(settings.placement.isVisible())
-            self.assertFalse(settings.volume.isVisible())
             QTest.keyClick(settings.subnavigation, Qt.Key_Down)
-            self.assertEqual(settings.subnavigation.currentItem().text(), '弹幕与音量')
-            self.assertFalse(settings.placement.isVisible())
+            self.assertEqual(settings.subnavigation.currentItem().text(), '快捷回看')
+            self.assertTrue(settings.placement.isVisible())
             self.assertTrue(settings.volume.isVisible())
-            self.assertEqual(settings.window_header.breadcrumb.text(), '插件设置  ›  快捷回看  ›  弹幕与音量')
-            settings.navigation.setCurrentRow(1)
+            self.assertEqual(settings.window_header.breadcrumb.text(), '插件设置  ›  总览  ›  快捷回看')
             settings.navigation.setCurrentRow(2)
+            self.assertEqual(settings.navigation.currentItem().text(), '创作')
+            self.assertEqual([settings.subnavigation.item(row).text() for row in range(3)],
+                             ['素材预览', '剪辑工程', '封面制作'])
+            settings.navigation.setCurrentRow(1)
             self.assertEqual(settings.subnavigation.currentRow(), 1)
             rail = settings.navigation
             motion_module = sys.modules['ddcut_test_plugin.settings_navigation']
@@ -623,8 +621,8 @@ class DDCutReplayTests(unittest.TestCase):
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
                 settings = view.findChild(QDialog, 'replayPluginSettings')
                 self.assertTrue(settings.isVisible())
-                self.assertEqual(settings.navigation.currentItem().text(), '素材预览')
-                self.assertEqual(settings.subnavigation.currentItem().text(), '布局预设')
+                self.assertEqual(settings.navigation.currentItem().text(), '创作')
+                self.assertEqual(settings.subnavigation.currentItem().text(), '素材预览')
                 self.assertEqual(settings.windowModality(), Qt.NonModal)
                 renderer = view.preview.chat
                 for key, value in (('review_chat_size', 54), ('review_chat_speed', 1.5), ('review_chat_area', 33)):
@@ -654,9 +652,8 @@ class DDCutReplayTests(unittest.TestCase):
                     self.assertTrue(card_button.rect().contains(thumbnail.geometry()))
                     self.assertTrue(card_button.rect().contains(card_button.findChild(ui.QLabel).geometry()))
                 self.assertEqual(layout.upper.indexOf(assets), 0)
-                settings.subnavigation.setCurrentRow(1)
+                settings.settings_pages.currentWidget().ensureWidgetVisible(settings.pane_thumbnail)
                 APP.processEvents()
-                self.assertFalse(settings.review_layout.isVisible())
                 thumbnail = settings.pane_thumbnail
                 self.assertTrue(thumbnail.isVisible())
 
@@ -684,7 +681,7 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(layout.order(), ('materials', 'player', 'inspector'))
                 if args.screenshots:
                     settings.grab().save(str(args.screenshots / 'ddcut-settings-pane-order.png'))
-                settings.subnavigation.setCurrentRow(0)
+                settings.settings_pages.currentWidget().verticalScrollBar().setValue(0)
                 previous_width = assets.width()
                 view.resize(1920, 900)
                 APP.processEvents()

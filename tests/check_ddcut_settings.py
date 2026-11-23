@@ -238,7 +238,7 @@ class SettingsTests(unittest.TestCase):
             self.assertIsNot(dialog.material.parentWidget(), dialog.visible.parentWidget())
             self.assertNotIn('完成', [button.text() for button in dialog.findChildren(QPushButton)])
             self.assertEqual([dialog.navigation.item(i).text() for i in range(dialog.navigation.count())],
-                             ['录制', '工作区', '快捷回看', '素材预览', '快捷键'])
+                             ['录制', '总览', '创作', '通用'])
             for i in range(dialog.navigation.count()):
                 icon = dialog.navigation.item(i).icon().pixmap(QSize(18, 18)).toImage()
                 width, height = icon.width(), icon.height()
@@ -247,8 +247,9 @@ class SettingsTests(unittest.TestCase):
                                             (width - 1, height // 2), (width // 2, height - 1))]
                 self.assertFalse(any(edge_pixels), 'A category glyph must fit inside its icon box')
                 self.assertTrue(any(icon.pixelColor(x, y).alpha() for x in range(width) for y in range(height)))
-            dialog.navigation.setCurrentRow(2)
-            self.assertEqual(dialog.subnavigation.currentItem().text(), '显示与布局')
+            dialog.navigation.setCurrentRow(1)
+            dialog.subnavigation.setCurrentRow(1)
+            self.assertEqual(dialog.subnavigation.currentItem().text(), '快捷回看')
             self.assertEqual(dialog.settings_pages.currentWidget().horizontalScrollBar().maximum(), 0)
             home = view.home
             preview = home.watch.preview
@@ -291,7 +292,7 @@ class SettingsTests(unittest.TestCase):
             self.assertIsNone(APP.activeModalWidget())
             view.review_settings.click()
             self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [dialog])
-            self.assertEqual(dialog.navigation.currentItem().text(), '素材预览')
+            self.assertEqual(dialog.navigation.currentItem().text(), '创作')
 
             nav = dialog.navigation
             self.assertTrue(nav.property('customItemSurface'))
@@ -314,11 +315,53 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(images[0], images[1])
             self.assertEqual(images[0].pixelColor(0, 0).alpha(), 0)
             self.assertEqual(images[0].pixelColor(120, 19).alpha(), theme.qcolor(theme.TEXT1).alpha())
+
+            nav.set_expanded(False, animate=False)
+            item = nav.item(1)
+            index = nav.indexFromItem(item)
+            rect = nav.visualItemRect(item)
+            compact = QImage(rect.size(), QImage.Format_ARGB32_Premultiplied)
+            compact.fill(Qt.transparent)
+            option.rect = compact.rect()
+            option.state = QStyle.State_Selected
+            painter = QPainter(compact)
+            nav.itemDelegate().paint(painter, option, index)
+            painter.end()
+            fill = theme.qcolor(theme.TEXT1).red()
+            stroke = theme.qcolor(theme.BG).red()
+            threshold = abs(stroke - fill) * .25
+            columns = [
+                x for x in range(7, compact.width() - 7)
+                if any(abs(compact.pixelColor(x, y).red() - fill) > threshold
+                       for y in range(8, compact.height() - 8))
+            ]
+            self.assertTrue(columns)
+            self.assertAlmostEqual((min(columns) + max(columns)) / 2, (compact.width() - 1) / 2, delta=1)
             view.close()
             self.assertFalse(dialog.isVisible())
         finally:
             if view.isVisible():
                 view.close()
+
+    def test_creation_subpages_open_existing_workspaces(self):
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.show()
+        try:
+            for index, title, entry in ((1, '剪辑工程', 'show_projects'), (2, '封面制作', 'open_cover')):
+                with patch.object(view, entry) as open_workspace:
+                    view.home.plugin_settings.click()
+                    dialog = next(widget for widget in view.findChildren(QDialog, 'replayPluginSettings')
+                                  if widget.isVisible())
+                    dialog.navigation.setCurrentRow(2)
+                    dialog.subnavigation.setCurrentRow(index)
+                    button, = dialog.settings_pages.currentWidget().findChildren(QPushButton)
+                    self.assertEqual(button.text(), '打开' + title)
+                    button.click()
+                    self.assertFalse(dialog.isVisible())
+                    open_workspace.assert_called_once_with()
+        finally:
+            view.close()
 
     def test_independent_window_switch_restores_wall_and_keeps_a_single_workspace(self):
         container = QWidget()

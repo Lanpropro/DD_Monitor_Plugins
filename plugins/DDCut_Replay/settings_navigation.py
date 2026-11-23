@@ -40,7 +40,11 @@ class RailDelegate(QStyledItemDelegate):
             painter.setBrush(theme.qcolor(theme.TEXT1 if selected else theme.CONTENT_HOVER))
             radius = rect.height() / 2 if rail.primary else 8
             painter.drawRoundedRect(rect, radius, radius)
-        icon_rect = QRectF(rect.left() + 12, rect.center().y() - 9, 18, 18).toRect()
+        icon_x = rect.left() + 12
+        if rail.primary:
+            centered = rect.center().x() - 9
+            icon_x = centered + (icon_x - centered) * rail.expansion
+        icon_rect = QRectF(icon_x, rect.center().y() - 9, 18, 18).toRect()
         option.icon.paint(painter, icon_rect, mode=QIcon.Selected if selected else QIcon.Normal)
         painter.setFont(option.font)
         painter.setPen(theme.qcolor(theme.BG if selected else theme.TEXT1))
