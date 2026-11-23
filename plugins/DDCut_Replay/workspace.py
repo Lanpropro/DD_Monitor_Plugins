@@ -664,11 +664,16 @@ class Workspace(QWidget):
         self.timeline.annotationsChanged.connect(self.update_review_annotation_tools)
         self.update_review_annotation_tools()
         title.addStretch()
-        button('−', lambda: self.timeline.set_zoom(self.timeline.zoom / 2), title).setFixedWidth(36)
+        self.review_zoom_out = HomeReview.add_button(title, '缩小时间轴', 'zoom_out',
+                                                     lambda: self.timeline.set_zoom(self.timeline.zoom / 2))
         self.zoom_label = QLabel('1×')
+        self.zoom_label.setFixedWidth(44)
+        self.zoom_label.setAlignment(Qt.AlignCenter)
         title.addWidget(self.zoom_label)
-        button('+', lambda: self.timeline.set_zoom(self.timeline.zoom * 2), title).setFixedWidth(36)
-        button('完整范围', lambda: self.timeline.set_zoom(1), title)
+        self.review_zoom_in = HomeReview.add_button(title, '放大时间轴', 'zoom_in',
+                                                    lambda: self.timeline.set_zoom(self.timeline.zoom * 2))
+        self.review_zoom_fit = HomeReview.add_button(title, '显示完整素材（1×）', 'zoom_fit',
+                                                     lambda: self.timeline.set_zoom(1))
         timeline_box.addLayout(title)
         timeline_box.addWidget(self.timeline, 1)
         self.timeline_scroll = QScrollBar(Qt.Horizontal)
@@ -697,25 +702,9 @@ class Workspace(QWidget):
         inspector_box = QVBoxLayout(inspector)
         inspector_box.setContentsMargins(4, 10, 4, 10)
         inspector_box.setSpacing(8)
+        inspector_box.addWidget(QLabel('编辑选区', objectName='SectionLabel'))
         form = QFormLayout()
-        self.range_list = QListWidget()
-        self.range_list.setObjectName('FollowList')
-        self.range_list.setAccessibleName('切片选区列表')
-        self.range_list.setMinimumHeight(68)
-        self.range_list.setMaximumHeight(150)
-        self.range_list.currentRowChanged.connect(self.select_range)
-        self.range_list.itemChanged.connect(self.range_toggled)
-        inspector_box.addWidget(self.range_list)
-        row = QHBoxLayout()
-        self.new_range_button = button('新建选区', self.add_range, row)
-        self.new_range_button.setEnabled(False)
-        button('删除', self.remove_range, row)
-        button('↑', lambda: self.move_range(-1), row).setFixedWidth(36)
-        button('↓', lambda: self.move_range(1), row).setFixedWidth(36)
-        inspector_box.addLayout(row)
-        self.ranges_all = QCheckBox('全选 / 启用全部选区')
-        self.ranges_all.clicked.connect(self.toggle_all_ranges)
-        inspector_box.addWidget(self.ranges_all)
+        form.setContentsMargins(0, 0, 0, 0)
         self.inpoint, self.outpoint = TimeInput(), TimeInput()
         for index, (label, spin, key, icon) in enumerate((
                 ('入点', self.inpoint, 'I', 'in_point'), ('出点', self.outpoint, 'O', 'out_point'))):
@@ -729,12 +718,44 @@ class Workspace(QWidget):
                                   lambda _checked=False, index=index: self.set_review_point(index))
             form.addRow(label, row)
         inspector_box.addLayout(form)
+        self.selection_label = QLabel('尚未选择素材', objectName='SettingsHint')
+        self.selection_label.setWordWrap(True)
+        inspector_box.addWidget(self.selection_label)
         row = QHBoxLayout()
-        self.apply_range_button = button('应用修改', self.apply_range, row)
+        self.new_range_button = button('新建选区', self.add_range, row)
+        self.new_range_button.setEnabled(False)
+        self.apply_range_button = button('保存修改', self.apply_range, row)
         self.apply_range_button.setEnabled(False)
-        self.selection_button = button('预览选区', self.play_selection, row)
-        self.selection_button.setEnabled(False)
         inspector_box.addLayout(row)
+
+        inspector_box.addSpacing(6)
+        range_header = QHBoxLayout()
+        range_header.addWidget(QLabel('已保存选区', objectName='SectionLabel'), 1)
+        self.selection_button = HomeReview.add_button(range_header, '预览所选片段', 'play', self.play_selection)
+        self.remove_range_button = HomeReview.add_button(range_header, '删除所选片段', 'clear', self.remove_range)
+        self.move_range_up = HomeReview.add_button(range_header, '向上移动所选片段', 'move_up', lambda: self.move_range(-1))
+        self.move_range_down = HomeReview.add_button(range_header, '向下移动所选片段', 'move_down', lambda: self.move_range(1))
+        for action in (self.selection_button, self.remove_range_button, self.move_range_up, self.move_range_down):
+            action.setEnabled(False)
+        inspector_box.addLayout(range_header)
+        self.range_empty = QLabel('还没有保存的选区', objectName='SettingsHint')
+        inspector_box.addWidget(self.range_empty)
+        self.range_list = QListWidget()
+        self.range_list.setObjectName('FollowList')
+        self.range_list.setAccessibleName('切片选区列表')
+        self.range_list.currentRowChanged.connect(self.select_range)
+        self.range_list.itemChanged.connect(self.range_toggled)
+        self.range_list.hide()
+        inspector_box.addWidget(self.range_list)
+        self.ranges_all = QCheckBox('启用全部选区')
+        self.ranges_all.setMinimumHeight(26)
+        self.ranges_all.clicked.connect(self.toggle_all_ranges)
+        self.ranges_all.hide()
+        inspector_box.addWidget(self.ranges_all)
+        self.range_summary = QLabel(objectName='SettingsHint')
+        self.range_summary.setWordWrap(True)
+        self.range_summary.hide()
+        inspector_box.addWidget(self.range_summary)
         self.cut_export = ReviewExport(self)
         self.export_scope = self.cut_export.scope
         self.mode = self.cut_export.mode
@@ -746,7 +767,6 @@ class Workspace(QWidget):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.encoding.changed.connect(self.save_encoding_options)
         self.burn_chat.toggled.connect(self.save_burn_options)
-        self.review_project = button('用启用选区新建工程', self.project_from_ranges, inspector_box)
         inspector_box.addStretch()
         self.inspector_scroll = inspector_page(inspector)
         tools.addTab(self.inspector_scroll, '选区')
@@ -759,13 +779,17 @@ class Workspace(QWidget):
         button('添加标记 M', self.add_marker, markers_box)
         button('移除所选标记', self.remove_marker, markers_box)
         tools.addTab(markers_page, '标记')
-        self.selection_label = QLabel('尚未选择素材')
-        self.selection_label.setWordWrap(True)
-        inspector_layout.addWidget(self.selection_label)
-        self.export_button = button('生成切片…', self.open_cut_export, inspector_layout)
+        inspector_actions = QHBoxLayout()
+        self.review_project = button('新建工程', self.project_from_ranges, inspector_actions)
+        self.review_project.setToolTip('用已启用选区新建工程')
+        self.review_project.setEnabled(False)
+        self.export_button = button('生成切片…', self.open_cut_export, inspector_actions)
         self.export_button.setObjectName('PrimaryButton')
         self.export_button.setProperty('updateAction', True)
         self.export_button.setEnabled(False)
+        inspector_actions.setStretch(0, 1)
+        inspector_actions.setStretch(1, 2)
+        inspector_layout.addLayout(inspector_actions)
         chat_page = QWidget()
         chat_box = QVBoxLayout(chat_page)
         self.chat_enabled = QCheckBox('画面弹幕')
@@ -776,6 +800,8 @@ class Workspace(QWidget):
                                                  lambda: self.chat_enabled.setChecked(self.review_chat.isChecked()))
         self.review_chat.setCheckable(True)
         self.review_chat.setToolTip('显示插件弹幕和已启用的醒目留言')
+        self.review_chat_settings = HomeReview.add_button(overlays, '弹幕设置', 'settings',
+                                                           lambda: self.open_plugin_settings(chat=True))
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.chat_offset = QDoubleSpinBox()
@@ -1334,7 +1360,7 @@ class Workspace(QWidget):
         if self.preview is self.home.watch.preview and self.current:
             self.sync_chat_layers()
 
-    def open_plugin_settings(self, *, preview=False, recording=False):
+    def open_plugin_settings(self, *, preview=False, recording=False, chat=False):
         from .home_settings import HomeSettings
         dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
         if dialog is None:
@@ -1344,7 +1370,9 @@ class Workspace(QWidget):
         else:
             dialog.raise_()
             dialog.activateWindow()
-        if preview:
+        if chat:
+            dialog.show_preview_chat()
+        elif preview:
             dialog.show_preview_layout()
         elif recording:
             dialog.show_recording_settings()
@@ -1726,7 +1754,9 @@ class Workspace(QWidget):
         self.timeline_scroll.setPageStep(round(self.timeline.span * 1000))
         self.timeline_scroll.setValue(round(self.timeline.view_start * 1000))
         self.timeline_scroll.blockSignals(False)
-        self.zoom_label.setText(f'{self.timeline.zoom:g}×')
+        self.zoom_label.setText(f'{self.timeline.zoom:.3g}×')
+        self.review_zoom_out.setEnabled(self.timeline.zoom > self.timeline.MIN_ZOOM)
+        self.review_zoom_in.setEnabled(self.timeline.zoom < self.timeline.MAX_ZOOM)
 
     def play_selection(self):
         if self.current and self.selection_button.isEnabled():
@@ -2273,7 +2303,13 @@ class Workspace(QWidget):
             label = '端点待保存 · 可新建或应用' if valid_draft else '出点必须晚于入点'
         else:
             label = f'当前 {clock(start)} → {clock(end)}' if selected >= 0 else '请设置入点和出点'
-        self.selection_label.setText(f'{label}\n启用 {len(active)}/{len(ranges)} 段 · 合计 {total:.3f} 秒')
+        self.selection_label.setText(label)
+        self.selection_label.setVisible(changed or selected < 0)
+        self.range_summary.setText(f'已启用 {len(active)}/{len(ranges)} 段 · 合计 {total:.3f} 秒')
+        self.range_summary.setVisible(bool(ranges))
+        self.remove_range_button.setEnabled(selected >= 0)
+        self.move_range_up.setEnabled(selected > 0)
+        self.move_range_down.setEnabled(0 <= selected < len(ranges) - 1)
         valid = selected >= 0 and end > start and not changed
         scope = self.export_scope.currentData()
         can_export = self.current['duration'] > 0
@@ -2298,8 +2334,13 @@ class Workspace(QWidget):
             row.setCheckState(Qt.Checked if item.get('enabled', True) else Qt.Unchecked)
             self.range_list.addItem(row)
         self.range_list.setCurrentRow(selected)
-        self.range_list.setFixedHeight(max(68, min(150, len(ranges) * 40 + 4)))
+        if ranges:
+            row_height = self.range_list.sizeHintForRow(0)
+            self.range_list.setFixedHeight(max(48, min(150, len(ranges) * row_height + 12)))
         self.range_list.blockSignals(False)
+        self.range_list.setVisible(bool(ranges))
+        self.range_empty.setVisible(not ranges)
+        self.ranges_all.setVisible(bool(ranges))
         self.ranges_all.blockSignals(True)
         self.ranges_all.setChecked(bool(ranges) and all(item.get('enabled', True) for item in ranges))
         self.ranges_all.blockSignals(False)

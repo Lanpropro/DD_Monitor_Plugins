@@ -124,6 +124,29 @@ class ReplayDiagnosticsTests(unittest.TestCase):
         self.assertFalse(targets)
         wheel(120, Qt.NoModifier)
         self.assertEqual(timeline.zoom, 1.25)
+        for _ in range(6):
+            wheel(-120, Qt.AltModifier)
+        self.assertEqual(timeline.zoom, .5)
+        self.assertEqual(timeline.span, 200)
+        self.assertEqual(timeline.view_start, 0)
+        self.assertAlmostEqual(timeline.x_for(100), point.x())
+        wheel(-120, Qt.ShiftModifier)
+        self.assertEqual(timeline.view_start, 0)
+        QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.track().right() - 10), 20))
+        self.assertFalse(targets)
+
+    def test_audio_waveform_draws_up_from_the_bottom_and_ends_with_the_media(self):
+        timeline = ui.ReviewTimeline()
+        timeline.resize(720, 180)
+        timeline.set_duration(40)
+        timeline.set_zoom(.5)
+        timeline.set_waveform([0, .25, .5, 1, .6])
+        timeline.grab()
+        rect = timeline.waveform_path.boundingRect()
+        lane = timeline.audio_track()
+        self.assertAlmostEqual(rect.bottom(), lane.bottom() - 1)
+        self.assertAlmostEqual(rect.top(), lane.top() + 3)
+        self.assertAlmostEqual(rect.right(), timeline.x_for(timeline.duration))
 
 
 class DDCutReplayTests(unittest.TestCase):
@@ -618,6 +641,16 @@ class DDCutReplayTests(unittest.TestCase):
                 view.timeline.set_duration(first['duration'])
                 view.show_review_position(0)
                 self.assertIs(view.review_chat.parentWidget(), playback.overlays)
+                self.assertIs(view.review_chat_settings.parentWidget(), playback.overlays)
+                self.assertGreater(view.review_chat_settings.x(), view.review_chat.geometry().right())
+                self.assertGreaterEqual(view.playback_rate.width(), 170)
+                view.review_zoom_out.click()
+                self.assertEqual(view.zoom_label.text(), '0.5×')
+                self.assertTrue(all(not control.text() for control in
+                                    (view.review_zoom_out, view.review_zoom_in, view.review_zoom_fit)))
+                self.assertFalse(view.review_zoom_out.isEnabled())
+                view.review_zoom_fit.click()
+                self.assertEqual(view.timeline.zoom, 1)
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
@@ -626,6 +659,12 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(settings.navigation.currentItem().text(), '素材预览')
                 self.assertEqual(settings.subnavigation.currentItem().text(), '布局预设')
                 self.assertEqual(settings.windowModality(), Qt.NonModal)
+                QTest.mouseClick(view.review_chat_settings, Qt.LeftButton)
+                APP.processEvents()
+                self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
+                self.assertEqual(settings.navigation.currentItem().text(), '素材预览')
+                self.assertEqual(settings.subnavigation.currentItem().text(), '预览弹幕')
+                self.assertTrue(settings.review_super_chat.isVisible())
                 renderer = view.preview.chat
                 for key, value in (('review_chat_size', 54), ('review_chat_speed', 1.5), ('review_chat_area', 33)):
                     control = settings.findChild(SelectControl, key)
@@ -642,6 +681,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(self.hub.preferences['review_timeline_wheel'], {'zoom': 'Shift', 'pan': 'Alt'})
                 view.home.plugin_settings.click()
                 self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
+                QTest.mouseClick(view.review_settings, Qt.LeftButton)
+                self.assertEqual(settings.subnavigation.currentItem().text(), '布局预设')
                 choices = settings.review_layout.choices
                 layout = view.review_layout
                 APP.processEvents()
@@ -960,6 +1001,9 @@ class DDCutReplayTests(unittest.TestCase):
             view.inpoint.setValue(1)
             self.assertFalse(view.new_range_button.isEnabled())
             self.assertFalse(view.current['ranges'])
+            self.assertFalse(view.range_empty.isHidden())
+            self.assertTrue(view.range_list.isHidden())
+            self.assertFalse(view.remove_range_button.isEnabled())
             self.assertIn('出点必须晚于入点', view.selection_label.text())
             view.outpoint.lineEdit().selectAll()
             QTest.keyClicks(view.outpoint.lineEdit(), '00:00:02.500')
@@ -969,6 +1013,12 @@ class DDCutReplayTests(unittest.TestCase):
             with patch.object(view.preview, 'position', return_value=0):
                 view.new_range_button.click()
             self.assertEqual(view.current['ranges'], [{'start': 1, 'end': 2.5, 'enabled': True}])
+            self.assertTrue(view.range_empty.isHidden())
+            self.assertFalse(view.range_list.isHidden())
+            self.assertTrue(view.remove_range_button.isEnabled())
+            self.assertFalse(view.move_range_up.isEnabled())
+            self.assertFalse(view.move_range_down.isEnabled())
+            self.assertIn('1/1 段', view.range_summary.text())
             self.assertTrue(view.cut_export.generate.isEnabled())
             view.inpoint.setValue(3)
             self.assertFalse(view.cut_export.generate.isEnabled())

@@ -49,6 +49,8 @@ class TimeInput(QDoubleSpinBox):
 
 
 class Timeline(QWidget):
+    MIN_ZOOM = 1
+    MAX_ZOOM = 64
     seekRequested = Signal(float)
     selectionChanged = Signal(float, float)
     viewChanged = Signal()
@@ -109,7 +111,7 @@ class Timeline(QWidget):
     def set_zoom(self, value, *, anchor=None):
         fraction = .5 if anchor is None else (anchor - self.view_start) / self.span
         anchor = self.position if anchor is None else anchor
-        self.zoom = max(1, min(64, float(value)))
+        self.zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, float(value)))
         self.view_start = max(0, min(anchor - fraction * self.span, self.duration - self.span))
         self.update()
         self.viewChanged.emit()

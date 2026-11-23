@@ -223,6 +223,10 @@ class HomeSettings(SettingsWindow):
         self.navigation.setCurrentRow(3)
         self.subnavigation.setCurrentRow(0)
 
+    def show_preview_chat(self):
+        self.navigation.setCurrentRow(3)
+        self.subnavigation.setCurrentRow(2)
+
     def show_recording_settings(self):
         self.navigation.setCurrentRow(0)
         self.subnavigation.setCurrentRow(0)
