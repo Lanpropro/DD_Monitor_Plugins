@@ -1,26 +1,29 @@
 """The compact controls for playback on the recording home page."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
+from ddm.ui import ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .timeline import Timeline, timecode
 
 
 class HomeTimeline(Timeline):
     endpointMoved = Signal(int, float)
+    annotationsChanged = Signal()
 
     def __init__(self):
         super().__init__()
         self.setMinimumWidth(0)
         self.setFixedHeight(101)
         self.endpoints = (None, None)
+        self.selected_markers = set()
+        self.selected_endpoints = set()
         self.setAccessibleName('快捷回看时间轴，上方拖动播放进度，下方拖动入出点')
-        self.setToolTip('上轨拖动播放进度，下轨拖动入出点。右键可删除标记或清除端点。')
+        self.setToolTip('上轨拖动播放进度，下轨拖动入出点。单击选中标记或端点，Ctrl＋单击可多选。')
 
     def track(self):
         return QRectF(10, 21, max(1, self.width() - 20), 22)
@@ -53,23 +56,51 @@ class HomeTimeline(Timeline):
                               default=(float('inf'), None))
         return index if distance <= 8 else None
 
+    def select_annotation(self, *, marker=None, endpoint=None, additive=False):
+        if not additive:
+            self.selected_markers.clear()
+            self.selected_endpoints.clear()
+        for group, value in ((self.selected_markers, marker), (self.selected_endpoints, endpoint)):
+            if value is not None:
+                if additive and value in group:
+                    group.remove(value)
+                else:
+                    group.add(value)
+        self.annotationsChanged.emit()
+        self.update()
+
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton or not self.duration:
             event.ignore()
             return
         point = event.position()
         endpoint = self.endpoint_at(point)
+        additive = bool(event.modifiers() & Qt.ControlModifier)
         self.setFocus(Qt.MouseFocusReason)
         if endpoint is not None:
-            self.dragging = 'start' if endpoint == 0 else 'end'
+            self.select_annotation(endpoint=endpoint, additive=additive)
+            if not additive:
+                self.dragging = 'start' if endpoint == 0 else 'end'
         elif self.track().top() <= point.y() <= self.track().bottom() or self.heat_track().contains(point):
             self.dragging = 'seek'
             self.seekRequested.emit(self.seconds_at(point.x()))
         else:
             marker = self.marker_at(point)
-            if marker is not None:
-                self.seekRequested.emit(self.markers[marker]['time'])
+            self.select_annotation(marker=marker, additive=additive)
         event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and not event.modifiers() & Qt.ControlModifier:
+            point = event.position()
+            endpoint = self.endpoint_at(point)
+            marker = self.marker_at(point)
+            if endpoint is not None or marker is not None:
+                self.dragging = None
+                self.seekRequested.emit(self.endpoints[endpoint] if endpoint is not None
+                                        else self.markers[marker]['time'])
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
         point = event.position()
@@ -126,16 +157,29 @@ class HomeTimeline(Timeline):
                 if left < right:
                     painter.fillRect(QRectF(left, band.top(), right - left, band.height()), fill)
         painter.setBrush(accent)
-        for value, direction in ((start, 1), (end, -1)):
+        selected_color = theme.qcolor(theme.TEXT1)
+        for index, (value, direction) in enumerate(((start, 1), (end, -1))):
             if value is not None:
                 x, y = self.x_for(value), lane.top()
                 if lane.left() <= x <= lane.right():
-                    painter.fillRect(QRectF(x - 1, y + 3, 2, lane.height() - 3), accent)
+                    selected = index in self.selected_endpoints
+                    if selected:
+                        left = x if direction == 1 else x - 7
+                        painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
+                        painter.drawRoundedRect(QRectF(left - 3, y - 2, 13, lane.height() + 4), 3, 3)
+                    painter.setBrush(selected_color if selected else accent)
+                    painter.fillRect(QRectF(x - 1, y + 3, 2, lane.height() - 3),
+                                     selected_color if selected else accent)
                     painter.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x + direction * 7, y + 4),
                                                     QPointF(x, y + 8)]))
-        for marker in self.markers:
+        for index, marker in enumerate(self.markers):
             x, y = self.x_for(marker['time']), self.marker_y()
             if track.left() <= x <= track.right():
+                painter.setBrush(accent)
+                if index in self.selected_markers:
+                    painter.setPen(QPen(selected_color, 1.7))
+                else:
+                    painter.setPen(Qt.NoPen)
                 painter.drawPolygon(QPolygonF([QPointF(x, y - 4), QPointF(x + 4, y),
                                                 QPointF(x, y + 4), QPointF(x - 4, y)]))
         painter.setPen(theme.qcolor(theme.TEXT3))
@@ -148,7 +192,7 @@ class ReviewToolButton(NavigationButton):
     """Use the rail's icon treatment for playback and editing tools."""
 
     def _paint_icon(self, painter):
-        if self.kind not in ('play', 'pause', 'in_point', 'out_point', 'chat', 'speaker', 'speaker_muted'):
+        if self.kind not in ('play', 'pause', 'in_point', 'out_point', 'chat', 'speaker', 'speaker_muted', 'clear_all'):
             return super()._paint_icon(painter)
         color = icon_color(self)
         if self.kind in ('play', 'pause'):
@@ -162,7 +206,12 @@ class ReviewToolButton(NavigationButton):
             return
         painter.setPen(QPen(color, 1.45, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
-        if self.kind == 'chat':
+        if self.kind == 'clear_all':
+            eraser = QPolygonF([QPointF(-8, 1), QPointF(1, -8), QPointF(8, -1), QPointF(0, 7), QPointF(-3, 7)])
+            painter.drawPolygon(eraser)
+            painter.drawLine(QPointF(-4.5, -2.5), QPointF(3, 4.5))
+            painter.drawLine(QPointF(0, 7), QPointF(8, 7))
+        elif self.kind == 'chat':
             painter.drawRoundedRect(QRectF(-7.5, -6, 15, 11), 2, 2)
             painter.drawLine(QPointF(-4, -2.5), QPointF(4.5, -2.5))
             painter.drawLine(QPointF(-4, .7), QPointF(2, .7))
@@ -219,8 +268,7 @@ class HomeReview(QFrame):
         self.timeline = HomeTimeline()
         self.timeline.seekRequested.connect(view.seek_home)
         self.timeline.endpointMoved.connect(view.set_home_point)
-        self.timeline.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.timeline.customContextMenuRequested.connect(self.show_timeline_menu)
+        self.timeline.annotationsChanged.connect(self.update_annotation_controls)
         box.addWidget(self.timeline)
         controls = QHBoxLayout()
         self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
@@ -244,18 +292,28 @@ class HomeReview(QFrame):
         self.marks = self.add_button(tools, '添加标记（M）', 'pin', lambda: view.add_marker(instant=True))
         self.in_point = self.add_button(tools, '设为入点（I）', 'in_point', lambda: view.set_home_point(0))
         self.out_point = self.add_button(tools, '设为出点（O）', 'out_point', lambda: view.set_home_point(1))
-        self.delete_points = self.add_button(tools, '删除标记或清除选区', 'clear', self.show_delete_menu)
+        self.delete_points = self.add_button(tools, '清除所选', 'clear', lambda: view.clear_home_annotations())
         tools.addStretch()
         self.chat = self.add_button(tools, '画面弹幕', 'chat', view.toggle_home_chat)
         self.chat.setCheckable(True)
         self.heat = self.add_button(tools, '弹幕热度', 'monitor', view.sync_home_review)
         self.heat.setCheckable(True)
         self.heat.setChecked(True)
+        self.clear_all = self.add_button(tools, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
+        self.clear_all.setToolTip('清除全部标记与当前选区')
         self.control_rows.addLayout(tools)
         box.addLayout(self.control_rows)
         self.details = ElidedLabel()
         self.details.setObjectName('SettingsHint')
-        box.addWidget(self.details)
+        self.feedback = ElidedLabel()
+        self.feedback.setObjectName('replayHomeFeedback')
+        footer = QHBoxLayout()
+        footer.addWidget(self.details, 1)
+        footer.addWidget(self.feedback)
+        box.addLayout(footer)
+        self.feedback_timer = QTimer(self)
+        self.feedback_timer.setSingleShot(True)
+        self.feedback_timer.timeout.connect(self.feedback.hide)
         self.set_candidate(None)
 
     @staticmethod
@@ -292,6 +350,10 @@ class HomeReview(QFrame):
         self.play.setEnabled(bool(self.entry))
         self.full.setEnabled(bool(self.entry))
         self.delete_points.setEnabled(False)
+        self.clear_all.setEnabled(False)
+        self.timeline.select_annotation()
+        self.feedback_timer.stop()
+        self.feedback.hide()
         if not ready:
             self.chat.setChecked(False)
         self.placeholder.setText('等待载入录像' if self.entry else '暂无录像素材')
@@ -299,7 +361,7 @@ class HomeReview(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.LeftToRight if self.width() >= 610 else QBoxLayout.TopToBottom
+        direction = QBoxLayout.LeftToRight if self.width() >= 645 else QBoxLayout.TopToBottom
         if self.control_rows.direction() != direction:
             self.control_rows.setDirection(direction)
 
@@ -326,32 +388,26 @@ class HomeReview(QFrame):
         self.mute.kind = 'speaker_muted' if muted else 'speaker'
         self.mute.update()
 
-    def show_delete_menu(self):
-        self.open_delete_menu(self.delete_points.mapToGlobal(self.delete_points.rect().bottomLeft()))
+    def show_feedback(self, text):
+        self.feedback.setText(text)
+        self.feedback.show()
+        self.feedback_timer.start(1400)
 
-    def show_timeline_menu(self, point):
-        self.open_delete_menu(self.timeline.mapToGlobal(point), marker=self.timeline.marker_at(point),
-                              endpoint=self.timeline.endpoint_at(point))
-
-    def open_delete_menu(self, position, *, marker=None, endpoint=None):
-        if not self.delete_points.isEnabled():
-            return
-        menu = AnimatedMenu(self)
-        marks = self.timeline.markers
-        if marker is not None:
-            menu.addAction('删除此标记', lambda: self.view.remove_marker(index=marker))
-        elif endpoint is None and marks:
-            submenu = menu.addMenu('删除标记')
-            for index, item in enumerate(marks):
-                submenu.addAction(f"{timecode(item['time'], milliseconds=True)}  {item['title']}",
-                                  lambda checked=False, row=index: self.view.remove_marker(index=row))
-        if marker is None:
-            for index, name in enumerate(('清除入点', '清除出点')):
-                if self.draft[index] is not None and (endpoint is None or endpoint == index):
-                    menu.addAction(name, lambda checked=False, point=index: self.view.clear_home_points(point))
-            if any(stamp is not None for stamp in self.draft):
-                menu.addAction('清除选区', lambda: self.view.clear_home_points())
-        try:
-            menu.exec(position)
-        finally:
-            menu.deleteLater()
+    def update_annotation_controls(self):
+        timeline = self.timeline
+        timeline.selected_markers.intersection_update(range(len(timeline.markers)))
+        timeline.selected_endpoints.intersection_update(index for index, value in enumerate(timeline.endpoints)
+                                                        if value is not None)
+        count = len(timeline.selected_markers) + len(timeline.selected_endpoints)
+        self.delete_points.setEnabled(self.ready and bool(count))
+        self.delete_points.setToolTip(f'清除所选（{count} 项）' if count else '左键选中，Ctrl＋左键多选后清除')
+        self.clear_all.setEnabled(self.ready and (bool(timeline.markers)
+                                                  or any(value is not None for value in timeline.endpoints)))
+        if self.ready:
+            start, end = timeline.endpoints
+            parts = [f'标记 {len(timeline.markers)} 项',
+                     '入点 ' + (timecode(start) if start is not None else '未设'),
+                     '出点 ' + (timecode(end) if end is not None else '未设')]
+            if count:
+                parts.insert(0, f'已选 {count} 项')
+            self.details.setText(' · '.join(parts))

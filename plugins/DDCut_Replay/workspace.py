@@ -269,6 +269,7 @@ class Workspace(QWidget):
                 background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
             }}
             QLabel#replayHomePlaceholder {{background: {stage}; color: {theme.TEXT3};}}
+            QLabel#replayHomeFeedback {{color: {theme.ACCENT};}}
             QPushButton#replayMonitorOverflow {{
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
             }}
@@ -1246,24 +1247,42 @@ class Workspace(QWidget):
             else:
                 watch.draft[other] = None
         self.sync_home_review()
+        if position is None:
+            watch.timeline.select_annotation(endpoint=index)
+            label = '已设入点' if index == 0 else '已设出点'
+            watch.show_feedback(f'{label} · {timecode(watch.draft[index], milliseconds=True)}')
 
-    def clear_home_points(self, index=None):
+    def clear_home_annotations(self, *, all_items=False):
         watch = self.home.watch
         if not watch.ready:
             return
+        timeline = watch.timeline
+        markers = self.current.get('markers', [])
+        mark_ids = set(range(len(markers))) if all_items else timeline.selected_markers
+        endpoints = {index for index, value in enumerate(watch.draft)
+                     if value is not None and (all_items or index in timeline.selected_endpoints)}
+        count = len(mark_ids) + len(endpoints)
+        if not count:
+            return
+        if mark_ids:
+            markers[:] = [marker for index, marker in enumerate(markers) if index not in mark_ids]
+            self.refresh_markers()
         draft = watch.draft.copy()
-        if index is None:
-            draft = [None, None]
-        else:
+        for index in endpoints:
             draft[index] = None
         selected = self.current['selected_range']
-        if selected >= 0:
+        if endpoints and selected >= 0:
             self.current['ranges'].pop(selected)
             self.current['selected_range'] = -1
             self.refresh_ranges()
-        self.selection_playing = False
+        elif mark_ids:
+            self.hub.save()
+        if endpoints:
+            self.selection_playing = False
         watch.draft = draft
+        timeline.select_annotation()
         self.sync_home_review()
+        watch.show_feedback(f'已清除 {count} 项')
 
     def sync_home_review(self, *_):
         watch = self.home.watch
@@ -1283,13 +1302,8 @@ class Workspace(QWidget):
         watch.chat.blockSignals(False)
         watch.preview.super_chats.enabled = (self.hub.preferences.get('home_sc_enabled', True)
                                              and not self.current.get('chat_burned', False))
-        start, end = watch.draft
-        timeline.endpoints = (start, end)
-        watch.delete_points.setEnabled(bool(timeline.markers) or start is not None or end is not None)
-        marks = f'标记 {len(timeline.markers)} 项'
-        inpoint = timecode(start) if start is not None else '未设'
-        outpoint = timecode(end) if end is not None else '未设'
-        watch.details.setText(f'{marks} · 入点 {inpoint} · 出点 {outpoint}')
+        timeline.endpoints = tuple(watch.draft)
+        watch.update_annotation_controls()
         timeline.update()
 
     def open_full_from_home(self):
@@ -2290,6 +2304,10 @@ class Workspace(QWidget):
             self.hub.save()
             self.refresh_markers()
             self.sync_home_review()
+            if instant and self.home.watch.ready:
+                watch = self.home.watch
+                watch.timeline.select_annotation(marker=len(self.current['markers']) - 1)
+                watch.show_feedback(f'已添加标记 · {timecode(position, milliseconds=True)}')
 
     def refresh_markers(self):
         self.markers.clear()
@@ -2304,8 +2322,8 @@ class Workspace(QWidget):
             marker = self.current.get('markers', [])[self.markers.currentRow()]
             self.seek_position(marker['time'])
 
-    def remove_marker(self, *, index=None):
-        index = self.markers.currentRow() if index is None else index
+    def remove_marker(self):
+        index = self.markers.currentRow()
         markers = self.current.get('markers', []) if self.current else []
         if 0 <= index < len(markers):
             markers.pop(index)
