@@ -236,6 +236,74 @@ class DDCutReplayTests(unittest.TestCase):
             host.deleteLater()
             APP.processEvents()
 
+    def test_review_keeps_material_search_and_ranges_between_switches(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        first = {**self.entry, 'title': '第一段录像', 'ranges': [{'start': .5, 'end': 1.5, 'enabled': True}],
+                 'segments': [dict(duration=4)]}
+        other = {**self.entry, 'path': str(self.root/'second.m3u8'), 'title': '第二段录像',
+                 'segments': [dict(duration=4)]}
+        current = {**other, 'path': str(self.root/'active.m3u8'), 'title': '正在录制'}
+        source = dict(source_id='live', session_id='active', state='recording', room={'uname': '当前主播'},
+                      created_at=time.time())
+        self.hub.add_entry(first)
+        self.hub.add_entry(other)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [source], options=lambda: {},
+                                    live_recording=lambda *_: current),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        try:
+            with patch.object(ui.Preview, 'load') as load:
+                view.review(first)
+                APP.processEvents()
+                assets = view.review_assets
+                self.assertTrue(assets.isVisible() and view.review_player.isVisible() and view.inspector.isVisible())
+                self.assertEqual(assets.list.currentItem().data(Qt.UserRole), first['path'])
+                assets.search.setText('第二段')
+                self.assertEqual(sum(not assets.list.item(i).isHidden() for i in range(assets.list.count())), 2)
+                self.assertEqual(view.search.text(), '')
+
+                def choose(identity):
+                    item = next(assets.list.item(i) for i in range(assets.list.count())
+                                if assets.list.item(i).data(Qt.UserRole) == identity)
+                    assets.list.scrollToItem(item)
+                    APP.processEvents()
+                    QTest.mouseClick(assets.list.viewport(), Qt.LeftButton, pos=assets.list.visualItemRect(item).center())
+
+                choose(other['path'])
+                self.assertEqual(view.current['path'], other['path'])
+                self.assertEqual(assets.list.currentItem().data(Qt.UserRole), other['path'])
+                self.assertEqual(assets.search.text(), '第二段')
+                assets.search.clear()
+                choose(first['path'])
+                self.assertEqual(view.current['selection'], [.5, 1.5])
+                self.assertEqual(len(view.current['ranges']), 1)
+                assets.category.setValue('live')
+                choose('live')
+                self.assertEqual(view.live_source, ('live', 'active'))
+                self.assertEqual(assets.list.currentItem().data(Qt.UserRole), 'live')
+
+                view.resize(600, 540)  # Embedded width after the host's own sidebar.
+                APP.processEvents()
+                self.assertFalse(assets.isVisible())
+                view.material_button.click()
+                self.assertTrue(assets.isVisible() and view.review_player.isHidden())
+                assets.category.setValue('archive')
+                choose(first['path'])
+                self.assertFalse(assets.isVisible())
+                self.assertTrue(view.review_player.isVisible())
+                self.assertEqual(view.current['path'], first['path'])
+                self.assertEqual(load.call_count, 5)
+        finally:
+            view.close()
+            host.close()
+            host.deleteLater()
+            APP.processEvents()
+
     def test_grid_reflows_and_activated_item_opens_inline_without_refresh_reload(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)
@@ -268,6 +336,11 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(card.image.kind, '本地视频')
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / f'ddcut-grid-{mode}.png'))
+            folder_action = next(action for action in card.actions.findChildren(QPushButton)
+                                 if action.accessibleName() == '打开所在位置')
+            with patch.object(view, 'open_folder') as open_folder:
+                QTest.mouseClick(folder_action, Qt.LeftButton)
+                self.assertEqual(open_folder.call_args.args[0], view.library.item(0).data(Qt.UserRole))
             with patch.object(ui.Preview, 'load') as load:
                 previous_jobs = len(self.hub.jobs)
                 QTest.mouseClick(view.library.viewport(), Qt.LeftButton, pos=rectangles[0].center())

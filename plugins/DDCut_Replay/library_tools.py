@@ -6,7 +6,7 @@ import time
 from PySide6.QtCore import QDate, QObject, Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QScrollArea, QWidget)
-from ddm.ui import ActionButton, AnimatedMenu
+from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel
 
 from .library_calendar import ArchiveDay
 from .library_data import collect_stats, deletion_plan, delete_files, human_size, identity, on_date
@@ -42,8 +42,7 @@ class LibraryTools(QObject):
             row.addWidget(widget)
         row.addStretch()
         layout.insertWidget(0, self.bar)
-        self.summary = QLabel('空间统计尚未刷新')
-        self.summary.setWordWrap(True)
+        self.summary = ElidedLabel('空间统计尚未刷新')
         self.summary.setObjectName('SettingsHint')
         layout.insertWidget(1, self.summary)
         self.calendar = ArchiveDay()
@@ -237,7 +236,8 @@ class LibraryTools(QObject):
                 if missing:
                     parts.append(f'{missing}项缺失或读取不完整')
                 self.summary.setText('  |  '.join(parts))
-                self.summary.setToolTip('已索引录像及插件即时缓存的实际文件和侧车大小，重复路径只计一次；时长不含未探测项。原版即时缓存未开放文件统计，不计入占用。\n' + '\n'.join(self.stats['errors'][:8]))
+                details = '已索引录像及插件即时缓存的实际文件和侧车大小，重复路径只计一次；时长不含未探测项。原版即时缓存未开放文件统计，不计入占用。'
+                self.summary.setToolTip('\n'.join((*parts, '', details, *self.stats['errors'][:8])))
                 for index in range(self.view.library.count()):
                     item = self.view.library.item(index)
                     info = self.stats['entries'].get(identity(item.data(Qt.UserRole)))

@@ -16,13 +16,14 @@ from .timeline import timecode
 class RecordingRow(QFrame):
     def __init__(self, entry, mode, state, original, opened, parent=None):
         super().__init__(parent)
-        self.setObjectName('NotificationSettingsGroup')
+        self.setObjectName('replayRecordingRow')
         room = entry['room']
         self.start = entry['created_at']
         row = QHBoxLayout(self)
         row.setContentsMargins(9, 6, 9, 6)
-        cover = QLabel()
+        cover = QLabel('暂无封面')
         cover.setObjectName('replayMediaCover')
+        cover.setAlignment(Qt.AlignCenter)
         cover.setFixedSize(68, 38)
         pixmap = picture(entry, 'cover_path', room)
         if pixmap and not pixmap.isNull():
@@ -43,7 +44,9 @@ class RecordingRow(QFrame):
         row.addLayout(info, 1)
         status = QVBoxLayout()
         status.setSpacing(2)
-        status.addWidget(HintLabel(state))
+        badge = HintLabel('● ' + state)
+        badge.setProperty('replayRecordingState', entry['state'])
+        status.addWidget(badge)
         self.elapsed = QLabel()
         status.addWidget(self.elapsed)
         row.addLayout(status)
@@ -117,7 +120,7 @@ class RecordingPanel(QWidget):
                 row.deleteLater()
             self.rows = [self.make_row(row) for row in records[:4]]
             for index, row in enumerate(self.rows):
-                self.cards.addWidget(row, index // 2, index % 2)
+                self.cards.addWidget(row, index // 2, index % 2, 1, 2 if len(records) == 1 else 1)
             self.count.setText(f'{len(records)} 项')
             self.more.setVisible(len(records) > 4)
             self.empty.setVisible(not records)

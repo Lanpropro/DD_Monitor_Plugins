@@ -304,8 +304,8 @@ class RangeChatTests(unittest.TestCase):
                 self.assertEqual(view.chat_model.rowCount(), 4)
                 view.chat_kind.setCurrentIndex(1)
                 self.assertEqual(view.chat_model.rowCount(), 3)
-                view.tools.setCurrentIndex(1)
-                self.assertEqual(view.tools.tabText(2), '标记')
+                view.tools.setCurrentIndex(2)
+                self.assertEqual(view.tools.tabText(1), '标记')
                 for size in ((920, 600), (1440, 900)):
                     host.resize(*size)
                     app.processEvents()
@@ -315,7 +315,7 @@ class RangeChatTests(unittest.TestCase):
                     self.assertTrue(view.tools.rect().contains(view.chat_scope.mapTo(view.tools, view.chat_scope.rect().bottomRight())))
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
-                    for tab, name in ((0, 'ranges'), (1, 'chat')):
+                    for tab, name in ((0, 'ranges'), (2, 'chat')):
                         view.tools.setCurrentIndex(tab)
                         app.processEvents()
                         host.grab().save(str(args.screenshots / f'{name}-ui.png'))
@@ -369,7 +369,7 @@ class RangeChatTests(unittest.TestCase):
                 ]
                 view.chat_model.events = events
                 view.filter_chat()
-                view.tools.setCurrentIndex(1)
+                view.tools.setCurrentIndex(2)
                 app.processEvents()
                 index = view.chat_model.index(1)
                 rect = view.chat_list.visualRect(index)
