@@ -54,7 +54,9 @@ class RecordingOptions(QWidget):
         self.takeover.setEnabled(self.editor is not None)
         self.danmaku = settings_toggle('采集弹幕', True)
         from .recording_settings_view import build_recording_view
-        self.page = build_recording_view(self, self.editor.recording_controls() if self.editor is not None else None)
+        self.page, self.sections = build_recording_view(
+            self, self.editor.recording_controls() if self.editor is not None else None)
+        self.select_section(0)
         if self.editor is not None:
             self.editor.use_recording_view(self.page)
         layout.addWidget(self.editor if self.editor is not None else self.page, 1)
@@ -75,6 +77,12 @@ class RecordingOptions(QWidget):
         self.takeover.toggled.connect(self.apply_takeover)
         if self.editor is not None:
             self.editor.save_error.connect(self.show_error)
+
+    def select_section(self, index):
+        self.page.title.setText(('本体录制', '切片录制')[index])
+        for position, section in enumerate(self.sections):
+            section.setVisible(index == position)
+        self.page.verticalScrollBar().setValue(0)
 
     def add_takeover_row(self, layout):
         hint = ('开启后在这里调整录制参数，本体录制页保留为只读。' if self.editor is not None
@@ -112,7 +120,7 @@ class RecordingOptions(QWidget):
             previous = widget.blockSignals(True)
             getattr(widget, setter)(value)
             widget.blockSignals(previous)
-        self.description.setText({'original': '当前仅本体录制：下方切片参数保留，选择仅切片或同时录制后生效。',
+        self.description.setText({'original': '当前仅本体录制：选择仅切片或同时录制后，切片设置生效。',
             'clip': '当前仅切片录制：格子按钮只保存切片归档，本体录像与即时回放不运行。',
             'both': '当前同时录制：格子按钮同时开始/停止本体录像与切片归档；本体即时回放保持可用。'}[self.owner.capture_mode])
         managed = self.owner.takes_over_recording_settings()

@@ -17,18 +17,23 @@ class SettingsGroups(QScrollArea):
         self.body = QVBoxLayout(content)
         self.body.setContentsMargins(0, 0, 6, 2)
         self.body.setSpacing(12)
-        self.body.addWidget(TitleLabel(title))
+        self.title = TitleLabel(title)
+        self.body.addWidget(self.title)
         self.setStyleSheet(f'QFrame[ddcutSettingsDivider="true"] {{background: {theme.BORDER}; border: none;}}')
 
-    def group(self, title, hint):
-        heading = QLabel(title, objectName='SectionLabel')
-        self.body.addWidget(heading)
-        self.body.addWidget(HintLabel(hint))
+    def group(self, title, hint, *, body=None):
+        if body is None:
+            body = self.body
+        heading = QLabel(title, objectName='SectionLabel') if title else None
+        if heading is not None:
+            body.addWidget(heading)
+        if hint:
+            body.addWidget(HintLabel(hint))
         card = SettingsSurface()
         rows = QVBoxLayout(card)
         rows.setContentsMargins(18, 0, 18, 0)
         rows.setSpacing(0)
-        self.body.addWidget(card)
+        body.addWidget(card)
         return heading, rows
 
 

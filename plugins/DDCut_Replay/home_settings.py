@@ -1,104 +1,59 @@
 """Settings for the recording workspace overview and quick playback."""
-from PySide6.QtCore import QByteArray, QEvent, QPoint, QRectF, QSize, QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QIcon, QPainter, QPixmap
-from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMessageBox, QStackedWidget, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget)
 
 from ddm import theme
+from ddm.motion import SettingsStack
+from ddm.settings_material import base_color
+from ddm.settings_material_paint import glass_tint, window_background_tint
 from ddm.settings_navigation import ICONS
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
 from ddm.ui import HintLabel, SettingsSlider, SettingsValueLabel
 
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
-from .review_layout_settings import ReviewLayoutSettings
+from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
-
-
-def category_icon(path, normal, selected):
-    icon = QIcon()
-    for color, mode in ((normal, QIcon.Normal), (selected, QIcon.Selected)):
-        color = theme.qcolor(color)
-        pixmap = QPixmap(36, 36)
-        pixmap.setDevicePixelRatio(2)
-        pixmap.fill(Qt.transparent)
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-               f'stroke="{color.name()}" stroke-opacity="{color.alphaF():.3f}" '
-               'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-               f'{path}</svg>')
-        painter = QPainter(pixmap)
-        QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(1, 1, 16, 16))
-        painter.end()
-        icon.addPixmap(pixmap, mode)
-    return icon
-
-
-class CategoryDelegate(QStyledItemDelegate):
-    def paint(self, painter, option, index):
-        self.initStyleOption(option, index)
-        selected = bool(option.state & QStyle.State_Selected)
-        hovered = bool(option.state & QStyle.State_MouseOver)
-        rect = QRectF(option.rect)
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        if selected or hovered:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(theme.qcolor(theme.ACCENT_SOFT if selected else theme.CONTENT_HOVER))
-            painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        icon_rect = QRectF(rect.left() + 13, rect.center().y() - 9, 18, 18).toRect()
-        option.icon.paint(painter, icon_rect, mode=QIcon.Selected if selected else QIcon.Normal)
-        painter.setFont(option.font)
-        painter.setPen(theme.qcolor(theme.ACCENT if selected else theme.TEXT2))
-        painter.drawText(rect.adjusted(38, 0, -8, 0), Qt.AlignVCenter, option.text)
-        painter.restore()
+from .settings_navigation import SettingsRail
 
 
 class HomeSettings(SettingsWindow):
+    PANEL_LEFT = 74
+
     def __init__(self, view):
         super().__init__(view)
         self.setObjectName('replayPluginSettings')
         self.setProperty('skinPart', 'settings')
         self.view = view
         self.setWindowTitle('录制与切片 · 插件设置')
-        self.setMinimumSize(560, 470)
-        self.resize(830, 760)
-        self.window_header.breadcrumb.setText('录制与切片  ›  设置')
+        self.setMinimumSize(720, 470)
+        self.resize(940, 740)
+        self.layout().setContentsMargins(self.PANEL_LEFT, 8, 8, 8)
+        self.window_header.row.setContentsMargins(24, 6, 24, 6)
         pages = self.body_layout
-        pages.setContentsMargins(12, 6, 12, 12)
-        pages.setSpacing(18)
-        self.navigation = QListWidget(objectName='ddcutSettingsCategories')
-        self.navigation.setFrameShape(QFrame.NoFrame)
-        self.navigation.setProperty('customItemSurface', True)
-        self.navigation.setStyleSheet('QListWidget {background: transparent; border: none;}')
-        self.navigation.setItemDelegate(CategoryDelegate(self.navigation))
-        self.navigation.viewport().setAutoFillBackground(False)
-        self.navigation.setFixedWidth(136)
-        self.navigation.setIconSize(QSize(18, 18))
-        self.navigation.setSpacing(3)
-        self.navigation.setMouseTracking(True)
-        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.navigation.setAccessibleName('插件设置分类')
-        pages.addWidget(self.navigation)
-        self.settings_pages = QStackedWidget()
+        pages.setContentsMargins(92, 12, 16, 14)
+        pages.setSpacing(14)
+        self.navigation = SettingsRail('插件设置大类', primary=True, parent=self)
+        self.subnavigation = SettingsRail('插件设置子页')
+        pages.addWidget(self.subnavigation, 0, Qt.AlignTop)
+        self.settings_pages = SettingsStack()
+        self.settings_pages.setObjectName('SettingsStack')
         pages.addWidget(self.settings_pages, 1)
-        self.groups = SettingsGroups('录制与总览')
-        self.settings_pages.addWidget(self.groups)
         self.recording_options = None
-        self.anchors = [None]
-        self.add_category('录制', ICONS['recording'])
 
-        appearance = self.group('总览外观', ICONS['appearance'], '设置插件窗口和总览背景。')
+        window, window_rows = self.make_page('独立窗口')
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
         self.independent_window.toggled.connect(self.set_independent_window)
-        settings_row(appearance, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
+        settings_row(window_rows, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
+        backdrop, appearance = self.make_page('总览背景')
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
         settings_row(appearance, '总览背景材质', '用于插件总览。此设置窗口沿用本体设置页的材质。', self.material)
         self.opacity_row, self.opacity = self.slider(opacity)
         settings_row(appearance, '毛玻璃不透明度', '调低时会透出更多背景。选择毛玻璃后可调。', self.opacity_row)
 
-        playback = self.group('快捷回看', PATHS['filter_all'], '设置总览内的回看播放器和素材库布局。')
+        display, playback = self.make_page('显示与布局')
         self.visible = settings_toggle('显示快捷回看', view.home.watch_visible)
         self.visible.toggled.connect(view.set_home_watch_visible)
         settings_row(playback, '显示快捷回看', '关闭后，素材库使用总览下方的空间。', self.visible)
@@ -118,24 +73,41 @@ class HomeSettings(SettingsWindow):
         playback.addWidget(self.sample)
         playback.addSpacing(10)
 
+        audio, audio_rows = self.make_page('弹幕与音量')
         self.super_chat = settings_toggle('显示醒目留言（SC）', view.hub.preferences.get('home_sc_enabled', True))
         self.super_chat.toggled.connect(view.set_home_sc_enabled)
-        settings_row(playback, '显示醒目留言（SC）', '在快捷回看画面中显示醒目留言，随弹幕开关一起关闭。', self.super_chat)
+        settings_row(audio_rows, '显示醒目留言（SC）', '在快捷回看画面中显示醒目留言，随弹幕开关一起关闭。', self.super_chat)
         volume_row, self.volume = self.slider(view.home_volume())
         self.volume.setAccessibleName('默认快捷回看音量')
         self.volume.valueChanged.connect(lambda level: view.set_home_volume(level, unmute=False))
         self.volume.sliderReleased.connect(self.flush_volume)
-        settings_row(playback, '回看音量', '设置快捷回看的默认音量。', volume_row)
+        settings_row(audio_rows, '回看音量', '设置快捷回看的默认音量。', volume_row)
 
-        self.preview_category = self.navigation.count()
-        preview = self.group('素材预览', PATHS['layout'], '选择工作区布局，调整三个面板的位置。')
+        presets, preset_rows = self.make_page('布局预设')
         self.review_layout = ReviewLayoutSettings(view.review_layout)
-        preview.addWidget(self.review_layout)
-        self.groups.body.addStretch(1)
+        preset_rows.addWidget(self.review_layout)
+        panes, pane_rows = self.make_page('面板排布', '拖动缩略图中的面板换位。时间轴固定在下方。')
+        self.pane_thumbnail = PaneOrderThumbnail(view.review_layout)
+        pane_rows.addSpacing(12)
+        pane_rows.addWidget(self.pane_thumbnail)
+        pane_rows.addSpacing(12)
 
+        self.catalog = (
+            ('录制', ICONS['recording'], (('本体录制', PATHS['monitor'], None),
+                                       ('切片录制', PATHS['open_folder'], None))),
+            ('工作区', PATHS['functions'], (('独立窗口', PATHS['pip'], window),
+                                         ('总览背景', ICONS['appearance'], backdrop))),
+            ('快捷回看', PATHS['filter_all'], (('显示与布局', PATHS['layout'], display),
+                                            ('弹幕与音量', ICONS['danmaku'], audio))),
+            ('素材预览', PATHS['layout'], (('布局预设', PATHS['wall_settings'], presets),
+                                        ('面板排布', PATHS['replace'], panes))),
+        )
+        self.last_subpage = [0, 1, 0, 0]
+        self.navigation.fill(self.catalog)
         self.navigation.currentRowChanged.connect(self.show_category)
+        self.subnavigation.currentRowChanged.connect(self.show_subpage)
         self.navigation.setCurrentRow(1)
-        self.navigation.setFocus()
+        self.subnavigation.setFocus()
         self.material.currentIndexChanged.connect(self.save_appearance)
         self.opacity.valueChanged.connect(self.save_appearance)
         self.placement.currentIndexChanged.connect(self.save_appearance)
@@ -172,38 +144,73 @@ class HomeSettings(SettingsWindow):
         widget.setFocusProxy(control)
         return widget, control
 
-    def group(self, title, icon, hint):
-        heading, rows = self.groups.group(title, hint)
-        self.anchors.append(heading)
-        self.add_category(title, icon)
-        return rows
-
-    def add_category(self, title, icon):
-        item = QListWidgetItem(title, self.navigation)
-        item.setData(Qt.UserRole, icon)
-        item.setSizeHint(QSize(128, 39))
+    def make_page(self, title, intro=''):
+        page = SettingsGroups(title)
+        _, rows = page.group('', intro)
+        page.body.addStretch(1)
+        self.settings_pages.addWidget(page)
+        return page, rows
 
     def show_category(self, index):
-        if index == 0:
+        if index < 0:
+            return
+        with QSignalBlocker(self.subnavigation):
+            self.subnavigation.fill(self.catalog[index][2])
+            self.subnavigation.setCurrentRow(self.last_subpage[index])
+        self.show_subpage(self.subnavigation.currentRow())
+
+    def show_subpage(self, index):
+        if index < 0:
+            return
+        category = self.navigation.currentRow()
+        title, _, entries = self.catalog[category]
+        subpage, _, widget = entries[index]
+        self.last_subpage[category] = index
+        if category == 0:
             if self.recording_options is None:
                 self.recording_options = self.view.owner.create_recording_settings_panel(self.settings_pages)
                 self.settings_pages.addWidget(self.recording_options)
-            self.settings_pages.setCurrentWidget(self.recording_options)
-        elif index > 0:
-            self.settings_pages.setCurrentWidget(self.groups)
-            self.scroll_to_group(index)
-
-    def scroll_to_group(self, index):
-        if 0 < index < len(self.anchors):
-            y = self.anchors[index].mapTo(self.groups.widget(), QPoint()).y()
-            self.groups.verticalScrollBar().setValue(y - 8)
+            widget = self.recording_options
+            widget.select_section(index)
+        self.settings_pages.show_page(self.settings_pages.indexOf(widget), animate=bool(QApplication.mouseButtons()))
+        self.window_header.breadcrumb.setText(f'插件设置  ›  {title}  ›  {subpage}')
 
     def show_preview_layout(self):
-        self.navigation.setCurrentRow(self.preview_category)
-        QTimer.singleShot(0, self, lambda: self.scroll_to_group(self.preview_category))
+        self.navigation.setCurrentRow(3)
+        self.subnavigation.setCurrentRow(0)
 
     def show_recording_settings(self):
         self.navigation.setCurrentRow(0)
+        self.subnavigation.setCurrentRow(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'navigation'):
+            self.navigation.move(17, (self.height() - self.navigation.height()) // 2)
+            self.navigation.raise_()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        panel = QRectF(self.rect()).adjusted(self.PANEL_LEFT, 1, -1, -1)
+        tint = window_background_tint(self)
+        if self._native_glass:
+            background = glass_tint(self, tint)
+            background.setAlpha(max(1, background.alpha()))
+        else:
+            background = theme.qcolor(tint or base_color(self, 'background', theme.BG))
+            background.setAlpha(255)
+        painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
+        painter.setBrush(background)
+        painter.drawRoundedRect(panel, 22, 22)
+        island = QRectF(self.navigation.geometry()).adjusted(-7, -7, 7, 6)
+        radius = 27 - 6 * self.navigation.expansion
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(10, 12, 16, 42))
+        painter.drawRoundedRect(island.translated(2, 4), radius, radius)
+        painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
+        painter.setBrush(theme.qcolor(theme.ELEVATED))
+        painter.drawRoundedRect(island, radius, radius)
 
     def set_independent_window(self, enabled):
         try:
@@ -248,7 +255,6 @@ class HomeSettings(SettingsWindow):
 
     def apply_theme(self, *_):
         self.setProperty('appearanceLight', theme.is_light())
-        for index in range(self.navigation.count()):
-            item = self.navigation.item(index)
-            item.setIcon(category_icon(item.data(Qt.UserRole), theme.TEXT2, theme.ACCENT))
+        self.navigation.refresh_icons()
+        self.subnavigation.refresh_icons()
         self.refresh_sample()
