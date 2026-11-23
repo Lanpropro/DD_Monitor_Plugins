@@ -88,8 +88,7 @@ class LibraryTools(QObject):
         self.actions.hide()
         self.manage_button = ActionButton('管理录像')
         menu = AnimatedMenu(self.manage_button)
-        menu.addAction('从录像库移除', lambda: self.remove(False))
-        menu.addAction('删除文件…', lambda: self.remove(True))
+        self.add_manage_actions(menu)
         self.manage_button.setMenu(menu)
         self.timer = QTimer(self)
         self.timer.setInterval(500)
@@ -101,10 +100,17 @@ class LibraryTools(QObject):
         paths = {item.data(Qt.UserRole) for item in self.view.library.selectedItems() if not item.isHidden()}
         return [entry for entry in self.hub.entries if entry['path'] in paths]
 
+    def add_manage_actions(self, menu):
+        menu.addAction('从历史记录移除', lambda: self.remove(False))
+        menu.addAction('删除文件…', lambda: self.remove(True))
+
     def batch_changed(self, checked):
         from PySide6.QtWidgets import QAbstractItemView
         self.view.library.setSelectionMode(QAbstractItemView.MultiSelection if checked else QAbstractItemView.SingleSelection)
         self.view.library.clearSelection()
+        for index in range(self.view.library.count()):
+            card = self.view.library.itemWidget(self.view.library.item(index))
+            card.actions.setEnabled(not checked)
         self.actions.setVisible(checked)
         self.update_count()
 
@@ -161,12 +167,9 @@ class LibraryTools(QObject):
 
     def refresh(self):
         kind = self.view.category.value()
-        live = kind == 'live'
-        calendar = not live and self.calendar_toggle.isChecked()
-        self.bar.setVisible(not live)
+        calendar = self.calendar_toggle.isChecked()
         self.date.setVisible(self.date_filter.isChecked())
         self.calendar_bar.setVisible(calendar)
-        self.manage_button.setVisible(not live)
         self.manage_button.setText('管理切片' if kind == 'clip' else '管理录像')
         begin, end = self.calendar.bounds()
         from datetime import datetime
@@ -175,7 +178,7 @@ class LibraryTools(QObject):
             self.date.setDate(QDate(datetime.fromtimestamp((begin + end) / 2).date()))
             self.date.blockSignals(False)
         self.calendar_range.setText(datetime.fromtimestamp(begin).strftime('%m-%d %H:%M') + ' — ' + datetime.fromtimestamp(end).strftime('%m-%d %H:%M'))
-        self.actions.setVisible(not live and self.batch.isChecked())
+        self.actions.setVisible(self.batch.isChecked())
         paths = {self.view.library.item(i).data(Qt.UserRole) for i in range(self.view.library.count())
                  if not self.view.library.item(i).isHidden()}
         self.calendar.set_entries([entry for entry in self.hub.entries if entry['path'] in paths], self.date.date().toPython())

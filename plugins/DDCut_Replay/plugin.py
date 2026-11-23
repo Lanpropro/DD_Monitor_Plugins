@@ -203,12 +203,9 @@ class DDCutReplay(api.Plugin):
         self.open()
         if self.workspace:
             self.workspace.refresh_sources()
-            for index in range(self.workspace.sources.count()):
-                item = self.workspace.sources.item(index)
-                if item.data(Qt.UserRole) == str(id(tile)):
-                    self.workspace.sources.setCurrentItem(item)
-                    self.workspace.prepare_review()
-                    break
+            source = self.workspace.active_sources.get(str(id(tile)))
+            if source:
+                self.workspace.open_recording_task(source['source_id'], source['session_id'])
 
     def poll(self):
         self._ticks += 1

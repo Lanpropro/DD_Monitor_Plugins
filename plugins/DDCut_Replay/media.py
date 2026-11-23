@@ -162,7 +162,11 @@ def scan_directory(job, directory):
                 metadata = path.with_suffix(path.suffix + '.recording.json')
                 if metadata.is_file():
                     try:
-                        entry.update(json.loads(metadata.read_text(encoding='utf-8')))
+                        details = json.loads(metadata.read_text(encoding='utf-8'))
+                        if isinstance(details, dict):
+                            entry.update(details)
+                            if details.get('kind') == 'recording' and details.get('ended_at') and details.get('room'):
+                                entry['recording_origin'] = 'host'
                     except (OSError, ValueError):
                         pass
                 result.append(entry)

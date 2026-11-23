@@ -164,7 +164,9 @@ class DDCutReplayTests(unittest.TestCase):
         data = [{'source_id': str(i), 'session_id': 'local',
                  'room': {'uname': title, 'room_id': str(i)},
                  'state': 'recording', 'created_at': time.time() - 120}
-                for i, title in enumerate(('本地测试房间甲', '本地测试房间乙'))]
+                for i, title in enumerate(f'本地测试房间{i+1}' for i in range(6))]
+        data[1].update(state='reconnecting', recording_mode='normal')
+        data[3]['state'] = 'stopping'
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
             service=SimpleNamespace(sources=lambda: data, options=lambda: {}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
@@ -181,46 +183,49 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertEqual(view.markers.objectName(), 'FollowList')
         try:
             host.show()
-            view.category.setValue('live')
+            panel = view.recording_panel
             for mode in ('dark', 'light'):
                 ui.theme.apply(mode)
                 host.setStyleSheet(ui.theme.qss())
                 APP.processEvents()
-                first = view.sources.item(0)
-                row = view.sources.visualItemRect(first)
-                self.assertGreaterEqual(row.height(), 40)
-                self.assertEqual(view.sources.font().pixelSize(), ui.theme.FONT_BODY)
+                self.assertEqual(view.category.value(), 'archive')
+                self.assertEqual(panel.count.text(), '6 项')
+                self.assertEqual(len(panel.rows), 4)
+                self.assertTrue(panel.more.isVisible())
+                self.assertEqual(panel.cards.getItemPosition(3)[:2], (1, 1))
+                self.assertEqual(panel.rows[1].action.text(), '详情')
+                self.assertEqual(panel.rows[0].action.text(), '回看')
+                self.assertGreaterEqual(panel.rows[0].height(), 40)
+                self.assertTrue(view.filters.isVisible())
+                self.assertTrue(view.header_title.isVisible())
                 self.assertEqual(view.back_button.font().pixelSize(), reference.font().pixelSize())
-                self.assertIsNotNone(view.sources.itemWidget(first))
-                self.assertGreaterEqual(view.back_button.height(), ui.theme.CONTROL_HEIGHT)
-                QTest.mouseClick(view.sources.viewport(), Qt.LeftButton, pos=row.center())
-                self.assertTrue(first.isSelected())
-                pixel = view.sources.viewport().grab().toImage().pixelColor(
-                    row.right() - 4, row.center().y())
-                self.assertNotEqual(pixel, ui.theme.qcolor(ui.theme.ACCENT), 'Selection must use the soft host color')
                 actual = view.back_button.grab().toImage()
                 expected = reference.grab().toImage()
                 self.assertEqual(actual.pixelColor(actual.width() // 2, 3),
                                  expected.pixelColor(expected.width() // 2, 3))
-                self.assertEqual(view.sources.currentItem().data(Qt.UserRole), '0')
-                if args.screenshots:
-                    args.screenshots.mkdir(parents=True, exist_ok=True)
-                    host.grab().save(str(args.screenshots / f'ddcut-live-list-{mode}.png'))
                 view.search.setText('没有匹配')
-                self.assertEqual(view.library_stack.currentIndex(), 2)
+                self.assertIs(view.library_stack.currentWidget(), view.library_empty_page)
                 self.assertIn('没有找到', view.library_empty.text())
                 self.assertFalse(view.open_button.isEnabled())
+                self.assertEqual(panel.count.text(), '6 项')
                 view.search.clear()
-                self.assertEqual(view.library_stack.currentIndex(), 0)
-                view.category.setValue('archive')
-                self.assertEqual(view.library_stack.currentIndex(), 2)
-                self.assertEqual(view.library_empty.text(), '暂无历史录播')
+                self.assertEqual(view.library_empty.text(), '暂无历史录像')
                 self.assertFalse(view.folder_button.isEnabled())
                 self.assertNotEqual(view.open_button.palette().color(QPalette.Disabled, QPalette.ButtonText),
                                     view.open_button.palette().color(QPalette.Disabled, QPalette.Button))
                 if args.screenshots:
-                    host.grab().save(str(args.screenshots / f'ddcut-empty-{mode}.png'))
-                view.category.setValue('live')
+                    args.screenshots.mkdir(parents=True, exist_ok=True)
+                    host.grab().save(str(args.screenshots / f'ddcut-home-{mode}.png'))
+            with patch.object(view, 'prepare_review') as review:
+                panel.more.click()
+                self.assertEqual(len(panel.dialog_rows), 6)
+                panel.dialog_rows[-1].action.click()
+                self.assertEqual(review.call_args.args[0]['source_id'], '5')
+                self.assertFalse(panel.dialog.isVisible())
+            with patch.object(ui.QMessageBox, 'information') as details:
+                panel.rows[1].action.click()
+                self.assertIn('重连', details.call_args.args[2])
+            self.assertEqual(len(view.active_sources), 6)
             view.resize(920, 600)
             APP.processEvents()
             self.assertLessEqual(view.minimumSizeHint().width(), 920)
@@ -260,7 +265,7 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertLessEqual(max(r.right() for r in rectangles), view.library.viewport().width())
                 card = view.library.itemWidget(view.library.item(0))
                 self.assertFalse(card.image.pixmap().isNull())
-                self.assertEqual(card.type_label.text(), '完整录像')
+                self.assertEqual(card.image.kind, '本地视频')
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / f'ddcut-grid-{mode}.png'))
             with patch.object(ui.Preview, 'load') as load:
@@ -337,7 +342,12 @@ class DDCutReplayTests(unittest.TestCase):
             'index_format': 'hls'}), encoding='utf-8')
         entries = media.scan_directory(media.Job('scan', 'test'), self.root)
         labels = {Path(entry['path']).name: ui.media_type(entry) for entry in entries}
-        self.assertEqual(labels[self.source.name], '完整录像')
+        self.assertEqual(labels[self.source.name], '本地视频')
+        sidecar = self.source.with_suffix(self.source.suffix + '.recording.json')
+        sidecar.write_text(json.dumps({'kind': 'recording', 'room': {'uname': '测试'}, 'ended_at': 10}), encoding='utf-8')
+        verified = next(row for row in media.scan_directory(media.Job('scan', 'test'), self.root)
+                        if row['path'] == str(self.source))
+        self.assertEqual(ui.media_type(verified), '原版录像')
         self.assertEqual(labels['legacy.ts'], '即时重放')
         self.assertEqual(labels['playlist.m3u8'], '切片素材')
         self.assertNotIn('part-00001.ts', labels)
@@ -373,7 +383,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual(view.tabs.count(), 1)
             self.assertEqual(view.tabs.currentWidget(), view.library_page)
             self.assertEqual(view.category.value(), 'archive')
-            self.assertEqual(view.sources.count(), 1)
+            self.assertEqual(len(view.recording_panel.rows), 1)
             view.refresh_library()
             self.assertEqual(view.library.count(), 1)
             view.search.setText('不存在的录像')
@@ -383,10 +393,8 @@ class DDCutReplayTests(unittest.TestCase):
             view.category.setValue('clip')
             self.assertEqual(view.library.count(), 0)
             view.review(plugin.hub.entries[0])
-            view.sources.setCurrentItem(view.sources.item(0))
-            with patch.object(service, 'control', create=True, side_effect=RuntimeError('录制会话已变化，请刷新后重试')):
-                view.control('stop')
-            self.assertIn('录制会话已变化', view.status.text())
+            view.open_recording_task('1', 'stale-session')
+            self.assertIn('录制任务已变化', view.status.text())
             with patch.object(ui.Preview, 'load', side_effect=RuntimeError('无法初始化本地播放器')):
                 view.review(plugin.hub.entries[0])
             self.assertEqual(view.status.text(), '无法初始化本地播放器')

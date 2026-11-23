@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-streamer-modes-') as directory:
             view = SimpleNamespace(source=lambda: entry, owner=SimpleNamespace(capture_mode='original'),
                                    service=plugin.service, open_recording=Mock())
             view._is_original_source = lambda row: Workspace._is_original_source(view, row)
-            Workspace.prepare_review(view)
+            Workspace.prepare_review(view, entry)
             view.open_recording.assert_called_once_with(entry)
             assert view._is_original_source({**entry, 'recording_mode': 'normal'})
             archive = Path(recorder.sessions[clip].review_info()['path']).with_name('recording.json')

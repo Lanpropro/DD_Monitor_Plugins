@@ -178,11 +178,9 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.edit_button.click()
             original_core = view.preview.core
             view.tabs.setCurrentWidget(view.library_page)
-            view.category.setValue('live')
             app.processEvents()
-            row = view.sources.visualItemRect(view.sources.item(0))
-            assert row.height() >= 40
-            assert view.sources.font().pixelSize() == ui.theme.FONT_BODY
+            row = view.recording_panel.rows[0]
+            assert row.action.text() == '回看' and row.height() >= 40
             if args.screenshots:
                 from ddm import theme
                 for mode in ('dark', 'light'):

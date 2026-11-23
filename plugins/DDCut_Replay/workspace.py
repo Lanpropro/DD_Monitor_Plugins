@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, 
 
 from ddm import theme
 from ddm.search import matches_query
-from ddm.ui import ActionButton
+from ddm.ui import ActionButton, AnimatedMenu, TitleLabel
 
 from .media import ACTIVE, probe, scan_directory, prepare_snapshot, export_clip, export_ranges, thumbnail
 from .hls import preview_options
 from .timeline import Timeline, TimeInput, timecode
-from .library_widgets import LibraryHeader, MediaCard, MediaGrid, media_type
+from .library_widgets import LibraryHeader, MediaCard, MediaGrid, media_kind, media_type
+from .recording_home import RecordingPanel
 from .library_tools import LibraryTools
 from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
@@ -147,6 +148,8 @@ class Workspace(QWidget):
         self.pending_review = ''
         self.chat_anchor = None
         self.sources_data = {}
+        self.active_sources = {}
+        self.active_paths = set()
         self.live_source = None
         self.pending_live = None
         self.loaded_duration = 0
@@ -193,6 +196,8 @@ class Workspace(QWidget):
         self.rtmp_page = RtmpPage(self)
         self.library_review.addWidget(self.rtmp_page)
         self.build_tasks()
+        self.library_review.currentChanged.connect(self.update_workspace_header)
+        self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
         self.status.setObjectName('replayStatus')
@@ -252,6 +257,13 @@ class Workspace(QWidget):
                 background: {theme.BG}; color: {theme.TEXT3};
                 border-radius: {theme.RADIUS_MD}px;
             }}
+            QPushButton#replayCardAction {{
+                padding: 0; border-radius: 6px; color: {theme.TEXT1};
+                background: {theme.CONTENT_HOVER}; border: 1px solid {theme.BORDER};
+            }}
+            QPushButton#replayCardAction:hover, QPushButton#replayCardAction:focus {{
+                border-color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};
+            }}
             #replayWorkspace QTreeWidget::item:hover {{background: {theme.CONTENT_HOVER}; color: {theme.TEXT1};}}
             #replayWorkspace QTreeWidget::item:selected {{background: {theme.ACCENT_SOFT}; color: {theme.ACCENT};}}
             #replayWorkspace QHeaderView::section {{
@@ -291,13 +303,12 @@ class Workspace(QWidget):
         return page, layout
 
     def build_library(self):
-        self.library_page, layout = self.page('录像库')
+        self.library_page, layout = self.page('录制与切片')
         self.filters = LibraryHeader(self.import_media, self.refresh_all)
         self.category = self.filters.category
         self.category.valueChanged.connect(self.refresh_library)
         self.search = self.filters.search
         self.search.textChanged.connect(self.filter_library)
-        layout.addWidget(self.filters)
         self.library_review = QStackedWidget()
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -307,12 +318,25 @@ class Workspace(QWidget):
         list_box = QVBoxLayout(self.listing)
         list_box.setContentsMargins(0, 0, 0, 0)
         self.library_review.addWidget(self.listing)
+        self.recording_panel = RecordingPanel(self.open_recording_task)
+        list_box.addWidget(self.recording_panel)
+        list_box.addWidget(TitleLabel('功能入口'))
+        shortcuts = QHBoxLayout()
+        for text, slot in [('剪辑工程', self.show_projects), ('封面制作', self.open_cover),
+                           ('外部输入', self.show_inputs), ('录制设置', self.settings),
+                           ('后台任务', self.toggle_tasks)]:
+            shortcut = ActionButton(text)
+            shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            shortcut.clicked.connect((lambda checked=False: self.toggle_tasks()) if text == '后台任务' else slot)
+            shortcuts.addWidget(shortcut)
+        list_box.addLayout(shortcuts)
+        list_box.addWidget(self.filters)
         self.library_stack = QStackedWidget()
-        list_box.addWidget(self.library_stack, 1)
-        self.sources = MediaGrid()
-        self.sources.setAccessibleName('正在录制的房间')
-        self.sources.itemActivated.connect(lambda *_: self.prepare_review())
-        self.library_stack.addWidget(self.sources)
+        history = QWidget()
+        history_box = QVBoxLayout(history)
+        history_box.setContentsMargins(0, 0, 0, 0)
+        history_box.addWidget(self.library_stack, 1)
+        list_box.addWidget(history, 1)
         self.library = MediaGrid()
         self.library.setAccessibleName('本地录像与切片')
         self.library.itemActivated.connect(lambda *_: None if self.library_tools.batch.isChecked() else self.open_selected())
@@ -322,7 +346,7 @@ class Workspace(QWidget):
         empty_layout.setContentsMargins(0, 0, 0, 0)
         empty_card = QFrame()
         empty_card.setObjectName('NotificationSettingsGroup')
-        empty_card.setFixedHeight(240)
+        empty_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         empty_box = QVBoxLayout(empty_card)
         empty_box.setContentsMargins(24, 24, 24, 24)
         empty_box.setSpacing(12)
@@ -339,7 +363,7 @@ class Workspace(QWidget):
         empty_box.addWidget(self.library_empty_hint)
         empty_box.addStretch()
         empty_layout.addWidget(empty_card)
-        empty_layout.addStretch()
+        self.library_empty_page = empty
         self.library_stack.addWidget(empty)
         row = QHBoxLayout()
         self.open_button = ActionButton('打开录像')
@@ -350,11 +374,10 @@ class Workspace(QWidget):
         self.folder_button = ActionButton('打开所在位置')
         self.folder_button.clicked.connect(self.open_library_folder)
         row.addWidget(self.folder_button)
-        self.library_tools = LibraryTools(self, list_box)
+        self.library_tools = LibraryTools(self, history_box)
         row.addWidget(self.library_tools.manage_button)
         row.addStretch()
-        list_box.insertLayout(list_box.indexOf(self.library_stack) + 1, row)
-        self.sources.itemSelectionChanged.connect(self.update_library_actions)
+        history_box.insertLayout(history_box.indexOf(self.library_stack) + 1, row)
         self.library.itemSelectionChanged.connect(self.update_library_actions)
 
     def build_review(self):
@@ -898,11 +921,20 @@ class Workspace(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.fit_workspace_header()
+        if hasattr(self, 'task_panel'):
+            self.update_media_layout()
+
+    def update_workspace_header(self):
+        home = self.library_review.currentWidget() is self.listing
+        for action in self.header_actions.findChildren(QPushButton, options=Qt.FindDirectChildrenOnly):
+            action.setVisible(not home or action is self.back_button)
+        self.fit_workspace_header()
+
+    def fit_workspace_header(self):
         available = self.contentsRect().width() - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
         required = self.header_title.sizeHint().width() + self.header_actions.sizeHint().width() + self.header.spacing()
         self.header.setDirection(QHBoxLayout.TopToBottom if available < required else QHBoxLayout.LeftToRight)
-        if hasattr(self, 'task_panel'):
-            self.update_media_layout()
 
     def show_library(self):
         returning_from_review = self.library_review.currentWidget() is self.review_panel
@@ -1031,77 +1063,71 @@ class Workspace(QWidget):
         search = ' '.join(str(value) for value in (entry.get('title', ''), entry.get('path', ''),
                           media_type(entry), *[room.get(key, '') for key in ('platform', 'uname', 'title', 'room_id')]))
         item.setData(Qt.UserRole + 1, search)
-        card = MediaCard(entry)
-        tools = getattr(self, 'library_tools', None)
-        if tools and tools.stats:
+        path = entry['path']
+        card = MediaCard(entry, lambda _: self.open_card(item, entry), lambda _: self.open_folder(path),
+                         lambda anchor: self.show_card_menu(item, anchor))
+        card.actions.setEnabled(not self.library_tools.batch.isChecked())
+        if self.library_tools.stats:
             from .library_data import identity
-            info = tools.stats['entries'].get(identity(entry.get('path', '')))
+            info = self.library_tools.stats['entries'].get(identity(path))
             if info:
                 card.set_file_info(info)
+        elif entry.get('size') is not None:
+            card.set_file_info({'bytes': entry['size']})
         item.setToolTip(card.toolTip())
         grid.setItemWidget(item, card)
 
+    def open_card(self, item, entry):
+        self.library.setCurrentItem(item)
+        self.load_entry(entry)
+
+    def show_card_menu(self, item, anchor):
+        self.library.setCurrentItem(item)
+        menu = AnimatedMenu(self)
+        self.library_tools.add_manage_actions(menu)
+        try:
+            menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        finally:
+            menu.deleteLater()
+
     def update_media_layout(self):
-        for grid in (self.sources, self.library):
-            grid.reflow()
+        self.library.reflow()
 
     def refresh_all(self):
         self.library_tools.next_check = 0
         self.refresh_sources()
-        self.refresh_library()
         self.scan()
 
     def filter_library(self, *_):
         query = self.search.text().strip()
-        kind = self.category.value()
-        tree = self.sources if kind == 'live' else self.library
         visible = 0
         entries = {entry['path']: entry for entry in self.hub.entries}
-        for index in range(tree.count()):
-            item = tree.item(index)
+        for index in range(self.library.count()):
+            item = self.library.item(index)
             content = str(item.data(Qt.UserRole + 1) or '')
-            match = matches_query(content, query)
-            if kind != 'live':
-                match = match and self.library_tools.matches(entries.get(item.data(Qt.UserRole), {}))
+            match = matches_query(content, query) and self.library_tools.matches(entries.get(item.data(Qt.UserRole), {}))
             item.setHidden(not match)
             if not match:
                 item.setSelected(False)
             visible += match
-        title, hint = {
-            'live': ('暂无正在录制的房间', '在画面墙点击录制按钮，开始后可在这里回看。'),
-            'archive': ('暂无历史录播', '导入本地录像，或刷新录制目录。'),
-            'clip': ('暂无已生成切片', '打开录像并选择时间范围，生成的切片会显示在这里。'),
-        }[kind]
-        date_filtered = kind != 'live' and self.library_tools.date_filter.isChecked()
-        if query or date_filtered:
-            title = '没有找到匹配的录像'
-            hint = '调整搜索关键词或日期筛选。' if date_filtered else '试试其他关键词，或切换录像分类。'
-        self.library_empty.setText(title)
-        self.library_empty_hint.setText(hint)
-        self.library_stack.setCurrentIndex(3 if kind != 'live' and self.library_tools.calendar_toggle.isChecked()
-            else (0 if kind == 'live' else 1) if visible else 2)
+        filtered = query or self.library_tools.date_filter.isChecked()
+        self.library_empty.setText('没有找到匹配的录像' if filtered else '暂无历史录像')
+        self.library_empty_hint.setText('调整搜索关键词、分类或日期筛选。' if filtered else '导入录像，或刷新录制目录。')
+        self.library_stack.setCurrentWidget(self.library_tools.calendar_scroll if self.library_tools.calendar_toggle.isChecked()
+                                            else self.library if visible else self.library_empty_page)
         self.update_library_actions()
         self.library_tools.refresh()
 
     def update_library_actions(self):
-        if not hasattr(self, 'open_button'):
+        if not hasattr(self, 'library_tools'):
             return
-        kind = self.category.value()
-        live = kind == 'live'
-        item = (self.sources if live else self.library).currentItem()
-        selected = item is not None and item.isSelected() and not item.isHidden()
-        if not live:
-            selected = len(self.library_tools.selected()) == 1
-        self.open_button.setText({'live': '回看录制中画面', 'archive': '打开录像', 'clip': '打开切片'}[kind])
+        selected = len(self.library_tools.selected()) == 1
+        self.open_button.setText('打开切片' if self.category.value() == 'clip' else '打开录像')
         self.open_button.setEnabled(selected)
-        self.folder_button.setVisible(not live)
-        self.folder_button.setEnabled(selected and not live)
+        self.folder_button.setEnabled(selected)
 
     def open_library_selection(self):
-        if self.category.value() == 'live':
-            self.prepare_review()
-        else:
-            self.open_selected()
+        self.open_selected()
 
     def set_selection(self, start, end):
         if not self.current or end <= start:
@@ -1152,9 +1178,6 @@ class Workspace(QWidget):
 
     def refresh_sources(self):
         def refresh():
-            scroll = self.sources.verticalScrollBar().value()
-            selected = self.sources.currentItem()
-            selected_id = selected.data(Qt.UserRole) if selected else ''
             data = self.service.sources()
             self.sources_data = {item['source_id']: item for item in data}
             if hasattr(self.service, 'options'):
@@ -1163,52 +1186,42 @@ class Workspace(QWidget):
                     self.scan()
                 self._pending_outputs = pending
             self.active_paths = set()
-            self.sources.clear()
+            self.active_sources = {}
+            records = []
             for entry in data:
                 if entry['state'] not in ('recording', 'reconnecting', 'stopping'):
                     continue
+                original = self._is_original_source(entry)
+                requested = entry.get('recording_mode', getattr(self.owner, 'capture_mode', ''))
+                mode = '原版录制' if original else '同时录制' if requested == 'both' else '切片录制'
                 info = {}
-                if hasattr(self.service, 'live_recording'):
+                if not original and hasattr(self.service, 'live_recording'):
                     try:
                         info = self.service.live_recording(entry['source_id'], entry['session_id'])
                         self.active_paths.add(info['path'])
                         self.hub.add_entry(info)
                     except RuntimeError:
                         pass  # The first segment may still be sealing.
-                room = entry['room']
-                identity = {**info, 'room': room, 'title': room.get('title') or room.get('uname') or '直播', 'created_at': entry['created_at']}
-                identity['state_label'] = STATES[entry['state']]
-                item = QListWidgetItem()
-                item.setData(Qt.UserRole, entry['source_id'])
-                self.sources.addItem(item)
-                self.fill_identity(self.sources, item, identity)
-                if entry['source_id'] == selected_id:
-                    self.sources.setCurrentItem(item)
-            if self.sources.currentItem() is None and self.sources.count():
-                self.sources.setCurrentItem(self.sources.item(0))
-            self.sources.reflow()
-            self.sources.doItemsLayout()
-            self.sources.verticalScrollBar().setValue(scroll)
+                entry = {**entry, **{key: info[key] for key in ('cover_path', 'path') if key in info}}
+                self.active_sources[entry['source_id']] = entry
+                records.append((entry, mode, STATES[entry['state']], original))
+            self.recording_panel.set_records(tuple(records))
             self.refresh_library()
         self.guard(refresh)
 
-    def source(self):
-        item = self.sources.currentItem()
-        if item is None:
-            self.report('请先选择一路房间。')
-            return None
-        return self.sources_data.get(item.data(Qt.UserRole))
-
-    def control(self, action):
-        entry = self.source()
-        if entry:
-            try:
-                result = self.service.control(entry['source_id'], action, session_id=entry['session_id'])
-            except Exception as error:
-                self.report(error)
-                return
-            self.report('操作已提交；录制/快速保存结果请查看本体通知。' if result else '未启动操作，请检查本体通知与录制设置。')
-            self.refresh_sources()
+    def open_recording_task(self, source_id, session_id):
+        entry = self.active_sources.get(source_id)
+        if not entry or entry['session_id'] != session_id:
+            self.report('录制任务已变化，请刷新后重试。')
+            return
+        if self._is_original_source(entry):
+            room = entry['room']
+            title = room.get('title') or room.get('uname') or '当前录制'
+            elapsed = timecode(time.time() - entry['created_at']) if entry['created_at'] else '—'
+            QMessageBox.information(self, title,
+                f"原版录制 · {STATES[entry['state']]}\n已经过 {elapsed}\n结束并保存后可在历史记录中回看。")
+        else:
+            self.prepare_review(entry)
 
     def _is_original_source(self, entry):
         if entry['source_id'].startswith('rtmp:'):
@@ -1218,8 +1231,9 @@ class Workspace(QWidget):
             return mode == 'normal'
         return getattr(self.owner, 'capture_mode', 'clip') == 'original'
 
-    def prepare_review(self):
-        entry = self.source()
+    def prepare_review(self, entry=None):
+        if entry is None:
+            entry = next(iter(self.active_sources.values()), None)
         if not entry:
             return
         if self._is_original_source(entry):
@@ -1246,7 +1260,7 @@ class Workspace(QWidget):
     def open_current_recording(self):
         if self.library_review.currentWidget() in (self.project_page, self.project_editor, self.cover_editor,self.rtmp_page):
             return
-        entry = self.source() if self.sources.count() else None
+        entry = next(iter(self.active_sources.values()), None)
         if entry is not None and self._is_original_source(entry):
             self.report('原版录制中；停止后可在本页回看完整录像。')
             return
@@ -1360,7 +1374,6 @@ class Workspace(QWidget):
         if not hasattr(self, 'library'):
             return
         kind = self.category.value()
-        self.library_stack.setCurrentIndex(0 if kind == 'live' else 1)
         scroll = self.library.verticalScrollBar().value()
         selected = self.library.currentItem()
         selected_path = selected.data(Qt.UserRole) if selected else ''
@@ -1368,7 +1381,7 @@ class Workspace(QWidget):
         self.library.blockSignals(True)
         self.library.clear()
         for entry in self.library_tools.sorted_entries():
-            if (entry.get('kind') == 'clip') != (kind == 'clip') or entry['path'] in getattr(self, 'active_paths', set()):
+            if (kind != 'archive' and media_kind(entry) != kind) or entry['path'] in self.active_paths:
                 continue
             item = QListWidgetItem()
             item.setData(Qt.UserRole, entry['path'])
@@ -1883,7 +1896,11 @@ class Workspace(QWidget):
     def open_library_folder(self):
         entry = self.selected_entry()
         if entry:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(entry['path']).parent)))
+            self.open_folder(entry['path'])
+
+    @staticmethod
+    def open_folder(path):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
         self.library_tools.stop()

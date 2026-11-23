@@ -1,0 +1,140 @@
+"""The live recording summary on the DDCut home page."""
+import time
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+
+from ddm.follow_folders import PLATFORM_NAMES
+from ddm.room_artwork import room_platform
+from ddm.ui import ActionButton, ElidedLabel, HintLabel, TitleLabel
+
+from .library_widgets import picture
+from .timeline import timecode
+
+
+class RecordingRow(QFrame):
+    def __init__(self, entry, mode, state, original, opened, parent=None):
+        super().__init__(parent)
+        self.setObjectName('NotificationSettingsGroup')
+        room = entry['room']
+        self.start = entry['created_at']
+        row = QHBoxLayout(self)
+        row.setContentsMargins(9, 6, 9, 6)
+        cover = QLabel()
+        cover.setObjectName('replayMediaCover')
+        cover.setFixedSize(68, 38)
+        pixmap = picture(entry, 'cover_path', room)
+        if pixmap and not pixmap.isNull():
+            fitted = pixmap.scaled(68, 38, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            cover.setPixmap(fitted.copy((fitted.width() - 68) // 2, (fitted.height() - 38) // 2, 68, 38))
+        row.addWidget(cover)
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        title = ' · '.join(dict.fromkeys(str(value) for value in (room.get('uname'), room.get('title')) if value))
+        name = ElidedLabel(title or '未命名直播间')
+        name.setToolTip(title)
+        name.setObjectName('PluginName')
+        info.addWidget(name)
+        platform = room_platform(room)
+        subtitle = ElidedLabel(' · '.join(filter(None, (PLATFORM_NAMES.get(platform, platform), mode))))
+        subtitle.setObjectName('SettingsHint')
+        info.addWidget(subtitle)
+        row.addLayout(info, 1)
+        status = QVBoxLayout()
+        status.setSpacing(2)
+        status.addWidget(HintLabel(state))
+        self.elapsed = QLabel()
+        status.addWidget(self.elapsed)
+        row.addLayout(status)
+        self.action = ActionButton('详情' if original else '回看')
+        self.action.clicked.connect(opened)
+        row.addWidget(self.action)
+        self.tick()
+
+    def tick(self):
+        self.elapsed.setText(timecode(time.time() - self.start) if self.start else '—')
+
+
+class RecordingPanel(QWidget):
+    """Reuse paired rows while the same set of sessions is being recorded."""
+
+    def __init__(self, open_source):
+        super().__init__()
+        self.open_source = open_source
+        self.records = ()
+        self.rows = []
+        self.dialog_rows = []
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        heading = QHBoxLayout()
+        heading.addWidget(TitleLabel('正在录制'))
+        self.count = HintLabel('0 项')
+        heading.addWidget(self.count)
+        heading.addStretch()
+        self.more = ActionButton('查看全部')
+        self.more.clicked.connect(self.show_all)
+        self.more.hide()
+        heading.addWidget(self.more)
+        box.addLayout(heading)
+        self.cards = QGridLayout()
+        self.cards.setColumnStretch(0, 1)
+        self.cards.setColumnStretch(1, 1)
+        box.addLayout(self.cards)
+        self.empty = HintLabel('暂无正在录制的任务')
+        box.addWidget(self.empty)
+        self.dialog = QDialog(self)
+        self.dialog.setWindowTitle('正在录制')
+        self.dialog.resize(600, 430)
+        dialog_box = QVBoxLayout(self.dialog)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        panel = QWidget()
+        self.all_cards = QVBoxLayout(panel)
+        self.all_cards.addStretch()
+        scroll.setWidget(panel)
+        dialog_box.addWidget(scroll)
+        close = ActionButton('关闭')
+        close.clicked.connect(self.dialog.close)
+        dialog_box.addWidget(close, 0, Qt.AlignRight)
+
+    def make_row(self, row, from_dialog=False):
+        entry, mode, state, original = row
+        def opened():
+            if from_dialog:
+                self.dialog.close()
+            self.open_source(entry['source_id'], entry['session_id'])
+        return RecordingRow(entry, mode, state, original, opened)
+
+    def set_records(self, records):
+        if records != self.records:
+            self.records = records
+            for row in self.rows:
+                self.cards.removeWidget(row)
+                row.hide()
+                row.deleteLater()
+            self.rows = [self.make_row(row) for row in records[:4]]
+            for index, row in enumerate(self.rows):
+                self.cards.addWidget(row, index // 2, index % 2)
+            self.count.setText(f'{len(records)} 项')
+            self.more.setVisible(len(records) > 4)
+            self.empty.setVisible(not records)
+            if self.dialog.isVisible():
+                self.fill_dialog()
+        for row in self.rows + self.dialog_rows:
+            row.tick()
+
+    def fill_dialog(self):
+        for row in self.dialog_rows:
+            self.all_cards.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self.dialog_rows = [self.make_row(row, from_dialog=True) for row in self.records]
+        for index, row in enumerate(self.dialog_rows):
+            self.all_cards.insertWidget(index, row)
+
+    def show_all(self):
+        self.fill_dialog()
+        self.dialog.open()
