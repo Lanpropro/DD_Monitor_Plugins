@@ -246,6 +246,10 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         card = layer.cards['home-sc']
         assert card.name.text() == '本地用户' and card.avatar_image.pixmap is not None
         assert card.close_button.isVisible()
+        layer.presentation.configure({'super_chat_collapse_delay': 1})
+        wait_for(lambda: layer.presentation.is_collapsed('home-sc') and card.message.isHidden())
+        QTest.mouseClick(card.header, Qt.LeftButton)
+        wait_for(lambda: card.message.isVisible())
         assert all(event['kind'] != 'super_chat' for event in quick.preview.chat.events)
         if args.screenshots:
             args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -299,9 +303,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert round(preview_core.volume) == 57 and not preview_core.mute
         view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
         assert view.current['chat_speed'] == 1.5 and view.preview.chat.speed == 1.5
-        assert view.review_sc.isChecked() and view.preview.super_chats.enabled
-        view.review_sc.click()
+        assert not view.review_chat.isChecked() and not view.preview.super_chats.enabled
+        view.review_chat.click()
+        assert view.preview.chat.enabled and view.preview.super_chats.enabled
+        wait_for(lambda: bool(view.preview.chat.visible) and view.preview.super_chats.isVisible())
+        view.review_chat.click()
+        assert not view.preview.chat.visible and not view.preview.super_chats.isVisible()
+        view.review_chat.click()
+        view.set_review_sc(False)
         assert not view.preview.super_chats.enabled
+        assert view.preview.chat.enabled
+        wait_for(lambda: bool(view.timeline.waveform))
         view.add_range(8, 9)
         view.select_range(0)
         view.review_back.click()

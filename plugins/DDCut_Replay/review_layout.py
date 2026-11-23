@@ -1,7 +1,9 @@
 """Resizable material review panes and their saved proportions."""
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSlider, QSplitter, QVBoxLayout, QWidget
 
+from ddm import theme
 from ddm.playback_badges import PauseIndicator
 
 PRESETS = {
@@ -48,6 +50,79 @@ def inspector_page(content):
     scroll.setFrameShape(QFrame.NoFrame)
     scroll.setWidget(content)
     return scroll
+
+
+class PlaybackRateSlider(QSlider):
+    RATES = (.5, 1, 1.5, 2, 5)
+    PADDING = 14
+
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.setProperty('customControlSurface', True)
+        self.setRange(0, len(self.RATES) - 1)
+        self.setPageStep(1)
+        self.setValue(self.RATES.index(1))
+        self.setFixedSize(134, 34)
+        self.setAccessibleName('回看播放速度')
+        self.setCursor(Qt.PointingHandCursor)
+        self.valueChanged.connect(self.describe_rate)
+        self.describe_rate()
+        theme.signals().changed.connect(self.update)
+
+    def rate(self):
+        return self.RATES[self.value()]
+
+    def describe_rate(self):
+        label = f'{self.rate():g}×'
+        self.setAccessibleDescription(label)
+        self.setToolTip(f'播放速度 {label}')
+
+    def set_from_x(self, x):
+        self.setValue(round((x - self.PADDING) * self.maximum() / (self.width() - 2 * self.PADDING)))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.setSliderDown(True)
+            self.set_from_x(event.position().x())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.set_from_x(event.position().x())
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isSliderDown():
+            self.setSliderDown(False)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(.5)
+        width = self.width() - 2 * self.PADDING
+        painter.fillRect(QRectF(self.PADDING, 9, width, 5), theme.qcolor(theme.BORDER_STRONG))
+        font = painter.font()
+        font.setPixelSize(10)
+        painter.setFont(font)
+        for index, rate in enumerate(self.RATES):
+            x = self.PADDING + width * index / self.maximum()
+            active = self.value() == index
+            color = theme.qcolor(theme.TEXT1 if active else theme.TEXT3)
+            painter.fillRect(QRectF(x - .5, 15, 1, 4), color)
+            painter.setPen(color)
+            painter.drawText(QRectF(x - self.PADDING, 20, 2 * self.PADDING, 14), Qt.AlignCenter, f'{rate:g}×')
+            if active:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(theme.qcolor(theme.ACCENT if self.hasFocus() else theme.TEXT1))
+                painter.drawRoundedRect(QRectF(x - 5, 6, 10, 11), 2, 2)
 
 
 class ReviewPlaybackBar(QWidget):

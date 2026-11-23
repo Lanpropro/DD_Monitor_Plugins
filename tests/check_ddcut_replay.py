@@ -27,13 +27,13 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QImage, QPalette
+from PySide6.QtGui import QFont, QFontDatabase, QImage, QPalette, QWheelEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ToggleSwitch
+from ddm.ui import SelectControl, ToggleSwitch
 
 spec = importlib.util.spec_from_file_location('ddcut_test_plugin', ROOT / 'plugins/DDCut_Replay/plugin.py')
 module = importlib.util.module_from_spec(spec)
@@ -73,6 +73,57 @@ class ReplayDiagnosticsTests(unittest.TestCase):
             self.assertEqual(record['worst']['overlays'], 8)
             with patch.dict(os.environ, {'DDCUT_REPLAY_TRACE': '0'}):
                 self.assertIsNone(diagnostics.replay_trace('material'))
+
+    def test_review_markers_share_the_progress_track_without_blocking_seek(self):
+        timeline = ui.ReviewTimeline()
+        timeline.resize(720, 160)
+        timeline.set_duration(40)
+        timeline.markers = [{'time': 10, 'title': '标记 1'}, {'time': 20, 'title': '标记 2'}]
+        timeline.setAttribute(Qt.WA_DontShowOnScreen)
+        timeline.show()
+        try:
+            targets = []
+            timeline.seekRequested.connect(targets.append)
+            marks = [QPoint(round(timeline.x_for(row['time'])), timeline.marker_y()) for row in timeline.markers]
+            self.assertTrue(all(timeline.track().contains(point.x(), point.y()) for point in marks))
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=marks[0])
+            QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, pos=marks[1])
+            self.assertEqual(timeline.selected_markers, {0, 1})
+            self.assertFalse(targets)
+            QTest.mouseDClick(timeline, Qt.LeftButton, pos=marks[0])
+            self.assertEqual(targets, [10])
+            seek_point = QPoint(marks[1].x(), 20)
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=seek_point)
+            self.assertAlmostEqual(targets[-1], 20, delta=.05)
+        finally:
+            timeline.close()
+
+    def test_review_wheel_keeps_cursor_time_and_pans_without_seeking(self):
+        timeline = ui.ReviewTimeline()
+        timeline.resize(720, 160)
+        timeline.set_duration(100)
+        timeline.set_position(18)
+        point = timeline.track().center()
+        stamp = timeline.seconds_at(point.x())
+        targets = []
+        timeline.seekRequested.connect(targets.append)
+
+        def wheel(delta, modifier):
+            event = QWheelEvent(point, point, QPoint(), QPoint(0, delta), Qt.NoButton,
+                                modifier, Qt.NoScrollPhase, False)
+            APP.sendEvent(timeline, event)
+
+        wheel(120, Qt.AltModifier)
+        self.assertAlmostEqual(timeline.seconds_at(point.x()), stamp)
+        self.assertEqual(timeline.zoom, 1.25)
+        before = timeline.view_start
+        wheel(-120, Qt.ShiftModifier)
+        self.assertGreater(timeline.view_start, before)
+        self.assertEqual(timeline.zoom, 1.25)
+        self.assertEqual(timeline.position, 18)
+        self.assertFalse(targets)
+        wheel(120, Qt.NoModifier)
+        self.assertEqual(timeline.zoom, 1.25)
 
 
 class DDCutReplayTests(unittest.TestCase):
@@ -543,6 +594,29 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertGreater(playback.y(), view.review_screen.geometry().bottom())
                 for widget in (view.play_button, view.mute_button, view.review_volume, view.playback_rate):
                     self.assertIs(widget.parentWidget(), playback.controls)
+                rate = view.playback_rate
+                self.assertEqual(rate.rate(), 1)
+                QTest.mouseClick(rate, Qt.LeftButton, pos=QPoint(rate.width() - rate.PADDING, 10))
+                self.assertEqual(rate.rate(), 5)
+                one = rate.PADDING + round((rate.width() - 2 * rate.PADDING) / rate.maximum())
+                QTest.mouseClick(rate, Qt.LeftButton, pos=QPoint(one, 10))
+                self.assertEqual(rate.rate(), 1)
+                with (patch.dict(view.current, {'duration': 40}), patch.object(view, 'loaded_duration', 40),
+                      patch.object(view.preview, 'seek') as seek):
+                    view.timeline.set_duration(40)
+                    view.show_review_position(0)
+                    step = view.review_skip_forward
+                    self.assertEqual(step.size(), view.play_button.size())
+                    QTest.mousePress(step, Qt.LeftButton)
+                    QTest.qWait(650)
+                    QTest.mouseRelease(step, Qt.LeftButton)
+                    targets = [call.args[0] for call in seek.call_args_list]
+                    self.assertGreaterEqual(len(targets), 3)
+                    self.assertEqual(targets, list(range(5, 5 * (len(targets) + 1), 5)))
+                    view.review_skip_back.click()
+                    seek.assert_called_with(targets[-1] - 5)
+                view.timeline.set_duration(first['duration'])
+                view.show_review_position(0)
                 self.assertIs(view.review_chat.parentWidget(), playback.overlays)
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())
@@ -552,6 +626,20 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(settings.navigation.currentItem().text(), '素材预览')
                 self.assertEqual(settings.subnavigation.currentItem().text(), '布局预设')
                 self.assertEqual(settings.windowModality(), Qt.NonModal)
+                renderer = view.preview.chat
+                for key, value in (('review_chat_size', 54), ('review_chat_speed', 1.5), ('review_chat_area', 33)):
+                    control = settings.findChild(SelectControl, key)
+                    control.setCurrentIndex(control.findData(value))
+                    self.assertEqual(self.hub.preferences[key], value)
+                self.assertEqual((renderer.font_size, renderer.speed, renderer.area), (54, 1.5, .33))
+                self.assertEqual((view.current['chat_size'], view.current['chat_speed']), (36, 1))
+                settings.review_super_chat.setChecked(False)
+                self.assertFalse(self.hub.preferences['review_sc_enabled'])
+                self.assertFalse(hasattr(view, 'review_sc'))
+                zoom = settings.wheel_shortcuts['zoom']
+                zoom.setCurrentIndex(zoom.findData('Shift'))
+                self.assertEqual(settings.wheel_shortcuts['pan'].currentData(), 'Alt')
+                self.assertEqual(self.hub.preferences['review_timeline_wheel'], {'zoom': 'Shift', 'pan': 'Alt'})
                 view.home.plugin_settings.click()
                 self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
                 choices = settings.review_layout.choices
@@ -760,8 +848,9 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(view.review_back.text(), '录像库')
                 self.assertTrue(view.review_home_link.isVisible())
                 self.assertGreater(view.preview.width(), view.review_panel.width() * .5)
-                self.assertLess(view.timeline.track().bottom(), view.timeline.heat_track().top())
-                self.assertLess(view.timeline.heat_track().bottom(), view.timeline.range_track().top())
+                self.assertLess(view.timeline.heat_track().bottom(), view.timeline.track().top())
+                self.assertLess(view.timeline.track().bottom(), view.timeline.audio_track().top())
+                self.assertTrue(view.timeline.track().contains(view.timeline.range_track()))
                 self.assertTrue(view.rect().contains(view.export_button.mapTo(view, view.export_button.rect().bottomRight())))
                 width = view.preview.width()
                 view.inspector_minimize.click()
@@ -950,7 +1039,7 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertAlmostEqual(view.inpoint.value(), 1, delta=.03)
             seeks = []
             timeline.seekRequested.connect(seeks.append)
-            QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(1)), round(timeline.track().center().y())))
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(1)), 20))
             self.assertAlmostEqual(seeks[-1], 1, delta=.03)
             self.assertAlmostEqual(view.current['selection'][0], 1, delta=.03)
             if args.screenshots:

@@ -3,9 +3,10 @@ from bisect import bisect_left, bisect_right
 import math
 import time
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QApplication, QFrame, QScrollArea, QVBoxLayout, QWidget
 
+from ddm.super_chat_animation import SuperChatPresentation
 from ddm.super_chat_model import order_super_chats
 from ddm.super_chat_widgets import SuperChatCard
 
@@ -23,6 +24,9 @@ class ReplaySuperChats(QWidget):
         self.max_duration = 0
         self.dismissed = set()
         self.cards = {}
+        self.card_states = {}
+        self.presentation = SuperChatPresentation(self)
+        self.collapsed = frozenset()
         self.active = ()
         self.second = None
         self.width_used = 0
@@ -59,6 +63,9 @@ class ReplaySuperChats(QWidget):
 
     def reset(self):
         self.set_events(())
+        self.presentation.set_events(())
+        self.active = ()
+        self.collapsed = frozenset()
         self.dismissed.clear()
         self.replace_cards((), 0, 1)
         self.hide()
@@ -70,6 +77,14 @@ class ReplaySuperChats(QWidget):
             card.hide()
         if all(key in self.dismissed for key in self.cards):
             self.hide()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            card = watched.parentWidget()
+            if isinstance(card, SuperChatCard) and self.presentation.is_collapsed(card.chat_id):
+                self.presentation.expand(card.chat_id)
+                return True
+        return super().eventFilter(watched, event)
 
     def video_bounds(self):
         preview = self.preview
@@ -93,15 +108,26 @@ class ReplaySuperChats(QWidget):
         last = bisect_right(self.starts, stamp)
         rows = order_super_chats([item for item in self.events[first:last]
                                   if stamp < item['finish'] and item['id'] not in self.dismissed])
-        bounds = self.video_bounds()
-        if not rows or bounds.width() < 150 or bounds.height() < 80:
+        if not rows:
+            if self.presentation.ids:
+                self.presentation.set_events(())
+            self.active = ()
+            self.second = None
             self.hide()
             return
-        width = min(bounds.width(), max(190, min(335, round(bounds.width() * .38))))
+        bounds = self.video_bounds()
+        if bounds.width() < 150 or bounds.height() < 80:
+            self.hide()
+            return
         active = tuple(item['id'] for item in rows)
-        if active != self.active or width != self.width_used:
+        if active != self.active:
+            self.presentation.set_events(rows)
+        collapsed = frozenset(self.presentation.collapsed_ids)
+        width = min(bounds.width(), max(190, min(335, round(bounds.width() * .38))))
+        if active != self.active or width != self.width_used or collapsed != self.collapsed:
             self.replace_cards(rows, stamp, width)
             self.active, self.width_used, self.second = active, width, None
+            self.collapsed = collapsed
         if math.floor(stamp) != self.second:
             self.second = math.floor(stamp)
             wall = time.time()
@@ -120,6 +146,7 @@ class ReplaySuperChats(QWidget):
         ids = {item['id'] for item in rows}
         for key in self.cards.keys() - ids:
             card = self.cards.pop(key)
+            self.card_states.pop(key, None)
             self.rows.removeWidget(card)
             card.hide()
             card.deleteLater()
@@ -131,9 +158,17 @@ class ReplaySuperChats(QWidget):
             if card is None:
                 card = self.cards[key] = SuperChatCard(self.scroll.widget())
                 card.dismissed.connect(self.dismiss)
-            self.rows.removeWidget(card)
-            self.rows.insertWidget(index, card)
-            card.setFixedWidth(card_width)
-            card.configure(1.0, False)
-            card.set_event({**item, 'end_time': time.time() + max(0, item['finish'] - stamp)})
-            card.show()
+                card.header.installEventFilter(self)
+            if self.rows.indexOf(card) != index:
+                self.rows.removeWidget(card)
+                self.rows.insertWidget(index, card)
+            collapsed = self.presentation.is_collapsed(key)
+            state = item, card_width, collapsed
+            if self.card_states.get(key) != state:
+                self.card_states[key] = state
+                card.setFixedWidth(card_width)
+                card.configure(1.0, collapsed)
+                card.header.setCursor(Qt.PointingHandCursor if collapsed else Qt.ArrowCursor)
+                card.header.setToolTip('点击展开醒目留言' if collapsed else '')
+                card.set_event({**item, 'end_time': time.time() + max(0, item['finish'] - stamp)})
+                card.show()

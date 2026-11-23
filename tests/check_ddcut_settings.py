@@ -238,7 +238,7 @@ class SettingsTests(unittest.TestCase):
             self.assertIsNot(dialog.material.parentWidget(), dialog.visible.parentWidget())
             self.assertNotIn('完成', [button.text() for button in dialog.findChildren(QPushButton)])
             self.assertEqual([dialog.navigation.item(i).text() for i in range(dialog.navigation.count())],
-                             ['录制', '总览外观', '快捷回看', '素材预览'])
+                             ['录制', '工作区', '快捷回看', '素材预览', '快捷键'])
             for i in range(dialog.navigation.count()):
                 icon = dialog.navigation.item(i).icon().pixmap(QSize(18, 18)).toImage()
                 width, height = icon.width(), icon.height()
@@ -248,8 +248,8 @@ class SettingsTests(unittest.TestCase):
                 self.assertFalse(any(edge_pixels), 'A category glyph must fit inside its icon box')
                 self.assertTrue(any(icon.pixelColor(x, y).alpha() for x in range(width) for y in range(height)))
             dialog.navigation.setCurrentRow(2)
-            self.assertGreater(dialog.groups.verticalScrollBar().value(), 0)
-            self.assertEqual(dialog.groups.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(dialog.subnavigation.currentItem().text(), '显示与布局')
+            self.assertEqual(dialog.settings_pages.currentWidget().horizontalScrollBar().maximum(), 0)
             home = view.home
             preview = home.watch.preview
             self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
@@ -313,7 +313,7 @@ class SettingsTests(unittest.TestCase):
                 images.append(image)
             self.assertEqual(images[0], images[1])
             self.assertEqual(images[0].pixelColor(0, 0).alpha(), 0)
-            self.assertEqual(images[0].pixelColor(120, 19).alpha(), theme.qcolor(theme.ACCENT_SOFT).alpha())
+            self.assertEqual(images[0].pixelColor(120, 19).alpha(), theme.qcolor(theme.TEXT1).alpha())
             view.close()
             self.assertFalse(dialog.isVisible())
         finally:
@@ -391,8 +391,10 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(plugin.material.currentData(), 'follow')
             plugin.material.setCurrentIndex(plugin.material.findData('solid'))
             self.assertEqual(plugin.property('settings_glass_opacity'), 35)
+            plugin.show_recording_settings()
+            APP.processEvents()
             movements = []
-            for scroll in (native.recording_page.scroll, plugin.groups):
+            for scroll in (native.recording_page.scroll, plugin.recording_options.page):
                 bar = scroll.verticalScrollBar()
                 self.assertGreaterEqual(bar.maximum(), bar.singleStep() * 3)
                 bar.setValue(0)

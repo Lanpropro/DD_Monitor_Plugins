@@ -1,11 +1,13 @@
-"""Deterministic replay lanes and bitmap overlays inside the existing libmpv."""
-from collections import OrderedDict
+"""Deterministic replay lanes composited into one bitmap for libmpv."""
 import ctypes
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 from ddm import images, theme
 from .chat_scene import ChatScene
+
+
+CHAT_SPEEDS = (.5, .75, 1, 1.25, 1.5, 2)
 
 
 class ReplayChat(QObject):
@@ -23,10 +25,12 @@ class ReplayChat(QObject):
         self.font_size = 36
         self.opacity = 80
         self.speed = 1
+        self.area = .65
         self.enabled = True
         self.images = {}
         self.loaders = {}
-        self.cache = OrderedDict()
+        self.canvas = QImage()
+        self.layer_count = 0
         self.visible = set()
         self.signature = None
         self.frame = None
@@ -47,7 +51,8 @@ class ReplayChat(QObject):
             for index in self.visible:
                 core.overlay_remove(index)
         self.visible.clear()
-        self.cache.clear()
+        self.canvas = QImage()
+        self.layer_count = 0
         self.scene = None
         self.signature = None
         self.frame = None
@@ -55,7 +60,6 @@ class ReplayChat(QObject):
     def _loaded(self, url, pixmap):
         if not pixmap.isNull():
             self.images[url] = pixmap.toImage()
-            self.cache.clear()
             self.signature = None
             self.frame = None
             self.imagesChanged.emit()
@@ -101,39 +105,44 @@ class ReplayChat(QObject):
         content_height = height - top - dimensions.get('mb', 0)
         if content_width <= 0 or content_height <= 0:
             return
-        signature = (content_width, content_height, self.font_size, self.opacity, self.speed)
+        signature = (content_width, content_height, self.font_size, self.opacity, self.speed, self.area)
         if signature != self.signature:
             self.scene = ChatScene(self.events, content_width, content_height,
-                                   self.font_size, self.opacity, self.images, speed=self.speed)
+                                   self.font_size, self.opacity, self.images, speed=self.speed, area=self.area)
             self.packets = self.scene.packets
             self.signature = signature
-            self.cache.clear()
             if trace:
                 trace.mark('ChatScene.build')
         media_time = position - self.offset
         frame = (round(media_time, 3), signature, left, top)
         if frame == self.frame:
             return
-        visible = set()
-        for slot, (layer, x, y) in enumerate(self.scene.layers_at(media_time, self._ensure_image)):
+        layers = [(layer, x, y) for layer, x, y in self.scene.layers_at(media_time, self._ensure_image)
+                  if x < content_width and x + layer.width() > 0 and y < content_height
+                  and y + layer.height() > 0]
+        self.layer_count = len(layers)
+        if trace:
+            trace.mark('ChatScene.layers_at')
+        if layers:
+            height = min(content_height, max(y + layer.height() for layer, _x, y in layers))
+            if self.canvas.width() != content_width or self.canvas.height() < height:
+                self.canvas = QImage(content_width, height, QImage.Format_ARGB32_Premultiplied)
+            self.canvas.fill(0)
+            painter = QPainter(self.canvas)
+            for layer, x, y in layers:
+                painter.drawImage(x, y, layer)
+            painter.end()
+            buffer = ctypes.c_ubyte.from_buffer(self.canvas.bits())
             if trace:
-                trace.mark('ChatScene.layers_at')
-            key = layer.cacheKey()
-            if key not in self.cache:
-                self.cache[key] = ctypes.create_string_buffer(layer.constBits().tobytes())
-                while len(self.cache) > 256:
-                    self.cache.popitem(last=False)
-            buffer = self.cache[key]
-            if trace:
-                trace.mark('ReplayChat.bitmap_buffer')
-            core.overlay_add(slot, left + x, top + y, '&' + str(ctypes.addressof(buffer)), 0,
-                             'bgra', layer.width(), layer.height(), layer.bytesPerLine())
+                trace.mark('ReplayChat.composite')
+            core.overlay_add(0, left, top, '&' + str(ctypes.addressof(buffer)), 0, 'bgra',
+                             content_width, height, self.canvas.bytesPerLine())
+            self.visible = {0}
             if trace:
                 trace.mark('libmpv.overlay_add')
-            visible.add(slot)
-        for slot in self.visible - visible:
-            core.overlay_remove(slot)
-        self.visible = visible
+        elif self.visible:
+            core.overlay_remove(0)
+            self.visible.clear()
         self.frame = frame
         if trace:
             trace.mark('ReplayChat.finish_frame')

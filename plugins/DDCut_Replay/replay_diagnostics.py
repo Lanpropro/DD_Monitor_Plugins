@@ -42,7 +42,7 @@ class ReplayDanmakuTrace:
         self.stages[stage] = self.stages.get(stage, 0) + (now - self.last_mark) * 1000
         self.last_mark = now
 
-    def finish(self, position, *, enabled, events, overlays, error):
+    def finish(self, position, *, enabled, events, overlays, error, layers=0):
         if self.failed:
             return
         now = time.perf_counter()
@@ -55,7 +55,7 @@ class ReplayDanmakuTrace:
         duration = round((now - self.started) * 1000, 3)
         if duration >= self.worst.get('tick_ms', 0):
             self.worst = {'tick_ms': duration, 'media_s': position, 'enabled': enabled, 'events': events,
-                          'overlays': overlays, 'error': error,
+                          'overlays': overlays, 'layers': layers, 'error': error,
                           'stage_ms': {key: round(value, 3) for key, value in self.stages.items()}}
         if now - self.window_start < 1:
             return

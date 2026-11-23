@@ -12,8 +12,10 @@ from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
 from ddm.ui import HintLabel, SettingsSlider, SettingsValueLabel
 
+from .chat_render import CHAT_SPEEDS
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import PaneOrderThumbnail, ReviewLayoutSettings
+from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
 from .settings_navigation import SettingsIsland, SettingsRail
 
@@ -93,6 +95,41 @@ class HomeSettings(SettingsWindow):
         pane_rows.addSpacing(12)
         pane_rows.addWidget(self.pane_thumbnail)
         pane_rows.addSpacing(12)
+        danmaku, preview = self.make_page('预览弹幕')
+        preferences = view.hub.preferences
+        self.review_super_chat = settings_toggle('显示醒目留言（SC）', preferences.get('review_sc_enabled', True))
+        self.review_super_chat.toggled.connect(view.set_review_sc)
+        settings_row(preview, '显示醒目留言（SC）', '随素材预览的弹幕开关一起关闭。', self.review_super_chat)
+        sizes = [(f'{size} px', size) for size in range(18, 73, 6)]
+        speeds = [(f'{speed:g}×', speed) for speed in CHAT_SPEEDS]
+        for key, title, description, options in (
+            ('review_chat_size', '弹幕字号', '以 1080p 画面为基准，随画面缩放。', sizes),
+            ('review_chat_speed', '弹幕速度', '调整弹幕在画面中的滚动速度。', speeds),
+            ('review_chat_area', '弹幕显示区域', '从画面顶端向下计算所占高度。',
+             [(f'{area}%', area) for area in (25, 33, 50, 65, 75, 100)]),
+        ):
+            if key == 'review_chat_area':
+                value = preferences.get(key, 65)
+            else:
+                value = preferences.get(key)
+                options = [('跟随素材', None), *options]
+            control = settings_choice(options, value)
+            control.setObjectName(key)
+            control.currentIndexChanged.connect(
+                lambda _index, key=key, control=control: view.set_review_chat_style(key, control.currentData()))
+            settings_row(preview, title, description, control)
+
+        shortcuts, wheel_rows = self.make_page('时间轴', '鼠标位于素材预览时间轴上时生效。')
+        self.wheel_shortcuts = {}
+        for action, title, description in (
+            ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
+            ('pan', '时间轴横移', '向左或向右滚动时间轴。'),
+        ):
+            control = settings_choice([(f'{key}＋滚轮', key) for key in WHEEL_MODIFIERS],
+                                      view.timeline.wheel_modifier(action))
+            control.currentIndexChanged.connect(lambda _index, action=action: self.save_wheel_shortcut(action))
+            self.wheel_shortcuts[action] = control
+            settings_row(wheel_rows, title, description, control)
 
         self.catalog = (
             ('录制', ICONS['recording'], (('本体录制', PATHS['monitor'], None),
@@ -102,9 +139,11 @@ class HomeSettings(SettingsWindow):
             ('快捷回看', PATHS['filter_all'], (('显示与布局', PATHS['layout'], display),
                                             ('弹幕与音量', ICONS['danmaku'], audio))),
             ('素材预览', PATHS['layout'], (('布局预设', PATHS['wall_settings'], presets),
-                                        ('面板排布', PATHS['replace'], panes))),
+                                        ('面板排布', PATHS['replace'], panes),
+                                        ('预览弹幕', ICONS['danmaku'], danmaku))),
+            ('快捷键', ICONS['shortcuts'], (('时间轴', PATHS['wall_settings'], shortcuts),)),
         )
-        self.last_subpage = [0, 1, 0, 0]
+        self.last_subpage = [0, 1, 0, 0, 0]
         self.navigation.fill(self.catalog)
         self.navigation_island.sync_size()
         self.navigation.currentRowChanged.connect(self.show_category)
@@ -243,6 +282,13 @@ class HomeSettings(SettingsWindow):
         painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
         painter.setBrush(background)
         painter.drawRoundedRect(QRectF(self.rect()).adjusted(0, 1, -1, -1), 22, 22)
+
+    def save_wheel_shortcut(self, action):
+        bindings = self.view.timeline.set_wheel_modifier(action, self.wheel_shortcuts[action].currentData())
+        for action, control in self.wheel_shortcuts.items():
+            with QSignalBlocker(control):
+                control.setCurrentIndex(control.findData(bindings[action]))
+        self.view.guard(self.view.hub.save)
 
     def set_independent_window(self, enabled):
         try:
