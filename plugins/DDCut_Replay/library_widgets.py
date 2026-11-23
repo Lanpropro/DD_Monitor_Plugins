@@ -108,8 +108,9 @@ class MediaCover(QWidget):
 
 
 class MediaCard(QWidget):
-    def __init__(self, entry, opened, folder, menu):
+    def __init__(self, entry, opened, folder=None, menu=None):
         super().__init__()
+        self.preview_only = folder is None
         room = entry.get('room') or {}
         box = QVBoxLayout(self)
         box.setContentsMargins(10, 10, 10, 10)
@@ -148,12 +149,15 @@ class MediaCard(QWidget):
         actions.setSpacing(4)
         for text, icon, callback in [('回看', QStyle.SP_MediaPlay, opened),
                                      ('打开所在位置', QStyle.SP_DirOpenIcon, folder), ('更多操作', None, menu)]:
-            action = ActionButton('…' if icon is None else '')
-            action.setObjectName('replayCardAction')
-            action.setFixedSize(26, 26)
+            if callback is None:
+                continue
+            action = ActionButton(text if self.preview_only else ('…' if icon is None else ''))
+            if not self.preview_only:
+                action.setObjectName('replayCardAction')
+                action.setFixedSize(26, 26)
             action.setAccessibleName(text)
             action.setToolTip(text)
-            if icon is not None:
+            if not self.preview_only and icon is not None:
                 action.setIcon(action.style().standardIcon(icon))
             action.clicked.connect(lambda checked=False, slot=callback, widget=action: slot(widget))
             actions.addWidget(action)
@@ -172,8 +176,11 @@ class MediaCard(QWidget):
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillPath(continuous_path(QRectF(self.rect()).adjusted(1, 1, -1, -1), theme.RADIUS_MD),
-                         theme.qcolor(theme.CONTENT))
+        outline = continuous_path(QRectF(self.rect()).adjusted(1, 1, -1, -1), theme.RADIUS_MD)
+        painter.fillPath(outline, theme.qcolor(theme.CONTENT))
+        if self.preview_only:
+            painter.setPen(theme.qcolor(theme.BORDER_STRONG))
+            painter.drawPath(outline)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

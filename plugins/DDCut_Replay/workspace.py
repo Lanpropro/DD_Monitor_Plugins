@@ -19,9 +19,8 @@ from .media import ACTIVE, probe, scan_directory, prepare_snapshot, export_clip,
 from .hls import preview_options
 from .timeline import Timeline, TimeInput, timecode
 from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, media_kind, media_type
-from .recording_home import RecordingPanel
+from .home_dashboard import RecordingHome
 from .review_library import ReviewLibrary, ReviewSurface
-from .workspace_shortcuts import WorkspaceShortcuts
 from .library_tools import LibraryTools
 from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
@@ -151,6 +150,7 @@ class Workspace(QWidget):
         self.current = None
         self.pending_review = ''
         self.pending_entry_path = ''
+        self.pending_entry_start = 0
         self.chat_anchor = None
         self.sources_data = {}
         self.active_sources = {}
@@ -205,6 +205,7 @@ class Workspace(QWidget):
         self.library_review.addWidget(self.rtmp_page)
         self.build_tasks()
         self.library_review.currentChanged.connect(self.update_workspace_header)
+        self.library_review.currentChanged.connect(self.cancel_pending_review)
         self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
@@ -236,8 +237,15 @@ class Workspace(QWidget):
                 color: {theme.TEXT1}; font-size: {theme.FONT_HEADING + 4}px; font-weight: 700;
             }}
             #replayReview {{background: {stage};}}
-            #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayRecordingRow {{
+            #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayRecordingRow, #replayHomeSection {{
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
+            }}
+            #replayRecordingHome, #replayDashboard {{background: transparent; border: 0;}}
+            QLabel#replayOverviewValue {{
+                color: {theme.TEXT1}; font-size: 23px; font-weight: 650;
+            }}
+            QLabel#replayHomeVideoTitle {{
+                color: {theme.TEXT1}; font-size: {theme.FONT_HEADING}px; font-weight: 600;
             }}
             #replaySelection {{background: {panel};}}
             #replayReview QTabWidget::pane {{border: none; background: {panel};}}
@@ -293,7 +301,7 @@ class Workspace(QWidget):
             QLabel[replayRecordingState="recording"] {{color: {theme.ERROR};}}
             QLabel[replayRecordingState="reconnecting"] {{color: {theme.WARNING};}}
             QLabel[replayRecordingState="stopping"] {{color: {theme.ACCENT};}}
-            QLabel[replayRecordingState="monitoring"] {{color: {theme.ACCENT};}}
+            QLabel[replayRecordingState="monitoring"] {{color: {theme.SUCCESS};}}
             QLabel[replayRecordingState="preparing"] {{color: {theme.ACCENT};}}
             QLabel[replayRecordingState="failed"] {{color: {theme.ERROR};}}
             QPushButton#replayCardAction {{
@@ -352,20 +360,20 @@ class Workspace(QWidget):
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.library_review, 1)
+        self.home = RecordingHome(self)
+        self.library_review.addWidget(self.home)
+        self.recording_panel = self.home.recording_panel
+        self.shortcuts = self.home.shortcuts
+        self.review_origin = self.home
         self.listing = QWidget()
         self.listing.setMinimumWidth(300)
         list_box = QVBoxLayout(self.listing)
         list_box.setContentsMargins(0, 0, 0, 0)
         self.library_review.addWidget(self.listing)
-        self.recording_panel = RecordingPanel(self.open_recording_task)
-        list_box.addWidget(self.recording_panel)
-        list_box.addWidget(TitleLabel('功能入口'))
-        self.shortcuts = WorkspaceShortcuts([
-            ('剪辑工程', 'cut', self.show_projects), ('封面制作', 'image', self.open_cover),
-            ('外部输入', 'input', self.show_inputs), ('录制设置', 'settings', self.settings),
-            ('后台任务', 'tasks', lambda checked=False: self.toggle_tasks()),
-        ])
-        list_box.addWidget(self.shortcuts)
+        navigation = QHBoxLayout()
+        button('← 首页', self.show_home, navigation)
+        navigation.addStretch()
+        list_box.addLayout(navigation)
         list_box.addWidget(self.filters)
         self.library_stack = QStackedWidget()
         history = QWidget()
@@ -430,7 +438,7 @@ class Workspace(QWidget):
         self.library_review.addWidget(self.review_panel)
         self.review_panel.hide()
         row = QHBoxLayout()
-        button('← 首页', self.show_library, row)
+        self.review_back = button('← 首页', self.return_from_review, row)
         heading = ElidedLabel('素材预览')
         heading.setObjectName('SettingsTitle')
         row.addWidget(heading, 1)
@@ -746,7 +754,7 @@ class Workspace(QWidget):
         row.addWidget(self.project_search, 1)
         button('新建工程', self.new_project, row)
         button('打开工程文件', self.import_project, row)
-        button('返回录像', self.show_library, row)
+        button('← 首页', self.show_home, row)
         box.addLayout(row)
         hint = QLabel('工程引用外部文件；在编辑器中编排片段、图文、画中画与音频。素材由外部软件管理。')
         hint.setObjectName('SettingsHint')
@@ -799,7 +807,7 @@ class Workspace(QWidget):
         self.guard(open_page)
 
     def return_from_cover(self):
-        origin = getattr(self, 'cover_origin', self.listing)
+        origin = getattr(self, 'cover_origin', self.home)
         self.library_review.setCurrentWidget(origin)
         if origin is self.project_editor:
             self.project_editor.refresh()
@@ -814,6 +822,7 @@ class Workspace(QWidget):
 
     def show_inputs(self):
         self.cover_editor.shutdown()
+        self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
         self.project_editor.shutdown_preview()
@@ -823,6 +832,7 @@ class Workspace(QWidget):
 
     def show_projects(self):
         self.cover_editor.shutdown()
+        self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
         self.project_editor.shutdown_preview()
@@ -872,6 +882,7 @@ class Workspace(QWidget):
         self.open_project_document(document)
 
     def open_project_document(self, document):
+        self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
         self.filters.hide()
@@ -985,7 +996,7 @@ class Workspace(QWidget):
 
     def update_workspace_header(self):
         page = self.library_review.currentWidget()
-        self.header_actions.setVisible(page is not self.listing)
+        self.header_actions.setVisible(page not in (self.listing, self.home))
         for action in self.header_actions.findChildren(QPushButton, options=Qt.FindDirectChildrenOnly):
             action.setVisible(page is not self.review_panel or action is self.task_button)
         self.fit_workspace_header()
@@ -995,21 +1006,65 @@ class Workspace(QWidget):
         required = self.header_title.sizeHint().width() + self.header_actions.sizeHint().width() + self.header.spacing()
         self.header.setDirection(QHBoxLayout.TopToBottom if available < required else QHBoxLayout.LeftToRight)
 
+    def show_home(self):
+        self.show_browse_page(self.home)
+        self.refresh_home()
+
+    def browse_library(self, category, *, calendar=False):
+        self.library_tools.calendar_toggle.setChecked(False)
+        self.library_tools.date_filter.setChecked(False)
+        self.library_tools.batch.setChecked(False)
+        self.search.clear()
+        self.category.setValue(category)
+        self.library_tools.calendar_toggle.setChecked(calendar)
+        self.show_library()
+
     def show_library(self):
+        self.show_browse_page(self.listing)
+
+    def return_from_review(self):
+        if self.review_origin is self.listing:
+            self.show_library()
+        else:
+            self.show_home()
+
+    def show_browse_page(self, page):
         returning_from_review = self.library_review.currentWidget() is self.review_panel
+        self.save_last_review()
         self.pending_live = None
-        self.pending_review = ''
+        self.cancel_pending_review()
         self.cover_editor.shutdown()
         self.project_editor.shutdown_preview()
-        self.library_review.setCurrentWidget(self.listing)
+        self.library_review.setCurrentWidget(page)
         self.filters.show()
         self.update_media_layout()
         if self.preview.core:
             self.preview.core.pause = True
         if returning_from_review:
             self.report('')
-            target = self.library_stack.currentWidget()
-            (target if isinstance(target, MediaGrid) else self.search).setFocus()
+            if page is self.listing:
+                target = self.library_stack.currentWidget()
+                (target if isinstance(target, MediaGrid) else self.search).setFocus()
+
+    def save_last_review(self):
+        if (self.library_review.currentWidget() is not self.review_panel or not self.current
+                or self.live_source or media_kind(self.current) == 'clip'
+                or self.current['path'] in self.active_paths or self.resume_position is not None):
+            return
+        core = self.preview.core
+        if core is None or core.time_pos is None or core.seeking:
+            return
+        position = 0 if core.eof_reached else round(self.preview.position(), 3)
+        last = {'path': self.current['path'], 'position': position}
+        if last != self.hub.preferences.get('last_home_review'):
+            self.hub.preferences['last_home_review'] = last
+            self.guard(self.hub.save)
+
+    def cancel_pending_review(self, *_):
+        self.pending_review = ''
+
+    def refresh_home(self):
+        self.home.set_entries(self.hub.entries, self.active_paths, self.hub.preferences.get('last_home_review', {}))
 
     def toggle_editor(self, checked):
         self.inspector_open = checked
@@ -1338,7 +1393,7 @@ class Workspace(QWidget):
                     room_label = f"房间号 {monitor['display_room_id'] or monitor['room_id']}"
                     label = '录制启动失败' if state == 'failed' else STATES[state]
                     records.append((entry, room_label, label, None))
-            self.recording_panel.set_records(tuple(records))
+            self.home.set_sources(tuple(records))
             self.refresh_library()
         self.guard(refresh)
 
@@ -1508,6 +1563,8 @@ class Workspace(QWidget):
     def refresh_library(self, *_):
         if not hasattr(self, 'library'):
             return
+        if self.library_review.currentWidget() is self.home:
+            self.refresh_home()
         kind = self.category.value()
         scroll = self.library.verticalScrollBar().value()
         selected = self.library.currentItem()
@@ -1555,8 +1612,9 @@ class Workspace(QWidget):
         if entry:
             self.load_entry(entry)
 
-    def load_entry(self, entry):
-        if self.pending_review and self.pending_entry_path == entry['path']:
+    def load_entry(self, entry, *, start=0):
+        if (self.pending_review and self.pending_entry_path == entry['path']
+                and self.pending_entry_start == start):
             return
         if any(job.kind == 'library_delete' and job.state in ACTIVE for job in self.hub.jobs):
             self.report('请等待录像删除完成后再打开文件。')
@@ -1567,7 +1625,7 @@ class Workspace(QWidget):
         if not entry.get('danmaku_path') and sidecar.is_file():
             entry['danmaku_path'] = str(sidecar)
         if entry.get('segments'):
-            self.review(entry)
+            self.review(entry, start=start)
             return
         def submit():
             if not Path(entry['path']).is_file():
@@ -1587,10 +1645,16 @@ class Workspace(QWidget):
             job = self.hub.submit('打开：' + entry['title'], 'import', inspect)
             self.pending_review = job.id
             self.pending_entry_path = entry['path']
+            self.pending_entry_start = start
             self.report('正在探测本地录像，完成后打开回看。')
         self.guard(submit)
 
-    def review(self, entry, *, live_source=None):
+    def review(self, entry, *, live_source=None, start=0):
+        self.save_last_review()
+        page = self.library_review.currentWidget()
+        if page is not self.review_panel:
+            self.review_origin = self.listing if page is self.listing else self.home
+        self.review_back.setText('← 录像库' if self.review_origin is self.listing else '← 首页')
         self.chat_anchor = None
         self.live_source = live_source
         self.pending_review = ''
@@ -1663,6 +1727,8 @@ class Workspace(QWidget):
         self.preview.show()
         self.report('已打开回看；默认静音。时间轴使用媒体时间，断流间隔不计入时长。')
         self.guard(lambda: self.preview.load(entry['path']))
+        if self.preview.core and 0 < start < duration:
+            self.resume_position = (start, False)
         self.change_playback_rate()
         self.mute_button.setText('开启声音')
 
@@ -2051,6 +2117,7 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        self.save_last_review()
         self.library_tools.stop()
         self.cover_editor.shutdown()
         self.project_editor.shutdown_preview()

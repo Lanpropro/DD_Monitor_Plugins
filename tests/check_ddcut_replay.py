@@ -198,12 +198,17 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(panel.rows[0].action.text(), '回看')
                 self.assertIsNone(panel.rows[-1].action)
                 self.assertGreaterEqual(panel.rows[0].height(), 40)
-                self.assertTrue(view.filters.isVisible())
+                self.assertLessEqual(max(row.width() for row in panel.rows), 308)
+                self.assertIs(view.library_review.currentWidget(), view.home)
+                self.assertFalse(view.filters.isVisible())
+                self.assertEqual([tile.value.text() for tile in view.home.tiles[:2]], ['6 项', '2 项'])
                 self.assertTrue(view.header_title.isVisible())
                 self.assertTrue(all(action.isVisible() and action.height() >= 50 for action in view.shortcuts.buttons))
                 self.assertEqual(len(panel.records), 8)
                 self.assertEqual(panel.records[-2][0]['room']['uname'], '未上墙监控')
                 self.assertIsNone(panel.records[-2][3])
+                view.home.archive.click()
+                self.assertIs(view.library_review.currentWidget(), view.listing)
                 view.search.setText('没有匹配')
                 self.assertIs(view.library_stack.currentWidget(), view.library_empty_page)
                 self.assertIn('没有找到', view.library_empty.text())
@@ -214,6 +219,7 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(view.folder_button.isEnabled())
                 self.assertNotEqual(view.open_button.palette().color(QPalette.Disabled, QPalette.ButtonText),
                                     view.open_button.palette().color(QPalette.Disabled, QPalette.Button))
+                view.show_home()
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     host.grab().save(str(args.screenshots / f'ddcut-home-{mode}.png'))
@@ -241,6 +247,67 @@ class DDCutReplayTests(unittest.TestCase):
             host.close()
             host.deleteLater()
             APP.processEvents()
+
+    def test_home_recent_media_navigation_overview_and_resume_fallback(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        entries = []
+        created = time.time() - 100
+        for index in range(5):
+            path = self.root / f'recording-{index}.mp4'
+            shutil.copyfile(self.source, path)
+            entries.append({**self.entry, 'path': str(path), 'title': f'录制 {index}', 'created_at': created + index})
+        missing = {**entries[-1], 'path': str(self.root / 'missing.mp4'), 'title': '缺失录像', 'created_at': created + 8}
+        clip = {**entries[-1], 'path': str(self.source), 'kind': 'clip', 'created_at': created + 9}
+        self.hub.entries[:] = [clip, *entries, missing]
+        self.hub.preferences['last_home_review'] = {'path': entries[0]['path'], 'position': 2}
+        self.hub.save()
+        reopened = media.TaskHub(self.hub.root)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=reopened,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'directory': str(self.root)}),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(2048, 1152)
+        host.show()
+        try:
+            APP.processEvents()
+            home = view.home
+            view.library_tools.request_stats()
+            view.library_tools.future.result(timeout=10)
+            view.library_tools.tick()
+            self.assertEqual([card.title.text() for card in home.recent_cards], ['缺失录像', '录制 4', '录制 3'])
+            self.assertEqual(home.archive.text(), '全部录像 6 项')
+            self.assertEqual(home.tiles[5].value.text(), '1 项')
+            self.assertNotEqual(home.tiles[2].value.text(), '—')
+            self.assertNotEqual(home.tiles[3].value.text(), '—')
+            self.assertEqual(home.quick_watch.entry['path'], entries[0]['path'])
+            self.assertEqual(home.quick_watch.position, 2)
+            self.assertTrue(home.quick_watch.restart.isVisible())
+            if args.screenshots:
+                host.grab().save(str(args.screenshots / 'ddcut-dashboard-2048.png'))
+            for label, category, expected in [('全部录像 6 项', 'archive', 6), ('录播日历', 'archive', 6),
+                                                ('已生成切片', 'clip', 1)]:
+                next(button for button in home.findChildren(QPushButton) if button.text() == label).click()
+                self.assertIs(view.library_review.currentWidget(), view.listing)
+                self.assertEqual(view.category.value(), category)
+                self.assertEqual(view.library.count(), expected)
+                self.assertEqual(view.library_tools.calendar_toggle.isChecked(), label == '录播日历')
+                view.show_home()
+            Path(entries[0]['path']).unlink()
+            view.refresh_home()
+            self.assertEqual(home.quick_watch.entry['path'], entries[-1]['path'])
+            self.assertEqual(home.quick_watch.resume.text(), '播放录像')
+            self.assertFalse(home.quick_watch.restart.isVisible())
+            host.resize(860, 650)
+            APP.processEvents()
+            self.assertEqual(home.horizontalScrollBar().maximum(), 0)
+            self.assertGreater(home.verticalScrollBar().maximum(), 0)
+            self.assertTrue(all(card.width() < home.viewport().width() for card in home.recent_cards))
+        finally:
+            view.close()
+            host.close()
+            reopened.close()
 
     def test_review_keeps_material_search_and_ranges_between_switches(self):
         host = QMainWindow()
@@ -345,6 +412,7 @@ class DDCutReplayTests(unittest.TestCase):
             preview_server=SimpleNamespace(source_url=lambda path: path))
         view = ui.Workspace(owner)
         host.setCentralWidget(view)
+        view.show_library()
         host.resize(1500, 900)
         view.category.setValue('archive')
         host.show()
@@ -401,7 +469,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(load.call_count, 1)
                 if args.screenshots:
                     host.grab().save(str(args.screenshots / 'ddcut-grid-inline.png'))
-            view.show_library()
+            view.review_back.click()
+            self.assertIs(view.library_review.currentWidget(), view.listing)
             self.assertEqual(view.category.value(), 'archive')
             self.assertTrue(view.library.currentItem().isSelected())
             host.resize(920, 600)

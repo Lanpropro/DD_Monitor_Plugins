@@ -224,6 +224,7 @@ class LibraryTools(QObject):
             future, self.future = self.future, None
             try:
                 self.stats = future.result()
+                self.view.home.set_stats(self.stats)
                 parts = []
                 for kind, label in [('recording', '录像/回放'), ('cache', '切片归档'), ('clip', '成品'), ('buffer', '即时缓存')]:
                     group = self.stats['categories'].get(kind, {})

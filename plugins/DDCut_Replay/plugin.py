@@ -181,8 +181,7 @@ class DDCutReplay(api.Plugin):
             self.action.setChecked(True)
             self.workspace.refresh_sources()
             self.workspace.scan()
-            self.workspace.show_library()
-            self.workspace.category.setValue('archive')
+            self.workspace.show_home()
         else:
             self.action.setChecked(False)
 
@@ -248,7 +247,8 @@ class DDCutReplay(api.Plugin):
                     self.hub.add_entry(job.result)
                     entry = next(item for item in self.hub.entries if item['path'] == job.result['path'])
                     if self.workspace and self.workspace.isVisible() and self.workspace.pending_review == job.id:
-                        self.workspace.review(entry)
+                        start = self.workspace.pending_entry_start if job.kind == 'import' else 0
+                        self.workspace.review(entry, start=start)
                 elif job.kind == 'export':
                     outputs = job.result.get('outputs', [job.result])
                     actual = sum(result['actual_duration'] for result in outputs)

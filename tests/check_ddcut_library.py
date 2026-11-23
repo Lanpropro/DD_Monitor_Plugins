@@ -211,6 +211,7 @@ class LibraryTests(unittest.TestCase):
         host.setCentralWidget(view)
         host.resize(1440, 900)
         host.show()
+        view.show_library()
         controls = view.library_tools
         try:
             self.assertEqual(view.category.value(), 'archive')

@@ -1,6 +1,6 @@
 """Icon-led entries on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from ddm import theme
@@ -8,9 +8,10 @@ from ddm.ui import ActionButton
 
 
 class ShortcutIcon(QWidget):
-    def __init__(self, kind):
+    def __init__(self, kind, tone='ACCENT'):
         super().__init__()
         self.kind = kind
+        self.tone = tone
         self.setFixedSize(32, 32)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
@@ -18,10 +19,14 @@ class ShortcutIcon(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
+        color = theme.qcolor(getattr(theme, self.tone))
+        fill = theme.qcolor(theme.ACCENT_SOFT) if self.tone == 'ACCENT' else QColor(color)
+        if self.tone != 'ACCENT':
+            fill.setAlpha(42)
+        painter.setBrush(fill)
         painter.drawRoundedRect(QRectF(self.rect()), 7, 7)
         painter.translate(7, 7)
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
         def lines(*points):
             for start, end in zip(points, points[1:]):
@@ -35,6 +40,26 @@ class ShortcutIcon(QWidget):
             painter.drawRoundedRect(QRectF(1.5, 2.5, 15, 13), 2, 2)
             painter.drawEllipse(QRectF(5, 5, 2, 2))
             lines((3, 14), (8, 10), (10, 12), (13, 8), (16, 11))
+        elif self.kind == 'record':
+            painter.drawEllipse(QRectF(2, 2, 14, 14))
+            painter.setBrush(color)
+            painter.drawEllipse(QRectF(6, 6, 6, 6))
+        elif self.kind == 'monitor':
+            painter.drawRoundedRect(QRectF(1.5, 2.5, 15, 10), 2, 2)
+            lines((9, 13), (9, 16))
+            lines((5, 16), (13, 16))
+        elif self.kind == 'disk':
+            painter.drawEllipse(QRectF(2, 2, 14, 5))
+            lines((2, 4.5), (2, 14))
+            lines((16, 4.5), (16, 14))
+            painter.drawArc(QRectF(2, 11.5, 14, 5), 0, -180 * 16)
+        elif self.kind == 'clock':
+            painter.drawEllipse(QRectF(2, 2, 14, 14))
+            lines((9, 5), (9, 9), (12, 11))
+        elif self.kind == 'archive':
+            painter.drawRoundedRect(QRectF(2, 3, 14, 12), 2, 2)
+            lines((2, 7), (16, 7))
+            lines((7, 10), (11, 10))
         elif self.kind == 'input':
             painter.drawRoundedRect(QRectF(1.5, 3, 15, 12), 2, 2)
             lines((5, 9), (12, 9), (9, 6))

@@ -75,7 +75,7 @@ class RecordingPanel(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('正在录制与监控'))
+        heading.addWidget(TitleLabel('录制与监控'))
         self.count = HintLabel('0 项录制 · 0 项监控')
         heading.addWidget(self.count)
         heading.addStretch()
@@ -85,8 +85,7 @@ class RecordingPanel(QWidget):
         heading.addWidget(self.more)
         box.addLayout(heading)
         self.cards = QGridLayout()
-        self.cards.setColumnStretch(0, 1)
-        self.cards.setColumnStretch(1, 1)
+        self.cards.setColumnStretch(2, 1)
         box.addLayout(self.cards)
         self.empty = HintLabel('暂无录制或监控中的主播')
         box.addWidget(self.empty)
@@ -127,7 +126,8 @@ class RecordingPanel(QWidget):
             visible.extend(monitored[:4-len(visible)])
             self.rows = [self.make_row(row) for row in visible]
             for index, row in enumerate(self.rows):
-                self.cards.addWidget(row, index // 2, index % 2, 1, 2 if len(records) == 1 else 1)
+                row.setMaximumWidth(308)
+                self.cards.addWidget(row, index // 2, index % 2)
             self.count.setText(f'{len(recording)} 项录制 · {len(monitored)} 项监控')
             self.more.setVisible(len(records) > 4)
             self.empty.setVisible(not records)

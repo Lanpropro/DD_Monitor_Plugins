@@ -1,5 +1,6 @@
 """Screen-off Windows host/package/libmpv integration using silent local media."""
 import argparse
+import json
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -90,7 +91,25 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         image = QImage(str(picture))
         assert image.width() == 320 and image.height() == 180
         assert image.pixelColor(20, 20) != image.pixelColor(280, 20)
-        view.show_library()
+        view.review_back.click()
+        assert view.library_review.currentWidget() is view.home
+        quick = view.home.quick_watch
+        assert quick.resume.text() == '继续回看' and quick.restart.isVisible()
+        assert abs(quick.position - 2) < .2
+        saved = json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))['preferences']['last_home_review']
+        assert saved == {'path': str(source), 'position': quick.position}
+        previous_core = view.preview.core
+        quick.resume.click()
+        wait_for(lambda: (plugin.poll() or True) and view.preview.core is not previous_core)
+        wait_for(lambda: view.resume_position is None and view.preview.position() >= 1.9)
+        view.preview.core.pause = True
+        view.review_back.click()
+        previous_core = view.preview.core
+        quick.restart.click()
+        wait_for(lambda: (plugin.poll() or True) and view.preview.core is not previous_core)
+        wait_for(lambda: .05 < view.preview.position() < 1)
+        view.review_back.click()
+        view.home.archive.click()
         view.category.setValue('archive')
         app.processEvents()
         old_core = view.preview.core

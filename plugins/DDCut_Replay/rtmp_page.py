@@ -18,7 +18,7 @@ class RtmpPage(QWidget):
         heading.addStretch()
         back = QPushButton('返回录像库')
         back.setObjectName('IconButton')
-        back.clicked.connect(workspace.show_library)
+        back.clicked.connect(workspace.show_home)
         heading.addWidget(back)
         box.addLayout(heading)
         hint = QLabel('OBS选择自定义服务，复制服务器地址和密钥。推荐H.264 / AAC、2秒关键帧；每次推流保存一份切片格式录像，可边录边看。不采集平台弹幕。')
