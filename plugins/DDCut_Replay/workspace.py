@@ -691,6 +691,7 @@ class Workspace(QWidget):
         self.review_sc.setAccessibleName('显示醒目留言')
         self.review_sc.setToolTip('显示醒目留言（SC）')
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.chat_offset = QDoubleSpinBox()
         self.chat_offset.setRange(-120, 120)
         self.chat_offset.setDecimals(1)
