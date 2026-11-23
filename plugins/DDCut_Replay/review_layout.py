@@ -1,6 +1,6 @@
 """Resizable material review panes and their saved proportions."""
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSplitter, QVBoxLayout, QWidget
 
 from ddm.playback_badges import PauseIndicator
 
@@ -53,18 +53,42 @@ def inspector_page(content):
 class ReviewPlaybackBar(QWidget):
     def __init__(self):
         super().__init__()
-        self.row = QBoxLayout(QBoxLayout.LeftToRight, self)
-        self.row.setContentsMargins(0, 0, 0, 0)
-        self.transport = QHBoxLayout()
-        self.options = QHBoxLayout()
-        self.row.addLayout(self.transport, 1)
-        self.row.addLayout(self.options)
+        self.setObjectName('replayPlaybackBar')
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(4)
+        self.grid.setColumnStretch(0, 1)
+        self.grid.setColumnStretch(2, 1)
+        self.clock = QWidget()
+        self.controls = QWidget()
+        self.overlays = QWidget()
+        self.time = QHBoxLayout(self.clock)
+        self.transport = QHBoxLayout(self.controls)
+        self.options = QHBoxLayout(self.overlays)
+        for row in (self.time, self.transport, self.options):
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(4)
+        self.compact = None
+        self.arrange(False)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.LeftToRight if self.width() >= 660 else QBoxLayout.TopToBottom
-        if self.row.direction() != direction:
-            self.row.setDirection(direction)
+        self.arrange(self.width() < 600)
+
+    def arrange(self, compact):
+        if self.compact == compact:
+            return
+        self.compact = compact
+        for widget in (self.clock, self.controls, self.overlays):
+            self.grid.removeWidget(widget)
+        if compact:
+            self.grid.addWidget(self.controls, 0, 0, 1, 3, Qt.AlignHCenter)
+            self.grid.addWidget(self.clock, 1, 0, 1, 2)
+            self.grid.addWidget(self.overlays, 1, 2, Qt.AlignRight)
+        else:
+            self.grid.addWidget(self.clock, 0, 0)
+            self.grid.addWidget(self.controls, 0, 1, Qt.AlignHCenter)
+            self.grid.addWidget(self.overlays, 0, 2, Qt.AlignRight)
 
 
 class ReviewLayout(QSplitter):

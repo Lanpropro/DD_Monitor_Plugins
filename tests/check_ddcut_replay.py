@@ -54,6 +54,27 @@ def wait_job(job):
     return job
 
 
+class ReplayDiagnosticsTests(unittest.TestCase):
+    def test_capture_records_cadence_and_slowest_stage(self):
+        diagnostics = sys.modules['ddcut_test_plugin.replay_diagnostics']
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'danmaku-capture.jsonl'
+            trace = diagnostics.ReplayDanmakuTrace(path, 'material')
+            with patch.object(diagnostics.time, 'perf_counter', side_effect=[1, 1.005, 1.010, 2.03, 2.06, 2.07]):
+                for _ in range(2):
+                    trace.begin()
+                    trace.mark('libmpv.overlay_add')
+                    trace.finish(14.05, enabled=True, events=27, overlays=8, error=False)
+            record = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(record['surface'], 'material')
+            self.assertEqual((record['frames'], record['repeated_positions']), (2, 1))
+            self.assertAlmostEqual(record['max_gap_ms'], 1030)
+            self.assertEqual(record['worst']['stage_ms'], {'libmpv.overlay_add': 30})
+            self.assertEqual(record['worst']['overlays'], 8)
+            with patch.dict(os.environ, {'DDCUT_REPLAY_TRACE': '0'}):
+                self.assertIsNone(diagnostics.replay_trace('material'))
+
+
 class DDCutReplayTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='ddcut-offline-')
@@ -456,6 +477,12 @@ class DDCutReplayTests(unittest.TestCase):
                 for label in (view.review_avatar, view.review_author, view.review_date):
                     self.assertAlmostEqual(label.geometry().center().y(), view.review_title.geometry().center().y(), delta=2)
                 self.assertTrue(view.status.isHidden())
+                playback = view.review_playback
+                self.assertIs(playback.parentWidget(), view.review_player)
+                self.assertGreater(playback.y(), view.review_screen.geometry().bottom())
+                for widget in (view.play_button, view.mute_button, view.review_volume, view.playback_rate):
+                    self.assertIs(widget.parentWidget(), playback.controls)
+                self.assertIs(view.review_chat.parentWidget(), playback.overlays)
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
@@ -525,7 +552,11 @@ class DDCutReplayTests(unittest.TestCase):
                     self.assertIsInstance(restore, NavigationButton)
                     self.assertEqual((restore.text(), restore.accessibleName(), restore.toolTip()),
                                      ('', '展开' + name, '展开' + name))
-                    self.assertEqual(restore.parentWidget().objectName(), 'replayReviewHeader')
+                    self.assertIs(restore.parentWidget(), view.review_player)
+                    if key == 'materials':
+                        self.assertLess(restore.geometry().right(), view.review_title.x())
+                    else:
+                        self.assertGreater(restore.x(), view.review_folder.geometry().right())
                     self.assertEqual(layout.upper.sizes()[layout.upper.indexOf(pane)], 0)
                     QTest.mouseClick(restore, Qt.LeftButton)
                     self.assertTrue(pane.isVisible() and restore.isHidden())
@@ -564,10 +595,14 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(assets.isVisible())
                 QTest.mouseClick(view.review_restore['materials'], Qt.LeftButton)
                 self.assertTrue(assets.isVisible() and view.review_player.isHidden())
+                self.assertIs(view.review_restore['inspector'].parentWidget(), view.review_header.parentWidget())
+                self.assertIs(view.review_playback.parentWidget(), layout.widget(1))
+                self.assertTrue(view.review_playback.isVisible())
                 assets.category.setValue('archive')
                 choose(first['path'])
                 self.assertFalse(assets.isVisible())
                 self.assertTrue(view.review_player.isVisible())
+                self.assertIs(view.review_playback.parentWidget(), view.review_player)
                 self.assertEqual(view.current['path'], first['path'])
                 view.review(generated)
                 self.assertIsNone(assets.list.currentItem())

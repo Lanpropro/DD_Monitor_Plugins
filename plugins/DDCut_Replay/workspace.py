@@ -32,6 +32,7 @@ from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
 from .chat import ChatReader, trim_events, write_json, write_ass
 from .chat_render import ReplayChat
+from .replay_diagnostics import replay_trace
 from .chat_model import ChatDelegate, ChatModel
 
 STATES = {'idle': '未录制', 'recording': '录制中', 'buffering': '缓存中',
@@ -74,7 +75,7 @@ class Preview(QWidget):
     clicked = Signal()
     positionChanged = Signal(float)
 
-    def __init__(self, source_url, interactive=False, *, separate_super_chat=False):
+    def __init__(self, source_url, interactive=False, *, separate_super_chat=False, trace_surface=''):
         super().__init__()
         self.source_url = source_url
         self.interactive = interactive
@@ -91,7 +92,7 @@ class Preview(QWidget):
         if separate_super_chat:
             from .replay_super_chat import ReplaySuperChats
             self.super_chats = ReplaySuperChats(self)
-        self.chat = ReplayChat(self)
+        self.chat = ReplayChat(self, replay_trace(trace_surface))
         self.chat_error = ''
         self.chat_timer = QTimer(self)
         self.chat_timer.setInterval(33)
@@ -106,15 +107,31 @@ class Preview(QWidget):
 
     def tick_chat(self):
         if self.core is not None and self.isVisible():
+            trace = self.chat.trace
+            position = None
+            if trace:
+                trace.begin()
             try:
                 position = self.position()
+                if trace:
+                    trace.mark('Preview.position')
                 self.positionChanged.emit(position)
+                if trace:
+                    trace.mark('Preview.positionChanged')
                 self.chat.update(position)
+                if trace:
+                    trace.mark('ReplayChat.update')
                 if self.super_chats is not None:
                     self.super_chats.update_at(position - self.chat.offset)
+                    if trace:
+                        trace.mark('ReplaySuperChats.update_at')
                 self.chat_error = ''
             except Exception as error:
                 self.chat_error = str(error)
+            finally:
+                if trace:
+                    trace.finish(position, enabled=self.chat.enabled, events=len(self.chat.events),
+                                 overlays=len(self.chat.visible), error=bool(self.chat_error))
 
     def hideEvent(self, event):
         if self.super_chats is not None:
@@ -123,6 +140,8 @@ class Preview(QWidget):
 
     def load(self, path):
         self.stop()
+        if self.chat.trace:
+            self.chat.trace.reset()
         from .preview_runtime import retain_qt_ui_library
         retain_qt_ui_library()
         # Reuse the host's bundled libmpv, loader setup and safe embedded options.
@@ -430,7 +449,7 @@ class Workspace(QWidget):
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.library_review, 1)
-        home_preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True)
+        home_preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True, trace_surface='home')
         home_preview.setMinimumSize(0, 0)
         self.home = RecordingHome(self, home_preview)
         self.library_review.addWidget(self.home)
@@ -510,7 +529,7 @@ class Workspace(QWidget):
         self.library_review.addWidget(self.review_panel)
         self.review_panel.hide()
         header = QWidget(objectName='replayReviewHeader')
-        row = QHBoxLayout(header)
+        self.review_header = row = QHBoxLayout(header)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(5)
         self.review_home_link = button('首页', self.show_home, row)
@@ -525,14 +544,6 @@ class Workspace(QWidget):
         heading = ElidedLabel('素材预览')
         heading.setObjectName('SettingsBreadcrumb')
         row.addWidget(heading, 1)
-        self.review_restore = {}
-        for key, icon, restore in (('materials', 'filter_all', self.toggle_review_materials),
-                                   ('inspector', 'wall_settings', self.toggle_editor)):
-            control = NavigationButton('展开' + PANE_NAMES[key], icon)
-            control.clicked.connect(lambda _checked, restore=restore: restore(True))
-            row.addWidget(control)
-            control.hide()
-            self.review_restore[key] = control
         self.review_tasks = button('后台任务', self.toggle_tasks, row)
         self.review_tasks.setCheckable(True)
         self.review_settings = DanmakuSettingsButton()
@@ -556,7 +567,7 @@ class Workspace(QWidget):
         self.review_title.setObjectName('SettingsTitle')
         self.review_title.setTextFormat(Qt.PlainText)
         self.review_title.setMinimumWidth(64)
-        identity = QHBoxLayout()
+        self.review_identity = identity = QHBoxLayout()
         identity.setSpacing(8)
         identity.addWidget(self.review_title, 1)
         self.review_avatar = ReviewAvatar(18, middle)
@@ -576,17 +587,26 @@ class Workspace(QWidget):
         self.review_date.hide()
         identity.addWidget(self.review_date)
         self.review_folder = HomeReview.add_button(identity, '打开所在位置', 'open_folder', self.open_review_folder)
+        self.review_restore = {}
+        for key, icon, restore in (('materials', 'filter_all', self.toggle_review_materials),
+                                   ('inspector', 'wall_settings', self.toggle_editor)):
+            control = NavigationButton('展开' + PANE_NAMES[key], icon)
+            control.clicked.connect(lambda _checked, restore=restore: restore(True))
+            identity.insertWidget(0 if key == 'materials' else identity.count(), control)
+            control.hide()
+            self.review_restore[key] = control
         middle_box.addLayout(identity)
-        self.full_preview = self.preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True)
+        self.full_preview = self.preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True,
+                                                  trace_surface='material')
         self.preview.setMinimumSize(0, 80)
         self.preview.clicked.connect(self.toggle_play)
         self.preview.positionChanged.connect(self.update_review_playhead)
         self.review_screen = ReviewScreen(self.preview)
         middle_box.addWidget(self.review_screen, 1)
-        controls = ReviewPlaybackBar()
-        transport, playback = controls.transport, controls.options
-        self.play_button = HomeReview.add_button(transport, '播放', 'play', self.toggle_play)
+        self.review_playback = controls = ReviewPlaybackBar()
+        transport, overlays = controls.transport, controls.options
         button('−5', lambda: self.seek_position(self.preview.position() - 5), transport).setToolTip('后退 5 秒')
+        self.play_button = HomeReview.add_button(transport, '播放', 'play', self.toggle_play)
         button('+5', lambda: self.seek_position(self.preview.position() + 5), transport).setToolTip('前进 5 秒')
         self.mute_button = HomeReview.add_button(transport, '开启声音', 'speaker_muted', self.toggle_mute)
         self.review_volume = SettingsSlider(fixed_width=False)
@@ -598,12 +618,20 @@ class Workspace(QWidget):
         transport.addWidget(self.review_volume)
         self.review_volume_value = SettingsValueLabel(f'{self.review_volume.value()}%')
         transport.addWidget(self.review_volume_value)
+        self.playback_rate = QComboBox()
+        for rate in (.5, 1, 1.5, 2, 5):
+            self.playback_rate.addItem(f'{rate:g}倍', rate)
+        self.playback_rate.setCurrentIndex(1)
+        self.playback_rate.setAccessibleName('回看播放速度')
+        self.playback_rate.currentIndexChanged.connect(self.change_playback_rate)
+        transport.addWidget(self.playback_rate)
         self.position_label = ElidedLabel('00:00:00.000 / 00:00:00.000')
         self.position_label.setMinimumWidth(0)
         self.position_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        transport.addWidget(self.position_label, 1)
-        self.live_button = button('跳到最新', self.seek_live_edge, playback)
+        controls.time.addWidget(self.position_label, 1)
+        self.live_button = button('跳到最新', self.seek_live_edge, controls.time)
         self.live_button.hide()
+        middle_box.addWidget(controls)
         self.heat_status = QLabel('弹幕热度：尚未打开录像')
         self.heat_status.setObjectName('SettingsHint')
         self.heat_status.setWordWrap(True)
@@ -617,7 +645,6 @@ class Workspace(QWidget):
         timeline_box = QVBoxLayout(timeline_panel)
         timeline_box.setContentsMargins(8, 6, 8, 6)
         timeline_box.setSpacing(3)
-        timeline_box.addWidget(controls)
         title = QHBoxLayout()
         title.addWidget(TitleLabel('时间轴'))
         HomeReview.add_button(title, '添加标记（M）', 'pin', self.add_review_marker)
@@ -737,10 +764,10 @@ class Workspace(QWidget):
         self.chat_enabled.setChecked(True)
         self.chat_enabled.toggled.connect(self.save_chat_options)
         chat_box.addWidget(self.chat_enabled)
-        self.review_chat = HomeReview.add_button(playback, '画面弹幕', 'chat', self.chat_enabled.setChecked)
+        self.review_chat = HomeReview.add_button(overlays, '画面弹幕', 'chat', self.chat_enabled.setChecked)
         self.review_chat.setCheckable(True)
         self.chat_enabled.toggled.connect(self.review_chat.setChecked)
-        self.review_sc = button('SC', self.set_review_sc, playback)
+        self.review_sc = button('SC', self.set_review_sc, overlays)
         self.review_sc.setCheckable(True)
         self.review_sc.setAccessibleName('显示醒目留言')
         self.review_sc.setToolTip('显示醒目留言（SC）')
@@ -843,13 +870,6 @@ class Workspace(QWidget):
         heat_box.addStretch()
         self.highlights_page = inspector_page(highlights)
         tools.addTab(self.highlights_page, '亮点')
-        self.playback_rate = QComboBox()
-        for rate in (.5, 1, 1.5, 2, 5):
-            self.playback_rate.addItem(f'{rate:g}倍', rate)
-        self.playback_rate.setCurrentIndex(1)
-        self.playback_rate.setAccessibleName('回看播放速度')
-        self.playback_rate.currentIndexChanged.connect(self.change_playback_rate)
-        playback.addWidget(self.playback_rate)
         self.review_layout.finish(timeline_panel, self.review_assets, middle, self.inspector)
         self.review_layout.configurationChanged.connect(self.fit_review)
         self.review_panel.resized.connect(self.fit_review)
@@ -1446,9 +1466,20 @@ class Workspace(QWidget):
     def fit_review(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
-        materials, _player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
-        self.review_restore['materials'].setVisible(not materials)
-        self.review_restore['inspector'].setVisible(not inspector)
+        materials, player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
+        titlebar = self.review_identity if player else self.review_header
+        for key, expanded in (('materials', materials), ('inspector', inspector)):
+            control = self.review_restore[key]
+            if control.parentWidget() is not titlebar.parentWidget():
+                if player:
+                    titlebar.insertWidget(0 if key == 'materials' else titlebar.count(), control)
+                else:
+                    titlebar.insertWidget(titlebar.indexOf(self.review_tasks), control)
+            control.setVisible(not expanded)
+        playback_panel = self.review_player if player else self.review_layout.widget(1)
+        if self.review_playback.parentWidget() is not playback_panel:
+            playback_panel.layout().insertWidget(playback_panel.layout().count() if player else 0, self.review_playback)
+            self.review_playback.show()
         self.tools.setVisible(inspector)
 
     def refresh_review_materials(self):
@@ -1808,6 +1839,7 @@ class Workspace(QWidget):
         self.review_screen.set_paused(False)
         self.live_button.hide()
         self.review_folder.setEnabled(False)
+        self.review_playback.setEnabled(False)
         self.review_layout.widget(1).setEnabled(False)
         self.inspector.setEnabled(False)
         room = entry['room']
@@ -2169,6 +2201,7 @@ class Workspace(QWidget):
             watch.set_active(True)
         else:
             self.review_folder.setEnabled(True)
+            self.review_playback.setEnabled(True)
             self.review_layout.widget(1).setEnabled(True)
             self.inspector.setEnabled(True)
             self.show_review_page('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])

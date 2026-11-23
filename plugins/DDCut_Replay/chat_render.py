@@ -11,11 +11,12 @@ from .chat_scene import ChatScene
 class ReplayChat(QObject):
     imagesChanged = Signal()
 
-    def __init__(self, preview):
+    def __init__(self, preview, trace=None):
         super().__init__(preview)
         # Register the host's bundled chat font on the GUI thread before export workers start.
         theme.danmaku_font_family()
         self.preview = preview
+        self.trace = trace
         self.events = []
         self.packets = []
         self.offset = 0
@@ -89,6 +90,9 @@ class ReplayChat(QObject):
                 self.clear()
             return
         dimensions = core.osd_dimensions or {}
+        trace = self.trace
+        if trace:
+            trace.mark('libmpv.osd_dimensions')
         width, height = dimensions.get('w', 0), dimensions.get('h', 0)
         if not width or not height:
             return
@@ -104,22 +108,32 @@ class ReplayChat(QObject):
             self.packets = self.scene.packets
             self.signature = signature
             self.cache.clear()
+            if trace:
+                trace.mark('ChatScene.build')
         media_time = position - self.offset
         frame = (round(media_time, 3), signature, left, top)
         if frame == self.frame:
             return
         visible = set()
         for slot, (layer, x, y) in enumerate(self.scene.layers_at(media_time, self._ensure_image)):
+            if trace:
+                trace.mark('ChatScene.layers_at')
             key = layer.cacheKey()
             if key not in self.cache:
                 self.cache[key] = ctypes.create_string_buffer(layer.constBits().tobytes())
                 while len(self.cache) > 256:
                     self.cache.popitem(last=False)
             buffer = self.cache[key]
+            if trace:
+                trace.mark('ReplayChat.bitmap_buffer')
             core.overlay_add(slot, left + x, top + y, '&' + str(ctypes.addressof(buffer)), 0,
                              'bgra', layer.width(), layer.height(), layer.bytesPerLine())
+            if trace:
+                trace.mark('libmpv.overlay_add')
             visible.add(slot)
         for slot in self.visible - visible:
             core.overlay_remove(slot)
         self.visible = visible
         self.frame = frame
+        if trace:
+            trace.mark('ReplayChat.finish_frame')
