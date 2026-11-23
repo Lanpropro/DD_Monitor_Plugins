@@ -3,9 +3,11 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
+from ddm.search import matches_query
+from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ActionButton, ElidedLabel, HintLabel, TitleLabel
 from ddm.ui.progress import SettingsProgressBar
 
@@ -136,7 +138,25 @@ class RecordingHome(QScrollArea):
         heading.addWidget(TitleLabel('最近素材'))
         heading.addStretch()
         action('导入录像', view.import_media, heading)
+        self.show_watch = NavigationButton('显示快捷回看', 'layout')
+        self.show_watch.clicked.connect(lambda: view.set_home_watch_visible(True))
+        heading.addWidget(self.show_watch)
         recent_box.addLayout(heading)
+        filters = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('搜索标题、主播或文件名')
+        self.search.setAccessibleName('搜索最近素材')
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(0)
+        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        filters.addWidget(self.search, 1)
+        self.kind = QComboBox()
+        self.kind.setAccessibleName('最近素材类型')
+        for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
+                           ('replay', '即时重放'), ('local', '本地视频')):
+            self.kind.addItem(label, key)
+        filters.addWidget(self.kind)
+        recent_box.addLayout(filters)
         self.assets = MediaGrid(max_columns=2)
         self.assets.setAccessibleName('最近素材，单击载入到快捷回看')
         self.assets.setMinimumWidth(0)
@@ -153,16 +173,20 @@ class RecordingHome(QScrollArea):
         recent_box.addLayout(footer)
         self.lower.addWidget(recent, 4)
         self.watch = HomeReview(view, preview)
+        self.watch_visible = bool(view.hub.preferences.get('home_watch_visible', True))
         for key, control in (('Space', self.watch.play), ('M', self.watch.marks),
                              ('I', self.watch.in_point), ('O', self.watch.out_point)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-            shortcut.activated.connect(control.click)
+            shortcut.activated.connect(lambda button=control: self.use_watch_shortcut(button))
         self.lower.addWidget(self.watch, 7)
         self.assets_by_path = {}
         self.signature = None
         self.placement = None
         self.disk = None
+        self.set_watch_visible(self.watch_visible)
+        self.search.textChanged.connect(self.filter_assets)
+        self.kind.currentIndexChanged.connect(self.filter_assets)
         self.fit()
 
     def fit(self):
@@ -225,12 +249,41 @@ class RecordingHome(QScrollArea):
         if not self.watch.entry:
             previous = self.assets_by_path.get(last_review.get('path'))
             if previous and Path(previous['path']).is_file():
-                self.watch.set_candidate(previous, last_review.get('position', 0))
+                self.watch.set_candidate(previous)
             else:
                 candidate = next((entry for entry in sources if Path(entry['path']).is_file()), None)
                 if candidate:
                     self.watch.set_candidate(candidate)
+        self.filter_assets()
+
+    def filter_assets(self, *_):
+        query = self.search.text().strip()
+        kind = self.kind.currentData()
+        visible = 0
+        for index in range(self.assets.count()):
+            item = self.assets.item(index)
+            entry = self.assets_by_path[item.data(Qt.UserRole)]
+            room = entry.get('room') or {}
+            search = ' '.join(str(value or '') for value in
+                              (entry.get('title'), Path(entry['path']).name, room.get('uname'), room.get('title')))
+            match = (not kind or media_kind(entry) == kind) and matches_query(search, query)
+            item.setHidden(not match)
+            visible += match
+        self.assets.setVisible(bool(visible))
+        self.empty.setText('没有匹配的素材' if query or kind else '暂无录像素材')
+        self.empty.setVisible(not visible)
         self.highlight_current()
+
+    def set_watch_visible(self, visible):
+        self.watch_visible = visible
+        self.watch.setVisible(visible)
+        self.show_watch.setVisible(not visible)
+        self.assets.max_columns = 2 if visible else 4
+        self.assets.reflow()
+
+    def use_watch_shortcut(self, button):
+        if self.watch_visible and not self.search.hasFocus():
+            button.click()
 
     def open_item(self, item):
         self.view.select_home_entry(self.assets_by_path[item.data(Qt.UserRole)])
@@ -244,7 +297,7 @@ class RecordingHome(QScrollArea):
             if card.active != active:
                 card.active = active
                 card.update()
-            if active and self.assets.currentItem() is not item:
+            if active and not item.isHidden() and self.assets.currentItem() is not item:
                 self.assets.setCurrentItem(item)
 
     def set_stats(self, stats):

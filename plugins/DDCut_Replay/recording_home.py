@@ -1,12 +1,15 @@
-"""The live recording summary on the DDCut home page."""
+"""Recording and monitoring rows, with the tray's compact overflow treatment."""
 import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from ddm.follow_folders import PLATFORM_NAMES
+from ddm import theme
+from ddm.avatar_widgets import Avatar, FollowAvatar
 from ddm.room_artwork import room_platform
+from ddm.sidebar_navigation import NavigationButton
+from ddm.streamer_monitor_panel import STATUS_LABELS, monitor_platform_badge, monitor_status_badge
 from ddm.ui import ActionButton, ElidedLabel, HintLabel, TitleLabel
 
 from .library_widgets import picture
@@ -20,65 +23,109 @@ class RecordingRow(QFrame):
         room = entry['room']
         self.start = entry['created_at']
         row = QHBoxLayout(self)
-        row.setContentsMargins(*(6, 4, 6, 4) if compact else (9, 6, 9, 6))
-        cover = QLabel('' if compact else '暂无封面')
-        cover.setObjectName('replayMediaCover')
-        cover.setAlignment(Qt.AlignCenter)
-        width, height = (32, 24) if compact else (68, 38)
-        cover.setFixedSize(width, height)
-        pixmap = picture(entry, 'cover_path', room) or picture(entry, 'avatar_path', room)
-        if pixmap and not pixmap.isNull():
-            fitted = pixmap.scaled(width, height, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            cover.setPixmap(fitted.copy((fitted.width()-width)//2, (fitted.height()-height)//2, width, height))
-        row.addWidget(cover)
-        title = ' · '.join(dict.fromkeys(str(value) for value in (room.get('uname'), room.get('title')) if value))
-        name = ElidedLabel(title or '未命名直播间')
-        name.setToolTip(' · '.join(filter(None, (title, mode, state))))
-        name.setObjectName('PluginName')
-        self.action = None
-        self.elapsed = QLabel()
-        if compact:
-            row.addWidget(name, 1)
-            badge = HintLabel('● ' + state)
-            badge.setProperty('replayRecordingState', entry['state'])
-            if action:
-                self.action = ActionButton(state)
-                self.action.setObjectName('replayCompactRecordingAction')
-                self.action.setAccessibleName(action + ' · ' + title)
-                self.action.setToolTip(action + ' · ' + title)
-                self.action.clicked.connect(opened)
-                row.addWidget(self.action)
-            else:
-                row.addWidget(badge)
-            self.elapsed.setParent(self)
-            self.elapsed.hide()
-            self.setMaximumWidth(212)
-            self.setFixedHeight(38)
-            return
-        info = QVBoxLayout()
-        info.setSpacing(2)
-        info.addWidget(name)
+        row.setContentsMargins(*(5, 2, 7, 2) if compact else (7, 4, 7, 4))
+        row.setSpacing(6)
+        margin, size = (4, 25) if compact else (6, 38)
+        portrait = QWidget()
+        portrait.setFixedSize(size + 2 * margin, size + 2 * margin)
+        title = room.get('uname') or room.get('title') or '未命名直播间'
+        if entry['state'] == 'recording':
+            avatar = FollowAvatar(title, 2, size=portrait.width(), ring_margin=margin,
+                                  recording_color=theme.PINK, parent=portrait)
+            avatar.set_recording_state('recording')
+        else:
+            avatar = Avatar(title, 2, size=size, parent=portrait)
+            avatar.move(margin, margin)
+        avatar.set_pixmap_image(picture(entry, 'avatar_path', room))
         platform = room_platform(room)
-        subtitle = ElidedLabel(' · '.join(filter(None, (PLATFORM_NAMES.get(platform, platform), mode))))
-        subtitle.setObjectName('SettingsHint')
-        info.addWidget(subtitle)
-        row.addLayout(info, 1)
+        if platform:
+            logo = 13 if compact else 16
+            monitor_platform_badge(portrait, platform, logo).move(margin + size - logo, margin + size - logo)
+        row.addWidget(portrait)
+
+        identity = QVBoxLayout()
+        identity.setSpacing(0)
+        identity.setAlignment(Qt.AlignVCenter)
+        name = ElidedLabel(title)
+        name.setTextFormat(Qt.PlainText)
+        name.setToolTip(title)
+        identity.addWidget(name)
+        account_id = entry.get('account_id') or room.get('anchor_uid') or room.get('uid')
+        room_id = entry.get('display_room_id') or room.get('room_id')
+        identifier = f'ID {account_id}' if account_id else f'房间号 {room_id}' if room_id else mode
+        label = ElidedLabel(identifier)
+        label.setObjectName('AppSubtitle')
+        label.setToolTip(identifier)
+        identity.addWidget(label)
+        row.addLayout(identity, 1)
+        self.setToolTip(' · '.join(filter(None, (title, identifier, mode if action else '', state))))
+
+        self.action = None
+        self.elapsed = QLabel(objectName='AppSubtitle')
+        self.elapsed.setAccessibleName('录制时长')
+        self.elapsed.setVisible(bool(self.start) and not compact)
         status = QVBoxLayout()
-        status.setSpacing(2)
-        badge = HintLabel('● ' + state)
-        badge.setProperty('replayRecordingState', entry['state'])
-        status.addWidget(badge)
-        status.addWidget(self.elapsed)
+        status.setSpacing(1)
+        status.setAlignment(Qt.AlignVCenter)
+        if compact and action:
+            self.action = ActionButton(STATUS_LABELS[entry['state']])
+            self.action.setObjectName('replayCompactRecordingAction')
+            self.action.setAccessibleName(action + ' · ' + title)
+            self.action.setToolTip(action + ' · ' + title)
+            self.action.clicked.connect(opened)
+            status.addWidget(self.action, 0, Qt.AlignRight)
+        else:
+            status.addWidget(monitor_status_badge(entry['state']), 0, Qt.AlignRight)
+        status.addWidget(self.elapsed, 0, Qt.AlignRight)
         row.addLayout(status)
-        if action:
+        if not compact and action:
             self.action = ActionButton(action)
             self.action.clicked.connect(opened)
             row.addWidget(self.action)
-        self.elapsed.setVisible(bool(self.start))
+        if compact:
+            self.setMaximumWidth(222)
+            self.setFixedHeight(44)
         self.tick()
 
     def tick(self):
-        self.elapsed.setText(timecode(time.time() - self.start) if self.start else '—')
+        if self.start and not self.elapsed.isHidden():
+            self.elapsed.setText(timecode(time.time() - self.start))
+
+
+class MonitorOverflow(ActionButton):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('replayMonitorOverflow')
+        self.content = QHBoxLayout(self)
+        self.content.setContentsMargins(7, 4, 7, 4)
+        self.content.setSpacing(4)
+        self.stack = None
+        self.count = QLabel(objectName='BadgeOff')
+        self.count.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.content.addWidget(self.count)
+        self.setFixedHeight(44)
+
+    def set_rows(self, records):
+        if self.stack is not None:
+            self.content.removeWidget(self.stack)
+            self.stack.hide()
+            self.stack.deleteLater()
+        self.stack = QWidget()
+        self.stack.setAttribute(Qt.WA_TransparentForMouseEvents)
+        size, stride = 26, 17
+        for index, (entry, _, _, _) in enumerate(records[:3]):
+            room = entry['room']
+            title = room.get('uname') or room.get('title') or '?'
+            avatar = Avatar(title, index, size=size, parent=self.stack)
+            avatar.set_pixmap_image(picture(entry, 'avatar_path', room), ring=True)
+            avatar.move(index * stride, 0)
+        self.stack.setFixedSize(size + stride * max(0, min(3, len(records)) - 1), size)
+        self.content.insertWidget(0, self.stack)
+        self.count.setText(f'+{len(records)}')
+        label = f'展开全部，另有 {len(records)} 位主播'
+        self.setToolTip(label)
+        self.setAccessibleName(label)
+        self.setFixedWidth(self.stack.width() + self.count.sizeHint().width() + 18)
 
 
 class RecordingPanel(QWidget):
@@ -100,20 +147,26 @@ class RecordingPanel(QWidget):
         self.count = HintLabel('0 项录制 · 0 项监控')
         heading.addWidget(self.count)
         heading.addStretch()
-        self.more = ActionButton('展开全部')
-        self.more.clicked.connect(lambda: self.show_all())
-        self.more.hide()
-        heading.addWidget(self.more)
         box.addLayout(heading)
         self.cards = QHBoxLayout()
+        self.more = MonitorOverflow()
+        self.more.clicked.connect(lambda: self.show_all())
+        self.more.hide()
+        self.cards.addWidget(self.more)
         self.cards.addStretch()
         box.addLayout(self.cards)
         self.empty = HintLabel('暂无录制或监控中的主播')
         box.addWidget(self.empty)
         self.dialog = QDialog(self)
-        self.dialog.setWindowTitle('正在录制与监控')
-        self.dialog.resize(600, 430)
+        self.dialog.resize(398, 360)
         dialog_box = QVBoxLayout(self.dialog)
+        dialog_heading = QHBoxLayout()
+        self.dialog_title = TitleLabel()
+        dialog_heading.addWidget(self.dialog_title, 1)
+        close = NavigationButton('关闭录制与监控', 'close')
+        close.clicked.connect(self.dialog.close)
+        dialog_heading.addWidget(close)
+        dialog_box.addLayout(dialog_heading)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -122,9 +175,6 @@ class RecordingPanel(QWidget):
         self.all_cards.addStretch()
         scroll.setWidget(panel)
         dialog_box.addWidget(scroll)
-        close = ActionButton('关闭')
-        close.clicked.connect(self.dialog.close)
-        dialog_box.addWidget(close, 0, Qt.AlignRight)
 
     def make_row(self, row, from_dialog=False):
         entry, mode, state, action = row
@@ -145,11 +195,14 @@ class RecordingPanel(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.limit != (4 if self.width() >= 650 else 2):
+        if self.limit != self.row_limit():
             self.fill_rows()
 
+    def row_limit(self):
+        return min(4, max(2, (self.width() - 98) // 175))
+
     def fill_rows(self):
-        self.limit = 4 if self.width() >= 650 else 2
+        self.limit = self.row_limit()
         for row in self.rows:
             self.cards.removeWidget(row)
             row.hide()
@@ -162,8 +215,10 @@ class RecordingPanel(QWidget):
         for index, row in enumerate(self.rows):
             self.cards.insertWidget(index, row, 1)
         self.count.setText(f'{len(recording)} 项录制 · {len(monitored)} 项监控')
-        self.more.setText(f'展开全部 {len(self.records)} 项')
-        self.more.setVisible(len(self.records) > self.limit)
+        hidden = [record for record in self.records if record not in visible]
+        if hidden:
+            self.more.set_rows(hidden)
+        self.more.setVisible(bool(hidden))
         self.empty.setVisible(not self.records)
 
     def fill_dialog(self):
@@ -179,6 +234,8 @@ class RecordingPanel(QWidget):
 
     def show_all(self, kind=None):
         self.dialog_filter = kind
-        self.dialog.setWindowTitle({'recording': '正在录制', 'monitoring': '正在监控'}.get(kind, '录制与监控'))
+        title = {'recording': '正在录制', 'monitoring': '正在监控'}.get(kind, '录制与监控')
+        self.dialog.setWindowTitle(title)
+        self.dialog_title.setText(title)
         self.fill_dialog()
         self.dialog.open()

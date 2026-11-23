@@ -82,6 +82,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.move(-30000, -30000)
         assert context.show_workspace(view)
         assert not view.isWindow()
+        plugin.hub.add_entry({'path': str(source), 'title': '本地静音验证', 'created_at': time.time()})
+        view.show_home()
+        quick = view.home.watch
+        wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
+        assert quick.surface.currentWidget() is quick.preview
+        assert quick.preview.core.pause and quick.preview.position() < .1
         view.load_entry({'path': str(source), 'title': '本地静音验证', 'created_at': time.time()})
         wait_for(lambda: (plugin.poll() or True) and view.preview.core is not None)
         wait_for(lambda: view.preview.position() > .1)
@@ -98,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.review_back.click()
         assert view.library_review.currentWidget() is view.home
         quick = view.home.watch
-        assert quick.play.text() == '播放' and quick.preview.core is None
+        assert quick.play.accessibleName() == '播放' and not quick.play.text()
         assert abs(quick.position - 2) < .2
         saved = json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))['preferences']['last_home_review']
         assert saved == {'path': str(source), 'position': quick.position}
@@ -130,6 +136,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         paused_frame = QImage(str(paused_picture))
         assert paused_frame.size() == image.size()
         assert paused_frame.pixelColor(20, 20) != paused_frame.pixelColor(280, 20)
+        quick.hide_button.click()
+        assert quick.preview.core is None and quick.isHidden()
+        assert view.home.assets.max_columns == 4
+        assert view.home.show_watch.isVisible()
+        view.home.show_watch.click()
+        wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
+        assert quick.preview.core.pause and quick.preview.position() < .1
+        quick.mute.click()
+        assert not quick.preview.core.mute and quick.mute.accessibleName() == '静音'
+        quick.mute.click()
+        assert quick.preview.core.mute
         quick.play.click()
         wait_for(lambda: quick.preview.position() > .2)
         quick.play.click()
@@ -247,7 +264,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.tabs.setCurrentWidget(view.library_page)
             app.processEvents()
             row = view.recording_panel.rows[0]
-            assert row.action.accessibleName().startswith('回看') and row.height() <= 38
+            assert row.action.accessibleName().startswith('回看') and row.height() <= 44
             if args.screenshots:
                 from ddm import theme
                 for mode in ('dark', 'light'):

@@ -215,6 +215,9 @@ class Workspace(QWidget):
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         root.addWidget(self.status)
         self.status.hide()
+        self.home_frame_timer = QTimer(self)
+        self.home_frame_timer.setSingleShot(True)
+        self.home_frame_timer.timeout.connect(self.load_home_frame)
         self.preview_timer = QTimer(self)
         self.preview_timer.setInterval(200)
         self.preview_timer.timeout.connect(self.tick_preview)
@@ -248,7 +251,13 @@ class Workspace(QWidget):
             QPushButton#replayOverviewMetric:hover, QPushButton#replayOverviewMetric:focus {{
                 background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
             }}
-            QPushButton#replayHomePoster {{background: {stage}; border: 0; color: {theme.TEXT1};}}
+            QLabel#replayHomePlaceholder {{background: {stage}; color: {theme.TEXT3};}}
+            QPushButton#replayMonitorOverflow {{
+                background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
+            }}
+            QPushButton#replayMonitorOverflow:hover, QPushButton#replayMonitorOverflow:focus {{
+                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
+            }}
             QPushButton#replayCompactRecordingAction {{
                 background: {theme.CONTENT_HOVER}; color: {theme.ERROR};
                 border: 1px solid {theme.BORDER}; border-radius: 6px; padding: 2px 5px;
@@ -310,12 +319,6 @@ class Workspace(QWidget):
                 background: {theme.BG}; color: {theme.TEXT3};
                 border-radius: {theme.RADIUS_MD}px;
             }}
-            QLabel[replayRecordingState="recording"] {{color: {theme.ERROR};}}
-            QLabel[replayRecordingState="reconnecting"] {{color: {theme.WARNING};}}
-            QLabel[replayRecordingState="stopping"] {{color: {theme.ACCENT};}}
-            QLabel[replayRecordingState="monitoring"] {{color: {theme.SUCCESS};}}
-            QLabel[replayRecordingState="preparing"] {{color: {theme.ACCENT};}}
-            QLabel[replayRecordingState="failed"] {{color: {theme.ERROR};}}
             QPushButton#replayCardAction {{
                 padding: 0; border-radius: 6px; color: {theme.TEXT1};
                 background: {theme.CONTENT_HOVER}; border: 1px solid {theme.BORDER};
@@ -1021,8 +1024,15 @@ class Workspace(QWidget):
         self.header.setDirection(QHBoxLayout.TopToBottom if available < required else QHBoxLayout.LeftToRight)
 
     def show_home(self):
+        from_review = self.library_review.currentWidget() is self.review_panel
+        returning_path = self.current['path'] if from_review and self.current else None
+        returning_position = self.preview.position() if returning_path else 0
         self.show_browse_page(self.home)
         self.refresh_home()
+        watch = self.home.watch
+        if returning_path and watch.entry and watch.entry['path'] == returning_path:
+            watch.update_position(returning_position, paused=True)
+        self.home_frame_timer.start(0)
 
     def browse_library(self, category, *, calendar=False):
         self.library_tools.calendar_toggle.setChecked(False)
@@ -1083,8 +1093,36 @@ class Workspace(QWidget):
         self.pending_review = ''
         self.pending_entry = None
 
+    def fail_review_request(self):
+        home = self.pending_entry and self.pending_entry[2]
+        self.cancel_pending_review()
+        if home:
+            self.home.watch.placeholder.setText('无法读取录像')
+
     def refresh_home(self):
+        previous = self.home.watch.entry
         self.home.set_entries(self.hub.entries, self.active_paths, self.hub.preferences.get('last_home_review', {}))
+        if self.home.watch.entry is not previous and self.home.isVisible():
+            self.home_frame_timer.start(0)
+
+    def load_home_frame(self):
+        watch = self.home.watch
+        if (self.home.isVisible() and self.home.watch_visible and watch.entry and not watch.ready
+                and not self.pending_review and not self.pending_live):
+            self.load_entry(watch.entry, start=watch.position, home=True, paused=True)
+
+    def set_home_watch_visible(self, visible):
+        if visible == self.home.watch_visible:
+            return
+        if not visible:
+            if self.pending_entry and self.pending_entry[2]:
+                self.cancel_pending_review()
+            self.stop_home_review()
+        self.home.set_watch_visible(visible)
+        self.hub.preferences['home_watch_visible'] = visible
+        self.guard(self.hub.save)
+        if visible:
+            self.home_frame_timer.start(0)
 
     def leave_home_review(self, *_):
         if self.library_review.currentWidget() is not self.home:
@@ -1111,7 +1149,8 @@ class Workspace(QWidget):
         self.stop_home_review()
         watch.set_candidate(entry, position)
         self.home.highlight_current()
-        self.load_entry(entry, start=position, home=True, paused=True)
+        if self.home.watch_visible:
+            self.load_entry(entry, start=position, home=True, paused=True)
 
     def toggle_home_play(self):
         watch = self.home.watch
@@ -1130,7 +1169,14 @@ class Workspace(QWidget):
 
     def toggle_home_mute(self):
         self.toggle_mute()
-        self.home.watch.mute.setText(self.mute_button.text())
+        if self.preview.core:
+            self.home.watch.set_audio(self.preview.core.mute, self.preview.core.volume)
+
+    def set_home_volume(self, level):
+        if self.home.watch.ready and self.preview.core:
+            self.preview.core.volume = level
+            self.preview.core.mute = not level
+            self.home.watch.set_audio(not level, level)
 
     def seek_home(self, position):
         watch = self.home.watch
@@ -1517,7 +1563,8 @@ class Workspace(QWidget):
                         continue
                     room = {'room_id': monitor['room_id'], 'uname': monitor['name'], 'platform': monitor['platform']}
                     state = monitor['state']
-                    entry = {'room': room, 'state': state, 'created_at': 0}
+                    entry = {'room': room, 'state': state, 'created_at': 0,
+                             'display_room_id': monitor.get('display_room_id'), 'account_id': monitor.get('account_id')}
                     room_label = f"房间号 {monitor['display_room_id'] or monitor['room_id']}"
                     label = '录制启动失败' if state == 'failed' else STATES[state]
                     records.append((entry, room_label, label, None))
@@ -1555,7 +1602,7 @@ class Workspace(QWidget):
         if self._is_original_source(entry):
             self.report('原版录制中；停止后可回看完整录像。')
             return
-        self.pending_review = ''
+        self.cancel_pending_review()
         self.pending_live = None
         if hasattr(self.service, 'live_recording'):
             self.open_recording(entry)
@@ -1751,6 +1798,8 @@ class Workspace(QWidget):
         self.pending_live = None
         self.pending_review = ''
         self.pending_entry = None
+        if home:
+            self.home.watch.placeholder.setText('正在读取录像…')
         sidecar = Path(entry['path']).with_suffix('.danmaku.json')
         if not entry.get('danmaku_path') and sidecar.is_file():
             entry['danmaku_path'] = str(sidecar)
@@ -1777,6 +1826,8 @@ class Workspace(QWidget):
             self.pending_entry = request
             self.report('正在探测本地录像，完成后打开回看。')
         self.guard(submit)
+        if home and not self.pending_review:
+            self.home.watch.placeholder.setText('无法读取录像')
 
     def finish_review_request(self, entry, kind):
         if kind == 'import' and self.pending_entry:
@@ -1881,8 +1932,10 @@ class Workspace(QWidget):
         self.mute_button.setText('开启声音')
         if home:
             watch.set_active(self.preview.core is not None)
+            if self.preview.core is None:
+                watch.placeholder.setText('无法打开播放器')
             watch.draft = list(self.current['selection']) if self.current['selected_range'] >= 0 else [None, None]
-            watch.mute.setText('开启声音')
+            watch.set_audio(True, 50)
             self.sync_home_review()
             watch.update_position(start if seeking_on_load else 0, paused=paused or self.preview.core is None)
 
@@ -2284,6 +2337,8 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        self.home_frame_timer.stop()
+        self.cancel_pending_review()
         self.save_last_review()
         self.stop_home_review()
         self.library_tools.stop()

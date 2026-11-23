@@ -221,7 +221,7 @@ class DDCutReplay(api.Plugin):
             job.delivered = True
             changed = True
             if self.workspace and self.workspace.pending_review == job.id and job.state != 'done':
-                self.workspace.pending_review = ''
+                self.workspace.fail_review_request()
             if job.lease:
                 self.service.release(job.lease)
             if job.kind == 'export' and job.result:
