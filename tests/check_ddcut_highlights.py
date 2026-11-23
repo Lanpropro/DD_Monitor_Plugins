@@ -202,7 +202,7 @@ class HighlightTests(unittest.TestCase):
                         until(lambda: view.preview.position() > .1)
                         original_core = view.preview.core
                     view.inspector_minimize.click()
-                    view.review_layout.widgets['inspector'].restore.click()
+                    view.review_restore['inspector'].click()
                     tabs = view.tools.tabBar()
                     QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(view.tools.indexOf(view.highlights_page)).center())
                     until(lambda: view.heat_results.count() > 0)

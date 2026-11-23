@@ -29,12 +29,13 @@ class LayoutThumbnail(QWidget):
         ratios = {'materials': max(.20, min(.37, left)), 'inspector': max(.20, min(.37, right))}
         for key in ratios:
             if not self.layout_model.expanded(key, self.profile):
-                ratios[key] = .065
+                ratios[key] = 0
         ratios['player'] = 1 - sum(ratios.values())
+        order = [key for key in self.layout_model.order(self.profile) if ratios[key]]
         height = area.height() * (1 - bottom) - 3
         x = area.left()
-        width = area.width() - 6
-        for key in self.layout_model.order(self.profile):
+        width = area.width() - 3 * (len(order) - 1)
+        for key in order:
             panel = QRectF(x, area.top(), width * ratios[key], height)
             p.setPen(Qt.NoPen)
             p.setBrush(theme.qcolor(theme.ACCENT_SOFT if key == 'player' else theme.CONTENT_HOVER))

@@ -433,17 +433,29 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(assets.isVisible() and view.review_player.isVisible() and view.inspector.isVisible())
                 self.assertGreaterEqual(assets.width(), 270)
                 cards = [assets.list.itemWidget(assets.list.item(index)) for index in range(assets.list.count())]
-                self.assertEqual({(card.thumbnail.width(), card.thumbnail.height()) for card in cards}, {(96, 54)})
+                self.assertEqual({(card.thumbnail.width(), card.thumbnail.height()) for card in cards}, {(72, 41)})
                 for card in cards:
                     self.assertAlmostEqual(card.thumbnail.x(), card.layout().contentsRect().left(), delta=1)
                     self.assertGreater(card.title.mapTo(card, QPoint()).x(), card.thumbnail.geometry().right())
+                    self.assertGreater(card.title.width(), 0)
+                    self.assertGreater(card.kind.x(), card.title.geometry().right())
+                    self.assertGreater(card.recorded_at.y(), card.kind.geometry().bottom())
+                    self.assertEqual(card.recorded_at.geometry().right(), card.kind.geometry().right())
                 card = assets.list.itemWidget(assets.list.currentItem())
                 self.assertTrue(card.property('active') and card.avatar.isVisible())
+                self.assertEqual(card.author_name.text(), '本地主播')
+                self.assertGreater(card.avatar.mapTo(card, QPoint()).y(),
+                                   card.title.mapTo(card, card.title.rect().bottomLeft()).y())
+                self.assertGreater(card.title.font().pixelSize(), card.author_name.font().pixelSize())
                 self.assertEqual(card.recorded_at.text(), datetime.fromtimestamp(first['created_at']).strftime('%m-%d %H:%M'))
                 self.assertGreater(assets.kind.x(), assets.category.geometry().right())
                 self.assertLess(abs(assets.kind.geometry().center().y() - assets.category.geometry().center().y()), 5)
                 self.assertFalse(card.avatar.pixmap().isNull())
                 self.assertFalse(view.review_avatar.pixmap().isNull())
+                self.assertEqual(view.review_date.text(), datetime.fromtimestamp(first['created_at']).strftime('%Y-%m-%d %H:%M:%S'))
+                for label in (view.review_avatar, view.review_author, view.review_date):
+                    self.assertAlmostEqual(label.geometry().center().y(), view.review_title.geometry().center().y(), delta=2)
+                self.assertTrue(view.status.isHidden())
                 self.assertEqual(view.review_back.text(), '首页')
                 self.assertTrue(view.review_home_link.isHidden())
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
@@ -465,10 +477,10 @@ class DDCutReplayTests(unittest.TestCase):
                     card_button = thumbnail.parentWidget()
                     self.assertTrue(card_button.rect().contains(thumbnail.geometry()))
                     self.assertTrue(card_button.rect().contains(card_button.findChild(ui.QLabel).geometry()))
-                self.assertEqual(layout.upper.indexOf(assets.parentWidget()), 0)
+                self.assertEqual(layout.upper.indexOf(assets), 0)
                 left = settings.review_layout.positions[0]
                 left.setCurrentIndex(left.findData('inspector'))
-                self.assertEqual(layout.upper.indexOf(view.inspector.parentWidget()), 0)
+                self.assertEqual(layout.upper.indexOf(view.inspector), 0)
                 center = settings.review_layout.positions[1]
                 center.setCurrentIndex(center.findData('materials'))
                 self.assertEqual(layout.order(), ('inspector', 'materials', 'player'))
@@ -480,7 +492,7 @@ class DDCutReplayTests(unittest.TestCase):
                 view.resize(1920, 900)
                 APP.processEvents()
                 self.assertGreater(assets.width(), previous_width)
-                self.assertIs(assets.parentWidget(), layout.widgets['materials'])
+                self.assertIs(assets.parentWidget(), layout.upper)
                 self.assertEqual(layout.widget(1).width(), layout.width())
                 self.assertLess(assets.mapTo(layout, assets.rect().bottomLeft()).y(), layout.widget(1).y())
                 standard_height = layout.sizes()[1]
@@ -508,15 +520,16 @@ class DDCutReplayTests(unittest.TestCase):
                     pane = layout.widgets[key]
                     QTest.mouseClick(minimize, Qt.LeftButton)
                     APP.processEvents()
-                    restore = pane.restore
-                    self.assertTrue(pane.content.isHidden() and restore.isVisible())
+                    restore = view.review_restore[key]
+                    self.assertTrue(pane.isHidden() and restore.isVisible())
                     self.assertIsInstance(restore, NavigationButton)
                     self.assertEqual((restore.text(), restore.accessibleName(), restore.toolTip()),
                                      ('', '展开' + name, '展开' + name))
-                    self.assertEqual((pane.width(), restore.height(), restore.y()), (34, 34, 0))
+                    self.assertEqual(restore.parentWidget().objectName(), 'replayReviewHeader')
+                    self.assertEqual(layout.upper.sizes()[layout.upper.indexOf(pane)], 0)
                     QTest.mouseClick(restore, Qt.LeftButton)
-                    self.assertTrue(pane.content.isVisible() and restore.isHidden())
-                self.assertNotEqual(layout.widgets['materials'].restore.kind, layout.widgets['inspector'].restore.kind)
+                    self.assertTrue(pane.isVisible() and restore.isHidden())
+                self.assertNotEqual(view.review_restore['materials'].kind, view.review_restore['inspector'].kind)
                 self.assertEqual(assets.list.currentItem().data(Qt.UserRole), first['path'])
                 self.assertEqual(assets.list.count(), 2)
                 view.open_review_material('archive', generated['path'])
@@ -549,7 +562,7 @@ class DDCutReplayTests(unittest.TestCase):
                 view.resize(600, 540)  # Embedded width after the host's own sidebar.
                 APP.processEvents()
                 self.assertFalse(assets.isVisible())
-                QTest.mouseClick(layout.widgets['materials'].restore, Qt.LeftButton)
+                QTest.mouseClick(view.review_restore['materials'], Qt.LeftButton)
                 self.assertTrue(assets.isVisible() and view.review_player.isHidden())
                 assets.category.setValue('archive')
                 choose(first['path'])
@@ -637,7 +650,7 @@ class DDCutReplayTests(unittest.TestCase):
                 view.inspector_minimize.click()
                 APP.processEvents()
                 self.assertGreater(view.preview.width(), width)
-                view.review_layout.widgets['inspector'].restore.click()
+                view.review_restore['inspector'].click()
                 APP.processEvents()
                 self.assertEqual(load.call_count, 1)
                 if args.screenshots:

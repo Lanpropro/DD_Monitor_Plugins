@@ -347,7 +347,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         view.inspector_minimize.click()
         app.processEvents()
         assert view.tools.isHidden()
-        view.review_layout.widgets['inspector'].restore.click()
+        view.review_restore['inspector'].click()
         assert view.tools.isVisible()
         view.play_selection()
         wait_for(lambda: not view.selection_playing and view.preview.core.pause)

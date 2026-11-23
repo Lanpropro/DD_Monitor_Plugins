@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame, 
 from ddm import theme
 from ddm.playback_controls import DanmakuSettingsButton
 from ddm.search import matches_query
+from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .media import ACTIVE, probe, scan_directory, prepare_snapshot, export_clip, export_ranges, thumbnail
@@ -23,7 +24,7 @@ from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, me
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
 from .review_library import ReviewAvatar, ReviewLibrary
-from .review_layout import WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
+from .review_layout import PANE_NAMES, WIDE_REVIEW, ReviewLayout, ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page
 from .review_timeline import ReviewTimeline
 from .review_export import ReviewExport
 from .library_tools import LibraryTools
@@ -359,12 +360,13 @@ class Workspace(QWidget):
                 background: {stage}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
             }}
             #replayMaterialCard[active="true"] {{background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};}}
-            #replayMaterialTitle {{color: {theme.TEXT1}; font-weight: 650;}}
+            #replayMaterialTitle {{color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 650;}}
             #replayMaterialKind {{
-                color: {theme.TEXT2}; background: {theme.CONTENT_HOVER}; border-radius: 4px; padding: 0 5px;
+                color: {theme.TEXT2}; background: {theme.CONTENT_HOVER}; border-radius: 4px;
+                font-size: {theme.FONT_CAPTION}px; padding: 0 5px;
             }}
             #replayMaterialKind[live="true"] {{color: {theme.PINK};}}
-            #replayMaterialRecordedAt {{color: {theme.TEXT3}; font-size: 11px;}}
+            #replayMaterialAuthor, #replayMaterialRecordedAt {{color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;}}
             #replayReviewAvatar[placeholder="true"] {{
                 background: {theme.CONTENT_HOVER}; color: {theme.TEXT2}; border-radius: 8px; font-weight: 650;
             }}
@@ -523,6 +525,14 @@ class Workspace(QWidget):
         heading = ElidedLabel('素材预览')
         heading.setObjectName('SettingsBreadcrumb')
         row.addWidget(heading, 1)
+        self.review_restore = {}
+        for key, icon, restore in (('materials', 'filter_all', self.toggle_review_materials),
+                                   ('inspector', 'wall_settings', self.toggle_editor)):
+            control = NavigationButton('展开' + PANE_NAMES[key], icon)
+            control.clicked.connect(lambda _checked, restore=restore: restore(True))
+            row.addWidget(control)
+            control.hide()
+            self.review_restore[key] = control
         self.review_tasks = button('后台任务', self.toggle_tasks, row)
         self.review_tasks.setCheckable(True)
         self.review_settings = DanmakuSettingsButton()
@@ -544,18 +554,29 @@ class Workspace(QWidget):
         middle_box.setSpacing(6)
         self.review_title = ElidedLabel('尚未打开录像')
         self.review_title.setObjectName('SettingsTitle')
+        self.review_title.setTextFormat(Qt.PlainText)
+        self.review_title.setMinimumWidth(64)
         identity = QHBoxLayout()
+        identity.setSpacing(8)
         identity.addWidget(self.review_title, 1)
-        self.review_folder = HomeReview.add_button(identity, '打开所在位置', 'open_folder', self.open_review_folder)
-        middle_box.addLayout(identity)
-        self.review_state = ElidedLabel('请先选择素材')
-        self.review_state.setObjectName('SettingsHint')
-        author = QHBoxLayout()
         self.review_avatar = ReviewAvatar(18, middle)
         self.review_avatar.hide()
-        author.addWidget(self.review_avatar)
-        author.addWidget(self.review_state, 1)
-        middle_box.addLayout(author)
+        identity.addWidget(self.review_avatar)
+        self.review_author = ElidedLabel()
+        self.review_author.setObjectName('SettingsHint')
+        self.review_author.setTextFormat(Qt.PlainText)
+        self.review_author.setMaximumWidth(140)
+        self.review_author.hide()
+        identity.addWidget(self.review_author)
+        self.review_state = ElidedLabel('请先选择素材')
+        self.review_state.setObjectName('SettingsHint')
+        self.review_state.setMaximumWidth(240)
+        identity.addWidget(self.review_state)
+        self.review_date = QLabel(objectName='SettingsHint')
+        self.review_date.hide()
+        identity.addWidget(self.review_date)
+        self.review_folder = HomeReview.add_button(identity, '打开所在位置', 'open_folder', self.open_review_folder)
+        middle_box.addLayout(identity)
         self.full_preview = self.preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True)
         self.preview.setMinimumSize(0, 80)
         self.preview.clicked.connect(self.toggle_play)
@@ -831,7 +852,6 @@ class Workspace(QWidget):
         playback.addWidget(self.playback_rate)
         self.review_layout.finish(timeline_panel, self.review_assets, middle, self.inspector)
         self.review_layout.configurationChanged.connect(self.fit_review)
-        self.review_layout.panelRequested.connect(self.restore_review_panel)
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
         for area in (middle, timeline_panel):
@@ -1421,16 +1441,12 @@ class Workspace(QWidget):
         self.review_layout.set_panel('materials', checked, self.review_panel.width())
         (self.review_assets.search if checked else self.review_player).setFocus()
 
-    def restore_review_panel(self, key):
-        if key == 'materials':
-            self.toggle_review_materials(True)
-        else:
-            self.toggle_editor(True)
-
     def fit_review(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
-        _materials, _player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
+        materials, _player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
+        self.review_restore['materials'].setVisible(not materials)
+        self.review_restore['inspector'].setVisible(not inspector)
         self.tools.setVisible(inspector)
 
     def refresh_review_materials(self):
@@ -1460,6 +1476,18 @@ class Workspace(QWidget):
     def open_review_folder(self):
         if self.current:
             self.open_folder(self.current['path'])
+
+    def set_review_metadata(self, entry):
+        room = entry.get('room') or {}
+        self.review_avatar.set_author(entry, room)
+        name = str(room.get('uname') or '')
+        self.review_author.setText(name)
+        self.review_author.setToolTip(name)
+        self.review_author.setVisible(bool(name))
+        recorded_at = date_range(entry)
+        self.review_date.setText(recorded_at.split('\n')[0])
+        self.review_date.setToolTip(recorded_at)
+        self.review_date.show()
 
     def show_review_material_menu(self, path, position):
         entry = next((item for item in self.hub.entries if item['path'] == path), None)
@@ -1783,7 +1811,7 @@ class Workspace(QWidget):
         room = entry['room']
         self.review_title.setText(room.get('title') or room.get('uname') or '当前录制')
         self.review_title.setToolTip('')
-        self.review_avatar.set_author(entry, room)
+        self.set_review_metadata(entry)
         self.review_state.setText(message)
         self.show_review_page('live', entry['source_id'])
         self.report(message)
@@ -1851,8 +1879,9 @@ class Workspace(QWidget):
             else:
                 self.pending_live = None
                 if self.library_review.currentWidget() is self.review_panel:
-                    self.review_state.setText('录制已结束，可在历史记录中查看保存的录像')
-                    self.report(self.review_state.text())
+                    message = '录制已结束，可在历史记录中查看保存的录像'
+                    self.review_state.setText(message)
+                    self.report(message)
             return
         if self.live_source is None or self.current is None:
             return
@@ -2070,11 +2099,9 @@ class Workspace(QWidget):
         self.selection_playing = False
         self.review_title.setText(entry['title'])
         self.review_title.setToolTip(entry['path'])
-        room = entry.get('room') or {}
-        self.review_avatar.set_author(entry, room)
+        self.set_review_metadata(entry)
         mode = '录制中 · 时间轴持续增长' if live_source else media_type(entry)
-        self.review_state.setText(' · '.join(filter(None, (room.get('uname'), mode, date_range(entry).split('\n')[0],
-                                                         '画面已含弹幕' if entry.get('chat_burned') else ''))))
+        self.review_state.setText(mode + (' · 画面已含弹幕' if entry.get('chat_burned') else ''))
         self.live_button.setVisible(live_source is not None)
         self.filename.setText(Path(entry['path']).stem + '-clip-' + datetime.now().strftime('%H%M%S'))
         duration = entry['duration']
@@ -2144,7 +2171,7 @@ class Workspace(QWidget):
             self.inspector.setEnabled(True)
             self.show_review_page('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
         self.preview.show()
-        self.report('' if home else '已打开回看；默认静音。时间轴使用媒体时间，断流间隔不计入时长。')
+        self.report('')
         seeking_on_load = 0 < start < duration
         self.preview.start_paused = paused or seeking_on_load
         self.guard(lambda: self.preview.load(entry['path']))

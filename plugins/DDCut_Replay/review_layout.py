@@ -3,7 +3,6 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget
 
 from ddm.playback_badges import PauseIndicator
-from ddm.sidebar_navigation import NavigationButton
 
 PRESETS = {
     'standard': ('标准', .19, .20, .27),
@@ -13,7 +12,6 @@ PRESETS = {
 WIDE_REVIEW = 990
 PANE_NAMES = {'materials': '素材列表', 'player': '画面', 'inspector': '片段检查器'}
 DEFAULT_ORDER = tuple(PANE_NAMES)
-RAIL_WIDTH = 34
 
 
 class ReviewSurface(QWidget):
@@ -69,36 +67,8 @@ class ReviewPlaybackBar(QWidget):
             self.row.setDirection(direction)
 
 
-class ReviewPane(QWidget):
-    restoreRequested = Signal()
-
-    def __init__(self, content, title, icon):
-        super().__init__()
-        self.content = content
-        self.expanded = True
-        self.setMinimumWidth(content.minimumWidth())
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(content, 1)
-        self.restore = NavigationButton('展开' + title, icon)
-        self.restore.clicked.connect(self.restoreRequested)
-        layout.addWidget(self.restore)
-        layout.addStretch()
-        self.restore.hide()
-
-    def set_expanded(self, expanded):
-        if self.expanded == expanded:
-            return
-        self.expanded = expanded
-        self.content.setVisible(expanded)
-        self.restore.setVisible(not expanded)
-        self.setMinimumWidth(self.content.minimumWidth() if expanded else RAIL_WIDTH)
-        self.setMaximumWidth(16777215 if expanded else RAIL_WIDTH)
-
-
 class ReviewLayout(QSplitter):
     configurationChanged = Signal()
-    panelRequested = Signal(str)
 
     def __init__(self, preferences, save):
         super().__init__(Qt.Vertical)
@@ -124,14 +94,9 @@ class ReviewLayout(QSplitter):
         self.save_timer.timeout.connect(save)
 
     def finish(self, timeline, materials, player, inspector):
-        self.widgets = {'materials': ReviewPane(materials, PANE_NAMES['materials'], 'filter_all'),
-                        'player': player,
-                        'inspector': ReviewPane(inspector, PANE_NAMES['inspector'], 'wall_settings')}
+        self.widgets = {'materials': materials, 'player': player, 'inspector': inspector}
         for key in DEFAULT_ORDER:
-            pane = self.widgets[key]
-            self.upper.addWidget(pane)
-            if key != 'player':
-                pane.restoreRequested.connect(lambda key=key: self.panelRequested.emit(key))
+            self.upper.addWidget(self.widgets[key])
         self.addWidget(timeline)
         self.setStretchFactor(0, 1)
         self.setStretchFactor(1, 0)
@@ -181,7 +146,7 @@ class ReviewLayout(QSplitter):
         total = sum(sizes)
         if total:
             self._remember(**{key: size / total for key, size in zip(self.order(), sizes)
-                              if key != 'player' and size and self.widgets[key].expanded})
+                              if key != 'player' and size and not self.widgets[key].isHidden()})
 
     def remember_height(self, *_):
         top, bottom = self.sizes()
@@ -215,12 +180,12 @@ class ReviewLayout(QSplitter):
                 if self.upper.indexOf(widget) != index:
                     self.upper.insertWidget(index, widget)
                 self.upper.setStretchFactor(index, int(key == 'player'))
-            self.widgets['materials'].set_expanded(media)
-            self.widgets['inspector'].set_expanded(inspector)
+            self.widgets['materials'].setVisible(media)
+            self.widgets['inspector'].setVisible(inspector)
             self.widgets['player'].setVisible(player)
             lr, rr, br = self.proportions()
-            widths = {'materials': max(270, round(width * lr)) if media else RAIL_WIDTH,
-                      'inspector': max(300, round(width * rr)) if inspector else RAIL_WIDTH}
+            widths = {'materials': max(270, round(width * lr)) if media else 0,
+                      'inspector': max(300, round(width * rr)) if inspector else 0}
             widths['player'] = max(1, width - sum(widths.values())) if player else 0
             self.upper.setSizes([widths[key] for key in order])
             if previous is None:
