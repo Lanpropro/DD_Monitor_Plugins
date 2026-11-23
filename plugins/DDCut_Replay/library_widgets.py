@@ -10,7 +10,7 @@ from ddm import images
 from ddm.follow_folders import PLATFORM_NAMES
 from ddm.room_artwork import add_platform_logos, room_platform
 from ddm import theme
-from ddm.ui import ActionButton, ElidedLabel, SegmentedControl, circular_pixmap, continuous_path, page_header
+from ddm.ui import ActionButton, ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap, continuous_path
 from .timeline import timecode
 from .library_data import human_size
 
@@ -22,18 +22,22 @@ class LibraryHeader(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         heading = QHBoxLayout()
-        heading.addLayout(page_header('历史记录', ''), 1)
+        heading.addWidget(TitleLabel('历史记录'))
+        self.count = HintLabel()
+        heading.addWidget(self.count)
+        heading.addStretch()
         self.search = QLineEdit()
         self.search.setAccessibleName('搜索历史录像')
         self.search.setPlaceholderText('搜索主播、标题或文件名')
         self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(360)
         heading.addWidget(self.search, 1)
         for label, callback in [('导入录像', import_media), ('刷新', refresh)]:
             action = ActionButton(label)
             action.clicked.connect(callback)
             heading.addWidget(action, 0, Qt.AlignTop)
         layout.addLayout(heading)
-        self.category = SegmentedControl([('archive', '全部'), ('original', '原版录像'), ('material', '切片素材'),
+        self.category = SegmentedControl([('archive', '全部录像'), ('original', '原版录像'), ('material', '切片素材'),
                                           ('replay', '即时重放'), ('clip', '已生成切片')], 'archive')
         self.category.setAccessibleName('录像分类')
         layout.addWidget(self.category)
@@ -114,7 +118,7 @@ class MediaCard(QWidget):
                                 timecode(entry['duration']) if entry.get('duration') else '待探测')
         box.addWidget(self.image)
         self.title = ElidedLabel(str(room.get('title') or entry.get('title') or '未命名录像'))
-        self.title.setObjectName('PluginName')
+        self.title.setObjectName('replayMediaTitle')
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         box.addWidget(self.title)
         author = QHBoxLayout()
@@ -165,6 +169,12 @@ class MediaCard(QWidget):
         self.file_info.setText(f'{self.stamp} · {state}')
         self.file_info.setToolTip(self.file_info.text())
 
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillPath(continuous_path(QRectF(self.rect()).adjusted(1, 1, -1, -1), theme.RADIUS_MD),
+                         theme.qcolor(theme.CONTENT))
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = max(1, self.width() - 20)
@@ -194,10 +204,10 @@ class MediaGrid(QListWidget):
     def reflow(self):
         # Keep card dimensions stable while a refresh clears and repopulates the list.
         available = max(1, self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 12)
-        columns = max(1, available // 272)
-        width = min(360, max(240, available // columns - 12))
-        row_height = max(36, 2 * self.fontMetrics().height())
-        size = QSize(width, round((width - 20) * 9 / 16) + 32 + self.fontMetrics().height() + row_height)
+        columns = min(4, max(1, available // 270))
+        width = max(230, available // columns - 12)
+        row_height = max(40, 2 * self.fontMetrics().height())
+        size = QSize(width, round((width - 20) * 9 / 16) + 35 + self.fontMetrics().height() + row_height)
         if self.gridSize() != size + QSize(12, 12):
             self.setGridSize(size + QSize(12, 12))
         for index in range(self.count()):

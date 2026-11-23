@@ -25,7 +25,7 @@ class ReviewLibrary(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName('replayLibrarySidebar')
-        self.setMinimumWidth(190)
+        self.setMinimumWidth(245)
         self.entries = {'archive': (), 'live': ()}
         self.scroll = {}
         self.shown_kind = 'archive'
@@ -48,9 +48,10 @@ class ReviewLibrary(QFrame):
         self.category.valueChanged.connect(self.render)
         box.addWidget(self.category)
         self.list = QListWidget()
-        self.list.setObjectName('FollowList')
+        self.list.setObjectName('replayMaterialList')
         self.list.setAccessibleName('回看素材')
-        self.list.setIconSize(QSize(52, 30))
+        self.list.setIconSize(QSize(84, 48))
+        self.list.setSpacing(3)
         self.list.setTextElideMode(Qt.ElideRight)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.itemClicked.connect(self.open_item)
@@ -126,6 +127,9 @@ class ReviewLibrary(QFrame):
         item = self.list.currentItem()
         if item and item.data(Qt.UserRole) == identity:
             self.list.scrollToItem(item, QListWidget.EnsureVisible)
+        else:
+            self.list.setCurrentItem(None)
+            self.list.clearSelection()
 
     def open_item(self, item):
         identity = item.data(Qt.UserRole)

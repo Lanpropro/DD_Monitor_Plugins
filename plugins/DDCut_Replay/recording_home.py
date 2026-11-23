@@ -14,7 +14,7 @@ from .timeline import timecode
 
 
 class RecordingRow(QFrame):
-    def __init__(self, entry, mode, state, original, opened, parent=None):
+    def __init__(self, entry, mode, state, action, opened, parent=None):
         super().__init__(parent)
         self.setObjectName('replayRecordingRow')
         room = entry['room']
@@ -25,7 +25,7 @@ class RecordingRow(QFrame):
         cover.setObjectName('replayMediaCover')
         cover.setAlignment(Qt.AlignCenter)
         cover.setFixedSize(68, 38)
-        pixmap = picture(entry, 'cover_path', room)
+        pixmap = picture(entry, 'cover_path', room) or picture(entry, 'avatar_path', room)
         if pixmap and not pixmap.isNull():
             fitted = pixmap.scaled(68, 38, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             cover.setPixmap(fitted.copy((fitted.width() - 68) // 2, (fitted.height() - 38) // 2, 68, 38))
@@ -50,9 +50,12 @@ class RecordingRow(QFrame):
         self.elapsed = QLabel()
         status.addWidget(self.elapsed)
         row.addLayout(status)
-        self.action = ActionButton('详情' if original else '回看')
-        self.action.clicked.connect(opened)
-        row.addWidget(self.action)
+        self.action = None
+        if action:
+            self.action = ActionButton(action)
+            self.action.clicked.connect(opened)
+            row.addWidget(self.action)
+        self.elapsed.setVisible(bool(self.start))
         self.tick()
 
     def tick(self):
@@ -72,8 +75,8 @@ class RecordingPanel(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('正在录制'))
-        self.count = HintLabel('0 项')
+        heading.addWidget(TitleLabel('正在录制与监控'))
+        self.count = HintLabel('0 项录制 · 0 项监控')
         heading.addWidget(self.count)
         heading.addStretch()
         self.more = ActionButton('查看全部')
@@ -85,10 +88,10 @@ class RecordingPanel(QWidget):
         self.cards.setColumnStretch(0, 1)
         self.cards.setColumnStretch(1, 1)
         box.addLayout(self.cards)
-        self.empty = HintLabel('暂无正在录制的任务')
+        self.empty = HintLabel('暂无录制或监控中的主播')
         box.addWidget(self.empty)
         self.dialog = QDialog(self)
-        self.dialog.setWindowTitle('正在录制')
+        self.dialog.setWindowTitle('正在录制与监控')
         self.dialog.resize(600, 430)
         dialog_box = QVBoxLayout(self.dialog)
         scroll = QScrollArea()
@@ -104,12 +107,12 @@ class RecordingPanel(QWidget):
         dialog_box.addWidget(close, 0, Qt.AlignRight)
 
     def make_row(self, row, from_dialog=False):
-        entry, mode, state, original = row
+        entry, mode, state, action = row
         def opened():
             if from_dialog:
                 self.dialog.close()
             self.open_source(entry['source_id'], entry['session_id'])
-        return RecordingRow(entry, mode, state, original, opened)
+        return RecordingRow(entry, mode, state, action, opened)
 
     def set_records(self, records):
         if records != self.records:
@@ -118,10 +121,14 @@ class RecordingPanel(QWidget):
                 self.cards.removeWidget(row)
                 row.hide()
                 row.deleteLater()
-            self.rows = [self.make_row(row) for row in records[:4]]
+            recording = [row for row in records if row[3]]
+            monitored = [row for row in records if not row[3]]
+            visible = recording[:3 if monitored else 4]
+            visible.extend(monitored[:4-len(visible)])
+            self.rows = [self.make_row(row) for row in visible]
             for index, row in enumerate(self.rows):
                 self.cards.addWidget(row, index // 2, index % 2, 1, 2 if len(records) == 1 else 1)
-            self.count.setText(f'{len(records)} 项')
+            self.count.setText(f'{len(recording)} 项录制 · {len(monitored)} 项监控')
             self.more.setVisible(len(records) > 4)
             self.empty.setVisible(not records)
             if self.dialog.isVisible():

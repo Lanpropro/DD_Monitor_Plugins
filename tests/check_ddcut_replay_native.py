@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
                 view.tabs.setCurrentWidget(view.review_page)
         baseline = apartment()
         assert baseline[0] == 0 and baseline[1] in (0, 3), f'Expected Qt STA, got {baseline}'
-        view.back_button.click()
+        view.close()
         assert apartment() == baseline, f'Closing archive preview changed Qt COM: {baseline} -> {apartment()}'
         assert view.preview.core is None and not plugin.hub.closed
         tile = window.wall.tiles[0]
@@ -203,7 +203,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.toggle_mute()
             wait_for(lambda: view.preview.core.current_ao == 'wasapi')
             live_path = view.current['path']
-            view.back_button.click()
+            view.close()
             assert apartment() == baseline, f'Closing live preview changed Qt COM: {baseline} -> {apartment()}'
             assert not session.stopping and session.process.poll() is None
             tile.recording_button.click()
@@ -223,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: view.current and view.current['path'] == live_path and view.preview.position() > .1)
         assert view.live_source is None and view.review_panel.isVisible()
         assert apartment() == baseline
-        view.back_button.click()
+        view.close()
         assert apartment() == baseline, f'Closing saved HLS changed Qt COM: {baseline} -> {apartment()}'
         manager.unload()
         assert plugin.hub.closed and not window.recorder._part_leases

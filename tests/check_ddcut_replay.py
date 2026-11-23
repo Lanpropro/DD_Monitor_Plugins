@@ -167,17 +167,18 @@ class DDCutReplayTests(unittest.TestCase):
                 for i, title in enumerate(f'本地测试房间{i+1}' for i in range(6))]
         data[1].update(state='reconnecting', recording_mode='normal')
         data[3]['state'] = 'stopping'
+        monitors = [dict(room_id=room, name=name, platform='bilibili', display_room_id=room, state=state)
+                    for room, name, state in [('0', '已有录制', 'monitoring'), ('offwall', '未上墙监控', 'monitoring'),
+                                               ('pending', '准备录制', 'preparing')]]
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
-            service=SimpleNamespace(sources=lambda: data, options=lambda: {}),
+            service=SimpleNamespace(sources=lambda: data, monitoring_status=lambda: monitors, options=lambda: {}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
         view = ui.Workspace(owner)
         host.setCentralWidget(view)
         host.resize(1180, 760)
-        reference = QPushButton('本体按钮', host)
-        reference.setObjectName('IconButton')
-        reference.resize(100, ui.theme.CONTROL_HEIGHT)
-        reference.hide()
-        self.assertEqual(view.back_button.objectName(), reference.objectName())
+        self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
+                         ['剪辑工程', '封面制作', '外部输入', '录制设置', '后台任务'])
+        self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
         self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
         self.assertEqual(view.markers.objectName(), 'FollowList')
@@ -189,25 +190,25 @@ class DDCutReplayTests(unittest.TestCase):
                 host.setStyleSheet(ui.theme.qss())
                 APP.processEvents()
                 self.assertEqual(view.category.value(), 'archive')
-                self.assertEqual(panel.count.text(), '6 项')
+                self.assertEqual(panel.count.text(), '6 项录制 · 2 项监控')
                 self.assertEqual(len(panel.rows), 4)
                 self.assertTrue(panel.more.isVisible())
                 self.assertEqual(panel.cards.getItemPosition(3)[:2], (1, 1))
                 self.assertEqual(panel.rows[1].action.text(), '详情')
                 self.assertEqual(panel.rows[0].action.text(), '回看')
+                self.assertIsNone(panel.rows[-1].action)
                 self.assertGreaterEqual(panel.rows[0].height(), 40)
                 self.assertTrue(view.filters.isVisible())
                 self.assertTrue(view.header_title.isVisible())
-                self.assertEqual(view.back_button.font().pixelSize(), reference.font().pixelSize())
-                actual = view.back_button.grab().toImage()
-                expected = reference.grab().toImage()
-                self.assertEqual(actual.pixelColor(actual.width() // 2, 3),
-                                 expected.pixelColor(expected.width() // 2, 3))
+                self.assertTrue(all(action.isVisible() and action.height() >= 50 for action in view.shortcuts.buttons))
+                self.assertEqual(len(panel.records), 8)
+                self.assertEqual(panel.records[-2][0]['room']['uname'], '未上墙监控')
+                self.assertIsNone(panel.records[-2][3])
                 view.search.setText('没有匹配')
                 self.assertIs(view.library_stack.currentWidget(), view.library_empty_page)
                 self.assertIn('没有找到', view.library_empty.text())
                 self.assertFalse(view.open_button.isEnabled())
-                self.assertEqual(panel.count.text(), '6 项')
+                self.assertEqual(panel.count.text(), '6 项录制 · 2 项监控')
                 view.search.clear()
                 self.assertEqual(view.library_empty.text(), '暂无历史录像')
                 self.assertFalse(view.folder_button.isEnabled())
@@ -218,14 +219,19 @@ class DDCutReplayTests(unittest.TestCase):
                     host.grab().save(str(args.screenshots / f'ddcut-home-{mode}.png'))
             with patch.object(view, 'prepare_review') as review:
                 panel.more.click()
-                self.assertEqual(len(panel.dialog_rows), 6)
-                panel.dialog_rows[-1].action.click()
+                self.assertEqual(len(panel.dialog_rows), 8)
+                self.assertIsNone(panel.dialog_rows[-1].action)
+                panel.dialog_rows[5].action.click()
                 self.assertEqual(review.call_args.args[0]['source_id'], '5')
                 self.assertFalse(panel.dialog.isVisible())
             with patch.object(ui.QMessageBox, 'information') as details:
                 panel.rows[1].action.click()
                 self.assertIn('重连', details.call_args.args[2])
             self.assertEqual(len(view.active_sources), 6)
+            view.shortcuts.buttons[-1].click()
+            self.assertTrue(view.task_panel.isVisible())
+            view.shortcuts.buttons[-1].click()
+            self.assertFalse(view.task_panel.isVisible())
             view.resize(920, 600)
             APP.processEvents()
             self.assertLessEqual(view.minimumSizeHint().width(), 920)
@@ -243,11 +249,13 @@ class DDCutReplayTests(unittest.TestCase):
                  'segments': [dict(duration=4)]}
         other = {**self.entry, 'path': str(self.root/'second.m3u8'), 'title': '第二段录像',
                  'segments': [dict(duration=4)]}
+        generated = {**other, 'path': str(self.root/'generated.mp4'), 'title': '已导出成品', 'kind': 'clip'}
         current = {**other, 'path': str(self.root/'active.m3u8'), 'title': '正在录制'}
         source = dict(source_id='live', session_id='active', state='recording', room={'uname': '当前主播'},
                       created_at=time.time())
         self.hub.add_entry(first)
         self.hub.add_entry(other)
+        self.hub.add_entry(generated)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
             service=SimpleNamespace(sources=lambda: [source], options=lambda: {},
                                     live_recording=lambda *_: current),
@@ -257,12 +265,26 @@ class DDCutReplayTests(unittest.TestCase):
         host.resize(1440, 900)
         host.show()
         try:
+            self.assertEqual(view.library.count(), 2)
+            view.category.setValue('clip')
+            self.assertEqual(view.library.count(), 1)
+            self.assertEqual(view.library.item(0).data(Qt.UserRole), generated['path'])
+            view.category.setValue('archive')
             with patch.object(ui.Preview, 'load') as load:
                 view.review(first)
                 APP.processEvents()
                 assets = view.review_assets
                 self.assertTrue(assets.isVisible() and view.review_player.isVisible() and view.inspector.isVisible())
+                self.assertGreaterEqual(assets.width(), 270)
+                self.assertGreaterEqual(assets.list.iconSize().width(), 80)
+                previous_width = assets.width()
+                view.resize(1920, 900)
+                APP.processEvents()
+                self.assertGreater(assets.width(), previous_width)
                 self.assertEqual(assets.list.currentItem().data(Qt.UserRole), first['path'])
+                self.assertEqual(assets.list.count(), 2)
+                view.open_review_material('archive', generated['path'])
+                self.assertEqual(view.current['path'], first['path'])
                 assets.search.setText('第二段')
                 self.assertEqual(sum(not assets.list.item(i).isHidden() for i in range(assets.list.count())), 2)
                 self.assertEqual(view.search.text(), '')
@@ -297,7 +319,10 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(assets.isVisible())
                 self.assertTrue(view.review_player.isVisible())
                 self.assertEqual(view.current['path'], first['path'])
-                self.assertEqual(load.call_count, 5)
+                view.review(generated)
+                self.assertIsNone(assets.list.currentItem())
+                self.assertEqual(assets.list.count(), 2)
+                self.assertEqual(load.call_count, 6)
         finally:
             view.close()
             host.close()
@@ -329,7 +354,7 @@ class DDCutReplayTests(unittest.TestCase):
                 host.setStyleSheet(ui.theme.qss())
                 APP.processEvents()
                 rectangles = [view.library.visualItemRect(view.library.item(i)) for i in range(6)]
-                self.assertGreaterEqual(len({r.x() for r in rectangles}), 3)
+                self.assertEqual(len({r.x() for r in rectangles}), 4)
                 self.assertLessEqual(max(r.right() for r in rectangles), view.library.viewport().width())
                 card = view.library.itemWidget(view.library.item(0))
                 self.assertFalse(card.image.pixmap().isNull())

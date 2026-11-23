@@ -21,6 +21,7 @@ from .timeline import Timeline, TimeInput, timecode
 from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, media_kind, media_type
 from .recording_home import RecordingPanel
 from .review_library import ReviewLibrary, ReviewSurface
+from .workspace_shortcuts import WorkspaceShortcuts
 from .library_tools import LibraryTools
 from .highlights import HighlightReader
 from .selections import restore_ranges, enabled_ranges
@@ -30,9 +31,11 @@ from .chat_model import ChatDelegate, ChatModel
 from .encoding_widgets import EncodingOptions
 
 STATES = {'idle': '未录制', 'recording': '录制中', 'buffering': '缓存中',
+          'monitoring': '监控中', 'preparing': '准备录制',
           'stopping': '收尾中', 'reconnecting': '等待重连', 'queued': '等待中',
           'running': '处理中', 'done': '已完成', 'failed': '失败',
           'cancelling': '正在取消', 'cancelled': '已取消', 'interrupted': '已中断'}
+WIDE_REVIEW = 990
 
 
 def clock(seconds):
@@ -163,6 +166,8 @@ class Workspace(QWidget):
         self.pending_project = None
         self.materials_open = None
         self.inspector_open = None
+        self.review_fitted_width = None
+        self.review_sized_manually = False
         self.setWindowTitle('DDCut Replay · 录制与切片')
         self.selection_playing = False
         self.task_signature = None
@@ -173,12 +178,11 @@ class Workspace(QWidget):
         root.setSpacing(10)
         self.header = QHBoxLayout()
         self.header_title = QLabel('录制与切片')
-        self.header_title.setObjectName('SettingsTitle')
+        self.header_title.setObjectName('replayWorkspaceTitle')
         self.header.addWidget(self.header_title, 1)
         self.header_actions = QWidget()
         actions = QHBoxLayout(self.header_actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        self.back_button = button('返回画面墙', self.close, actions)
         button('录制设置', self.settings, actions)
         self.task_button = button('后台任务', self.toggle_tasks, actions)
         self.projects_button = button('剪辑工程', self.show_projects, actions)
@@ -228,6 +232,9 @@ class Workspace(QWidget):
         backdrop = f'rgba({tint.red()}, {tint.green()}, {tint.blue()}, 0.84)'
         self.setStyleSheet(f'''
             QWidget#replayWorkspace {{background: {backdrop};}}
+            QLabel#replayWorkspaceTitle {{
+                color: {theme.TEXT1}; font-size: {theme.FONT_HEADING + 4}px; font-weight: 700;
+            }}
             #replayReview {{background: {stage};}}
             #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayRecordingRow {{
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
@@ -256,6 +263,29 @@ class Workspace(QWidget):
             #replayWorkspace QListWidget#replayMediaGrid::item:selected {{
                 background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};
             }}
+            QLabel#replayMediaTitle {{
+                color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 600;
+            }}
+            QPushButton#replayWorkspaceShortcut {{
+                background: {theme.CONTENT}; border: 1px solid {theme.BORDER_STRONG};
+                border-radius: {theme.RADIUS_MD}px; padding: 0;
+            }}
+            QPushButton#replayWorkspaceShortcut:hover, QPushButton#replayWorkspaceShortcut:focus {{
+                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
+            }}
+            QPushButton#replayWorkspaceShortcut:pressed {{background: {theme.ACCENT_SOFT};}}
+            QLabel#replayShortcutText {{color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 600;}}
+            QLabel#replayShortcutArrow {{color: {theme.TEXT2}; font-size: {theme.FONT_HEADING}px;}}
+            QListWidget#replayMaterialList {{
+                background: {theme.CONTENT}; border: 0; outline: none;
+                font-size: {theme.FONT_BODY}px;
+            }}
+            QListWidget#replayMaterialList::item {{
+                padding: 7px; border-radius: {theme.RADIUS_MD}px;
+                color: {theme.TEXT1};
+            }}
+            QListWidget#replayMaterialList::item:hover {{background: {theme.CONTENT_HOVER};}}
+            QListWidget#replayMaterialList::item:selected {{background: {theme.ACCENT_SOFT}; color: {theme.TEXT1};}}
             QLabel#replayMediaCover {{
                 background: {theme.BG}; color: {theme.TEXT3};
                 border-radius: {theme.RADIUS_MD}px;
@@ -263,6 +293,9 @@ class Workspace(QWidget):
             QLabel[replayRecordingState="recording"] {{color: {theme.ERROR};}}
             QLabel[replayRecordingState="reconnecting"] {{color: {theme.WARNING};}}
             QLabel[replayRecordingState="stopping"] {{color: {theme.ACCENT};}}
+            QLabel[replayRecordingState="monitoring"] {{color: {theme.ACCENT};}}
+            QLabel[replayRecordingState="preparing"] {{color: {theme.ACCENT};}}
+            QLabel[replayRecordingState="failed"] {{color: {theme.ERROR};}}
             QPushButton#replayCardAction {{
                 padding: 0; border-radius: 6px; color: {theme.TEXT1};
                 background: {theme.CONTENT_HOVER}; border: 1px solid {theme.BORDER};
@@ -327,15 +360,12 @@ class Workspace(QWidget):
         self.recording_panel = RecordingPanel(self.open_recording_task)
         list_box.addWidget(self.recording_panel)
         list_box.addWidget(TitleLabel('功能入口'))
-        shortcuts = QHBoxLayout()
-        for text, slot in [('剪辑工程', self.show_projects), ('封面制作', self.open_cover),
-                           ('外部输入', self.show_inputs), ('录制设置', self.settings),
-                           ('后台任务', self.toggle_tasks)]:
-            shortcut = ActionButton(text)
-            shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            shortcut.clicked.connect((lambda checked=False: self.toggle_tasks()) if text == '后台任务' else slot)
-            shortcuts.addWidget(shortcut)
-        list_box.addLayout(shortcuts)
+        self.shortcuts = WorkspaceShortcuts([
+            ('剪辑工程', 'cut', self.show_projects), ('封面制作', 'image', self.open_cover),
+            ('外部输入', 'input', self.show_inputs), ('录制设置', 'settings', self.settings),
+            ('后台任务', 'tasks', lambda checked=False: self.toggle_tasks()),
+        ])
+        list_box.addWidget(self.shortcuts)
         list_box.addWidget(self.filters)
         self.library_stack = QStackedWidget()
         history = QWidget()
@@ -412,6 +442,7 @@ class Workspace(QWidget):
         layout.addLayout(row)
         self.review_split = split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
+        split.splitterMoved.connect(self.review_splitter_moved)
         layout.addWidget(split, 1)
         self.review_assets = ReviewLibrary()
         self.review_assets.openRequested.connect(self.open_review_material)
@@ -689,7 +720,7 @@ class Workspace(QWidget):
         self.playback_rate.currentIndexChanged.connect(self.change_playback_rate)
         playback.addWidget(self.playback_rate)
         split.addWidget(self.inspector)
-        split.setSizes([210, 680, 320])
+        split.setSizes([300, 650, 320])
         split.setStretchFactor(1, 1)
         self.review_panel.resized.connect(self.fit_review)
         self.mode_changed()
@@ -954,9 +985,9 @@ class Workspace(QWidget):
 
     def update_workspace_header(self):
         page = self.library_review.currentWidget()
+        self.header_actions.setVisible(page is not self.listing)
         for action in self.header_actions.findChildren(QPushButton, options=Qt.FindDirectChildrenOnly):
-            action.setVisible(action is self.back_button or page is self.review_panel and action is self.task_button
-                              or page not in (self.listing, self.review_panel))
+            action.setVisible(page is not self.review_panel or action is self.task_button)
         self.fit_workspace_header()
 
     def fit_workspace_header(self):
@@ -982,7 +1013,7 @@ class Workspace(QWidget):
 
     def toggle_editor(self, checked):
         self.inspector_open = checked
-        if checked and self.review_panel.width() < 925:
+        if checked and self.review_panel.width() < WIDE_REVIEW:
             self.materials_open = False
         self.fit_review()
 
@@ -991,15 +1022,18 @@ class Workspace(QWidget):
         self.fit_review()
         (self.review_assets.search if checked else self.review_player).setFocus()
 
+    def review_splitter_moved(self, *_):
+        self.review_sized_manually = True
+
     def fit_review(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
         width = self.review_panel.width()
-        wide = width >= 925
+        wide = width >= WIDE_REVIEW
         materials = wide if self.materials_open is None else self.materials_open
         inspector = width >= 690 if self.inspector_open is None else self.inspector_open
         inspector = inspector and self.task_panel.isHidden() and (wide or not materials)
-        player = width >= 640 or not (materials or inspector)
+        player = width >= 690 or not (materials or inspector)
         parts = ((self.review_assets, materials), (self.review_player, player), (self.inspector, inspector))
         changed = any(widget.isHidden() == visible for widget, visible in parts)
         for widget, visible in parts:
@@ -1008,14 +1042,18 @@ class Workspace(QWidget):
         self.material_button.setChecked(materials)
         self.edit_button.setChecked(inspector)
         if changed:
-            left = 210 if materials else 0
+            self.review_sized_manually = False
+        if changed or (not self.review_sized_manually and width != self.review_fitted_width):
+            left = max(270, min(390, round(width * .21))) if materials else 0
             right = 316 if inspector else 0
+            self.review_fitted_width = width
             self.review_split.setSizes([left, max(0, width-left-right) if player else 0, right])
 
     def refresh_review_materials(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
-        archive = sorted((entry for entry in self.hub.entries if entry['path'] not in self.active_paths),
+        archive = sorted((entry for entry in self.hub.entries
+                          if entry['path'] not in self.active_paths and media_kind(entry) != 'clip'),
                          key=lambda entry: entry.get('created_at') or 0, reverse=True)
         live = [{**entry, 'state_label': STATES[entry['state']]} for entry in self.active_sources.values()]
         self.review_assets.set_entries(archive, live)
@@ -1032,11 +1070,11 @@ class Workspace(QWidget):
             self.prepare_review(entry)
         else:
             entry = next((row for row in self.hub.entries if row['path'] == identity), None)
-            if not entry:
+            if not entry or media_kind(entry) == 'clip':
                 return
             self.load_entry(entry)
         self.review_assets.filter()
-        if self.review_panel.width() < 925:
+        if self.review_panel.width() < WIDE_REVIEW:
             self.toggle_review_materials(False)
 
     def show_highlights(self):
@@ -1187,8 +1225,10 @@ class Workspace(QWidget):
             if not match:
                 item.setSelected(False)
             visible += match
+        self.filters.count.setText(f'{visible} 项')
         filtered = query or self.library_tools.date_filter.isChecked()
-        self.library_empty.setText('没有找到匹配的录像' if filtered else '暂无历史录像')
+        empty = '暂无已生成切片' if self.category.value() == 'clip' else '暂无历史录像'
+        self.library_empty.setText('没有找到匹配的录像' if filtered else empty)
         self.library_empty_hint.setText('调整搜索关键词、分类或日期筛选。' if filtered else '导入录像，或刷新录制目录。')
         self.library_stack.setCurrentWidget(self.library_tools.calendar_scroll if self.library_tools.calendar_toggle.isChecked()
                                             else self.library if visible else self.library_empty_page)
@@ -1266,6 +1306,7 @@ class Workspace(QWidget):
             self.active_paths = set()
             self.active_sources = {}
             records = []
+            active_rooms = set()
             for entry in data:
                 if entry['state'] not in ('recording', 'reconnecting', 'stopping'):
                     continue
@@ -1284,7 +1325,19 @@ class Workspace(QWidget):
                         pass  # The first segment may still be sealing.
                 entry = {**entry, **{key: info[key] for key in ('cover_path', 'path') if key in info}}
                 self.active_sources[entry['source_id']] = entry
-                records.append((entry, mode, STATES[entry['state']], original))
+                active_rooms.add(str(entry['room'].get('room_id') or ''))
+                records.append((entry, mode, STATES[entry['state']], '详情' if original else '回看'))
+            read_monitors = getattr(self.service, 'monitoring_status', None)
+            if read_monitors:
+                for monitor in read_monitors():
+                    if monitor['room_id'] in active_rooms or monitor['state'] not in ('monitoring', 'preparing', 'failed'):
+                        continue
+                    room = {'room_id': monitor['room_id'], 'uname': monitor['name'], 'platform': monitor['platform']}
+                    state = monitor['state']
+                    entry = {'room': room, 'state': state, 'created_at': 0}
+                    room_label = f"房间号 {monitor['display_room_id'] or monitor['room_id']}"
+                    label = '录制启动失败' if state == 'failed' else STATES[state]
+                    records.append((entry, room_label, label, None))
             self.recording_panel.set_records(tuple(records))
             self.refresh_library()
         self.guard(refresh)
@@ -1463,7 +1516,9 @@ class Workspace(QWidget):
         self.library.blockSignals(True)
         self.library.clear()
         for entry in self.library_tools.sorted_entries():
-            if (kind != 'archive' and media_kind(entry) != kind) or entry['path'] in self.active_paths:
+            entry_kind = media_kind(entry)
+            matches = entry_kind != 'clip' if kind == 'archive' else entry_kind == kind
+            if not matches or entry['path'] in self.active_paths:
                 continue
             item = QListWidgetItem()
             item.setData(Qt.UserRole, entry['path'])
