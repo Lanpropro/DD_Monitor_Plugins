@@ -54,7 +54,8 @@ class BurnTests(unittest.TestCase):
     def assert_scene(self, actual, stamp, entry=None):
         from ddcut_ranges_test.chat_scene import ChatScene
         entry = entry or self.entry
-        scene = ChatScene(chat.load_events(entry), actual.width(), actual.height(), entry['chat_size'], entry['chat_opacity'])
+        scene = ChatScene(chat.load_events(entry), actual.width(), actual.height(), entry['chat_size'], entry['chat_opacity'],
+                          speed=entry.get('chat_speed', 1))
         expected = QImage(actual.size(), QImage.Format_ARGB32)
         expected.fill(Qt.black)
         painter = QPainter(expected)
@@ -213,14 +214,16 @@ class BurnTests(unittest.TestCase):
                 view.burn_chat.setChecked(True)
                 self.assertEqual(view.mode.currentData(), 'precise')
                 self.assertFalse(view.mode.model().item(0).isEnabled())
+                view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
                 view.add_range(4, 5)
                 target = self.root / 'ui-burn.mp4'
                 with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
-                    view.export_button.click()
+                    view.export()
                 job = hub.jobs[-1]
                 until(lambda: job.future.done())
                 self.assertEqual(job.state, 'done', job.message)
                 self.assertTrue(job.result['chat_burned'])
+                self.assert_scene(self.extract(target, .3, 'ui-burn-speed'), 4.3, view.current)
                 hub.add_export(job)
                 view.review(hub.entries[0])
                 self.assertFalse(view.chat_enabled.isChecked(), 'Baked video must not get duplicate preview overlays')

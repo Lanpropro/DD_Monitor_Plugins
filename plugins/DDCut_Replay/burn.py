@@ -27,7 +27,8 @@ def encode_chat(job, ffmpeg, source, start, end, local_start, input_args, target
     if round(float(info.get('rotation') or 0)) % 180:
         width, height = height, width
     width, height = max(2, round(width / 2) * 2), max(2, round(height / 2) * 2)
-    scene = ChatScene(events, width, height, source.get('chat_size', 36), source.get('chat_opacity', 80))
+    scene = ChatScene(events, width, height, source.get('chat_size', 36), source.get('chat_opacity', 80),
+                      speed=source.get('chat_speed', 1))
     shift = source.get('danmaku_offset', 0)
     span = end - start
 

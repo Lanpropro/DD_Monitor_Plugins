@@ -9,7 +9,7 @@ from ddm.danmaku_raster import CommentRaster
 from ddm.super_chat import super_chat_palette, paint_sc_background, sc_message_document, sc_card_height
 
 
-def layout_events(events, width, height, measure, font_size=36):
+def layout_events(events, width, height, measure, font_size=36, speed_multiplier=1):
     lanes = [None] * max(1, min(32, int(height * .65 / (font_size + 10))))
     packets = []
     sc_ends = []
@@ -30,7 +30,8 @@ def layout_events(events, width, height, measure, font_size=36):
         if start - event['time'] > 1:
             continue
         text_width = max(font_size, min(width * 2, measure(event))) + 12
-        speed = (width + text_width) / 13
+        lifetime = 13 / speed_multiplier
+        speed = (width + text_width) / lifetime
         lane = None
         for index, previous in enumerate(lanes):
             if previous is None or previous['end'] <= start:
@@ -43,7 +44,7 @@ def layout_events(events, width, height, measure, font_size=36):
                 break
         if lane is None:
             continue
-        end = start + 13
+        end = start + lifetime
         if end <= start:
             continue
         packet = {'event': event, 'start': start, 'end': end, 'width': text_width, 'speed': speed, 'lane': lane}
@@ -59,7 +60,7 @@ def display_text(event):
 
 
 class ChatScene:
-    def __init__(self, events, width, height, font_size=36, opacity=80, images=None):
+    def __init__(self, events, width, height, font_size=36, opacity=80, images=None, *, speed=1):
         self.width, self.height = width, height
         self.font_size, self.opacity = font_size, opacity
         self.images = images if images is not None else {}
@@ -70,7 +71,7 @@ class ChatScene:
         self.font.setPixelSize(pixels)
         metrics = QFontMetrics(self.font)
         self.packets = layout_events(events, 1920, height / scale,
-            lambda event: metrics.horizontalAdvance(display_text(event)) / scale, pixels / scale)
+            lambda event: metrics.horizontalAdvance(display_text(event)) / scale, pixels / scale, speed)
         self.starts = [packet['start'] for packet in self.packets]
         self.lifetime = max((packet['end'] - packet['start'] for packet in self.packets), default=13)
 

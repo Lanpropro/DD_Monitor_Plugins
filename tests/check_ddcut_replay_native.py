@@ -255,6 +255,30 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
         assert not view.chat_enabled.isChecked()
+        layout = view.review_layout
+        preview_core = view.preview.core
+        assert layout.widget(1).width() == layout.width()
+        assert view.review_assets.mapTo(layout, view.review_assets.rect().bottomLeft()).y() < layout.widget(1).y()
+        horizontal = layout.upper.handle(1)
+        initial_width = layout.upper.sizes()[0]
+        QTest.mousePress(horizontal, Qt.LeftButton, pos=horizontal.rect().center())
+        QTest.mouseMove(horizontal, horizontal.rect().center() + QPoint(55, 0))
+        QTest.mouseRelease(horizontal, Qt.LeftButton, pos=horizontal.rect().center())
+        assert layout.upper.sizes()[0] > initial_width
+        vertical = layout.handle(1)
+        initial_height = layout.sizes()[1]
+        QTest.mousePress(vertical, Qt.LeftButton, pos=vertical.rect().center())
+        QTest.mouseMove(vertical, vertical.rect().center() - QPoint(0, 55))
+        QTest.mouseRelease(vertical, Qt.LeftButton, pos=vertical.rect().center())
+        assert layout.sizes()[1] > initial_height
+        assert view.preview.core is preview_core
+        view.review_volume.setValue(57)
+        assert round(preview_core.volume) == 57 and not preview_core.mute
+        view.chat_speed.setCurrentIndex(view.chat_speed.findData(1.5))
+        assert view.current['chat_speed'] == 1.5 and view.preview.chat.speed == 1.5
+        assert view.review_sc.isChecked() and view.preview.super_chats.enabled
+        view.review_sc.click()
+        assert not view.preview.super_chats.enabled
         view.add_range(8, 9)
         view.select_range(0)
         view.review_back.click()

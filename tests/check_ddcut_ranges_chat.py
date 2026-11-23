@@ -284,12 +284,12 @@ class RangeChatTests(unittest.TestCase):
                 view.export_scope.setCurrentIndex(2)
                 self.assertEqual(view.mode.currentData(), 'precise')
                 view.toggle_all_ranges(False)
-                self.assertFalse(view.export_button.isEnabled())
+                self.assertFalse(view.cut_export.generate.isEnabled())
                 view.toggle_all_ranges(True)
-                self.assertTrue(view.export_button.isEnabled())
+                self.assertTrue(view.cut_export.generate.isEnabled())
                 # Click another range on the real timeline, then edit only its handle.
                 line = view.timeline
-                QTest.mouseClick(line, Qt.LeftButton, pos=QPoint(round(line.x_for(2)), round(line.track().center().y())))
+                QTest.mouseClick(line, Qt.LeftButton, pos=QPoint(round(line.x_for(2)), round(line.range_track().center().y())))
                 self.assertEqual(view.current['selected_range'], 1)
                 view.review(view.current)
                 self.assertEqual(len(view.current['ranges']), 2)
@@ -312,7 +312,11 @@ class RangeChatTests(unittest.TestCase):
                     self.assertEqual((host.width(), host.height()), size)
                     self.assertTrue(view.export_button.isVisible())
                     self.assertTrue(view.rect().contains(view.export_button.mapTo(view, view.export_button.rect().bottomRight())))
-                    self.assertTrue(view.tools.rect().contains(view.chat_scope.mapTo(view.tools, view.chat_scope.rect().bottomRight())))
+                    scroll = view.tools.currentWidget()
+                    scroll.ensureWidgetVisible(view.chat_scope, 0, 0)
+                    viewport = scroll.viewport()
+                    self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertTrue(viewport.rect().contains(view.chat_scope.mapTo(viewport, view.chat_scope.rect().bottomRight())))
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     for tab, name in ((0, 'ranges'), (2, 'chat')):
@@ -322,7 +326,7 @@ class RangeChatTests(unittest.TestCase):
                 view.remove_range()
                 view.remove_range()
                 self.assertEqual(view.current['ranges'], [])
-                self.assertFalse(view.export_button.isEnabled())
+                self.assertFalse(view.cut_export.generate.isEnabled())
             finally:
                 view.close()
                 hub.close()

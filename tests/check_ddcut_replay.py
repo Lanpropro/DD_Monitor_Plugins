@@ -25,7 +25,7 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
@@ -406,6 +406,29 @@ class DDCutReplayTests(unittest.TestCase):
                 view.resize(1920, 900)
                 APP.processEvents()
                 self.assertGreater(assets.width(), previous_width)
+                layout = view.review_layout
+                self.assertEqual(assets.parentWidget(), layout.upper)
+                self.assertEqual(layout.widget(1).width(), layout.width())
+                self.assertLess(assets.mapTo(layout, assets.rect().bottomLeft()).y(), layout.widget(1).y())
+                standard_height = layout.sizes()[1]
+                view.review_preset.setCurrentIndex(view.review_preset.findData('timeline'))
+                APP.processEvents()
+                self.assertGreater(layout.sizes()[1], standard_height)
+                view.review_preset.setCurrentIndex(view.review_preset.findData('video'))
+                self.assertTrue(assets.isHidden() and view.inspector.isHidden())
+                view.review_preset.setCurrentIndex(view.review_preset.findData('standard'))
+                APP.processEvents()
+                before = layout.upper.sizes()
+                layout.upper.moveSplitter(before[0]+35, 1)
+                self.assertGreater(layout.upper.sizes()[0], before[0])
+                remembered_width = layout.upper.sizes()[0]
+                layout.moveSplitter(layout.sizes()[0]-35, 1)
+                self.assertIn('bottom', view.hub.preferences['review_layout']['standard'])
+                view.review_preset.setCurrentIndex(view.review_preset.findData('video'))
+                view.review_preset.setCurrentIndex(view.review_preset.findData('standard'))
+                APP.processEvents()
+                self.assertAlmostEqual(layout.upper.sizes()[0], remembered_width, delta=8)
+                self.assertEqual(view.hub.preferences['review_layout']['preset'], 'standard')
                 self.assertEqual(assets.list.currentItem().data(Qt.UserRole), first['path'])
                 self.assertEqual(assets.list.count(), 2)
                 view.open_review_material('archive', generated['path'])
@@ -516,7 +539,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(view.filters.isHidden())
                 self.assertTrue(view.inspector.isVisible())
                 self.assertGreater(view.preview.width(), view.review_panel.width() * .5)
-                self.assertLess(view.timeline.heat_track().bottom(), view.timeline.track().top())
+                self.assertLess(view.timeline.track().bottom(), view.timeline.heat_track().top())
+                self.assertLess(view.timeline.heat_track().bottom(), view.timeline.range_track().top())
                 self.assertTrue(view.rect().contains(view.export_button.mapTo(view, view.export_button.rect().bottomRight())))
                 width = view.preview.width()
                 view.edit_button.click()
@@ -630,14 +654,14 @@ class DDCutReplayTests(unittest.TestCase):
             view.outpoint.lineEdit().selectAll()
             QTest.keyClicks(view.outpoint.lineEdit(), '00:00:02.500')
             self.assertEqual(view.outpoint.value(), 2.5)
-            self.assertFalse(view.export_button.isEnabled())
+            self.assertFalse(view.cut_export.generate.isEnabled())
             self.assertTrue(view.new_range_button.isEnabled())
             with patch.object(view.preview, 'position', return_value=0):
                 view.new_range_button.click()
             self.assertEqual(view.current['ranges'], [{'start': 1, 'end': 2.5, 'enabled': True}])
-            self.assertTrue(view.export_button.isEnabled())
+            self.assertTrue(view.cut_export.generate.isEnabled())
             view.inpoint.setValue(3)
-            self.assertFalse(view.export_button.isEnabled())
+            self.assertFalse(view.cut_export.generate.isEnabled())
             self.assertFalse(view.new_range_button.isEnabled())
             self.assertFalse(view.apply_range_button.isEnabled())
             self.assertEqual(view.current['selection'], [1, 2.5])
@@ -655,24 +679,27 @@ class DDCutReplayTests(unittest.TestCase):
                 view.add_marker()
             self.assertEqual(view.current['markers'][0]['title'], '精彩点')
             self.assertEqual(view.timeline.markers[0]['title'], '精彩点')
-            # The actual export action opens the shared pane, keeps the review
-            # page, and delivers a real decodable result into the clip library.
+            # Export opens options without replacing the review workspace.
             target = self.root / 'ui-export.mp4'
             view.mode.setCurrentIndex(1)
             view.set_selection(.5, 2)
             with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
+                QTimer.singleShot(0, view.cut_export.generate.click)
                 view.export_button.click()
-            self.assertFalse(view.task_panel.isHidden())
+            self.assertTrue(view.task_panel.isHidden())
             self.assertEqual(view.tabs.currentWidget(), view.review_page)
             wait_job(plugin.hub.jobs[-1])
             plugin.poll()
             self.assertTrue(target.is_file())
+            with patch.object(view, 'open_folder') as open_folder:
+                view.status_action.click()
+                open_folder.assert_called_once_with(str(target))
             self.assertAlmostEqual(plugin.hub.jobs[-1].result['actual_duration'], 1.5, delta=.1)
             view.category.setValue('clip')
             self.assertEqual(view.library.count(), 1)
             self.assertEqual(view.library.item(0).data(Qt.UserRole), str(target))
             view.tabs.setCurrentWidget(view.library_page)
-            self.assertFalse(view.task_panel.isHidden())
+            self.assertTrue(view.task_panel.isHidden())
             view.toggle_tasks(False)
             self.assertTrue(view.task_panel.isHidden())
             view.tabs.setCurrentWidget(view.review_page)
@@ -695,14 +722,16 @@ class DDCutReplayTests(unittest.TestCase):
             # Selection handles must update the time inputs using mouse drags.
             view.set_selection(.5, 2)
             timeline = view.timeline
-            QTest.mousePress(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(.5)), round(timeline.track().center().y())))
-            QTest.mouseMove(timeline, QPoint(round(timeline.x_for(1)), round(timeline.track().center().y())))
-            QTest.mouseRelease(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(1)), round(timeline.track().center().y())))
+            range_y = round(timeline.range_track().center().y())
+            QTest.mousePress(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(.5)), range_y))
+            QTest.mouseMove(timeline, QPoint(round(timeline.x_for(1)), range_y))
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(1)), range_y))
             self.assertAlmostEqual(view.inpoint.value(), 1, delta=.03)
             seeks = []
             timeline.seekRequested.connect(seeks.append)
-            QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(3)), round(timeline.track().center().y())))
-            self.assertAlmostEqual(seeks[-1], 3, delta=.03)
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x_for(1)), round(timeline.track().center().y())))
+            self.assertAlmostEqual(seeks[-1], 1, delta=.03)
+            self.assertAlmostEqual(view.current['selection'][0], 1, delta=.03)
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
                 view.resize(1180, 760)

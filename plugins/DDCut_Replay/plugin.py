@@ -252,7 +252,11 @@ class DDCutReplay(api.Plugin):
                     outputs = job.result.get('outputs', [job.result])
                     actual = sum(result['actual_duration'] for result in outputs)
                     job.message = f"已生成 {len(outputs)} 个文件，总时长 {actual:.3f} 秒"
-                    self.context.notify('切片已导出：' + job.output, on_click=self.open)
+                    message = f'已生成 {len(outputs)} 个切片'
+                    if self.workspace and self.workspace.isVisible():
+                        self.workspace.report_export(job.output, message)
+                    else:
+                        self.context.notify(message)
             elif job.state == 'failed':
                 self.context.notify(job.title + '失败：' + job.message[:240], kind='warning', on_click=self.open)
         if changed:

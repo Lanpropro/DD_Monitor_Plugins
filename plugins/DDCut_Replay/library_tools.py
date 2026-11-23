@@ -251,8 +251,9 @@ class LibraryTools(QObject):
         if self.view.isVisible() and time.monotonic() >= self.next_check and not self.hub.closed:
             self.request_stats()
 
-    def remove(self, delete):
-        entries = self.selected()
+    def remove(self, delete, *, entries=None):
+        if entries is None:
+            entries = self.selected()
         if not entries:
             return
         try:
