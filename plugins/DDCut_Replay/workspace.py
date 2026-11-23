@@ -83,6 +83,7 @@ class Preview(QWidget):
         self.setAutoFillBackground(True)
         self.setAttribute(Qt.WA_NativeWindow)
         self.core = None
+        self.start_paused = False
         self.chat = ReplayChat(self)
         self.chat_error = ''
         self.chat_timer = QTimer(self)
@@ -113,7 +114,7 @@ class Preview(QWidget):
         import mpv
         # Like the wall player, release WASAPI on mpv's core thread before
         # destroying the player. Retaining it can tear down Qt's COM apartment.
-        self.core = mpv.MPV(wid=str(int(self.winId())), mute=True, volume=50,
+        self.core = mpv.MPV(wid=str(int(self.winId())), mute=True, volume=50, pause=self.start_paused,
                             keep_open=True, gapless_audio=False,
                             **EMBEDDED_OPTIONS, **preview_options(path),
                             **({'input_default_bindings': False, 'input_vo_keyboard': True,
@@ -149,8 +150,7 @@ class Workspace(QWidget):
         self.hub = owner.hub
         self.current = None
         self.pending_review = ''
-        self.pending_entry_path = ''
-        self.pending_entry_start = 0
+        self.pending_entry = None
         self.chat_anchor = None
         self.sources_data = {}
         self.active_sources = {}
@@ -206,6 +206,7 @@ class Workspace(QWidget):
         self.build_tasks()
         self.library_review.currentChanged.connect(self.update_workspace_header)
         self.library_review.currentChanged.connect(self.cancel_pending_review)
+        self.library_review.currentChanged.connect(self.leave_home_review)
         self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
@@ -241,11 +242,22 @@ class Workspace(QWidget):
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
             }}
             #replayRecordingHome, #replayDashboard {{background: transparent; border: 0;}}
+            QPushButton#replayOverviewMetric {{
+                background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
+            }}
+            QPushButton#replayOverviewMetric:hover, QPushButton#replayOverviewMetric:focus {{
+                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
+            }}
+            QPushButton#replayHomePoster {{background: {stage}; border: 0; color: {theme.TEXT1};}}
+            QPushButton#replayCompactRecordingAction {{
+                background: {theme.CONTENT_HOVER}; color: {theme.ERROR};
+                border: 1px solid {theme.BORDER}; border-radius: 6px; padding: 2px 5px;
+            }}
+            QPushButton#replayCompactRecordingAction:hover, QPushButton#replayCompactRecordingAction:focus {{
+                border-color: {theme.ACCENT};
+            }}
             QLabel#replayOverviewValue {{
                 color: {theme.TEXT1}; font-size: 23px; font-weight: 650;
-            }}
-            QLabel#replayHomeVideoTitle {{
-                color: {theme.TEXT1}; font-size: {theme.FONT_HEADING}px; font-weight: 600;
             }}
             #replaySelection {{background: {panel};}}
             #replayReview QTabWidget::pane {{border: none; background: {panel};}}
@@ -360,7 +372,9 @@ class Workspace(QWidget):
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.library_review, 1)
-        self.home = RecordingHome(self)
+        home_preview = Preview(self.owner.preview_server.source_url)
+        home_preview.setMinimumSize(0, 0)
+        self.home = RecordingHome(self, home_preview)
         self.library_review.addWidget(self.home)
         self.recording_panel = self.home.recording_panel
         self.shortcuts = self.home.shortcuts
@@ -466,7 +480,7 @@ class Workspace(QWidget):
         self.review_state = ElidedLabel('请先选择素材')
         self.review_state.setObjectName('SettingsHint')
         middle_box.addWidget(self.review_state)
-        self.preview = Preview(self.owner.preview_server.source_url)
+        self.full_preview = self.preview = Preview(self.owner.preview_server.source_url)
         self.preview.setMinimumSize(0, 80)
         self.preview.clicked.connect(self.toggle_play)
         middle_box.addWidget(self.preview, 1)
@@ -1030,7 +1044,11 @@ class Workspace(QWidget):
 
     def show_browse_page(self, page):
         returning_from_review = self.library_review.currentWidget() is self.review_panel
+        returning_to_home = returning_from_review and page is self.home
         self.save_last_review()
+        if returning_to_home:
+            self.preview.stop()
+            self.home.watch.set_candidate(None)
         self.pending_live = None
         self.cancel_pending_review()
         self.cover_editor.shutdown()
@@ -1047,7 +1065,8 @@ class Workspace(QWidget):
                 (target if isinstance(target, MediaGrid) else self.search).setFocus()
 
     def save_last_review(self):
-        if (self.library_review.currentWidget() is not self.review_panel or not self.current
+        if ((self.library_review.currentWidget() is not self.review_panel
+             and self.preview is not self.home.watch.preview) or not self.current
                 or self.live_source or media_kind(self.current) == 'clip'
                 or self.current['path'] in self.active_paths or self.resume_position is not None):
             return
@@ -1062,9 +1081,118 @@ class Workspace(QWidget):
 
     def cancel_pending_review(self, *_):
         self.pending_review = ''
+        self.pending_entry = None
 
     def refresh_home(self):
         self.home.set_entries(self.hub.entries, self.active_paths, self.hub.preferences.get('last_home_review', {}))
+
+    def leave_home_review(self, *_):
+        if self.library_review.currentWidget() is not self.home:
+            self.stop_home_review()
+
+    def stop_home_review(self):
+        watch = self.home.watch
+        if self.preview is watch.preview:
+            self.save_last_review()
+            self.preview.stop()
+            self.preview = self.full_preview
+            self.current = None
+            self.resume_position = None
+            watch.set_active(False)
+
+    def select_home_entry(self, entry):
+        watch = self.home.watch
+        if watch.entry and watch.entry['path'] == entry['path']:
+            if watch.ready or self.pending_review:
+                return
+            position = watch.position
+        else:
+            position = 0
+        self.stop_home_review()
+        watch.set_candidate(entry, position)
+        self.home.highlight_current()
+        self.load_entry(entry, start=position, home=True, paused=True)
+
+    def toggle_home_play(self):
+        watch = self.home.watch
+        if watch.ready:
+            # A quick click can arrive before mpv finishes its initial seek.
+            if self.resume_position is not None:
+                position, paused = self.resume_position
+                self.resume_position = position, not paused
+            else:
+                self.toggle_play()
+        elif watch.entry:
+            if self.pending_review and self.pending_entry and self.pending_entry[0] == watch.entry['path']:
+                self.pending_entry = (watch.entry['path'], watch.position, True, False)
+            else:
+                self.load_entry(watch.entry, start=watch.position, home=True, paused=False)
+
+    def toggle_home_mute(self):
+        self.toggle_mute()
+        self.home.watch.mute.setText(self.mute_button.text())
+
+    def seek_home(self, position):
+        watch = self.home.watch
+        if watch.ready and self.resume_position is None:
+            self.seek_position(position)
+        elif watch.ready:
+            self.resume_position = position, self.resume_position[1]
+        elif self.pending_review and self.pending_entry and self.pending_entry[2]:
+            path, _, home, paused = self.pending_entry
+            self.pending_entry = (path, position, home, paused)
+        watch.update_position(position, paused=not watch.ready or bool(self.preview.core.pause))
+
+    def toggle_home_chat(self, checked):
+        if self.home.watch.ready:
+            self.chat_enabled.setChecked(checked)
+
+    def set_home_point(self, index):
+        watch = self.home.watch
+        if not watch.ready:
+            return
+        other = 1 - index
+        watch.draft[index] = watch.position
+        start, end = watch.draft
+        if start is not None and end is not None:
+            if end > start:
+                self.set_selection(start, end)
+            else:
+                watch.draft[other] = None
+        self.sync_home_review()
+
+    def sync_home_review(self, *_):
+        watch = self.home.watch
+        if not watch.ready or self.preview is not watch.preview:
+            return
+        timeline = watch.timeline
+        if timeline.duration != self.timeline.duration:
+            timeline.set_duration(self.timeline.duration, reset=True)
+        timeline.markers = self.timeline.markers
+        timeline.selected_range = self.timeline.selected_range
+        timeline.set_selection(self.timeline.start, self.timeline.end)
+        timeline.heat_points = self.timeline.heat_points if watch.heat.isChecked() else []
+        watch.heat.setToolTip(self.heat_status.text())
+        watch.chat.blockSignals(True)
+        watch.chat.setChecked(self.chat_enabled.isChecked() and not self.current.get('chat_burned'))
+        watch.chat.setEnabled(bool(self.current.get('danmaku_path')) and not self.current.get('chat_burned'))
+        watch.chat.blockSignals(False)
+        start, end = watch.draft
+        marks = f'标记 {len(timeline.markers)} 项'
+        inpoint = timecode(start) if start is not None else '未设'
+        outpoint = timecode(end) if end is not None else '未设'
+        watch.details.setText(f'{marks} · 入点 {inpoint} · 出点 {outpoint}')
+        timeline.update()
+
+    def open_full_from_home(self):
+        watch = self.home.watch
+        if not watch.entry:
+            return
+        if watch.ready:
+            paused = self.resume_position[1] if self.resume_position is not None else self.preview.core.pause
+            self.review(self.current, start=watch.position, paused=paused)
+        else:
+            self.load_entry(watch.entry, start=watch.position, paused=True)
 
     def toggle_editor(self, checked):
         self.inspector_open = checked
@@ -1612,20 +1740,22 @@ class Workspace(QWidget):
         if entry:
             self.load_entry(entry)
 
-    def load_entry(self, entry, *, start=0):
-        if (self.pending_review and self.pending_entry_path == entry['path']
-                and self.pending_entry_start == start):
+    def load_entry(self, entry, *, start=0, home=False, paused=False):
+        request = (entry['path'], start, home, paused)
+        if self.pending_review and self.pending_entry and self.pending_entry[0] == entry['path']:
+            self.pending_entry = request
             return
         if any(job.kind == 'library_delete' and job.state in ACTIVE for job in self.hub.jobs):
             self.report('请等待录像删除完成后再打开文件。')
             return
         self.pending_live = None
         self.pending_review = ''
+        self.pending_entry = None
         sidecar = Path(entry['path']).with_suffix('.danmaku.json')
         if not entry.get('danmaku_path') and sidecar.is_file():
             entry['danmaku_path'] = str(sidecar)
         if entry.get('segments'):
-            self.review(entry, start=start)
+            self.review(entry, start=start, home=home, paused=paused)
             return
         def submit():
             if not Path(entry['path']).is_file():
@@ -1644,12 +1774,18 @@ class Workspace(QWidget):
 
             job = self.hub.submit('打开：' + entry['title'], 'import', inspect)
             self.pending_review = job.id
-            self.pending_entry_path = entry['path']
-            self.pending_entry_start = start
+            self.pending_entry = request
             self.report('正在探测本地录像，完成后打开回看。')
         self.guard(submit)
 
-    def review(self, entry, *, live_source=None, start=0):
+    def finish_review_request(self, entry, kind):
+        if kind == 'import' and self.pending_entry:
+            _, start, home, paused = self.pending_entry
+            self.review(entry, start=start, home=home, paused=paused)
+        else:
+            self.review(entry)
+
+    def review(self, entry, *, live_source=None, start=0, home=False, paused=False):
         self.save_last_review()
         page = self.library_review.currentWidget()
         if page is not self.review_panel:
@@ -1658,10 +1794,17 @@ class Workspace(QWidget):
         self.chat_anchor = None
         self.live_source = live_source
         self.pending_review = ''
+        self.pending_entry = None
         self.pending_live = None
         self.resume_position = None
         self.current = None
         self.preview.stop()
+        watch = self.home.watch
+        if home:
+            watch.entry = entry
+        else:
+            watch.set_active(False)
+        self.preview = watch.preview if home else self.full_preview
         self.selection_playing = False
         self.review_title.setText(entry['title'])
         self.review_title.setToolTip(entry['path'])
@@ -1718,19 +1861,30 @@ class Workspace(QWidget):
         self.loaded_duration = duration
         self.position_label.setText(clock(0) + ' / ' + clock(duration))
         self.refresh_markers()
-        self.tabs.setCurrentWidget(self.library_page)
-        self.library_review.setCurrentWidget(self.review_panel)
-        self.filters.hide()
-        self.refresh_review_materials()
-        self.review_assets.select('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
-        self.fit_review()
+        if home:
+            watch.set_active(True)
+        else:
+            self.tabs.setCurrentWidget(self.library_page)
+            self.library_review.setCurrentWidget(self.review_panel)
+            self.filters.hide()
+            self.refresh_review_materials()
+            self.review_assets.select('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
+            self.fit_review()
         self.preview.show()
-        self.report('已打开回看；默认静音。时间轴使用媒体时间，断流间隔不计入时长。')
+        self.report('' if home else '已打开回看；默认静音。时间轴使用媒体时间，断流间隔不计入时长。')
+        seeking_on_load = 0 < start < duration
+        self.preview.start_paused = paused or seeking_on_load
         self.guard(lambda: self.preview.load(entry['path']))
-        if self.preview.core and 0 < start < duration:
-            self.resume_position = (start, False)
+        if self.preview.core and seeking_on_load:
+            self.resume_position = (start, paused)
         self.change_playback_rate()
         self.mute_button.setText('开启声音')
+        if home:
+            watch.set_active(self.preview.core is not None)
+            watch.draft = list(self.current['selection']) if self.current['selected_range'] >= 0 else [None, None]
+            watch.mute.setText('开启声音')
+            self.sync_home_review()
+            watch.update_position(start if seeking_on_load else 0, paused=paused or self.preview.core is None)
 
     def apply_range(self):
         if not self.current or self.current['selected_range'] < 0:
@@ -1808,6 +1962,8 @@ class Workspace(QWidget):
         self.timeline.ranges = ranges
         self.timeline.selected_range = index
         self.timeline.set_selection(start, end)
+        if self.home.watch.ready and self.preview is self.home.watch.preview:
+            self.home.watch.draft = [start, end] if index >= 0 else [None, None]
         self.refresh_selection()
         self.hub.save()
 
@@ -2003,15 +2159,19 @@ class Workspace(QWidget):
             self.report('导出已排队：' + job.title)
         self.guard(submit)
 
-    def add_marker(self):
+    def add_marker(self, *, instant=False):
         if not self.current:
             return
-        position = min(self.current['duration'], self.preview.position())
-        title, accepted = QInputDialog.getText(self, '添加素材标记', '标记说明')
+        position = min(self.current['duration'], self.home.watch.position if instant else self.preview.position())
+        if instant:
+            title, accepted = f"标记 {len(self.current.get('markers', [])) + 1}", True
+        else:
+            title, accepted = QInputDialog.getText(self, '添加素材标记', '标记说明')
         if accepted:
             self.current.setdefault('markers', []).append({'time': position, 'title': title.strip() or '标记'})
             self.hub.save()
             self.refresh_markers()
+            self.sync_home_review()
 
     def refresh_markers(self):
         self.markers.clear()
@@ -2046,6 +2206,8 @@ class Workspace(QWidget):
     def tick_preview(self):
         if not self.isVisible() or not self.current:
             return
+        if self.library_review.currentWidget() not in (self.review_panel, self.home):
+            return
         self.refresh_highlights()
         try:
             if self.resume_position is not None and self.preview.core is not None and self.preview.core.time_pos is not None:
@@ -2066,6 +2228,11 @@ class Workspace(QWidget):
             if self.preview.core:
                 self.play_button.setText('播放' if self.preview.core.pause else '暂停')
             self.position_label.setText(clock(position) + ' / ' + clock(self.current['duration']))
+            if self.preview is self.home.watch.preview and self.preview.core is not None:
+                if self.resume_position is not None:
+                    position = self.resume_position[0]
+                self.home.watch.update_position(position, paused=self.preview.core.pause)
+                self.sync_home_review()
         except Exception as error:
             self.report('播放器：' + str(error))
 
@@ -2118,6 +2285,7 @@ class Workspace(QWidget):
 
     def closeEvent(self, event):
         self.save_last_review()
+        self.stop_home_review()
         self.library_tools.stop()
         self.cover_editor.shutdown()
         self.project_editor.shutdown_preview()

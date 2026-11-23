@@ -247,8 +247,7 @@ class DDCutReplay(api.Plugin):
                     self.hub.add_entry(job.result)
                     entry = next(item for item in self.hub.entries if item['path'] == job.result['path'])
                     if self.workspace and self.workspace.isVisible() and self.workspace.pending_review == job.id:
-                        start = self.workspace.pending_entry_start if job.kind == 'import' else 0
-                        self.workspace.review(entry, start=start)
+                        self.workspace.finish_review_request(entry, job.kind)
                 elif job.kind == 'export':
                     outputs = job.result.get('outputs', [job.result])
                     actual = sum(result['actual_duration'] for result in outputs)

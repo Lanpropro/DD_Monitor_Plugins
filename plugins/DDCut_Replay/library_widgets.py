@@ -111,6 +111,7 @@ class MediaCard(QWidget):
     def __init__(self, entry, opened, folder=None, menu=None):
         super().__init__()
         self.preview_only = folder is None
+        self.active = False
         room = entry.get('room') or {}
         box = QVBoxLayout(self)
         box.setContentsMargins(10, 10, 10, 10)
@@ -179,7 +180,7 @@ class MediaCard(QWidget):
         outline = continuous_path(QRectF(self.rect()).adjusted(1, 1, -1, -1), theme.RADIUS_MD)
         painter.fillPath(outline, theme.qcolor(theme.CONTENT))
         if self.preview_only:
-            painter.setPen(theme.qcolor(theme.BORDER_STRONG))
+            painter.setPen(theme.qcolor(theme.ACCENT if self.active else theme.BORDER_STRONG))
             painter.drawPath(outline)
 
     def resizeEvent(self, event):
@@ -192,8 +193,9 @@ class MediaCard(QWidget):
 
 
 class MediaGrid(QListWidget):
-    def __init__(self):
+    def __init__(self, max_columns=4):
         super().__init__()
+        self.max_columns = max_columns
         self.setObjectName('replayMediaGrid')
         self.setViewMode(QListWidget.IconMode)
         self.setResizeMode(QListWidget.Adjust)
@@ -211,8 +213,10 @@ class MediaGrid(QListWidget):
     def reflow(self):
         # Keep card dimensions stable while a refresh clears and repopulates the list.
         available = max(1, self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 12)
-        columns = min(4, max(1, available // 270))
-        width = max(230, available // columns - 12)
+        columns = min(self.max_columns, max(1, available // 270))
+        width = max(1, available // columns - 12)
+        if self.max_columns == 4:
+            width = max(230, width)
         row_height = max(40, 2 * self.fontMetrics().height())
         size = QSize(width, round((width - 20) * 9 / 16) + 35 + self.fontMetrics().height() + row_height)
         if self.gridSize() != size + QSize(12, 12):

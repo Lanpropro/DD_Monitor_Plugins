@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
     source = root / 'local.mp4'
     subprocess.run([shutil.which('ffmpeg'), '-y', '-hide_banner', '-loglevel', 'error',
         '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30',
-        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '18',
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '38',
         '-c:v', 'libx264', '-threads', '1', '-g', '30', '-c:a', 'aac', str(source)], check=True,
         creationflags=subprocess.CREATE_NO_WINDOW)
     window = MainWindow([], [], layout_id='1x1', state={'settings': {
@@ -93,21 +93,55 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert image.pixelColor(20, 20) != image.pixelColor(280, 20)
         view.review_back.click()
         assert view.library_review.currentWidget() is view.home
-        quick = view.home.quick_watch
-        assert quick.resume.text() == '继续回看' and quick.restart.isVisible()
+        quick = view.home.watch
+        assert quick.play.text() == '播放' and quick.preview.core is None
         assert abs(quick.position - 2) < .2
         saved = json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))['preferences']['last_home_review']
         assert saved == {'path': str(source), 'position': quick.position}
-        previous_core = view.preview.core
-        quick.resume.click()
-        wait_for(lambda: (plugin.poll() or True) and view.preview.core is not previous_core)
-        wait_for(lambda: view.resume_position is None and view.preview.position() >= 1.9)
-        view.preview.core.pause = True
-        view.review_back.click()
-        previous_core = view.preview.core
-        quick.restart.click()
-        wait_for(lambda: (plugin.poll() or True) and view.preview.core is not previous_core)
-        wait_for(lambda: .05 < view.preview.position() < 1)
+        other = root / 'alternate.mp4'
+        shutil.copyfile(source, other)
+        ui.write_json(other.with_suffix('.danmaku.json'),
+                      [{'time': 2 + i / 10, 'text': '本地回看测试', 'mode': 1, 'color': '#ffffff'} for i in range(24)])
+        plugin.hub.add_entry({'path': str(other), 'title': '第二份素材', 'created_at': time.time() - 30})
+        view.refresh_library()
+        assets = view.home.assets
+        second = next(assets.item(i) for i in range(assets.count()) if assets.item(i).data(Qt.UserRole) == str(other))
+        assets.scrollToItem(second)
+        app.processEvents()
+        assert assets.itemWidget(second).image.height() >= 100
+        QTest.mouseClick(assets.viewport(), Qt.LeftButton, pos=assets.visualItemRect(second).center())
+        wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
+        assert view.library_review.currentWidget() is view.home and view.current['path'] == str(other)
+        assert quick.preview.core.pause and quick.preview.position() < .1
+        paused_picture = root / 'home-paused.png'
+        quick.preview.core.command('screenshot-to-file', str(paused_picture), 'video')
+        paused_frame = QImage(str(paused_picture))
+        assert paused_frame.size() == image.size()
+        assert paused_frame.pixelColor(20, 20) != paused_frame.pixelColor(280, 20)
+        quick.play.click()
+        wait_for(lambda: quick.preview.position() > .2)
+        quick.play.click()
+        assert quick.preview.core.pause
+        view.seek_home(2)
+        wait_for(lambda: abs(quick.position - 2) < .1)
+        quick.marks.click()
+        quick.in_point.click()
+        view.seek_home(5)
+        wait_for(lambda: abs(quick.position - 5) < .1)
+        quick.out_point.click()
+        assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
+        wait_for(lambda: bool(quick.timeline.heat_points))
+        quick.heat.click()
+        assert not quick.timeline.heat_points
+        quick.heat.click()
+        assert quick.timeline.heat_points
+        quick.chat.click()
+        assert not view.preview.chat.enabled
+        quick.full.click()
+        wait_for(lambda: view.resume_position is None and view.preview.position() > 4.8)
+        assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()
+        assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
+        assert not view.chat_enabled.isChecked()
         view.review_back.click()
         view.home.archive.click()
         view.category.setValue('archive')
@@ -201,7 +235,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.tabs.setCurrentWidget(view.library_page)
             app.processEvents()
             row = view.recording_panel.rows[0]
-            assert row.action.text() == '回看' and row.height() >= 40
+            assert row.action.accessibleName().startswith('回看') and row.height() <= 38
             if args.screenshots:
                 from ddm import theme
                 for mode in ('dark', 'light'):
@@ -248,4 +282,4 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert plugin.hub.closed and not window.recorder._part_leases
     window.close()
     app.processEvents()
-print('PASS: installed ZIP, original recording button, growing timeline, native libmpv picture/seek/pause and WASAPI teardown, live-to-history reopen and unload; no foreground activation')
+print('PASS: installed ZIP, paused home playback and handoff, native libmpv picture/seek/pause and WASAPI teardown, original recording and live-to-history reopen; no foreground activation')
