@@ -252,6 +252,7 @@ class HomeReview(QFrame):
         self.title = ElidedLabel()
         self.title.setObjectName('SettingsHint')
         header.addWidget(self.title, 1)
+        self.edit_selection = self.add_button(header, '用当前选区新建剪辑工程', 'rename', view.open_project_from_home)
         self.full = self.add_button(header, '打开完整回看', 'external_link', view.open_full_from_home)
         self.hide_button = self.add_button(header, '隐藏快捷回看', 'close', lambda: view.set_home_watch_visible(False))
         box.addLayout(header)
@@ -293,14 +294,14 @@ class HomeReview(QFrame):
         self.in_point = self.add_button(tools, '设为入点（I）', 'in_point', lambda: view.set_home_point(0))
         self.out_point = self.add_button(tools, '设为出点（O）', 'out_point', lambda: view.set_home_point(1))
         self.delete_points = self.add_button(tools, '清除所选', 'clear', lambda: view.clear_home_annotations())
+        self.clear_all = self.add_button(tools, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
+        self.clear_all.setToolTip('清除全部标记与当前选区')
         tools.addStretch()
         self.chat = self.add_button(tools, '画面弹幕', 'chat', view.toggle_home_chat)
         self.chat.setCheckable(True)
         self.heat = self.add_button(tools, '弹幕热度', 'monitor', view.sync_home_review)
         self.heat.setCheckable(True)
         self.heat.setChecked(True)
-        self.clear_all = self.add_button(tools, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
-        self.clear_all.setToolTip('清除全部标记与当前选区')
         self.control_rows.addLayout(tools)
         box.addLayout(self.control_rows)
         self.details = ElidedLabel()
@@ -349,6 +350,7 @@ class HomeReview(QFrame):
             button.setEnabled(ready)
         self.play.setEnabled(bool(self.entry))
         self.full.setEnabled(bool(self.entry))
+        self.edit_selection.setEnabled(False)
         self.delete_points.setEnabled(False)
         self.clear_all.setEnabled(False)
         self.timeline.select_annotation()
@@ -393,6 +395,12 @@ class HomeReview(QFrame):
         self.feedback.show()
         self.feedback_timer.start(1400)
 
+    def selection_span(self):
+        start, end = self.draft
+        if self.ready and start is not None and end is not None and end > start:
+            return start, end
+        return None
+
     def update_annotation_controls(self):
         timeline = self.timeline
         timeline.selected_markers.intersection_update(range(len(timeline.markers)))
@@ -403,6 +411,7 @@ class HomeReview(QFrame):
         self.delete_points.setToolTip(f'清除所选（{count} 项）' if count else '左键选中，Ctrl＋左键多选后清除')
         self.clear_all.setEnabled(self.ready and (bool(timeline.markers)
                                                   or any(value is not None for value in timeline.endpoints)))
+        self.edit_selection.setEnabled(self.selection_span() is not None)
         if self.ready:
             start, end = timeline.endpoints
             parts = [f'标记 {len(timeline.markers)} 项',

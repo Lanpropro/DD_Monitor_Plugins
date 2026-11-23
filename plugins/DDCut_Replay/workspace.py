@@ -957,12 +957,17 @@ class Workspace(QWidget):
             self.refresh_projects()
 
     def project_from_ranges(self):
-        from .project_media import inspect_file
         if not self.current:
             return
         ranges = enabled_ranges(self.current)
         if not ranges or any(item['end'] <= item['start'] for item in ranges):
             self.report('请先启用至少一个有效选区。')
+            return
+        self.start_project_from_ranges(ranges)
+
+    def start_project_from_ranges(self, ranges):
+        from .project_media import inspect_file
+        if self.pending_project:
             return
         source = deepcopy(self.current)
         ffmpeg = self.service.options()['ffmpeg']
@@ -1305,6 +1310,12 @@ class Workspace(QWidget):
         timeline.endpoints = tuple(watch.draft)
         watch.update_annotation_controls()
         timeline.update()
+
+    def open_project_from_home(self):
+        span = self.home.watch.selection_span()
+        if span is not None:
+            start, end = span
+            self.guard(lambda: self.start_project_from_ranges([{'start': start, 'end': end}]))
 
     def open_full_from_home(self):
         watch = self.home.watch

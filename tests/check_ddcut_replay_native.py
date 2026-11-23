@@ -88,6 +88,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
         assert quick.surface.currentWidget() is quick.preview
         assert quick.preview.core.pause and quick.preview.position() < .1
+        assert not quick.edit_selection.isEnabled()
         view.load_entry({'path': str(source), 'title': '本地静音验证', 'created_at': time.time()})
         wait_for(lambda: (plugin.poll() or True) and view.preview.core is not None)
         wait_for(lambda: view.preview.position() > .1)
@@ -165,6 +166,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.timeline.selected_markers == {0}
         quick.in_point.click()
         assert quick.feedback.text().startswith('已设入点') and quick.timeline.selected_endpoints == {0}
+        assert not quick.edit_selection.isEnabled()
         assert quick.timeline.endpoints[0] is not None and quick.timeline.endpoints[1] is None
         assert not view.current['ranges']
         marker_x = quick.timeline.x_for(quick.timeline.endpoints[0])
@@ -180,6 +182,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: abs(quick.position - 5) < .1)
         quick.out_point.click()
         assert quick.feedback.text().startswith('已设出点') and quick.timeline.selected_endpoints == {1}
+        assert quick.edit_selection.isEnabled()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
         timeline = quick.timeline
         original = dict(view.current['ranges'][0])
@@ -214,6 +217,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.feedback.text() == '已清除 2 项'
         assert len(timeline.markers) == 1 and abs(timeline.markers[0]['time'] - 7) < .15
         assert not view.current['ranges'] and timeline.endpoints[0] is not None and timeline.endpoints[1] is None
+        assert not quick.edit_selection.isEnabled()
         assert not quick.delete_points.isEnabled() and quick.clear_all.isEnabled()
         quick.clear_all.click()
         assert not timeline.markers and timeline.endpoints == (None, None) and not quick.clear_all.isEnabled()
@@ -251,7 +255,27 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.preview.core is None and view.preview.core.pause and view.review_panel.isVisible()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
         assert not view.chat_enabled.isChecked()
+        view.add_range(8, 9)
+        view.select_range(0)
         view.review_back.click()
+        wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.edit_selection.isEnabled())
+        assert quick.delete_points.geometry().right() < quick.clear_all.geometry().left() < quick.chat.geometry().left()
+        assert quick.clear_all.geometry().left() - quick.delete_points.geometry().right() <= 12
+        start, end = quick.timeline.endpoints
+        visited = []
+        def track_page(index):
+            visited.append(view.library_review.widget(index))
+        view.library_review.currentChanged.connect(track_page)
+        QTest.mouseClick(quick.edit_selection, Qt.LeftButton)
+        wait_for(lambda: (plugin.poll() or True) and view.library_review.currentWidget() is view.project_editor)
+        view.library_review.currentChanged.disconnect(track_page)
+        document = view.project_editor.document
+        assert visited == [view.project_editor]
+        assert not quick.ready and quick.preview.core is None
+        assert document.path.is_file()
+        assert [(clip['source'], clip['start'], clip['end']) for clip in document.data['clips']] == [(str(other), start, end)]
+        view.project_editor.leave()
+        view.show_home()
         view.home.archive.click()
         view.category.setValue('archive')
         app.processEvents()
