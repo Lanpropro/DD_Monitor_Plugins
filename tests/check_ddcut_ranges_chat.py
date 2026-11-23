@@ -409,6 +409,7 @@ class RangeChatTests(unittest.TestCase):
                 hub.close()
                 host.close()
 
+    @unittest.skipUnless(args.native, 'Native MPV overlay check requires the Windows Qt surface')
     def test_native_overlay_pixels_pause_rate_seek_and_image(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_ShowWithoutActivating)

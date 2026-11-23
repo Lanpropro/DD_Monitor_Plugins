@@ -237,9 +237,9 @@ class BurnTests(unittest.TestCase):
                 view.review(imported.result)
                 self.assertFalse(view.review_chat.isChecked())
                 view.toggle_tasks(False)
-                if not view.edit_button.isChecked():
-                    self.assertTrue(view.edit_button.isVisible())
-                    view.edit_button.click()
+                if not view.inspector.isVisible():
+                    self.assertTrue(view.review_restore['inspector'].isVisible())
+                    view.review_restore['inspector'].click()
                 self.assertTrue(view.export_button.isVisible())
                 self.assertEqual((host.width(), host.height()), (920, 600))
             finally:
