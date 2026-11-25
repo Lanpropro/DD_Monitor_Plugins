@@ -163,7 +163,7 @@ class HomeSettings(SettingsWindow):
         self.sync_material_options()
 
         shortcuts = ShortcutSettings(view.keyboard)
-        _, wheel_rows = shortcuts.group('素材预览时间轴', '鼠标位于素材预览时间轴上时生效。')
+        _, wheel_rows = shortcuts.group('时间轴', '鼠标位于素材预览或剪辑工程的时间轴上时生效。')
         self.wheel_shortcuts = {}
         for action, title, description in (
             ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),

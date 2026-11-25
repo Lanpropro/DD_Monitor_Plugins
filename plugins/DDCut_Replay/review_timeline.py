@@ -12,6 +12,11 @@ WHEEL_MODIFIERS = {'Alt': Qt.AltModifier, 'Shift': Qt.ShiftModifier, 'Ctrl': Qt.
 WHEEL_DEFAULTS = {'zoom': 'Alt', 'pan': 'Shift'}
 
 
+def timeline_wheel_modifier(preferences, action):
+    modifier = preferences.get('review_timeline_wheel', {}).get(action)
+    return modifier if modifier in WHEEL_MODIFIERS else WHEEL_DEFAULTS[action]
+
+
 class ReviewTimeline(HomeTimeline):
     MIN_ZOOM = .5
     endpointDragFinished = Signal()
@@ -36,9 +41,7 @@ class ReviewTimeline(HomeTimeline):
         self.update()
 
     def wheel_modifier(self, action):
-        saved = self.preferences.get('review_timeline_wheel', {})
-        modifier = saved.get(action)
-        return modifier if modifier in WHEEL_MODIFIERS else WHEEL_DEFAULTS[action]
+        return timeline_wheel_modifier(self.preferences, action)
 
     def set_wheel_modifier(self, action, modifier):
         other = 'pan' if action == 'zoom' else 'zoom'
