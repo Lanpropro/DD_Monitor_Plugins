@@ -207,12 +207,42 @@ class ProjectTests(unittest.TestCase):
             host.resize(1440, 900)
             host.show()
             try:
-                view.projects_button.click()
-                view.new_project()
+                view.show_home()
+                shortcut = view.home.shortcuts.buttons[1]
+                shortcut.click()
                 editor = view.project_editor
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertFalse(editor.isWindow())
                 self.assertTrue(view.header_title.isHidden() and view.header_actions.isHidden())
+                self.assertIs(editor.title.parentWidget(), editor.screen.parentWidget())
+                self.assertTrue(all(widget.parentWidget() is editor.inspector
+                                    for widget in (editor.save_button, editor.save_as_button, editor.export_button)))
+                editor.add_track_button.click()
+                self.assertTrue(editor.track_menu.isVisible())
+                editor.track_menu.actions()[0].trigger()
+                editor.track_menu.close()
+                timeline = editor.timeline
+                visual, = editor.document.data['extra_tracks']['visual']
+                self.assertIn(('visual', visual), timeline.rows)
+                app.processEvents()
+                index = next(i for i, row in enumerate(timeline.rows) if row[0] == 'audio_new')
+                click = QPoint(round(timeline.visible_window().left()) + 14, timeline.row_top(index) + 5)
+                editor.timeline_scroll.ensureVisible(click.x(), click.y(), 0, 10)
+                app.processEvents()
+                QTest.mouseClick(timeline, Qt.LeftButton, pos=click)
+                audio, = editor.document.data['extra_tracks']['audio']
+                self.assertIn(('audio', audio), timeline.rows)
+                editor.undo_button.click()
+                self.assertNotIn(('audio', audio), timeline.rows)
+                editor.redo_button.click()
+                self.assertIn(('audio', audio), timeline.rows)
+                path = editor.document.path
+                editor.leave()
+                view.show_home()
+                shortcut.click()
+                self.assertIs(view.library_review.currentWidget(), editor)
+                self.assertEqual(editor.document.path, path)
+                self.assertEqual(project.read_project(path)['extra_tracks'], {'visual': [visual], 'audio': [audio]})
                 self.assertEqual([editor.inspector_tabs.tabText(i) for i in range(editor.inspector_tabs.count())],
                                  ['属性', '字幕', '工程'])
                 self.assertEqual(editor.right_tabs.currentIndex(), 2)
@@ -267,6 +297,7 @@ class ProjectTests(unittest.TestCase):
                 editor.history(False)
                 editor.seek(.3)
                 editor.add_text()
+                self.assertEqual(editor.selected()[0]['track'], visual)
                 editor.text.setPlainText('UI工程文字\n第二行')
                 editor.fields['duration'].setValue(1)
                 editor.apply_fields()
@@ -274,6 +305,7 @@ class ProjectTests(unittest.TestCase):
                 editor.add_media_layer('image')
                 select_file(self.audio)
                 editor.add_media_layer('audio')
+                self.assertEqual(editor.selected()[0]['track'], audio)
                 editor.analyze_waveform()
                 until(lambda: not editor.waves)
                 self.assertTrue(editor.document.data['media'][str(self.audio)]['peaks'])
@@ -347,6 +379,12 @@ class ProjectTests(unittest.TestCase):
                     screen_x = editor.screen.mapToGlobal(editor.screen.rect().center()).x()
                     play_x = editor.play_button.mapToGlobal(editor.play_button.rect().center()).x()
                     self.assertAlmostEqual(screen_x, play_x, delta=2)
+                    if size[0] >= 990:
+                        self.assertIs(editor.playback_rate.parentWidget(), editor.play_button.parentWidget())
+                        self.assertIs(editor.muted.parentWidget(), editor.play_button.parentWidget())
+                    self.assertLess(editor.tool_rail.geometry().right(), editor.timeline_scroll.geometry().left())
+                    self.assertTrue(editor.tool_rail.isAncestorOf(editor.split_button))
+                    self.assertGreater(editor.export_button.y(), editor.right_tabs.geometry().bottom())
                     widths = [editor.inspector_tabs.tabRect(i).width() for i in range(3)]
                     self.assertLessEqual(max(widths) - min(widths), 1)
                     if size[0] < 990:
@@ -368,6 +406,21 @@ class ProjectTests(unittest.TestCase):
                 if args.screenshots:
                     until(lambda: editor.runtime.ready and not editor.preview_hint.text())
                     host.grab().save(str(args.screenshots/'project-editor-ui.png'))
+                host.resize(680, 660)
+                app.processEvents()
+                if editor.inspector.isHidden():
+                    editor.inspector_restore.click()
+                app.processEvents()
+                editor.playback.arrange()
+                self.assertTrue(editor.export_button.isVisible())
+                for control in (editor.muted, editor.playback_rate):
+                    self.assertTrue(control.isVisible())
+                    self.assertTrue(editor.playback.rect().contains(
+                        control.mapTo(editor.playback, control.rect().bottomRight())))
+                self.assertAlmostEqual(editor.screen.mapToGlobal(editor.screen.rect().center()).x(),
+                                       editor.play_button.mapToGlobal(editor.play_button.rect().center()).x(), delta=2)
+                host.resize(1440, 900)
+                app.processEvents()
                 output = self.root/'ui-project.mp4'
                 get_save_name = QFileDialog.getSaveFileName
                 shown = []

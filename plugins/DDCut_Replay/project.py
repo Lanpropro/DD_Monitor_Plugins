@@ -72,10 +72,32 @@ def append_clip(project, path, start=0, end=None):
     return clip['id']
 
 
+def project_track_numbers(project, lane):
+    return set(project.get('extra_tracks', {}).get(lane, [])) | {
+        item['track'] for item in project['layers']
+        if ('audio' if item['kind'] == 'audio' else 'visual') == lane
+    }
+
+
+def next_project_track(project):
+    return max(project_track_numbers(project, 'visual') | project_track_numbers(project, 'audio'), default=0) + 1
+
+
+def add_project_track(project, lane):
+    track = next_project_track(project)
+    if track > 999:
+        raise ValueError('轨道编号已达上限')
+    project.setdefault('extra_tracks', {}).setdefault(lane, []).append(track)
+    return track
+
+
 def add_layer(project, kind, position, path=None, text='文字'):
     anchor, stamp = anchor_at(project, position)
+    lane = 'audio' if kind == 'audio' else 'visual'
+    occupied = {item['track'] for item in project['layers'] if (item['kind'] == 'audio') == (lane == 'audio')}
+    empty = set(project.get('extra_tracks', {}).get(lane, [])) - occupied
     item = {'id': identity(), 'kind': kind, 'anchor': anchor, 'source_at': stamp,
-            'duration': 3, 'track': max([row['track'] for row in project['layers']] or [0]) + 1,
+            'duration': 3, 'track': min(empty) if empty else next_project_track(project),
             'x': .1, 'y': .1, 'w': .35, 'h': .35, 'opacity': 1,
             'text': text, 'font_size': 48, 'color': '#ffffff', 'volume': 1 if kind == 'audio' else 0,
             'source': path, 'in': 0, 'speed': 1, 'fade_in': 0, 'fade_out': 0, 'rotation': 0}
@@ -155,7 +177,7 @@ def settle_tracks(project):
     for layer, start, end in placed_layers(project):
         key = ('audio' if layer['kind'] == 'audio' else 'visual', layer['track'])
         if any(start < b and end > a for a, b in occupied.get(key, [])):
-            layer['track'] = max([row['track'] for row in project['layers']] or [0]) + 1
+            layer['track'] = next_project_track(project)
             key = (key[0], layer['track'])
         occupied.setdefault(key, []).append((start, end))
 
@@ -163,6 +185,12 @@ def settle_tracks(project):
 def validate(project):
     if project.get('version') != 1:
         raise ValueError('不支持的工程版本')
+    tracks = project.get('extra_tracks', {})
+    if not isinstance(tracks, dict) or any(
+            lane not in ('visual', 'audio') or not isinstance(numbers, list)
+            or any(type(number) is not int or not 1 <= number <= 999 for number in numbers)
+            or len(set(numbers)) != len(numbers) for lane, numbers in tracks.items()):
+        raise ValueError('自定义轨道编号无效')
     seen = set()
     for clip in project['clips']:
         if clip['id'] in seen:

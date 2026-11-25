@@ -130,7 +130,7 @@ class RecordingHome(QScrollArea):
         shortcuts_box.addLayout(function_header)
         self.shortcuts = WorkspaceShortcuts([
             ('素材预览', 'play', view.open_full_from_home),
-            ('剪辑工程', 'cut', view.show_projects), ('封面制作', 'image', view.open_cover),
+            ('剪辑工程', 'cut', view.open_recent_project), ('封面制作', 'image', view.open_cover),
             ('外部输入', 'input', view.show_inputs),
             ('后台任务', 'tasks', lambda checked=False: view.toggle_tasks()),
         ])
