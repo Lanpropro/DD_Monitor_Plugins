@@ -1,7 +1,7 @@
-"""Overview appearance preferences and the background behind its cards."""
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QImage, QLinearGradient, QPainter
-from PySide6.QtWidgets import QWidget
+"""Overview appearance preferences and the surface shared by its cards."""
+from PySide6.QtCore import QObject, QPoint, QRectF, Qt
+from PySide6.QtGui import QImage, QPainter, QPainterPath
+from PySide6.QtWidgets import QFrame
 
 from ddm import theme
 
@@ -19,23 +19,19 @@ def overview_appearance(preferences):
             'watch' if placement == 'watch' else 'library')
 
 
-def translucent(color, opacity):
-    color = theme.qcolor(color)
-    return f'rgba({color.red()}, {color.green()}, {color.blue()}, {opacity / 100:.2f})'
-
-
-class OverviewSurface(QWidget):
-    def __init__(self, context, parent=None):
-        super().__init__(parent)
+class OverviewCardMaterial(QObject):
+    def __init__(self, context, canvas):
+        super().__init__(canvas)
         self.context = context
+        self.canvas = canvas
+        self.cards = []
         self.material = 'follow'
         self.opacity = 65
         self.image = QImage()
-        self.glass_layer = QImage()
         changed = getattr(context, 'workspace_background_changed', None)
         if changed is not None:
             changed.connect(self.refresh_background)
-        theme.signals().changed.connect(self.refresh_background)
+        theme.signals().changed.connect(self.update_cards)
 
     def set_material(self, material, opacity):
         self.opacity = opacity
@@ -43,8 +39,7 @@ class OverviewSurface(QWidget):
             self.material = material
             self.refresh_background()
         else:
-            self.glass_layer = QImage()
-            self.update()
+            self.update_cards()
 
     def refresh_background(self, *_):
         read_image = getattr(self.context, 'workspace_background_image', None)
@@ -52,47 +47,46 @@ class OverviewSurface(QWidget):
         # Cache a small smooth version of the static artwork. The controls and video
         # surfaces are painted separately; changing opacity does not fetch the image.
         self.image = image.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation) if not image.isNull() else image
-        self.glass_layer = QImage()
-        self.update()
+        self.update_cards()
 
-    def render_glass(self, size):
-        glass = QImage(size, QImage.Format_ARGB32_Premultiplied)
-        glass.fill(Qt.transparent)
-        width, height = glass.width(), glass.height()
-        painter = QPainter(glass)
-        if not self.image.isNull():
+    def update_cards(self, *_):
+        for card in self.cards:
+            card.update()
+
+    def paint(self, card, *, highlighted=False):
+        painter = QPainter(card)
+        painter.setRenderHint(QPainter.Antialiasing)
+        path = QPainterPath()
+        rect = QRectF(card.rect()).adjusted(.5, .5, -.5, -.5)
+        radius = theme.RADIUS_MD - .5
+        path.addRoundedRect(rect, radius, radius)
+        glass = self.material == 'glass'
+        if glass and not self.image.isNull():
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.setClipPath(path)
+            # Each card samples its own part of the same blurred artwork.
+            width, height = self.canvas.width(), self.canvas.height()
             scale = max(width / self.image.width(), height / self.image.height())
             iw, ih = self.image.width() * scale, self.image.height() * scale
-            painter.drawImage(QRectF((width - iw) / 2, (height - ih) / 2, iw, ih), self.image)
-        tint = theme.qcolor(theme.BG)
-        tint.setAlpha(round(255 * self.opacity / 100))
-        painter.fillRect(glass.rect(), tint)
-        # Fade the artwork and the tint together into the host background.
-        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
-        edge = min(12, width / 2, height / 2)
-        for rect, start, end in (
-            (QRectF(0, 0, edge, height), (0, 0), (edge, 0)),
-            (QRectF(width - edge, 0, edge, height), (width, 0), (width - edge, 0)),
-            (QRectF(0, 0, width, edge), (0, 0), (0, edge)),
-            (QRectF(0, height - edge, width, edge), (0, height), (0, height - edge)),
-        ):
-            fade = QLinearGradient(*start, *end)
-            fade.setColorAt(0, Qt.transparent)
-            fade.setColorAt(1, Qt.black)
-            painter.fillRect(rect, fade)
+            offset = card.mapTo(self.canvas, QPoint())
+            painter.drawImage(QRectF((width - iw) / 2 - offset.x(), (height - ih) / 2 - offset.y(),
+                                     iw, ih), self.image)
+            painter.setClipping(False)
+        tint = theme.qcolor(theme.CONTENT_HOVER if highlighted else theme.CONTENT)
+        if glass:
+            tint.setAlpha(round(255 * self.opacity / 100))
+        elif self.material == 'solid':
+            tint.setAlpha(255)
+        painter.fillPath(path, tint)
         painter.end()
-        return glass
+
+
+class OverviewCard(QFrame):
+    def __init__(self, material):
+        super().__init__(objectName='replayHomeSection')
+        self.material = material
+        material.cards.append(self)
 
     def paintEvent(self, event):
-        if self.material == 'follow':
-            return super().paintEvent(event)
-        painter = QPainter(self)
-        if self.material == 'solid':
-            painter.fillRect(self.rect(), theme.qcolor(theme.BG))
-            return
-        size = QSize(max(2, self.width() // 3), max(2, self.height() // 3))
-        if self.glass_layer.size() != size:
-            self.glass_layer = self.render_glass(size)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.drawImage(self.rect(), self.glass_layer)
+        self.material.paint(self)
+        super().paintEvent(event)

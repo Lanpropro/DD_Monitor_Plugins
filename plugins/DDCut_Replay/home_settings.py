@@ -12,7 +12,7 @@ from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel, 
 
 from .chat_render import CHAT_SPEEDS
 from .highlights import SC_DEFAULT_WEIGHTS
-from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
+from .home_appearance import MATERIALS, POSITIONS, OverviewCard, OverviewCardMaterial, overview_appearance
 from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
@@ -54,7 +54,7 @@ class HomeSettings(SettingsWindow):
         backdrop, appearance = self.make_page('外观', section='插件背景')
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
-        settings_row(appearance, '背景材质', '同一设置应用于插件总览和插件设置窗口。', self.material)
+        settings_row(appearance, '背景材质', '应用于总览的各块卡片和插件设置窗口。', self.material)
         self.opacity_row, self.opacity = self.slider(opacity)
         settings_row(appearance, '毛玻璃不透明度', '调低时会透出更多背景。选择毛玻璃后可调。', self.opacity_row)
 
@@ -65,17 +65,21 @@ class HomeSettings(SettingsWindow):
         settings_row(playback, '显示快捷回看', '关闭后，素材库使用总览下方的空间。', self.visible)
         self.placement = settings_choice(POSITIONS, placement)
         settings_row(playback, '素材库与快捷回看', '换位后保留当前素材和回看进度。', self.placement)
-        self.sample = OverviewSurface(view.owner.context)
+        self.sample = QWidget()
+        self.sample_material = OverviewCardMaterial(view.owner.context, self.sample)
+        self.sample.setStyleSheet('#replayHomeSection {background: transparent;}')
         sample_box = QVBoxLayout(self.sample)
         sample_box.setContentsMargins(10, 7, 10, 8)
         sample_box.addWidget(QLabel('总览预览', objectName='SectionLabel'))
         self.sample_columns = QHBoxLayout()
         sample_box.addLayout(self.sample_columns)
-        self.sample_library = HintLabel('素材库')
-        self.sample_watch = HintLabel('快捷回看')
-        for label, width in ((self.sample_library, 4), (self.sample_watch, 7)):
-            label.setMargin(8)
-            self.sample_columns.addWidget(label, width)
+        self.sample_library = OverviewCard(self.sample_material)
+        self.sample_watch = OverviewCard(self.sample_material)
+        for card, title, width in ((self.sample_library, '素材库', 4), (self.sample_watch, '快捷回看', 7)):
+            card_box = QVBoxLayout(card)
+            card_box.setContentsMargins(8, 8, 8, 8)
+            card_box.addWidget(HintLabel(title))
+            self.sample_columns.addWidget(card, width)
         playback.addWidget(self.sample)
 
         _, audio_rows = quick_review.group('弹幕与音量', '')
@@ -421,10 +425,7 @@ class HomeSettings(SettingsWindow):
         self.placement.setEnabled(self.visible.isChecked())
         self.sample_watch.setVisible(self.visible.isChecked())
         self.sample_columns.setDirection(QBoxLayout.RightToLeft if self.placement.currentData() == 'watch' else QBoxLayout.LeftToRight)
-        self.sample.set_material(material, opacity)
-        card_color = translucent(theme.CONTENT, max(52, opacity)) if material == 'glass' else theme.CONTENT
-        for widget in (self.sample_library, self.sample_watch):
-            widget.setStyleSheet(f'background: {card_color}; border: 1px solid {theme.BORDER}; border-radius: 6px;')
+        self.sample_material.set_material(material, opacity)
 
     def apply_theme(self, *_):
         self.setProperty('appearanceLight', theme.is_light())

@@ -312,15 +312,15 @@ class Workspace(QWidget):
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
                 background: transparent; border: none;
             }}
-            #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayReviewPlayer, #replayRecordingRow, #replayHomeSection {{
+            #replayInspector, #replayLibrarySidebar, #replayTimelinePanel, #replayReviewPlayer, #replayRecordingRow {{
                 background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
             }}
             #replayRecordingHome, #replayDashboard {{background: transparent; border: 0;}}
-            QPushButton#replayOverviewMetric {{
-                background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
+            #replayHomeSection, QPushButton#replayOverviewMetric {{
+                background: transparent; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
             }}
             QPushButton#replayOverviewMetric:hover, QPushButton#replayOverviewMetric:focus {{
-                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
+                border-color: {theme.ACCENT};
             }}
             QLabel#replayHomePlaceholder {{background: {stage}; color: {theme.TEXT3};}}
             QLabel#replayHomeFeedback {{color: {theme.ACCENT};}}

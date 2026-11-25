@@ -1,13 +1,14 @@
 """The compact controls for playback on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
+from .home_appearance import OverviewCard
 from .timeline import Timeline, timecode
 
 
@@ -269,9 +270,9 @@ class ReviewToolButton(NavigationButton):
             painter.drawPolyline(QPolygonF([QPointF(2.5, -4), QPointF(6.5, 0), QPointF(2.5, 4)]))
 
 
-class HomeReview(QFrame):
-    def __init__(self, view, preview):
-        super().__init__(objectName='replayHomeSection')
+class HomeReview(OverviewCard):
+    def __init__(self, view, preview, material):
+        super().__init__(material)
         self.view, self.preview = view, preview
         self.entry = None
         self.ready = False

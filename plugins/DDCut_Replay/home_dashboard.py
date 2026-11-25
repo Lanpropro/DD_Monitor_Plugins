@@ -14,14 +14,14 @@ from ddm.ui.progress import SettingsProgressBar
 from .library_data import human_size
 from .library_widgets import MediaCard, MediaGrid, media_kind
 from .home_review import HomeReview
-from .home_appearance import OverviewSurface, overview_appearance, translucent
+from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance
 from .recording_home import RecordingPanel
 from .timeline import timecode
 from .workspace_shortcuts import ShortcutIcon, WorkspaceShortcuts
 
 
-def section(name='replayHomeSection'):
-    frame = QFrame(objectName=name)
+def section(material):
+    frame = OverviewCard(material)
     box = QVBoxLayout(frame)
     box.setContentsMargins(14, 10, 14, 12)
     box.setSpacing(7)
@@ -38,8 +38,10 @@ def action(text, callback, box, *, primary=False):
 
 
 class OverviewMetric(ActionButton):
-    def __init__(self, title, icon, tone, opened):
+    def __init__(self, material, title, icon, tone, opened):
         super().__init__()
+        self.material = material
+        material.cards.append(self)
         self.setObjectName('replayOverviewMetric')
         self.setAccessibleName(title)
         self.clicked.connect(opened)
@@ -74,6 +76,10 @@ class OverviewMetric(ActionButton):
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents)
 
+    def paintEvent(self, event):
+        self.material.paint(self, highlighted=self.underMouse() or self.hasFocus())
+        super().paintEvent(event)
+
     def set_disk(self, disk):
         self.value.setText(human_size(disk['free']) if disk else '—')
         self.capacity.setText('总容量 ' + human_size(disk['total']) if disk else '')
@@ -92,9 +98,11 @@ class RecordingHome(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.view = view
-        dashboard = self.dashboard = OverviewSurface(view.owner.context)
+        dashboard = self.dashboard = QWidget()
         dashboard.setObjectName('replayDashboard')
         self.setWidget(dashboard)
+        dashboard.setAutoFillBackground(False)
+        self.card_material = OverviewCardMaterial(view.owner.context, dashboard)
         box = QVBoxLayout(dashboard)
         box.setContentsMargins(0, 0, 4, 4)
         box.setSpacing(10)
@@ -102,7 +110,7 @@ class RecordingHome(QScrollArea):
         self.metrics = QGridLayout()
         self.metrics.setSpacing(8)
         self.recording_panel = RecordingPanel(view.open_recording_task)
-        self.tiles = [OverviewMetric(*item) for item in (
+        self.tiles = [OverviewMetric(self.card_material, *item) for item in (
             ('正在录制', 'record', 'ERROR', lambda: self.recording_panel.show_all('recording')),
             ('正在监控', 'monitor', 'SUCCESS', lambda: self.recording_panel.show_all('monitoring')),
             ('录制磁盘剩余', 'disk', 'WARNING', self.show_disk),
@@ -117,11 +125,11 @@ class RecordingHome(QScrollArea):
         self.middle = QBoxLayout(QBoxLayout.LeftToRight, activities)
         self.middle.setContentsMargins(0, 0, 0, 0)
         box.addWidget(activities)
-        sources, source_box = section()
+        sources, source_box = section(self.card_material)
         source_box.addWidget(self.recording_panel)
         source_box.addStretch()
         self.middle.addWidget(sources, 5)
-        shortcuts, shortcuts_box = section()
+        shortcuts, shortcuts_box = section(self.card_material)
         function_header = QHBoxLayout()
         function_header.addWidget(TitleLabel('常用功能'), 1)
         self.plugin_settings = NavigationButton('插件设置', 'settings')
@@ -140,7 +148,7 @@ class RecordingHome(QScrollArea):
 
         self.lower = QHBoxLayout()
         box.addLayout(self.lower, 1)
-        recent, recent_box = section()
+        recent, recent_box = section(self.card_material)
         recent.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         heading = QHBoxLayout()
         heading.addWidget(TitleLabel('最近素材'))
@@ -180,7 +188,7 @@ class RecordingHome(QScrollArea):
         footer.addStretch()
         recent_box.addLayout(footer)
         self.lower.addWidget(recent, 4)
-        self.watch = HomeReview(view, preview)
+        self.watch = HomeReview(view, preview, self.card_material)
         self.watch_visible = bool(view.hub.preferences.get('home_watch_visible', True))
         for key, control in (('play', self.watch.play), ('mark', self.watch.marks),
                              ('in', self.watch.in_point), ('out', self.watch.out_point)):
@@ -201,9 +209,7 @@ class RecordingHome(QScrollArea):
     def apply_overview_appearance(self, *_):
         material, opacity, placement = overview_appearance(self.view.hub.preferences)
         self.lower.setDirection(QBoxLayout.RightToLeft if placement == 'watch' else QBoxLayout.LeftToRight)
-        self.dashboard.set_material(material, opacity)
-        panel = translucent(theme.CONTENT, max(52, opacity)) if material == 'glass' else ''
-        self.setStyleSheet(f'#replayHomeSection, #replayOverviewMetric {{background: {panel};}}' if panel else '')
+        self.card_material.set_material(material, opacity)
 
     def fit(self):
         width = self.viewport().width()
