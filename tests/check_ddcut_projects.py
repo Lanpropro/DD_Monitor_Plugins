@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6.QtTest import QTest
 
@@ -212,12 +212,30 @@ class ProjectTests(unittest.TestCase):
                 editor = view.project_editor
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertFalse(editor.isWindow())
+                self.assertTrue(view.header_title.isHidden() and view.header_actions.isHidden())
+                self.assertEqual([editor.inspector_tabs.tabText(i) for i in range(editor.inspector_tabs.count())],
+                                 ['属性', '字幕', '工程'])
+                self.assertEqual(editor.right_tabs.currentIndex(), 2)
+                editor.inspector_tabs.setCurrentIndex(1)
+                self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
+                editor.materials_minimize.click()
+                editor.inspector_minimize.click()
+                self.assertTrue(editor.materials.isHidden() and editor.inspector.isHidden())
+                self.assertTrue(editor.materials_restore.isVisible() and editor.inspector_restore.isVisible())
+                editor.materials_restore.click()
+                editor.inspector_restore.click()
+                self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
+                self.assertTrue(editor.materials_restore.isHidden() and editor.inspector_restore.isHidden())
                 editor.import_files([str(self.red), str(self.blue), str(self.audio), str(self.image)])
                 until(lambda: not editor.imports)
                 self.assertEqual(editor.bin.count(), 4)
                 def select_file(path):
-                    editor.bin.setCurrentItem(next(editor.bin.item(i) for i in range(editor.bin.count())
-                                                  if editor.bin.item(i).data(Qt.UserRole) == str(path)))
+                    item = next(editor.bin.item(i) for i in range(editor.bin.count())
+                                if editor.bin.item(i).data(Qt.UserRole) == str(path))
+                    editor.bin.setCurrentItem(item)
+                    card = editor.bin.itemWidget(item)
+                    self.assertTrue(card.property('active'))
+                    self.assertEqual((card.thumbnail.width(), card.thumbnail.height()), (72, 41))
                 select_file(self.red)
                 editor.append_selected()
                 first = editor.selected_id
@@ -261,6 +279,45 @@ class ProjectTests(unittest.TestCase):
                 self.assertTrue(editor.document.data['media'][str(self.audio)]['peaks'])
                 # Wait for the actual shared renderer before checking the preview player.
                 until(lambda: editor.runtime is not None and editor.runtime.ready and not editor.runtime.error, timeout=30)
+                editor.playback_rate.setValue(3)
+                self.assertEqual(editor.runtime.clock.core.speed, 2)
+                editor.seek(.25)
+                until(lambda: editor.runtime.ready)
+                self.assertEqual(editor.runtime.clock.core.speed, 2)
+                editor.playback_rate.setValue(1)
+                self.assertEqual(editor.runtime.clock.core.speed, 1)
+                bar = editor.timeline_scroll.horizontalScrollBar()
+                point = QPointF(timeline.visible_window().left() + 200, 20)
+
+                def wheel(modifier, delta, *, accepted=True):
+                    event = QWheelEvent(point, point, QPoint(), QPoint(0, delta), Qt.NoButton,
+                                        modifier, Qt.NoScrollPhase, False)
+                    timeline.wheelEvent(event)
+                    self.assertEqual(event.isAccepted(), accepted)
+
+                anchor = timeline.seconds(point.x())
+                playhead = editor.position
+                wheel(Qt.AltModifier, 480)
+                self.assertGreater(timeline.zoom, 1)
+                self.assertAlmostEqual(timeline.x(anchor) - bar.value(), point.x(), delta=2)
+                before_pan = bar.value()
+                wheel(Qt.ShiftModifier, -120)
+                self.assertGreater(bar.value(), before_pan)
+                self.assertEqual(editor.position, playhead)
+                view.timeline.set_wheel_modifier('zoom', '')
+                before_zoom = timeline.zoom
+                wheel(Qt.AltModifier, 120, accepted=False)
+                wheel(Qt.NoModifier, 120, accepted=False)
+                self.assertEqual(timeline.zoom, before_zoom)
+                view.timeline.set_wheel_modifier('zoom', 'Ctrl')
+                wheel(Qt.ControlModifier, 120)
+                self.assertGreater(timeline.zoom, before_zoom)
+                for _ in range(20):
+                    editor.zoom_out.click()
+                self.assertEqual(timeline.zoom, .5)
+                self.assertFalse(editor.zoom_out.isEnabled())
+                editor.zoom_fit.click()
+                self.assertEqual((timeline.zoom, bar.value()), (1, 0))
                 if args.native:
                     until(lambda: editor.preview.core is not None and editor.preview.core.time_pos is not None)
                     until(lambda: editor.runtime.ready)
@@ -286,7 +343,30 @@ class ProjectTests(unittest.TestCase):
                     self.assertEqual((host.width(), host.height()), size)
                     self.assertTrue(editor.export_button.isVisible())
                     self.assertTrue(editor.rect().contains(editor.export_button.mapTo(editor, editor.export_button.rect().bottomRight())))
+                    editor.playback.arrange()
+                    screen_x = editor.screen.mapToGlobal(editor.screen.rect().center()).x()
+                    play_x = editor.play_button.mapToGlobal(editor.play_button.rect().center()).x()
+                    self.assertAlmostEqual(screen_x, play_x, delta=2)
+                    widths = [editor.inspector_tabs.tabRect(i).width() for i in range(3)]
+                    self.assertLessEqual(max(widths) - min(widths), 1)
+                    if size[0] < 990:
+                        self.assertTrue(editor.materials.isHidden())
+                        self.assertGreater(editor.screen.width(), editor.width() // 2)
+                        editor.materials_restore.click()
+                        self.assertTrue(editor.materials.isVisible() and editor.inspector.isHidden())
+                        editor.inspector_restore.click()
+                        self.assertTrue(editor.inspector.isVisible() and editor.materials.isHidden())
+                    else:
+                        self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
+                        card = editor.bin.itemWidget(editor.bin.item(0))
+                        for shift in (30, -30):
+                            editor.panes.moveSplitter(editor.panes.sizes()[0] + shift, 1)
+                            app.processEvents()
+                            self.assertEqual(card.geometry(), editor.bin.visualItemRect(editor.bin.item(0)))
+                            self.assertLess(card.kind.mapTo(editor.bin.viewport(), card.kind.rect().bottomRight()).x(),
+                                            editor.bin.viewport().width())
                 if args.screenshots:
+                    until(lambda: editor.runtime.ready and not editor.preview_hint.text())
                     host.grab().save(str(args.screenshots/'project-editor-ui.png'))
                 output = self.root/'ui-project.mp4'
                 get_save_name = QFileDialog.getSaveFileName
@@ -573,7 +653,7 @@ class ProjectTests(unittest.TestCase):
                 source.rename(moved)
                 editor.refresh()
                 editor.bin.setCurrentItem(editor.bin.item(0))
-                self.assertIn('缺失', editor.bin.item(0).text())
+                self.assertIn('缺失', editor.bin.item(0).data(Qt.AccessibleTextRole))
                 with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=(str(moved), '')):
                     editor.relocate()
                 until(lambda: not editor.imports)

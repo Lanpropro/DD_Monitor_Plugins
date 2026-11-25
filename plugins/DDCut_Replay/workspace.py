@@ -297,13 +297,17 @@ class Workspace(QWidget):
             QLabel#replayWorkspaceTitle {{
                 color: {theme.TEXT1}; font-size: {theme.FONT_HEADING + 4}px; font-weight: 700;
             }}
-            #replayReview, #replayReviewHeader {{background: transparent; border: none;}}
+            #replayReview, #replayReviewHeader, #replayProjectHeader {{background: transparent; border: none;}}
             #replayReviewHeader QPushButton {{
                 background: transparent; border: 1px solid transparent; border-radius: 6px; color: {theme.TEXT2};
             }}
             #replayReviewHeader QPushButton:hover {{background: {theme.CONTENT_HOVER};}}
             #replayReviewHeader QPushButton:checked {{color: {theme.ACCENT}; border-bottom-color: {theme.ACCENT};}}
             #replayReviewHeader QPushButton:focus {{border-color: {theme.ACCENT};}}
+            #replayProjectHeader QPushButton[breadcrumb="true"] {{
+                background: transparent; border: none; color: {theme.ACCENT}; padding: 0 3px;
+            }}
+            #replayProjectHeader QPushButton[breadcrumb="true"]:hover {{background: {theme.CONTENT_HOVER};}}
             #replayReviewHeader QPushButton[breadcrumb="true"] {{color: {theme.ACCENT}; padding: 0 3px;}}
             QSplitter#replayReviewLayout::handle, QSplitter#replayReviewPanes::handle {{
                 background: transparent; border: none;
@@ -1106,6 +1110,7 @@ class Workspace(QWidget):
         self.task_panel.setVisible(checked)
         self.task_button.setChecked(checked)
         self.review_tasks.setChecked(checked)
+        self.project_editor.task_button.setChecked(checked)
         if checked:
             self.refresh_tasks()
             self.content.setSizes([max(480, self.width() - 350), 320])
@@ -1119,8 +1124,9 @@ class Workspace(QWidget):
 
     def update_workspace_header(self):
         page = self.library_review.currentWidget()
-        self.header_title.setVisible(page is not self.review_panel)
-        self.header_actions.setVisible(page not in (self.listing, self.home, self.review_panel))
+        editing = page in (self.review_panel, self.project_editor)
+        self.header_title.setVisible(not editing)
+        self.header_actions.setVisible(not editing and page not in (self.listing, self.home))
         for action in self.header_actions.findChildren(QPushButton, options=Qt.FindDirectChildrenOnly):
             action.setVisible(page is not self.review_panel or action is self.task_button)
         self.fit_workspace_header()

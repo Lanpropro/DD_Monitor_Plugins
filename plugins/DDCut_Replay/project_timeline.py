@@ -2,12 +2,13 @@
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from ddm import theme
 from .project import placed_clips, placed_layers
 from .subtitles import placed_cues
 from .timeline import timecode
+from .review_timeline import WHEEL_MODIFIERS, timeline_wheel_modifier
 
 HEADER_WIDTH = 84
 RULER_HEIGHT = 30
@@ -19,11 +20,13 @@ class ProjectTimeline(QWidget):
     selected = Signal(str)
     seekRequested = Signal(float)
     zoomRequested = Signal(float, float)
+    panRequested = Signal(float)
     editRequested = Signal(dict)
     filesDropped = Signal(list)
 
-    def __init__(self):
+    def __init__(self, preferences=None):
         super().__init__()
+        self.preferences = preferences if preferences is not None else {}
         self.project = None
         self.length = 0
         self.scale = 1
@@ -39,7 +42,7 @@ class ProjectTimeline(QWidget):
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName('剪辑工程时间轴')
-        self.setToolTip('拖动时间尺定位，Ctrl + 滚轮缩放时间轴')
+        self.setToolTip('拖动时间尺定位。缩放和横移手势可在插件快捷键中调整。')
         theme.signals().changed.connect(self.update)
 
     def set_project(self, project, selected=''):
@@ -213,12 +216,24 @@ class ProjectTimeline(QWidget):
             painter.setClipRect(rect.intersected(canvas))
             wave = QColor(theme.qcolor(color))
             wave.setAlpha(175)
-            painter.setPen(wave)
-            for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):
-                source = (item['start'] if main else item.get('in', 0)) + (x - rect.left()) / self.scale * item.get('speed', 1)
-                index = min(len(peaks) - 1, max(0, int(source / max(.001, info['duration']) * len(peaks))))
-                y = rect.bottom() - 4
-                painter.drawLine(QPointF(x, y), QPointF(x, y - peaks[index] * 15))
+            if kind == 'audio':
+                baseline = rect.bottom() - 2
+                left, right = max(rect.left(), canvas.left()), min(rect.right(), canvas.right())
+                path = QPainterPath(QPointF(left, baseline))
+                for x in range(ceil(left), ceil(right)):
+                    source = item['in'] + (x - rect.left()) / self.scale * item.get('speed', 1)
+                    index = min(len(peaks) - 1, max(0, int(source / max(.001, info['duration']) * len(peaks))))
+                    path.lineTo(x, baseline - peaks[index] * (rect.height() - 6))
+                path.lineTo(right, baseline)
+                path.closeSubpath()
+                painter.fillPath(path, wave)
+            else:
+                painter.setPen(wave)
+                for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):
+                    source = (item['start'] if main else item.get('in', 0)) + (x - rect.left()) / self.scale * item.get('speed', 1)
+                    index = min(len(peaks) - 1, max(0, int(source / max(.001, info['duration']) * len(peaks))))
+                    y = rect.bottom() - 4
+                    painter.drawLine(QPointF(x, y), QPointF(x, y - peaks[index] * 15))
             painter.restore()
         label = info.get('title', '') if main else {'text': '文字', 'image': '贴纸', 'video': '画中画',
                                                    'audio': '音频', 'subtitle': '字幕'}[kind]
@@ -311,13 +326,23 @@ class ProjectTimeline(QWidget):
             super().keyPressEvent(event)
 
     def wheelEvent(self, event):
-        delta = event.angleDelta().y()
-        if event.modifiers() & Qt.ControlModifier and delta and self.project is not None:
+        pixel, angle = event.pixelDelta(), event.angleDelta()
+        steps = (pixel.y() or pixel.x()) / 60 if not pixel.isNull() else (angle.y() or angle.x()) / 120
+        modifiers = event.modifiers()
+        if not steps or self.project is None:
+            event.ignore()
+            return
+        zoom = WHEEL_MODIFIERS.get(timeline_wheel_modifier(self.preferences, 'zoom'))
+        pan = WHEEL_MODIFIERS.get(timeline_wheel_modifier(self.preferences, 'pan'))
+        if modifiers == zoom:
             anchor = max(self.visible_window().left() + HEADER_WIDTH, event.position().x())
-            self.zoomRequested.emit(1.25 ** (delta / 120), self.seconds(anchor))
-            event.accept()
+            self.zoomRequested.emit(1.25 ** steps, self.seconds(anchor))
+        elif modifiers == pan:
+            self.panRequested.emit(steps)
         else:
-            super().wheelEvent(event)
+            event.ignore()
+            return
+        event.accept()
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():

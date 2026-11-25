@@ -758,7 +758,7 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(zoom.text(), '')
                 self.assertEqual(view.timeline.wheel_modifier('zoom'), '')
                 next(button for button in shortcuts.findChildren(QPushButton)
-                     if button.accessibleName() == '恢复素材预览时间轴的时间轴缩放快捷键').click()
+                     if button.accessibleName() == '恢复时间轴的时间轴缩放快捷键').click()
                 self.assertEqual(zoom.text(), 'Alt + 滚轮')
                 self.assertEqual(pan.text(), '')
                 stored = json.loads(self.hub.state_file.read_text(encoding='utf-8'))['preferences']

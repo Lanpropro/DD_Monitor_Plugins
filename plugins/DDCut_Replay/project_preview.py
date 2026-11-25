@@ -88,6 +88,7 @@ class ProjectPreview(QObject):
         self.audio_key = None
         self.ready, self.preparing, self.closed = False, True, False
         self.want_play, self.muted, self.ended = False, editor.muted.isChecked(), False
+        self.rate = editor.playback_rate.rate()
         self.stamp, self.pending_seek, self.seek_changed = 0, None, 0
         self.last_frame, self.buffer, self.frame_signature = None, None, None
         self.error, self.frame_ready = '', False
@@ -180,6 +181,11 @@ class ProjectPreview(QObject):
         if self.clock:
             self.clock.core.mute = self.muted
 
+    def set_rate(self, value):
+        self.rate = value
+        if self.clock:
+            self.clock.core.speed = value
+
     def source_frame(self, key, info, stamp, speed, width, height, *, contain=False, playing=False):
         source = self.sources.get(key)
         if source is not None and source.path != info['path']:
@@ -189,7 +195,7 @@ class ProjectPreview(QObject):
             source = VideoFrames(info['path'], self.widget.source_url, contain=contain)
             source.path = info['path']
             self.sources[key] = source
-        return source.frame(stamp, playing, speed, width, height)
+        return source.frame(stamp, playing, speed * self.rate, width, height)
 
     def draw(self, draft=None):
         if self.closed or self.project is None or self.error:
@@ -295,6 +301,7 @@ class ProjectPreview(QObject):
                     self.clock.close()
                 self.clock = AudioClock(self.editor.workspace.service.options()['ffmpeg'], self.project,
                     min(self.pending_seek,max(0,duration(self.project)-.001)), self.editor.hub.root/'work',self.muted)
+                self.clock.core.speed = self.rate
                 self.pending_seek = None
             if self.clock:
                 error = self.clock.error()

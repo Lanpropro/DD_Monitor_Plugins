@@ -66,8 +66,8 @@ class ShortcutSettings(SettingsGroups):
                 self.edits[key] = edit
                 self.add_row(rows, group, title, edit, default,
                              lambda key=key, default=default: self.set_binding(key, QKeySequence(default)))
-        group = '素材预览时间轴'
-        _, rows = self.group(group, '点击输入框后按 Alt、Shift 或 Ctrl。鼠标位于素材预览时间轴上时生效。')
+        group = '时间轴'
+        _, rows = self.group(group, '点击输入框后按 Alt、Shift 或 Ctrl。适用于素材预览和剪辑工程的时间轴。')
         self.wheel_edits = {}
         for action, title, description in (
             ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
