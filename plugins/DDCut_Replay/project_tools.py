@@ -1,9 +1,11 @@
 """Icon buttons for actions specific to the project editor."""
-from PySide6.QtCore import QByteArray, QRectF
+from PySide6.QtCore import QByteArray, QPoint, QRectF
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QSpacerItem
 
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
+from .review_layout import ReviewPlaybackBar
 
 
 class ProjectToolButton(NavigationButton):
@@ -33,3 +35,33 @@ class ProjectToolButton(NavigationButton):
                'stroke-linecap="round" stroke-linejoin="round">'
                + self.PATHS[self.kind] + '</svg>')
         QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(-9, -9, 18, 18))
+
+class ProjectPlaybackBar(ReviewPlaybackBar):
+    def group_controls(self, mute, rate):
+        self.mute, self.rate = mute, rate
+        self.balance = QSpacerItem(rate.width() - mute.width(), 0)
+        self._grouped = False
+        self.set_grouped(True)
+        self.group_width = self.controls.sizeHint().width()
+
+    def set_grouped(self, grouped):
+        if grouped == self._grouped:
+            return
+        self._grouped = grouped
+        if grouped:
+            self.transport.insertWidget(0, self.mute)
+            self.transport.insertSpacerItem(0, self.balance)
+            self.transport.addWidget(self.rate)
+        else:
+            self.transport.removeItem(self.balance)
+            self.audio_tools.addWidget(self.mute)
+            self.rate_tools.addWidget(self.rate)
+        self.mute.show()
+        self.rate.show()
+
+    def arrange(self):
+        if hasattr(self, 'group_width'):
+            screen_middle = self.picture.mapToGlobal(QPoint(self.picture.width() // 2, 0))
+            center = self.mapFromGlobal(screen_middle).x()
+            self.set_grouped(min(center, self.width() - center) >= (self.group_width + 1) // 2)
+        super().arrange()

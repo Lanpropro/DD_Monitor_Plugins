@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from ddm import theme
-from .project import placed_clips, placed_layers
+from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
 from .subtitles import placed_cues
 from .timeline import timecode
 from .review_timeline import WHEEL_MODIFIERS, timeline_wheel_modifier
@@ -23,6 +23,7 @@ class ProjectTimeline(QWidget):
     panRequested = Signal(float)
     editRequested = Signal(dict)
     filesDropped = Signal(list)
+    trackRequested = Signal(str)
 
     def __init__(self, preferences=None):
         super().__init__()
@@ -40,6 +41,7 @@ class ProjectTimeline(QWidget):
         self.scrubbing = False
         self.setMinimumHeight(180)
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName('剪辑工程时间轴')
         self.setToolTip('拖动时间尺定位。缩放和横移手势可在插件快捷键中调整。')
@@ -59,12 +61,17 @@ class ProjectTimeline(QWidget):
         span = max(10, self.length)
         self.scale = max(1, width - HEADER_WIDTH - 16) / span * self.zoom
         self.setMinimumWidth(round(self.x(span) + 16))
-        visual = sorted({row['track'] for row, _, _ in layers if row['kind'] != 'audio'}, reverse=True)
-        audio = sorted({row['track'] for row, _, _ in layers if row['kind'] == 'audio'})
-        next_track = max(visual + audio or [0]) + 1
-        self.rows = ([('subtitle', 0)] if captions else []) + [('visual_new', next_track)] + [
-            ('visual', track) for track in visual
-        ] + [('main', 0)] + [('audio', track) for track in audio] + [('audio_new', next_track)]
+        visual = sorted(project_track_numbers(self.project, 'visual'), reverse=True)
+        audio = sorted(project_track_numbers(self.project, 'audio'))
+        next_track = next_project_track(self.project)
+        self.rows = ([('subtitle', 0)] if captions else [])
+        if next_track <= 999:
+            self.rows.append(('visual_new', next_track))
+        self.rows.extend(('visual', track) for track in visual)
+        self.rows.append(('main', 0))
+        self.rows.extend(('audio', track) for track in audio)
+        if next_track <= 999:
+            self.rows.append(('audio_new', next_track))
         self.setMinimumHeight(max(180, RULER_HEIGHT + len(self.rows) * ROW_HEIGHT))
         positions = {row: self.row_top(index) for index, row in enumerate(self.rows)}
         self.blocks = []
@@ -161,7 +168,8 @@ class ProjectTimeline(QWidget):
         for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
             kind, track = self.rows[index]
             y = self.row_top(index)
-            painter.setPen(theme.qcolor(theme.TEXT1 if kind == 'main' else theme.TEXT2))
+            color = theme.ACCENT if kind.endswith('_new') else theme.TEXT1 if kind == 'main' else theme.TEXT2
+            painter.setPen(theme.qcolor(color))
             label = names.get(kind) or ('音频' if kind == 'audio' else '画面') + str(track)
             painter.drawText(QRectF(lanes.left() + 10, y, HEADER_WIDTH - 12, ROW_HEIGHT), Qt.AlignVCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
@@ -264,6 +272,16 @@ class ProjectTimeline(QWidget):
             stamp = self.snapped(stamp, include_playhead=False)
         self.seekRequested.emit(min(self.length, stamp))
 
+    def new_track_at(self, point):
+        visible = self.visible_window()
+        if self.rows and point.x() < visible.left() + HEADER_WIDTH and point.y() >= visible.top() + RULER_HEIGHT:
+            index = floor((point.y() - RULER_HEIGHT) / ROW_HEIGHT)
+            if index < len(self.rows):
+                lane = self.rows[index][0]
+                if lane.endswith('_new'):
+                    return lane.removesuffix('_new')
+        return ''
+
     def mousePressEvent(self, event):
         if self.project is None or event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
@@ -271,6 +289,9 @@ class ProjectTimeline(QWidget):
         visible = self.visible_window()
         point = event.position()
         if point.x() < visible.left() + HEADER_WIDTH:
+            lane = self.new_track_at(point)
+            if lane:
+                self.trackRequested.emit(lane)
             return
         if point.y() < visible.top() + RULER_HEIGHT:
             self.scrubbing = True
@@ -302,6 +323,8 @@ class ProjectTimeline(QWidget):
         elif self.drag:
             self.update_drag(event.position())
             self.update()
+        else:
+            self.setCursor(Qt.PointingHandCursor if self.new_track_at(event.position()) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:

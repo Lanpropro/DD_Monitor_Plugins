@@ -961,8 +961,8 @@ class Workspace(QWidget):
         self.library_review.setCurrentWidget(self.project_page)
         self.refresh_projects()
 
-    def refresh_projects(self):
-        from .project import read_project, duration
+    def project_rows(self):
+        from .project import read_project
         folder = self.hub.root / 'projects'
         paths = list(folder.glob('*.ddcut.json')) if folder.is_dir() else []
         paths += [Path(path) for path in self.hub.preferences.get('project_paths', [])]
@@ -973,9 +973,23 @@ class Workspace(QWidget):
                 rows.append((path, data))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        rows.sort(key=lambda row: row[1].get('updated_at', 0), reverse=True)
+        return sorted(rows, key=lambda row: row[1].get('updated_at', 0), reverse=True)
+
+    def open_recent_project(self):
+        from .project import ProjectDocument
+        rows = self.project_rows()
+        if rows:
+            path, data = rows[0]
+            existing = self.project_editor.document
+            self.open_project_document(existing if existing and existing.path == path and existing.data == data
+                                       else ProjectDocument(path, data))
+        else:
+            self.new_project()
+
+    def refresh_projects(self):
+        from .project import duration
         self.project_list.clear()
-        for path, data in rows:
+        for path, data in self.project_rows():
             item = QTreeWidgetItem([data['title'], datetime.fromtimestamp(data.get('updated_at', 0)).strftime('%Y-%m-%d %H:%M'),
                                    timecode(duration(data)), str(len(data['clips'])), data.get('note', '')])
             item.setData(0, Qt.UserRole, str(path))
