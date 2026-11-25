@@ -15,7 +15,6 @@ from .highlights import SC_DEFAULT_WEIGHTS
 from .home_appearance import MATERIALS, POSITIONS, OverviewSurface, overview_appearance, translucent
 from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
-from .review_timeline import WHEEL_MODIFIERS
 from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
 from .settings_island_follow import NativeIslandFollow
 from .settings_navigation import SettingsIsland, SettingsRail
@@ -52,10 +51,10 @@ class HomeSettings(SettingsWindow):
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
         self.independent_window.toggled.connect(self.set_independent_window)
         settings_row(window_rows, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
-        backdrop, appearance = self.make_page('外观', section='总览背景')
+        backdrop, appearance = self.make_page('外观', section='插件背景')
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
-        settings_row(appearance, '总览背景材质', '用于插件总览。此设置窗口沿用本体设置页的材质。', self.material)
+        settings_row(appearance, '背景材质', '同一设置应用于插件总览和插件设置窗口。', self.material)
         self.opacity_row, self.opacity = self.slider(opacity)
         settings_row(appearance, '毛玻璃不透明度', '调低时会透出更多背景。选择毛玻璃后可调。', self.opacity_row)
 
@@ -162,18 +161,7 @@ class HomeSettings(SettingsWindow):
         view.review_source_changed.connect(self.sync_material_options)
         self.sync_material_options()
 
-        shortcuts = ShortcutSettings(view.keyboard)
-        _, wheel_rows = shortcuts.group('素材预览时间轴', '鼠标位于素材预览时间轴上时生效。')
-        self.wheel_shortcuts = {}
-        for action, title, description in (
-            ('zoom', '时间轴缩放', '以鼠标指向的时间为中心缩放。'),
-            ('pan', '时间轴横移', '向左或向右滚动时间轴。'),
-        ):
-            control = settings_choice([(f'{key}＋滚轮', key) for key in WHEEL_MODIFIERS],
-                                      view.timeline.wheel_modifier(action))
-            control.currentIndexChanged.connect(lambda _index, action=action: self.save_wheel_shortcut(action))
-            self.wheel_shortcuts[action] = control
-            settings_row(wheel_rows, title, description, control)
+        shortcuts = ShortcutSettings(view.keyboard, view.timeline)
         review.body.addStretch(1)
         self.settings_pages.addWidget(review)
         shortcuts.body.addStretch(1)
@@ -209,9 +197,14 @@ class HomeSettings(SettingsWindow):
 
     def sync_host_presentation(self):
         read = getattr(self.view.owner.context, 'settings_presentation', None)
+        presentation = dict(read()) if read is not None else {}
+        material, opacity, _ = overview_appearance(self.view.hub.preferences)
+        if material != 'follow':
+            presentation['settings_glass_enabled'] = material == 'glass'
+        if material == 'glass':
+            presentation['settings_glass_opacity'] = opacity
+        self.set_material(presentation)
         if read is not None:
-            presentation = read()
-            self.set_material(presentation)
             self.input_focus.set_wheel_speed(presentation['settings_wheel_speed'])
 
     def changeEvent(self, event):
@@ -391,13 +384,6 @@ class HomeSettings(SettingsWindow):
         if visible != island.isVisible():
             island.setVisible(visible)
 
-    def save_wheel_shortcut(self, action):
-        bindings = self.view.timeline.set_wheel_modifier(action, self.wheel_shortcuts[action].currentData())
-        for action, control in self.wheel_shortcuts.items():
-            with QSignalBlocker(control):
-                control.setCurrentIndex(control.findData(bindings[action]))
-        self.view.guard(self.view.hub.save)
-
     def set_independent_window(self, enabled):
         try:
             self.view.owner.set_independent_window(enabled)
@@ -424,6 +410,7 @@ class HomeSettings(SettingsWindow):
                                          home_glass_opacity=self.opacity.value(),
                                          home_placement=self.placement.currentData())
         self.view.home.apply_overview_appearance()
+        self.sync_host_presentation()
         self.refresh_sample()
         self.view.guard(self.view.hub.save)
 

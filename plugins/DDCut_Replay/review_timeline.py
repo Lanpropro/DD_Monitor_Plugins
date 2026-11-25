@@ -37,13 +37,15 @@ class ReviewTimeline(HomeTimeline):
 
     def wheel_modifier(self, action):
         saved = self.preferences.get('review_timeline_wheel', {})
-        modifier = saved.get(action)
-        return modifier if modifier in WHEEL_MODIFIERS else WHEEL_DEFAULTS[action]
+        modifier = saved.get(action) if isinstance(saved, dict) else None
+        if isinstance(modifier, str) and (not modifier or modifier in WHEEL_MODIFIERS):
+            return modifier
+        return WHEEL_DEFAULTS[action]
 
     def set_wheel_modifier(self, action, modifier):
         other = 'pan' if action == 'zoom' else 'zoom'
         bindings = {key: self.wheel_modifier(key) for key in WHEEL_DEFAULTS}
-        if bindings[other] == modifier:
+        if modifier and bindings[other] == modifier:
             bindings[other] = bindings[action]
         bindings[action] = modifier
         self.preferences['review_timeline_wheel'] = bindings
@@ -58,9 +60,9 @@ class ReviewTimeline(HomeTimeline):
             angle = event.angleDelta()
             steps = (angle.y() or angle.x()) / 120
         modifiers = event.modifiers()
-        if steps and self.duration and modifiers == WHEEL_MODIFIERS[self.wheel_modifier('zoom')]:
+        if steps and self.duration and modifiers == WHEEL_MODIFIERS.get(self.wheel_modifier('zoom')):
             self.set_zoom(self.zoom * 1.25 ** steps, anchor=self.seconds_at(event.position().x()))
-        elif steps and self.duration and modifiers == WHEEL_MODIFIERS[self.wheel_modifier('pan')]:
+        elif steps and self.duration and modifiers == WHEEL_MODIFIERS.get(self.wheel_modifier('pan')):
             self.set_view_start(round((self.view_start - self.span * .12 * steps) * 1000))
             self.viewChanged.emit()
         else:

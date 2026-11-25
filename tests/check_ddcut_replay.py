@@ -132,6 +132,10 @@ class ReplayDiagnosticsTests(unittest.TestCase):
         self.assertAlmostEqual(timeline.x_for(100), point.x())
         wheel(-120, Qt.ShiftModifier)
         self.assertEqual(timeline.view_start, 0)
+        timeline.set_wheel_modifier('zoom', '')
+        for modifier in (Qt.AltModifier, Qt.NoModifier):
+            wheel(120, modifier)
+            self.assertEqual(timeline.zoom, .5)
         QTest.mouseClick(timeline, Qt.LeftButton, pos=QPoint(round(timeline.track().right() - 10), 20))
         self.assertFalse(targets)
 
@@ -737,14 +741,28 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(self.hub.preferences['review_sc_enabled'])
                 self.assertTrue(view.review_chat_popup.sc_toggle.isChecked())
                 self.assertFalse(hasattr(view, 'review_sc'))
-                zoom = settings.wheel_shortcuts['zoom']
                 settings.navigation.setCurrentRow(3)
                 settings.subnavigation.setCurrentRow(2)
                 self.assertEqual(settings.subnavigation.currentItem().text(), '快捷键')
+                shortcuts = settings.settings_pages.currentWidget()
+                zoom = shortcuts.wheel_edits['zoom']
+                pan = shortcuts.wheel_edits['pan']
                 self.assertTrue(zoom.isVisible())
-                zoom.setCurrentIndex(zoom.findData('Shift'))
-                self.assertEqual(settings.wheel_shortcuts['pan'].currentData(), 'Alt')
+                self.assertEqual(zoom.objectName(), shortcuts.edits['mark'].objectName())
+                self.assertEqual(zoom.width(), shortcuts.edits['mark'].width())
+                zoom.setFocus()
+                QTest.keyClick(zoom, Qt.Key_Shift)
+                self.assertEqual(pan.text(), 'Alt + 滚轮')
                 self.assertEqual(self.hub.preferences['review_timeline_wheel'], {'zoom': 'Shift', 'pan': 'Alt'})
+                QTest.keyClick(zoom, Qt.Key_Delete)
+                self.assertEqual(zoom.text(), '')
+                self.assertEqual(view.timeline.wheel_modifier('zoom'), '')
+                next(button for button in shortcuts.findChildren(QPushButton)
+                     if button.accessibleName() == '恢复素材预览时间轴的时间轴缩放快捷键').click()
+                self.assertEqual(zoom.text(), 'Alt + 滚轮')
+                self.assertEqual(pan.text(), '')
+                stored = json.loads(self.hub.state_file.read_text(encoding='utf-8'))['preferences']
+                self.assertEqual(stored['review_timeline_wheel'], {'zoom': 'Alt', 'pan': ''})
                 view.home.plugin_settings.click()
                 self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [settings])
                 QTest.mouseClick(view.review_settings, Qt.LeftButton)
