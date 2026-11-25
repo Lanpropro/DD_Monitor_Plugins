@@ -308,6 +308,11 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual(view.category.value(), 'archive')
             view.show_home()
             panel = view.recording_panel
+            self.assertFalse(view.home.import_button.text())
+            self.assertEqual(view.home.import_button.accessibleName(), '导入录像')
+            with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=('', '')) as pick:
+                QTest.mouseClick(view.home.import_button, Qt.LeftButton)
+                pick.assert_called_once()
             for mode in ('dark', 'light'):
                 ui.theme.apply(mode)
                 host.setStyleSheet(ui.theme.qss())
@@ -320,6 +325,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(panel.rows[1].action.accessibleName().startswith('回看'))
                 self.assertTrue(panel.rows[0].action.accessibleName().startswith('回看'))
                 self.assertIsNone(panel.rows[-1].action)
+                status = panel.rows[-1].findChild(ui.QLabel, 'replayOverviewStatus')
+                self.assertEqual(status.text(), '监控中')
                 self.assertTrue(panel.rows[0].elapsed.isVisible())
                 self.assertRegex(panel.rows[0].elapsed.text(), r'^00:02:\d{2}$')
                 self.assertTrue(panel.rows[0].rect().contains(panel.rows[0].elapsed.geometry()))
@@ -335,6 +342,14 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual([tile.value.text() for tile in view.home.tiles[:2]], ['6 项', '2 项'])
                 self.assertTrue(view.header_title.isVisible())
                 self.assertTrue(all(action.isVisible() and action.height() >= 50 for action in view.shortcuts.buttons))
+                icons = [tile.layout().itemAt(0).widget() for tile in view.home.tiles]
+                accent = ui.theme.qcolor(ui.theme.ACCENT).getRgb()[:3]
+                for icon in (*icons, view.shortcuts.buttons[0].icon, view.home.import_button.layout().itemAt(0).widget()):
+                    pixels = icon.grab().toImage()
+                    colors = (pixels.pixelColor(x, y).getRgb()[:3] for x in range(pixels.width())
+                              for y in range(pixels.height()))
+                    self.assertTrue(any(max(abs(a - b) for a, b in zip(color, accent)) <= 6 for color in colors),
+                                    (mode, icon.kind))
                 self.assertEqual(len(panel.records), 8)
                 self.assertEqual(panel.records[-2][0]['room']['uname'], '未上墙监控')
                 self.assertIsNone(panel.records[-2][3])

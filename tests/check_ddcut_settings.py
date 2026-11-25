@@ -320,12 +320,18 @@ class SettingsTests(unittest.TestCase):
                         for x, y in (*clear_points, card_point)]
 
             follow = dashboard_pixels()
+            controls = (home.shortcuts.buttons[0], home.import_button, home.kind)
+
+            def control_pixels():
+                return [control.grab().toImage().pixelColor(13, 6) for control in controls]
+
             dialog.material.setCurrentIndex(dialog.material.findData('glass'))
             self.assertTrue(dialog.opacity.isEnabled())
             dialog.opacity.setValue(0)
             bare_glass = dashboard_pixels()
             self.assertEqual(bare_glass[:2], follow[:2])
             self.assertEqual(bare_glass[-1], background.pixelColor(0, 0))
+            glass_controls = control_pixels()
             dialog.opacity.setValue(41)
             self.assertEqual(home.card_material.opacity, 41)
             self.assertTrue(dialog.property('settings_glass_enabled'))
@@ -338,6 +344,7 @@ class SettingsTests(unittest.TestCase):
             solid = dashboard_pixels()
             self.assertEqual(solid[:2], follow[:2])
             self.assertIn(solid[-1], (theme.qcolor(theme.CONTENT), theme.qcolor(theme.CONTENT_HOVER)))
+            self.assertTrue(all(a != b for a, b in zip(glass_controls, control_pixels())))
             self.assertTrue(home.card_material.image.isNull())
             self.assertFalse(dialog.property('settings_glass_enabled'))
             dialog.material.setCurrentIndex(dialog.material.findData('glass'))

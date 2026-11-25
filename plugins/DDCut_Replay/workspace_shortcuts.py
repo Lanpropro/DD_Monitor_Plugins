@@ -1,6 +1,6 @@
 """Icon-led entries on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from ddm import theme
@@ -8,10 +8,10 @@ from ddm.ui import ActionButton
 
 
 class ShortcutIcon(QWidget):
-    def __init__(self, kind, tone='ACCENT'):
+    def __init__(self, kind, *, surface=True):
         super().__init__()
         self.kind = kind
-        self.tone = tone
+        self.surface = surface
         self.setFixedSize(32, 32)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
@@ -19,12 +19,10 @@ class ShortcutIcon(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        color = theme.qcolor(getattr(theme, self.tone))
-        fill = theme.qcolor(theme.ACCENT_SOFT) if self.tone == 'ACCENT' else QColor(color)
-        if self.tone != 'ACCENT':
-            fill.setAlpha(42)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(QRectF(self.rect()), 7, 7)
+        color = theme.qcolor(theme.ACCENT)
+        if self.surface:
+            painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
+            painter.drawRoundedRect(QRectF(self.rect()), 7, 7)
         painter.translate(7, 7)
         painter.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
@@ -67,6 +65,10 @@ class ShortcutIcon(QWidget):
             painter.drawRoundedRect(QRectF(1.5, 3, 15, 12), 2, 2)
             lines((5, 9), (12, 9), (9, 6))
             lines((12, 9), (9, 12))
+        elif self.kind == 'upload':
+            lines((4, 8), (9, 3), (14, 8))
+            lines((9, 3), (9, 12))
+            lines((2, 11), (2, 15), (16, 15), (16, 11))
         elif self.kind == 'settings':
             for y, knob in ((4, 6), (9, 12), (14, 7)):
                 lines((2, y), (knob - 2, y))

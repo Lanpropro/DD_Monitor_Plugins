@@ -324,19 +324,6 @@ class Workspace(QWidget):
             }}
             QLabel#replayHomePlaceholder {{background: {stage}; color: {theme.TEXT3};}}
             QLabel#replayHomeFeedback {{color: {theme.ACCENT};}}
-            QPushButton#replayMonitorOverflow {{
-                background: {panel}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px; padding: 0;
-            }}
-            QPushButton#replayMonitorOverflow:hover, QPushButton#replayMonitorOverflow:focus {{
-                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
-            }}
-            QPushButton#replayCompactRecordingAction {{
-                background: {theme.CONTENT_HOVER}; color: {theme.ERROR};
-                border: 1px solid {theme.BORDER}; border-radius: 6px; padding: 2px 5px;
-            }}
-            QPushButton#replayCompactRecordingAction:hover, QPushButton#replayCompactRecordingAction:focus {{
-                border-color: {theme.ACCENT};
-            }}
             QLabel#replayOverviewValue {{
                 color: {theme.TEXT1}; font-size: 23px; font-weight: 650;
             }}
@@ -378,14 +365,6 @@ class Workspace(QWidget):
             QLabel#replayMediaTitle {{
                 color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 600;
             }}
-            QPushButton#replayWorkspaceShortcut {{
-                background: {theme.CONTENT}; border: 1px solid {theme.BORDER_STRONG};
-                border-radius: {theme.RADIUS_MD}px; padding: 0;
-            }}
-            QPushButton#replayWorkspaceShortcut:hover, QPushButton#replayWorkspaceShortcut:focus {{
-                background: {theme.CONTENT_HOVER}; border-color: {theme.ACCENT};
-            }}
-            QPushButton#replayWorkspaceShortcut:pressed {{background: {theme.ACCENT_SOFT};}}
             QLabel#replayShortcutText {{color: {theme.TEXT1}; font-size: {theme.FONT_BODY}px; font-weight: 600;}}
             QLabel#replayShortcutArrow {{color: {theme.TEXT2}; font-size: {theme.FONT_HEADING}px;}}
             QListWidget#replayMaterialList {{

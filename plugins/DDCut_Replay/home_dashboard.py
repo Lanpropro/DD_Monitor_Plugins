@@ -14,7 +14,7 @@ from ddm.ui.progress import SettingsProgressBar
 from .library_data import human_size
 from .library_widgets import MediaCard, MediaGrid, media_kind
 from .home_review import HomeReview
-from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance
+from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance, overview_controls_style
 from .recording_home import RecordingPanel
 from .timeline import timecode
 from .workspace_shortcuts import ShortcutIcon, WorkspaceShortcuts
@@ -38,7 +38,7 @@ def action(text, callback, box, *, primary=False):
 
 
 class OverviewMetric(ActionButton):
-    def __init__(self, material, title, icon, tone, opened):
+    def __init__(self, material, title, icon, opened):
         super().__init__()
         self.material = material
         material.cards.append(self)
@@ -50,7 +50,7 @@ class OverviewMetric(ActionButton):
         row = QHBoxLayout(self)
         row.setContentsMargins(12, 5, 12, 5)
         row.setSpacing(12)
-        row.addWidget(ShortcutIcon(icon, tone))
+        row.addWidget(ShortcutIcon(icon))
         labels = QVBoxLayout()
         labels.setSpacing(1)
         caption = ElidedLabel(title)
@@ -111,12 +111,12 @@ class RecordingHome(QScrollArea):
         self.metrics.setSpacing(8)
         self.recording_panel = RecordingPanel(view.open_recording_task)
         self.tiles = [OverviewMetric(self.card_material, *item) for item in (
-            ('正在录制', 'record', 'ERROR', lambda: self.recording_panel.show_all('recording')),
-            ('正在监控', 'monitor', 'SUCCESS', lambda: self.recording_panel.show_all('monitoring')),
-            ('录制磁盘剩余', 'disk', 'WARNING', self.show_disk),
-            ('已索引素材占用', 'archive', 'ACCENT', lambda: view.browse_library('archive')),
-            ('录像已知时长', 'clock', 'ACCENT', lambda: view.browse_library('archive')),
-            ('已生成切片', 'cut', 'ACCENT', lambda: view.browse_library('clip')),
+            ('正在录制', 'record', lambda: self.recording_panel.show_all('recording')),
+            ('正在监控', 'monitor', lambda: self.recording_panel.show_all('monitoring')),
+            ('录制磁盘剩余', 'disk', self.show_disk),
+            ('已索引素材占用', 'archive', lambda: view.browse_library('archive')),
+            ('录像已知时长', 'clock', lambda: view.browse_library('archive')),
+            ('已生成切片', 'cut', lambda: view.browse_library('clip')),
         )]
         box.addLayout(self.metrics)
 
@@ -153,7 +153,16 @@ class RecordingHome(QScrollArea):
         heading = QHBoxLayout()
         heading.addWidget(TitleLabel('最近素材'))
         heading.addStretch()
-        action('导入录像', view.import_media, heading)
+        self.import_button = ActionButton()
+        self.import_button.setObjectName('replayOverviewUpload')
+        self.import_button.setAccessibleName('导入录像')
+        self.import_button.setToolTip('导入本地录像')
+        self.import_button.setFixedSize(max(32, theme.CONTROL_HEIGHT), max(32, theme.CONTROL_HEIGHT))
+        upload = QHBoxLayout(self.import_button)
+        upload.setContentsMargins(0, 0, 0, 0)
+        upload.addWidget(ShortcutIcon('upload', surface=False), 0, Qt.AlignCenter)
+        self.import_button.clicked.connect(view.import_media)
+        heading.addWidget(self.import_button)
         self.show_watch = NavigationButton('显示快捷回看', 'layout')
         self.show_watch.clicked.connect(lambda: view.set_home_watch_visible(True))
         heading.addWidget(self.show_watch)
@@ -167,7 +176,10 @@ class RecordingHome(QScrollArea):
         self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         filters.addWidget(self.search, 1)
         self.kind = QComboBox()
+        self.kind.setObjectName('replayOverviewType')
         self.kind.setAccessibleName('最近素材类型')
+        self.kind.setCursor(Qt.PointingHandCursor)
+        self.kind.setFixedHeight(max(32, theme.CONTROL_HEIGHT))
         for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
                            ('replay', '即时重放'), ('local', '本地视频')):
             self.kind.addItem(label, key)
@@ -210,6 +222,9 @@ class RecordingHome(QScrollArea):
         material, opacity, placement = overview_appearance(self.view.hub.preferences)
         self.lower.setDirection(QBoxLayout.RightToLeft if placement == 'watch' else QBoxLayout.LeftToRight)
         self.card_material.set_material(material, opacity)
+        control_style = overview_controls_style(material)
+        if control_style != self.styleSheet():
+            self.setStyleSheet(control_style)
 
     def fit(self):
         width = self.viewport().width()

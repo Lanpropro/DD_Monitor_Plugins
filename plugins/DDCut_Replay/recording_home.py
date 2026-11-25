@@ -23,6 +23,8 @@ class RecordingRow(QFrame):
         room = entry['room']
         self.start = entry['created_at']
         self.opened = opened if action else None
+        self.setProperty('compactOverview', compact)
+        self.setProperty('overviewAction', bool(self.opened))
         if self.opened:
             self.setCursor(Qt.PointingHandCursor)
         row = QHBoxLayout(self)
@@ -34,7 +36,7 @@ class RecordingRow(QFrame):
         title = room.get('uname') or room.get('title') or '未命名直播间'
         if entry['state'] == 'recording':
             avatar = FollowAvatar(title, 2, size=portrait.width(), ring_margin=margin,
-                                  recording_color=theme.PINK, parent=portrait)
+                                  recording_color=theme.ACCENT if compact else theme.PINK, parent=portrait)
             avatar.set_recording_state('recording')
         else:
             avatar = Avatar(title, 2, size=size, parent=portrait)
@@ -77,6 +79,9 @@ class RecordingRow(QFrame):
             self.action.setToolTip(action + ' · ' + title)
             self.action.clicked.connect(opened)
             status.addWidget(self.action, 0, Qt.AlignRight)
+        elif compact:
+            badge = QLabel(STATUS_LABELS[entry['state']], objectName='replayOverviewStatus')
+            status.addWidget(badge, 0, Qt.AlignRight)
         else:
             status.addWidget(monitor_status_badge(entry['state']), 0, Qt.AlignRight)
         status.addWidget(self.elapsed, 0, Qt.AlignRight)
@@ -110,7 +115,7 @@ class MonitorOverflow(ActionButton):
         self.content.setContentsMargins(7, 4, 7, 4)
         self.content.setSpacing(4)
         self.stack = None
-        self.count = QLabel(objectName='BadgeOff')
+        self.count = QLabel(objectName='replayOverviewStatus')
         self.count.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.content.addWidget(self.count)
         self.setFixedHeight(44)

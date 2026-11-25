@@ -19,6 +19,38 @@ def overview_appearance(preferences):
             'watch' if placement == 'watch' else 'library')
 
 
+def overview_controls_style(material):
+    color = theme.qcolor(theme.CONTENT_HOVER)
+    rgb = f'{color.red()}, {color.green()}, {color.blue()}'
+    fill, hover = ((f'rgba({rgb}, 87)', f'rgba({rgb}, 179)') if material == 'glass'
+                   else (color.name(), theme.qcolor(theme.ELEVATED).name()))
+    return f'''
+        #replayRecordingRow[compactOverview="true"], #replayWorkspaceShortcut,
+        #replayMonitorOverflow, #replayOverviewUpload, #replayOverviewType {{
+            background: {fill}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
+            padding: 0;
+        }}
+        #replayOverviewType {{padding-left: 9px; padding-right: 6px;}}
+        #replayOverviewType::drop-down {{subcontrol-origin: padding;}}
+        #replayRecordingRow[compactOverview="true"][overviewAction="true"]:hover,
+        #replayWorkspaceShortcut:hover, #replayWorkspaceShortcut:focus, #replayMonitorOverflow:hover,
+        #replayMonitorOverflow:focus, #replayOverviewUpload:hover, #replayOverviewUpload:focus,
+        #replayOverviewType:hover, #replayOverviewType:focus, #replayOverviewType:on {{
+            background: {hover}; border-color: {theme.ACCENT};
+        }}
+        #replayWorkspaceShortcut:pressed, #replayMonitorOverflow:pressed, #replayOverviewUpload:pressed {{
+            background: {theme.ACCENT_SOFT};
+        }}
+        #replayOverviewStatus, #replayCompactRecordingAction {{
+            color: {theme.ACCENT}; background: {theme.ACCENT_SOFT}; border: 1px solid transparent;
+            border-radius: 6px; padding: 2px 5px;
+        }}
+        #replayCompactRecordingAction:hover, #replayCompactRecordingAction:focus {{
+            border-color: {theme.ACCENT};
+        }}
+    '''
+
+
 class OverviewCardMaterial(QObject):
     def __init__(self, context, canvas):
         super().__init__(canvas)
