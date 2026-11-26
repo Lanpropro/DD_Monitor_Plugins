@@ -1785,7 +1785,8 @@ class Workspace(QWidget):
                     room = {'room_id': monitor['room_id'], 'uname': monitor['name'], 'platform': monitor['platform']}
                     state = monitor['state']
                     entry = {'room': room, 'state': state, 'created_at': 0,
-                             'display_room_id': monitor.get('display_room_id'), 'account_id': monitor.get('account_id')}
+                             'display_room_id': monitor.get('display_room_id'), 'account_id': monitor.get('account_id'),
+                             'live': monitor.get('live')}
                     room_label = f"房间号 {monitor['display_room_id'] or monitor['room_id']}"
                     label = '录制启动失败' if state == 'failed' else STATES[state]
                     records.append((entry, room_label, label, None))

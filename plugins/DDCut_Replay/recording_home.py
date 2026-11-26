@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
-from ddm import theme
+from ddm import streamer_monitor_panel, theme
 from ddm.avatar_widgets import Avatar, FollowAvatar
 from ddm.room_artwork import room_platform
 from ddm.sidebar_navigation import NavigationButton
@@ -63,8 +63,6 @@ class RecordingRow(QFrame):
         label.setToolTip(identifier)
         identity.addWidget(label)
         row.addLayout(identity, 1)
-        self.setToolTip(' · '.join(filter(None, (title, identifier, mode if action else '', state))))
-
         self.action = None
         self.elapsed = QLabel(objectName='AppSubtitle')
         self.elapsed.setAccessibleName('录制时长')
@@ -72,18 +70,25 @@ class RecordingRow(QFrame):
         status = QVBoxLayout()
         status.setSpacing(1)
         status.setAlignment(Qt.AlignVCenter)
+        room_state, live = entry['state'], entry.get('live')
+        apply_badge = getattr(streamer_monitor_panel, 'apply_monitor_status_badge', None)
         if compact and action:
-            self.action = ActionButton(STATUS_LABELS[entry['state']])
+            self.action = ActionButton(STATUS_LABELS[room_state])
             self.action.setObjectName('replayCompactRecordingAction')
             self.action.setAccessibleName(action + ' · ' + title)
             self.action.setToolTip(action + ' · ' + title)
             self.action.clicked.connect(opened)
-            status.addWidget(self.action, 0, Qt.AlignRight)
+            self.status = self.action
         elif compact:
-            badge = QLabel(STATUS_LABELS[entry['state']], objectName='replayOverviewStatus')
-            status.addWidget(badge, 0, Qt.AlignRight)
+            self.status = QLabel(STATUS_LABELS[room_state], objectName='replayOverviewStatus')
         else:
-            status.addWidget(monitor_status_badge(entry['state']), 0, Qt.AlignRight)
+            self.status = (monitor_status_badge(room_state, live=live) if apply_badge
+                           else monitor_status_badge(room_state))
+        if compact and apply_badge:
+            apply_badge(self.status, room_state, live=live)
+        detail = self.status.accessibleDescription() if apply_badge else state
+        self.setToolTip(' · '.join(filter(None, (title, identifier, mode if action else '', detail))))
+        status.addWidget(self.status, 0, Qt.AlignRight)
         status.addWidget(self.elapsed, 0, Qt.AlignRight)
         row.addLayout(status)
         if not compact and action:

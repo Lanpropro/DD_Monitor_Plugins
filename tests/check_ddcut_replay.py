@@ -27,7 +27,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QImage, QKeySequence, QPalette, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QPalette, QWheelEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
@@ -52,6 +52,41 @@ FFMPEG = shutil.which('ffmpeg')
 def wait_job(job):
     job.future.result(timeout=40)
     return job
+
+
+class RecordingOverviewStatusTests(unittest.TestCase):
+    def test_home_and_details_share_three_status_badges(self):
+        recording_row = sys.modules['ddcut_test_plugin.recording_home'].RecordingRow
+        self.addCleanup(ui.theme.apply, ui.theme.mode())
+        for kind, live, label, color in (
+                ('monitoring', False, '监控中', '#006fa3'),
+                ('monitoring', True, '直播中', '#48549a'),
+                ('recording', True, '录制中', '#fb7299')):
+            for compact in (False, True):
+                with self.subTest(kind=kind, live=live, compact=compact):
+                    entry = dict(room=dict(uname='监控示例'), state=kind, live=live, created_at=0)
+                    opened = []
+                    row = recording_row(entry, '', label, '回看' if kind == 'recording' else None,
+                                        lambda: opened.append(True), compact=compact)
+                    try:
+                        row.setAttribute(Qt.WA_DontShowOnScreen)
+                        row.resize(222, 50)
+                        row.show()
+                        for mode in ('dark', 'light'):
+                            ui.theme.apply(mode)
+                            APP.processEvents()
+                            self.assertEqual(row.status.text(), label)
+                            badge = row.status.grab().toImage()
+                            self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor(color))
+                        if compact and kind == 'recording':
+                            self.assertIs(row.status, row.action)
+                            self.assertTrue(row.action.accessibleName().startswith('回看'))
+                        if kind == 'recording':
+                            QTest.mouseClick(row.action, Qt.LeftButton)
+                            self.assertEqual(opened, [True])
+                    finally:
+                        row.close()
+                        row.deleteLater()
 
 
 class ReplayDiagnosticsTests(unittest.TestCase):
@@ -289,6 +324,7 @@ class DDCutReplayTests(unittest.TestCase):
         monitors = [dict(room_id=room, name=name, platform='bilibili', display_room_id=room, state=state)
                     for room, name, state in [('0', '已有录制', 'monitoring'), ('offwall', '未上墙监控', 'monitoring'),
                                                ('pending', '准备录制', 'preparing')]]
+        monitors[1]['live'] = True
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
             service=SimpleNamespace(sources=lambda: data, monitoring_status=lambda: monitors, options=lambda: {}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
@@ -326,7 +362,9 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(panel.rows[0].action.accessibleName().startswith('回看'))
                 self.assertIsNone(panel.rows[-1].action)
                 status = panel.rows[-1].findChild(ui.QLabel, 'replayOverviewStatus')
-                self.assertEqual(status.text(), '监控中')
+                self.assertEqual(status.text(), '直播中')
+                badge = status.grab().toImage()
+                self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor('#48549a'))
                 self.assertTrue(panel.rows[0].elapsed.isVisible())
                 self.assertRegex(panel.rows[0].elapsed.text(), r'^00:02:\d{2}$')
                 self.assertTrue(panel.rows[0].rect().contains(panel.rows[0].elapsed.geometry()))
