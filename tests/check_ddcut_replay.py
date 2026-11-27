@@ -312,6 +312,21 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertIn('编码', job.message)
         self.assertFalse(list((self.root / 'review').glob('*.mkv')))
 
+    def test_first_open_keeps_cached_library_when_sources_fail(self):
+        host = QMainWindow()
+        self.hub.add_entry(self.entry)
+        def unavailable():
+            raise RuntimeError('source unavailable')
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=unavailable), preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        try:
+            self.assertEqual(view.library.count(), 1)
+            self.assertEqual(view.status.text(), 'source unavailable')
+        finally:
+            view.close()
+            host.close()
+
     def test_workspace_uses_host_components_and_readable_rows(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)

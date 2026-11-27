@@ -1811,8 +1811,8 @@ class Workspace(QWidget):
                     label = '录制启动失败' if state == 'failed' else STATES[state]
                     records.append((entry, room_label, label, None))
             self.home.set_sources(tuple(records))
-            self.refresh_library()
         self.guard(refresh)
+        self.guard(self.refresh_library)
 
     def open_recording_task(self, source_id, session_id):
         entry = self.active_sources.get(source_id)
