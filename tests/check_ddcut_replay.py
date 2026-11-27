@@ -329,6 +329,8 @@ class DDCutReplayTests(unittest.TestCase):
             service=SimpleNamespace(sources=lambda: data, monitoring_status=lambda: monitors, options=lambda: {}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
         view = ui.Workspace(owner)
+        self.assertIsNone(view.project_editor)
+        self.assertIsNone(view.cover_editor)
         host.setCentralWidget(view)
         host.resize(2048, 1152)
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],

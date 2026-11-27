@@ -280,7 +280,7 @@ class LibraryTools(QObject):
                 paths.update(Path(path) for path in self.hub.preferences.get('project_paths', []) if Path(path).is_file())
                 editor = self.view.project_editor
                 references = []
-                if editor.document:
+                if editor is not None and editor.document:
                     references.extend(editor.document.data['media'])
                 for path in paths:
                     references.extend(read_project(path)['media'])

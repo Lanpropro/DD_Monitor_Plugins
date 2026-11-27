@@ -226,7 +226,8 @@ class DDCutReplay(api.Plugin):
             self.action.setChecked(False)
             QMessageBox.information(self.context.window, '需要配套开发版本', '本体缺少嵌入式工作区接口，请更新配套本体。')
             return
-        if self.workspace is None:
+        first_open = self.workspace is None
+        if first_open:
             self.workspace = Workspace(self)
             self.workspace.closed.connect(self._workspace_closed)
         workspace = self.workspace
@@ -246,7 +247,8 @@ class DDCutReplay(api.Plugin):
             workspace.activateWindow()
         if independent or show_embedded(workspace):
             self.action.setChecked(True)
-            workspace.refresh_sources()
+            if not first_open:
+                workspace.refresh_sources()
             workspace.scan()
             workspace.show_home()
         else:

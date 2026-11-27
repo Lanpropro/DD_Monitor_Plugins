@@ -104,9 +104,9 @@ class StyleTests(unittest.TestCase):
         data['render'] = dict(width=320, height=180, fps=20)
         doc = project.ProjectDocument(hub.root/'projects/styled.ddcut.json', data)
         doc.save()
-        editor = view.project_editor
         try:
             view.open_project_document(project.ProjectDocument(doc.path))
+            editor = view.project_editor
             editor.add_text()
             identity = editor.selected_id
             editor.text.setPlainText('样式验证\n第二行')

@@ -218,6 +218,7 @@ class Workspace(QWidget):
         self.task_signature = None
         self.setObjectName('replayWorkspace')
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.apply_workspace_stylesheet()
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 12, 16, 10)
         root.setSpacing(10)
@@ -280,11 +281,14 @@ class Workspace(QWidget):
         self.preview_timer.timeout.connect(self.tick_preview)
         self.preview_timer.start()
         self.refresh_sources()
-        self.refresh_library()
-        self.apply_theme()
+        self.apply_control_palette()
         theme.signals().changed.connect(self.apply_theme)
 
     def apply_theme(self, *_):
+        self.apply_workspace_stylesheet()
+        self.apply_control_palette()
+
+    def apply_workspace_stylesheet(self):
         # Buttons, tabs, hints, inputs and marker lists use the host's components.
         # Media cards, the task table and time input need styles absent from host QSS.
         panel = theme.CONTENT
@@ -417,6 +421,8 @@ class Workspace(QWidget):
             #replayWorkspace #replayStatus {{color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;}}
             #replayWorkspace #replayTasks {{background: {theme.CONTENT}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;}}
         ''')
+
+    def apply_control_palette(self):
         from PySide6.QtGui import QPalette
         palette = self.timeline.palette()
         palette.setColor(QPalette.Text, theme.qcolor(theme.TEXT1))
@@ -840,7 +846,6 @@ class Workspace(QWidget):
         middle.setFocusPolicy(Qt.StrongFocus)
 
     def build_projects(self):
-        from .project_editor import ProjectEditor
         self.project_page = QWidget()
         box = QVBoxLayout(self.project_page)
         box.setContentsMargins(0, 0, 0, 0)
@@ -871,19 +876,18 @@ class Workspace(QWidget):
         row.addStretch()
         box.addLayout(row)
         self.library_review.addWidget(self.project_page)
-        self.project_editor = ProjectEditor(self)
-        self.project_editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.project_editor.backRequested.connect(self.show_projects)
-        self.library_review.addWidget(self.project_editor)
-        from .cover_editor import CoverEditor
-        self.cover_editor = CoverEditor(self)
-        self.cover_editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.cover_editor.backRequested.connect(self.return_from_cover)
-        self.library_review.addWidget(self.cover_editor)
+        self.project_editor = None
+        self.cover_editor = None
 
     def open_cover(self):
         if self.library_review.currentWidget() is self.cover_editor:
             return
+        if self.cover_editor is None:
+            from .cover_editor import CoverEditor
+            self.cover_editor = CoverEditor(self)
+            self.cover_editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            self.cover_editor.backRequested.connect(self.return_from_cover)
+            self.library_review.addWidget(self.cover_editor)
         self.cover_origin = self.library_review.currentWidget()
         project_document = None
         source = None
@@ -896,7 +900,8 @@ class Workspace(QWidget):
             self.cover_editor.open_source(source, project_document)
             if source:
                 self.cover_editor.time.setValue(self.project_editor.position if project_document else self.preview.position())
-            self.project_editor.shutdown_preview()
+            if self.project_editor is not None:
+                self.project_editor.shutdown_preview()
             self.cover_review_pause = self.preview.core.pause if self.preview.core else True
             if self.preview.core:
                 self.preview.core.pause = True
@@ -921,21 +926,25 @@ class Workspace(QWidget):
             self.show_library()
 
     def show_inputs(self):
-        self.cover_editor.shutdown()
+        if self.cover_editor is not None:
+            self.cover_editor.shutdown()
         self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
-        self.project_editor.shutdown_preview()
+        if self.project_editor is not None:
+            self.project_editor.shutdown_preview()
         self.filters.hide()
         self.library_review.setCurrentWidget(self.rtmp_page)
         self.rtmp_page.refresh()
 
     def show_projects(self):
-        self.cover_editor.shutdown()
+        if self.cover_editor is not None:
+            self.cover_editor.shutdown()
         self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
-        self.project_editor.shutdown_preview()
+        if self.project_editor is not None:
+            self.project_editor.shutdown_preview()
         self.filters.hide()
         self.library_review.setCurrentWidget(self.project_page)
         self.refresh_projects()
@@ -959,7 +968,7 @@ class Workspace(QWidget):
         rows = self.project_rows()
         if rows:
             path, data = rows[0]
-            existing = self.project_editor.document
+            existing = self.project_editor.document if self.project_editor is not None else None
             self.open_project_document(existing if existing and existing.path == path and existing.data == data
                                        else ProjectDocument(path, data))
         else:
@@ -996,6 +1005,13 @@ class Workspace(QWidget):
         self.open_project_document(document)
 
     def open_project_document(self, document):
+        if self.project_editor is None:
+            from .project_editor import ProjectEditor
+            self.project_editor = ProjectEditor(self)
+            self.project_editor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            self.project_editor.backRequested.connect(self.show_projects)
+            self.project_editor.task_button.setChecked(self.task_button.isChecked())
+            self.library_review.addWidget(self.project_editor)
         self.save_last_review()
         self.preview.stop()
         self.current, self.live_source = None, None
@@ -1028,7 +1044,8 @@ class Workspace(QWidget):
             return
         path = Path(item.data(0, Qt.UserRole))
         if QMessageBox.question(self, '删除工程', '删除此工程JSON文件？引用的视频、图片与音频会保留。') == QMessageBox.Yes:
-            self.project_editor.discard_document(path)
+            if self.project_editor is not None:
+                self.project_editor.discard_document(path)
             self.guard(lambda: path.unlink())
             paths = self.hub.preferences.get('project_paths', [])
             self.hub.preferences['project_paths'] = [entry for entry in paths if Path(entry) != path]
@@ -1103,7 +1120,8 @@ class Workspace(QWidget):
         self.task_panel.setVisible(checked)
         self.task_button.setChecked(checked)
         self.review_tasks.setChecked(checked)
-        self.project_editor.task_button.setChecked(checked)
+        if self.project_editor is not None:
+            self.project_editor.task_button.setChecked(checked)
         if checked:
             self.refresh_tasks()
             self.content.setSizes([max(480, self.width() - 350), 320])
@@ -1167,8 +1185,10 @@ class Workspace(QWidget):
             self.home.watch.set_candidate(None)
         self.pending_live = None
         self.cancel_pending_review()
-        self.cover_editor.shutdown()
-        self.project_editor.shutdown_preview()
+        if self.cover_editor is not None:
+            self.cover_editor.shutdown()
+        if self.project_editor is not None:
+            self.project_editor.shutdown_preview()
         self.library_review.setCurrentWidget(page)
         self.filters.show()
         self.update_media_layout()
@@ -2819,8 +2839,10 @@ class Workspace(QWidget):
         self.save_last_review()
         self.stop_home_review()
         self.library_tools.stop()
-        self.cover_editor.shutdown()
-        self.project_editor.shutdown_preview()
+        if self.cover_editor is not None:
+            self.cover_editor.shutdown()
+        if self.project_editor is not None:
+            self.project_editor.shutdown_preview()
         self.preview.stop()
         super().closeEvent(event)
         self.closed.emit()
@@ -2829,10 +2851,10 @@ class Workspace(QWidget):
         super().showEvent(event)
         self.library_tools.timer.start()
         self.library_tools.next_check = 0
-        if hasattr(self, 'cover_editor') and self.library_review.currentWidget() is self.cover_editor:
+        if getattr(self, 'cover_editor', None) is not None and self.library_review.currentWidget() is self.cover_editor:
             self.cover_editor.timer.start()
             return
-        if hasattr(self, 'project_editor') and self.library_review.currentWidget() is self.project_editor:
+        if getattr(self, 'project_editor', None) is not None and self.library_review.currentWidget() is self.project_editor:
             QTimer.singleShot(0, self.project_editor.request_preview)
         if self.current and self.library_review.currentWidget() is self.review_panel and self.preview.core is None:
             self.guard(lambda: self.preview.load(self.current['path']))
