@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
     context = PluginContext(manager, 'ddcut_replay')
     with patch.object(config, 'data_root', return_value=str(root)):
         plugin.on_load(context)
+        plugin.set_recording_settings_takeover(True)
         plugin.set_capture_mode('clip')
         manager.plugins.append(plugin)
         ui = sys.modules[type(plugin).__module__ + '.workspace']

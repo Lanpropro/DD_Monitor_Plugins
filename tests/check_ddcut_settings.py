@@ -100,8 +100,11 @@ class SettingsTests(unittest.TestCase):
             if self.busy:
                 raise RuntimeError('请先停止当前录制和缓存，再切换录制方式')
             self.backend = value
+        def select_for_new_sessions(factory=None):
+            self.backend = factory is not None
         self.owner.service = SimpleNamespace(set_backend_enabled=set_backend,
-            sources=lambda: [], options=lambda: {}, select_backend=lambda factory=None: set_backend(factory is not None))
+            sources=lambda: [], options=lambda: {}, select_backend=lambda factory=None: set_backend(factory is not None),
+            select_backend_for_new_sessions=select_for_new_sessions)
         self.owner.preview_server = SimpleNamespace(source_url=lambda path: path)
 
     def tearDown(self):
@@ -136,10 +139,13 @@ class SettingsTests(unittest.TestCase):
                     plugin.on_load(PluginContext(manager, 'ddcut_replay'))
                     QTest.qWait(650)
                     self.assertFalse(opened.called)
-                    self.assertEqual(plugin.capture_mode, saved or 'original')
-                    if saved is None:
-                        self.assertIs(self.host.recorder.session_factory, RecordingSession)
-                        self.assertNotIn('capture_mode', plugin.hub.preferences)
+                    self.assertEqual(plugin.capture_mode, 'original')
+                    self.assertIs(self.host.recorder.session_factory, RecordingSession)
+                    self.assertEqual(plugin.hub.preferences.get('capture_mode'), saved)
+                    if saved is not None:
+                        plugin.set_recording_settings_takeover(True)
+                        self.assertEqual(plugin.capture_mode, saved)
+                        self.assertIs(self.host.recorder.session_factory, plugin.backends[saved == 'both'])
                 finally:
                     plugin.on_unload()
         self.host.recorder.shutdown()
@@ -597,7 +603,7 @@ class SettingsTests(unittest.TestCase):
             native.deleteLater()
             view.close()
 
-    def test_plugin_owns_recording_settings_only_after_opt_in_and_keeps_capture_mode(self):
+    def test_disabling_takeover_restores_host_recording_and_keeps_plugin_preference(self):
         from ddm.plugins import PluginContext, PluginManager
         from ddcut_settings_check.home_settings import HomeSettings
         if not hasattr(PluginContext, 'create_recording_preferences_editor'):
@@ -622,9 +628,12 @@ class SettingsTests(unittest.TestCase):
             panel = settings.recording_options
             self.assertFalse(panel.takeover.isChecked())
             self.assertFalse(panel.editor.directory.isEnabled())
+            self.assertFalse(panel.mode.isEnabled())
+            with self.assertRaisesRegex(RuntimeError, '启用接管'):
+                self.owner.set_capture_mode('clip')
+            panel.takeover.setChecked(True)
             self.owner.set_capture_mode('clip')
             self.busy = True
-            panel.takeover.setChecked(True)
             APP.processEvents()
             locked = dialog.recording_page
             self.assertTrue(locked.scroll.isAncestorOf(locked.directory))
@@ -650,7 +659,14 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(panel.editor.directory.isEnabled())
             saved = json.loads(self.owner.hub.state_file.read_text(encoding='utf-8'))['preferences']
             self.assertFalse(saved['manage_host_recording_settings'])
+            self.assertEqual(saved['capture_mode'], 'clip')
+            self.assertEqual(self.owner.capture_mode, 'original')
+            self.assertEqual(panel.mode.currentData(), 'original')
+            self.assertFalse(panel.mode.isEnabled())
+            self.assertFalse(self.backend)
+            panel.takeover.setChecked(True)
             self.assertEqual(self.owner.capture_mode, 'clip')
+            self.assertTrue(panel.mode.isEnabled())
             self.assertTrue(self.backend)
         finally:
             settings.close()

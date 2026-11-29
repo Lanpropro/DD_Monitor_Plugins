@@ -92,19 +92,20 @@ class DDCutReplay(api.Plugin):
             self.service = InputRecordingService(self.service,self.inputs)
             from .deep_links import DeepLinks
             self.links = DeepLinks(self)
-            self.capture_mode = self.hub.preferences.get('capture_mode', 'original')
             from .dual_recorder import configured_backends
             self.backends = configured_backends(self.clip_options())
-            if hasattr(self.service, 'register_backend'):
-                selected = self.backends[1] if self.capture_mode == 'both' else self.backends[0]
-                self.service.register_backend(selected, enabled=self.capture_mode != 'original')
-                self._register_background_clip_backend()
             if self.takes_over_recording_settings():
                 try:
                     self.context.set_recording_settings_managed(True)
                 except RuntimeError as error:
                     self.hub.preferences['manage_host_recording_settings'] = False
                     self.context.log(str(error))
+            self.capture_mode = (self.hub.preferences.get('capture_mode', 'original')
+                                 if self.allows_capture_mode_selection() else 'original')
+            if hasattr(self.service, 'register_backend'):
+                self.service.register_backend(self.backends[self.capture_mode == 'both'],
+                                              enabled=self.capture_mode != 'original')
+                self._register_background_clip_backend()
             self.timer = QTimer(action)
             self.timer.setInterval(250)
             self.timer.timeout.connect(self.poll)
@@ -118,7 +119,20 @@ class DDCutReplay(api.Plugin):
     def set_capture_mode(self, mode):
         if mode not in ('clip', 'original', 'both'):
             raise ValueError('未知录制方式')
-        selector = getattr(self.service, 'select_backend', None)
+        if not self.allows_capture_mode_selection():
+            if mode != 'original':
+                raise RuntimeError('请先启用接管本体录制设置')
+            return
+        self._select_capture_mode(mode)
+        self.hub.preferences['capture_mode'] = mode
+        self.hub.save()
+        for panel in self.settings_panels:
+            panel.sync()
+
+    def _select_capture_mode(self, mode, *, keep_recording=False):
+        selector = getattr(self.service, 'select_backend_for_new_sessions', None) if keep_recording else None
+        if selector is None:
+            selector = getattr(self.service, 'select_backend', None)
         if selector is not None:
             if self.backends is None:
                 from .dual_recorder import configured_backends
@@ -129,10 +143,6 @@ class DDCutReplay(api.Plugin):
         else:
             self.service.set_backend_enabled(mode == 'clip')
         self.capture_mode = mode
-        self.hub.preferences['capture_mode'] = mode
-        self.hub.save()
-        for panel in self.settings_panels:
-            panel.sync()
 
     def clip_options(self):
         return dict(self.hub.preferences.get('clip_recording', {}))
@@ -166,14 +176,27 @@ class DDCutReplay(api.Plugin):
         return (hasattr(self.context, 'set_recording_settings_managed')
                 and self.hub.preferences.get('manage_host_recording_settings', False))
 
+    def allows_capture_mode_selection(self):
+        return not hasattr(self.context, 'set_recording_settings_managed') or self.takes_over_recording_settings()
+
     def set_recording_settings_takeover(self, enabled):
         previous = self.takes_over_recording_settings()
+        if enabled == previous:
+            return
+        previous_mode = self.capture_mode
+        mode = self.hub.preferences.get('capture_mode', 'original') if enabled else 'original'
         self.context.set_recording_settings_managed(enabled)
         try:
+            if mode != previous_mode:
+                self._select_capture_mode(mode, keep_recording=True)
             self.save_presentation_preference('manage_host_recording_settings', enabled)
-        except OSError:
+        except (OSError, RuntimeError):
+            if self.capture_mode != previous_mode:
+                self._select_capture_mode(previous_mode, keep_recording=True)
             self.context.set_recording_settings_managed(previous)
             raise
+        for panel in self.settings_panels:
+            panel.sync()
 
     def independent_window_enabled(self):
         return self.hub.preferences.get('independent_window', False)

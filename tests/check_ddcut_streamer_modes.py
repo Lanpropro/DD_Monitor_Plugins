@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-streamer-modes-') as directory:
             assert old_clip is plugin.backends[0]
             plugin.set_clip_options(dict(directory=str(clip_dir), segment_seconds=1, danmaku=False))
             assert recorder.background_clip_factory is plugin.backends[0] is not old_clip
+            plugin.set_recording_settings_takeover(True)
             plugin.set_capture_mode('both')
             clip = BackgroundRecordingSource({'room_id': '1001', 'uname': 'Clip'}, None, recording_mode='clip')
             native = BackgroundRecordingSource({'room_id': '1002', 'uname': 'Native'}, None, recording_mode='normal')
@@ -84,7 +85,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-streamer-modes-') as directory:
             view._is_original_source = lambda row: Workspace._is_original_source(view, row)
             Workspace.prepare_review(view, entry)
             view.open_recording.assert_called_once_with(entry)
-            assert view._is_original_source({**entry, 'recording_mode': 'normal'})
+            assert entry['active_recording_mode'] == 'clip'
+            assert view._is_original_source({**entry, 'active_recording_mode': 'normal'})
             archive = Path(recorder.sessions[clip].review_info()['path']).with_name('recording.json')
             recorder.stop(clip, confirmed_offline=True)
             recorder.stop(native, confirmed_offline=True)

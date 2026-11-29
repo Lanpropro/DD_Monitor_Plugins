@@ -158,6 +158,7 @@ class HighlightTests(unittest.TestCase):
                 plugin.on_load(PluginContext(manager, 'ddcut_replay'))
                 manager.plugins.append(plugin)
                 try:
+                    plugin.set_recording_settings_takeover(True)
                     plugin.set_capture_mode('clip')
                     self.assertTrue(host.recorder.start(tile_object, recording=True))
                     session = host.recorder.sessions[tile_object]

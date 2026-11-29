@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
         plugin.on_load(PluginContext(manager, 'ddcut_replay'))
         try:
             assert plugin.capture_mode == 'original' and host.recorder.supports_replay
+            plugin.set_recording_settings_takeover(True)
             plugin.set_capture_mode('clip')
             assert not host.recorder.supports_replay
             assert not host.recorder.start(tile, recording=False)
@@ -94,6 +95,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
             else:
                 raise AssertionError('Mode changed during recording')
             assert not host.recorder.save_replay(tile)
+            plugin.set_recording_settings_takeover(False)
+            assert plugin.capture_mode == 'original'
+            assert plugin.hub.preferences['capture_mode'] == 'clip'
+            assert host.recorder.sessions[tile] is session and not session.stopping
+            row, = plugin.service.sources()
+            assert row['active_recording_mode'] == 'clip'
             info = session.review_info()
             assert all(value in Path(info['path']).name for value in ('哔哩哔哩', '本地主播', '本地直播标题', '123456'))
             assert Path(info['cover_path']).is_file() and Path(info['avatar_path']).is_file()
@@ -108,9 +115,11 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
             assert '#EXT-X-ENDLIST' in Path(saved['path']).read_text(encoding='utf-8')
 
             tile.room.pop('platform')  # Bilibili rooms also arrive as numeric IDs without a platform field.
-            plugin.set_capture_mode('original')
             assert host.recorder.session_factory is RecordingSession and host.recorder.supports_replay
             assert host.recorder.start(tile, recording=True)
+            assert type(host.recorder.sessions[tile]) is RecordingSession
+            row, = plugin.service.sources()
+            assert row['active_recording_mode'] == 'normal'
             time.sleep(2.5)
             host.recorder.stop(tile)
             until(lambda: tile not in host.recorder.sessions and not host.recorder.exports)
@@ -139,6 +148,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
             # Both outputs share one FFmpeg input; native encoding stays independent.
             clip_folder = data / 'independent-clips'
             plugin.set_clip_options(dict(directory=str(clip_folder), segment_seconds=1, danmaku=True))
+            plugin.set_recording_settings_takeover(True)
+            assert plugin.capture_mode == 'clip'
             plugin.set_capture_mode('both')
             host.settings.update(recording_codec='h264', recording_encoder='cpu', recording_fps=12)
             before_originals = set((data / 'recordings').glob('*.mp4'))
@@ -221,11 +232,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-modes-') as directory:
             assert json.loads(Path(final_info['path']).with_name('recording.json').read_text(encoding='utf-8'))['complete']
             assert not host.recorder.sessions
             host.recorder.timer.start()
-            plugin.set_capture_mode('original')
+            plugin.set_recording_settings_takeover(False)
             plugin.on_unload()
             plugin = plugin_module.DDCutReplay()
             plugin.on_load(PluginContext(manager, 'ddcut_replay'))
             assert plugin.capture_mode == 'original' and host.recorder.session_factory is RecordingSession
+            assert plugin.hub.preferences['capture_mode'] == 'both'
         finally:
             plugin.on_unload()
             host.recorder.shutdown()

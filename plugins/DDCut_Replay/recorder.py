@@ -21,6 +21,7 @@ from ddm.danmaku_content import content_runs
 
 class ReplayRecordingSession(RecordingSession):
     supports_replay = False
+    recording_mode = 'clip'
     clip_options = {}
     def __init__(self, tile, settings, recording, folder, video_codec=''):
         # HLS storage follows the source codec. AVC/HEVC use TS; the host's

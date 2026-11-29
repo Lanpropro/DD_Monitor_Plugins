@@ -5,6 +5,7 @@ from .recorder import ReplayRecordingSession
 
 
 class DualRecordingSession(RecordingSession):
+    recording_mode = 'both'
     clip_options = {}
 
     def __init__(self, tile, settings, recording, folder, video_codec=''):

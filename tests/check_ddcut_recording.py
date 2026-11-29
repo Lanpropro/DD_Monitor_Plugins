@@ -106,6 +106,7 @@ class RecordingTests(unittest.TestCase):
                     with patch.object(module.config, 'data_root', return_value=str(root / fmt)), \
                          patch('ddm.recording.input_args', side_effect=lambda url, headers: ['-re', *input_args(url, headers)]):
                         plugin.on_load(context)
+                        plugin.set_recording_settings_takeover(True)
                         plugin.set_capture_mode('clip')
                         try:
                             # This is the same control method wired to the main

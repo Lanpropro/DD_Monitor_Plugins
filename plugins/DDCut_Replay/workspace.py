@@ -1781,7 +1781,8 @@ class Workspace(QWidget):
                 if entry['state'] not in ('recording', 'reconnecting', 'stopping'):
                     continue
                 original = self._is_original_source(entry)
-                requested = entry.get('recording_mode', getattr(self.owner, 'capture_mode', ''))
+                requested = entry.get('active_recording_mode',
+                                      entry.get('recording_mode', getattr(self.owner, 'capture_mode', '')))
                 if entry['source_id'].startswith('rtmp:'):
                     requested = 'clip'
                 mode = '原版录制' if original else '同时录制' if requested == 'both' else '切片录制'
@@ -1824,7 +1825,7 @@ class Workspace(QWidget):
     def _is_original_source(self, entry):
         if entry['source_id'].startswith('rtmp:'):
             return False
-        mode = entry.get('recording_mode')
+        mode = entry.get('active_recording_mode', entry.get('recording_mode'))
         if mode is not None:
             return mode == 'normal'
         return getattr(self.owner, 'capture_mode', 'clip') == 'original'
