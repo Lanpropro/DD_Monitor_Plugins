@@ -21,6 +21,24 @@ ArchiveServer = module('preview_server').ArchiveServer
 
 
 class ArchiveHTTPTests(unittest.TestCase):
+    def test_playlist_url_encodes_unicode_spaces_and_literal_url_characters(self):
+        with tempfile.TemporaryDirectory(prefix='ddcut-hls-url-') as directory:
+            playlist = Path(directory) / '토키노 메리 💛 #1 %20.m3u8'
+            media = playlist.with_name('part.ts')
+            media.write_bytes(b'fixture segment')
+            hls.write_playlist(playlist, [{'path': str(media), 'duration': 1.0}], complete=True)
+            server = ArchiveServer()
+            try:
+                url = server.source_url(playlist)
+                self.assertTrue(url.isascii())
+                self.assertTrue(url.endswith('%20%231%20%2520.m3u8'))
+                with urllib.request.urlopen(url, timeout=3) as response:
+                    self.assertIn(b'#EXT-X-ENDLIST', response.read())
+                with urllib.request.urlopen(url.rsplit('/', 1)[0] + '/part.ts', timeout=3) as response:
+                    self.assertEqual(response.read(), b'fixture segment')
+            finally:
+                server.close()
+
     def test_growing_playlist_replacement_ranges_and_private_registration(self):
         with tempfile.TemporaryDirectory(prefix='ddcut-hls-http-') as directory:
             root = Path(directory)

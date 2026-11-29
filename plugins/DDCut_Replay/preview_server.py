@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
 import threading
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 import uuid
 
 
@@ -78,7 +78,7 @@ class ArchiveServer:
         if token is None:
             token = uuid.uuid4().hex
             self.archives[token] = root
-        return f'http://127.0.0.1:{self.http.server_port}/{token}/{path.name}'
+        return f'http://127.0.0.1:{self.http.server_port}/{token}/{quote(path.name, safe="")}'
 
     def close(self):
         self.http.shutdown()
