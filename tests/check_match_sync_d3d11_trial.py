@@ -176,6 +176,54 @@ def check_device_clock_target():
     assert isclose(target.sample(4.6), 120.08)
 
 
+def check_live_frame_reselection():
+    from dataclasses import replace
+    from unittest.mock import Mock
+    from PySide6.QtGui import QImage
+    from plugins.match_sync.d3d11_picture import PictureWorker, PlaybackTarget
+
+    image = QImage(2, 2, QImage.Format_ARGB32)
+    observation = (1., 0, 6000, 100., ())
+    audio = SimpleNamespace(clock_observation=observation, correction=0.)
+    initial = PlaybackTarget(Mock(fps=60.), 3, 10., time.perf_counter(), 1., audio, observation)
+    refresh = replace(initial, stamp=10.005)
+    high, low, following = 10.017, 10., 10.033
+
+    def published(*polls):
+        mailbox = Mock(geometry=(2, 2, 8), sequence=1)
+        with patch('plugins.match_sync.d3d11_picture.Thread.start'):
+            worker = PictureWorker(None, 0, transport=lambda *_: mailbox)
+        schedule = iter(polls)
+
+        def poll(_delay):
+            step = next(schedule, False)
+            if step is False:
+                return True
+            worker.target = None if step is None else step[0]
+            if step is not None:
+                worker.target.decoder.picture_at.return_value = (step[1], image)
+            return False
+
+        worker.stop = SimpleNamespace(wait=poll, is_set=lambda: False)
+        worker._run()
+        assert not worker.error, worker.error
+        return [call.args[0] for call in mailbox.publish.call_args_list]
+
+    # A newer GUI clock observation can initially select the frame before the one just shown.
+    frames = published((initial, high), (refresh, low), (refresh, high), (refresh, following))
+    assert frames == [high, following], f'Updated live clock replayed a frame: {frames}'
+    assert published((initial, high), (refresh, 9.95)) == [high, 9.95]
+    assert published((initial, high), None, (refresh, low)) == [high, low]
+    for reset in (replace(refresh, decoder=Mock(fps=60.)), replace(refresh, generation=4),
+                  replace(refresh, stamp=9.995), replace(refresh, observation=None),
+                  replace(refresh, observation=(1., 0, 6000, 101., ())), replace(refresh, correction=.01),
+                  replace(refresh, audio=SimpleNamespace(clock_observation=observation, correction=0.)),
+                  replace(refresh, rate=.5)):
+        assert published((initial, high), (reset, low)) == [high, low]
+    initial.decoder.fps = 30.
+    assert published((initial, high), (refresh, low)) == [high, low]
+
+
 def check(app, host, native_dir, visible_alpha, quick=False, monitor_python=None, host_path=None):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtGui import QImage
@@ -185,12 +233,15 @@ def check(app, host, native_dir, visible_alpha, quick=False, monitor_python=None
     from plugins.match_sync.viewer import Viewer
 
     check_device_clock_target()
+    check_live_frame_reselection()
     host.settings, host.rooms = {}, []
     image = QImage(320, 180, QImage.Format_ARGB32)
     image.fill(Qt.blue)
     start = time.perf_counter()
 
     class Decoder:
+        fps = 60.
+
         def __init__(self):
             self.history = SimpleNamespace(frame_at=self.picture_at)
             self.images = []
