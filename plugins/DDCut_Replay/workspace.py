@@ -1028,7 +1028,7 @@ class Workspace(QWidget):
 
     def new_project(self, *_):
         from .project import new_project, ProjectDocument
-        data = new_project()
+        data = new_project(free_tracks=True)
         path = self.hub.root / 'projects' / (data['id'] + '.ddcut.json')
         document = ProjectDocument(path, data)
         self.guard(document.save)
@@ -1114,7 +1114,7 @@ class Workspace(QWidget):
             self.report(job.message)
             return
         info = job.result
-        data = new_project(info.get('title', '录像')+' · 剪辑工程')
+        data = new_project(info.get('title', '录像')+' · 剪辑工程', free_tracks=True)
         data['media'][info['path']] = info
         for item in ranges:
             append_clip(data, info['path'], item['start'], item['end'])

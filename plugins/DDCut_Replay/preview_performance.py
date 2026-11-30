@@ -149,8 +149,9 @@ class PreviewPerformance(QObject):
             self.last_sample = now
             if runtime:
                 position = self.timeline.position
-                key = next((runtime.main_source_keys.get(item['id']) for item, start, end, _, main in self.timeline.blocks
-                            if main and start <= position < end), None)
+                key = next((runtime.main_source_keys.get(item['id']) if main else runtime.layer_source_keys.get(item['id'])
+                            for item, start, end, _, main in reversed(self.timeline.blocks)
+                            if (main or item.get('kind') == 'video') and start <= position < end), None)
                 core = getattr(runtime.sources.get(key), 'core', None)
             else:
                 core = view.preview.core

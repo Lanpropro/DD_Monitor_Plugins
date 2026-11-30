@@ -228,7 +228,7 @@ class WorkspaceMcp(QObject):
                 result.update(ranges=view.current.get('ranges', []), position=view.timeline.position,
                               points=list(view.range_inputs()), ready=bool(view.preview.core), player_position=view.preview.position())
             if page == 'editor' and editor.document:
-                result.update(clips=len(editor.document.data['clips']), position=editor.position,
+                result.update(clips=sum(item['kind'] == 'video' for item in editor.document.data['layers']), position=editor.position,
                               tab=editor.inspector_tabs.currentIndex())
             return result
         if op == 'controls':
@@ -299,7 +299,8 @@ class WorkspaceMcp(QObject):
             tabs = view.tools if page == 'review' else editor.inspector_tabs
             tabs.setCurrentIndex(index_of(request['index'], tabs.count()))
         elif op == 'clip' and page == 'editor':
-            clips = editor.document.data['clips']
+            clips = sorted((item for item in editor.document.data['layers'] if item['kind'] == 'video'),
+                           key=lambda item: (item['at'], item['track']))
             editor.select_item(clips[index_of(request['index'], len(clips))]['id'])
         elif op == 'seek' and page in ('review', 'editor'):
             seconds = request['seconds']

@@ -141,7 +141,7 @@ class TrackTests(unittest.TestCase):
             zooms = []
             timeline.zoomRequested.connect(lambda factor, anchor: zooms.append((factor, anchor)))
             wheel = QWheelEvent(QPointF(later), QPointF(timeline.mapToGlobal(later)), QPoint(), QPoint(0, 120),
-                                Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False)
+                                Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False)
             app.sendEvent(timeline, wheel)
             self.assertEqual(zooms[0][0], 1.25)
             self.assertAlmostEqual(zooms[0][1], 3, delta=.03)
@@ -154,7 +154,7 @@ class TrackTests(unittest.TestCase):
             scroll.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
-    def test_real_qt_vertical_drag_buttons_history_and_export(self):
+    def test_real_qt_independent_track_drag_history_and_export(self):
         if not args.native:
             preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
             preview.start()
@@ -179,45 +179,31 @@ class TrackTests(unittest.TestCase):
         view.open_project_document(doc)
         editor, timeline = view.project_editor, view.project_editor.timeline
         try:
+            self.assertFalse(any(row[0] == 'main' for row in timeline.rows))
             editor.select_item(first)
-            editor.convert_button.click()
-            self.assertEqual(len(doc.data['clips']), 1)
-            self.assertEqual(editor.selected()[0]['kind'], 'video')
-            video_id = editor.selected_id
-            editor.convert_button.click()
-            self.assertEqual(len(doc.data['clips']), 2)
-            self.assertFalse(any(item['id'] == video_id for item in doc.data['layers']))
             revision = doc.revision
-            timeline.reflow()
-            main = next(block for block in timeline.blocks if block[4] and block[0]['id'] == editor.selected_id)
-            destination = QPoint(round(main[3].center().x()), 30+timeline.rows.index(next(row for row in timeline.rows if row[0]=='visual_new'))*46+20)
-            QTest.mousePress(timeline, Qt.LeftButton, pos=main[3].center().toPoint())
-            QTest.mouseMove(timeline, destination)
-            QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
+            def drag_to(item_id, track):
+                block = next(block for block in timeline.blocks if block[0]['id'] == item_id)
+                destination = QPoint(round(block[3].center().x()), timeline.row_top(timeline.rows.index(track))+20)
+                QTest.mousePress(timeline, Qt.LeftButton, pos=block[3].center().toPoint())
+                QTest.mouseMove(timeline, destination)
+                QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
+            drag_to(first, ('visual', 2))
             self.assertEqual(doc.revision, revision+1)
-            self.assertEqual(len(doc.data['clips']), 1)
-            self.assertEqual(editor.selected()[0]['kind'], 'video')
-            timeline.reflow()
-            overlay = next(block for block in timeline.blocks if not block[4] and block[0]['kind']=='video')
-            destination = QPoint(round(overlay[3].center().x()), 30+timeline.rows.index(('main',0))*46+20)
-            QTest.mousePress(timeline, Qt.LeftButton, pos=overlay[3].center().toPoint())
-            QTest.mouseMove(timeline, destination)
-            QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
-            self.assertEqual(len(doc.data['clips']), 2)
+            self.assertEqual(editor.selected()[0]['track'], 2)
             editor.history(False)
-            self.assertEqual(len(doc.data['clips']), 1)
-            editor.select_item(doc.data['clips'][0]['id'])
-            self.assertFalse(editor.convert_button.isEnabled())
+            self.assertEqual(editor.selected()[0]['track'], 1)
+            editor.history(True)
+            self.assertEqual(editor.selected()[0]['track'], 2)
+            drag_to(first, ('audio', 1))
+            self.assertEqual(editor.selected()[0]['track'], 2)
+            self.assertIn('同类轨道', editor.status.text())
+            drag_to(first, ('visual', 1))
+            self.assertEqual(editor.selected()[0]['track'], 1)
+            editor.add_track('audio')
             audio_id = editor.change(lambda value: project.add_layer(value, 'audio', .2, str(self.audio)))
-            editor.select_item(audio_id)
-            timeline.reflow()
-            audio = next(block for block in timeline.blocks if block[0]['id']==audio_id)
-            previous_track = audio[0]['track']
-            destination = QPoint(round(audio[3].center().x()), 30+timeline.rows.index(next(row for row in timeline.rows if row[0]=='audio_new'))*46+20)
-            QTest.mousePress(timeline, Qt.LeftButton, pos=audio[3].center().toPoint())
-            QTest.mouseMove(timeline, destination)
-            QTest.mouseRelease(timeline, Qt.LeftButton, pos=destination)
-            self.assertGreater(editor.selected()[0]['track'], previous_track)
+            drag_to(audio_id, ('audio', max(track for lane, track in timeline.rows if lane == 'audio')))
+            self.assertGreater(editor.selected()[0]['track'], 2)
             until(lambda: editor.preview.core is not None and not editor.preview_dirty, timeout=30)
             output = self.root/'converted.mp4'
             engine.render_project(media.Job('converted', 'export'), ffmpeg, doc.data,
@@ -225,7 +211,7 @@ class TrackTests(unittest.TestCase):
             frame = self.root/'converted.png'
             run(ffmpeg, '-y', '-v', 'error', '-i', output, '-frames:v', '1', frame)
             image = QImage(str(frame))
-            self.assertGreater(image.pixelColor(160, 90).blue(), 180)
+            self.assertGreater(image.pixelColor(160, 90).red(), 180)
             self.assertGreater(image.pixelColor(256, 144).red(), 180)
             for size in [(1440,900),(920,600)]:
                 host.resize(*size)
@@ -236,7 +222,8 @@ class TrackTests(unittest.TestCase):
             editor.resize(568, 472)
             app.processEvents()
             self.assertTrue(editor.timeline_scroll.parentWidget().rect().contains(editor.timeline_scroll.geometry()))
-            self.assertFalse(editor.preview.geometry().intersects(editor.preview_hint.geometry()))
+            self.assertLess(editor.preview_hint.mapTo(editor, editor.preview_hint.rect().bottomLeft()).y(),
+                            editor.preview.mapTo(editor, editor.preview.rect().topLeft()).y())
             if args.screenshots:
                 args.screenshots.mkdir(parents=True,exist_ok=True)
                 image.save(str(args.screenshots/'converted.png'))

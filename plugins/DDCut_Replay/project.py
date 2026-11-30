@@ -15,10 +15,14 @@ def identity():
     return uuid.uuid4().hex
 
 
-def new_project(title='未命名工程'):
-    return {'version': 1, 'id': identity(), 'title': title, 'note': '', 'created_at': time.time(),
+def new_project(title='未命名工程', *, free_tracks=False):
+    data = {'version': 1, 'id': identity(), 'title': title, 'note': '', 'created_at': time.time(),
             'updated_at': time.time(), 'media': {}, 'clips': [], 'layers': [],
             'render': {'width': 1280, 'height': 720, 'fps': 30}, 'danmaku': False, 'visual_order': 'mixed'}
+
+    if free_tracks:
+        data.update(version=2, free_tracks=True)
+    return data
 
 
 def clip_length(clip):
@@ -38,7 +42,10 @@ def placed_layers(project):
     anchors = {clip['id']: (clip, offset) for clip, offset, _ in placed_clips(project)}
     result = []
     for layer in project['layers']:
-        if layer['anchor'] not in anchors:
+        if 'at' in layer:
+            result.append((layer, layer['at'], layer['at'] + layer['duration']))
+            continue
+        if layer.get('anchor') not in anchors:
             continue
         clip, offset = anchors[layer['anchor']]
         # Hidden when its original material anchor falls outside the trimmed clip.
@@ -66,6 +73,11 @@ def append_clip(project, path, start=0, end=None):
     info = project['media'][path]
     if info.get('type') != 'video':
         raise ValueError('主轨只能添加视频文件')
+    if project.get('free_tracks'):
+        stop = info['duration'] if end is None else end
+        at = max((b for item, _, b in placed_layers(project)
+                  if item['track'] == 1 and item['kind'] != 'audio'), default=0)
+        return place_media(project, path, at, 1, source_in=start, length=stop-start)
     clip = {'id': identity(), 'source': path, 'start': start,
             'end': info['duration'] if end is None else end, 'speed': 1, 'volume': 1}
     project['clips'].append(clip)
@@ -73,18 +85,21 @@ def append_clip(project, path, start=0, end=None):
 
 
 def project_track_numbers(project, lane):
-    return set(project.get('extra_tracks', {}).get(lane, [])) | {
+    defaults = {1, 2} if project.get('free_tracks') else set()
+    return defaults | set(project.get('extra_tracks', {}).get(lane, [])) | {
         item['track'] for item in project['layers']
         if ('audio' if item['kind'] == 'audio' else 'visual') == lane
     }
 
 
-def next_project_track(project):
+def next_project_track(project, lane=None):
+    if lane and project.get('free_tracks'):
+        return max(project_track_numbers(project, lane)) + 1
     return max(project_track_numbers(project, 'visual') | project_track_numbers(project, 'audio'), default=0) + 1
 
 
 def add_project_track(project, lane):
-    track = next_project_track(project)
+    track = next_project_track(project, lane)
     if track > 999:
         raise ValueError('轨道编号已达上限')
     project.setdefault('extra_tracks', {}).setdefault(lane, []).append(track)
@@ -92,12 +107,17 @@ def add_project_track(project, lane):
 
 
 def add_layer(project, kind, position, path=None, text='文字'):
-    anchor, stamp = anchor_at(project, position)
+    placement = {'at': position}
+    if not project.get('free_tracks'):
+        anchor, stamp = anchor_at(project, position)
+        placement = {'anchor': anchor, 'source_at': stamp}
     lane = 'audio' if kind == 'audio' else 'visual'
     occupied = {item['track'] for item in project['layers'] if (item['kind'] == 'audio') == (lane == 'audio')}
-    empty = set(project.get('extra_tracks', {}).get(lane, [])) - occupied
-    item = {'id': identity(), 'kind': kind, 'anchor': anchor, 'source_at': stamp,
-            'duration': 3, 'track': min(empty) if empty else next_project_track(project),
+    empty = project_track_numbers(project, lane) - occupied
+    if project.get('free_tracks') and lane == 'visual' and kind in ('image', 'text'):
+        empty.discard(1)
+    item = {'id': identity(), 'kind': kind, **placement,
+            'duration': 3, 'track': min(empty) if empty else next_project_track(project, lane),
             'x': .1, 'y': .1, 'w': .35, 'h': .35, 'opacity': 1,
             'text': text, 'font_size': 48, 'color': '#ffffff', 'volume': 1 if kind == 'audio' else 0,
             'source': path, 'in': 0, 'speed': 1, 'fade_in': 0, 'fade_out': 0, 'rotation': 0}
@@ -108,6 +128,62 @@ def add_layer(project, kind, position, path=None, text='文字'):
         item['text_style'] = dict(TEXT_DEFAULTS)
     project['layers'].append(item)
     return item['id']
+
+
+def project_has_content(project):
+    return bool(project['clips'] or project['layers'])
+
+
+def place_media(project, path, at, track=1, *, source_in=0, length=None, speed=1, volume=1):
+    info = project['media'][path]
+    kind = info['type']
+    item_id = add_layer(project, kind, at, path)
+    item = project['layers'][-1]
+    item['track'] = track
+    if kind in ('video', 'audio'):
+        item.update(duration=length if length is not None else (info['duration']-source_in)/speed,
+                    speed=speed, **{'in': source_in})
+    if kind == 'video':
+        item.update(x=0, y=0, w=1, h=1, contain=True, volume=0)
+        if info.get('has_audio'):
+            add_layer(project, 'audio', at, path)
+            project['layers'][-1].update(track=min(track, 2), duration=item['duration'],
+                                          speed=speed, volume=volume, **{'in': source_in})
+    elif kind == 'image':
+        width, height = info.get('video_width') or 1, info.get('video_height') or 1
+        canvas = project['render']
+        aspect = width/canvas['width'] / (height/canvas['height'])
+        w, h = min(.65, .65*aspect), min(.65, .65/aspect)
+        item.update(x=(1-w)/2, y=(1-h)/2, w=w, h=h)
+    return item_id
+
+
+def use_free_tracks(project):
+    if project.get('free_tracks'):
+        return
+    from .subtitles import placed_cues
+    clips, layers, cues = placed_clips(project), placed_layers(project), placed_cues(project)
+    extras = project.get('extra_tracks', {})
+    project.update(version=2, free_tracks=True, clips=[], layers=[],
+                   extra_tracks={'visual': [n+1 for n in extras.get('visual', []) if n < 999],
+                                 'audio': [n+1 for n in extras.get('audio', []) if n < 999]})
+    for clip, start, end in clips:
+        offset = len(project['layers'])
+        place_media(project, clip['source'], start, source_in=clip['start'], length=end-start,
+                    speed=clip['speed'], volume=clip['volume'])
+        project['layers'][offset]['id'] = clip['id']
+    for layer, start, _ in layers:
+        converted = dict(layer, at=start, track=min(999, layer['track']+1))
+        converted.pop('anchor')
+        converted.pop('source_at')
+        if converted['kind'] == 'video' and converted['volume'] and project['media'][converted['source']].get('has_audio'):
+            voice = dict(converted, id=identity(), kind='audio')
+            project['layers'].append(voice)
+            converted['volume'] = 0
+        project['layers'].append(converted)
+    project['subtitles'] = [{key: value for key, value in dict(cue, start=a, end=b).items() if key != 'anchor'}
+                            for cue, a, b in cues]
+    settle_tracks(project)
 
 
 def split_clip(project, clip_id, position):
@@ -146,8 +222,8 @@ def split_clip(project, clip_id, position):
 
 def remove_item(project, item_id):
     project['clips'] = [row for row in project['clips'] if row['id'] != item_id]
-    project['layers'] = [row for row in project['layers'] if row['id'] != item_id and row['anchor'] != item_id]
-    project['subtitles'] = [row for row in project.get('subtitles', []) if row['id'] != item_id and row['anchor'] != item_id]
+    project['layers'] = [row for row in project['layers'] if row['id'] != item_id and row.get('anchor') != item_id]
+    project['subtitles'] = [row for row in project.get('subtitles', []) if row['id'] != item_id and row.get('anchor') != item_id]
 
 
 def duplicate_item(project, item_id):
@@ -163,6 +239,8 @@ def duplicate_item(project, item_id):
     for layer in project['layers']:
         if layer['id'] == item_id:
             copy = dict(deepcopy(layer), id=identity())
+            if 'at' in copy:
+                copy['at'] += copy['duration']
             project['layers'].append(copy)
             return copy['id']
     for cue in project.get('subtitles', []):
@@ -175,15 +253,22 @@ def duplicate_item(project, item_id):
 def settle_tracks(project):
     occupied = {}
     for layer, start, end in placed_layers(project):
-        key = ('audio' if layer['kind'] == 'audio' else 'visual', layer['track'])
-        if any(start < b and end > a for a, b in occupied.get(key, [])):
-            layer['track'] = next_project_track(project)
-            key = (key[0], layer['track'])
+        lane = 'audio' if layer['kind'] == 'audio' else 'visual'
+        key = (lane, layer['track'])
+        if any(start < b-1e-6 and end > a+1e-6 for a, b in occupied.get(key, [])):
+            available = sorted(project_track_numbers(project, lane) - {layer['track']}) if project.get('free_tracks') else []
+            layer['track'] = next((number for number in available
+                if not any(other is not layer and other['track'] == number
+                           and (other['kind'] == 'audio') == (lane == 'audio')
+                           and start < b-1e-6 and end > a+1e-6
+                           for other, a, b in placed_layers(project))), next_project_track(project, lane))
+            key = (lane, layer['track'])
         occupied.setdefault(key, []).append((start, end))
 
 
 def validate(project):
-    if project.get('version') != 1:
+    free_tracks = project.get('free_tracks', False)
+    if project.get('version') != (2 if free_tracks else 1) or (free_tracks and project['clips']):
         raise ValueError('不支持的工程版本')
     tracks = project.get('extra_tracks', {})
     if not isinstance(tracks, dict) or any(
@@ -203,11 +288,11 @@ def validate(project):
             raise ValueError('音量必须在0%到200%之间')
     anchors = set(seen)
     for layer in project['layers']:
-        if layer['id'] in seen or layer['anchor'] not in anchors or layer['kind'] not in ('text', 'image', 'video', 'audio'):
+        if layer['id'] in seen or (not free_tracks and layer.get('anchor') not in anchors) or layer['kind'] not in ('text', 'image', 'video', 'audio'):
             raise ValueError('工程轨道引用无效')
-        if not math.isfinite(layer['duration']) or layer['duration'] < .04:
+        if not math.isfinite(layer['duration']) or layer['duration'] < (.001 if free_tracks else .04):
             raise ValueError('轨道内容时长必须大于0')
-        for key, low, high in [('source_at', 0, 864000), ('x', -1, 2), ('y', -1, 2), ('w', .02, 2),
+        for key, low, high in [('at' if free_tracks else 'source_at', 0, 864000), ('x', -1, 2), ('y', -1, 2), ('w', .02, 2),
                                ('h', .02, 2), ('opacity', 0, 1), ('volume', 0, 2), ('font_size', 8, 200),
                                ('fade_in', 0, layer['duration']), ('fade_out', 0, layer['duration'])]:
             if not isinstance(layer[key], (int, float)) or not math.isfinite(layer[key]) or not low <= layer[key] <= high:

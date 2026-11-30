@@ -47,15 +47,24 @@ class ProjectStage(QObject):
     def frame(self):
         dimensions = self.preview.core.osd_dimensions if self.preview.core else None
         if dimensions and dimensions.get('w') and dimensions.get('h'):
-            return QRectF(dimensions.get('ml', 0), dimensions.get('mt', 0),
+            rect = QRectF(dimensions.get('ml', 0), dimensions.get('mt', 0),
                           dimensions['w']-dimensions.get('ml', 0)-dimensions.get('mr', 0),
                           dimensions['h']-dimensions.get('mt', 0)-dimensions.get('mb', 0))
+            return self.zoom_frame(rect)
         if not self.editor.document:
             return QRectF()
         render = self.editor.document.data['render']
         scale = min(self.preview.width()/render['width'], self.preview.height()/render['height'])
         w, h = render['width']*scale, render['height']*scale
-        return QRectF((self.preview.width()-w)/2, (self.preview.height()-h)/2, w, h)
+        return self.zoom_frame(QRectF((self.preview.width()-w)/2, (self.preview.height()-h)/2, w, h))
+
+    def zoom_frame(self, rect):
+        zoom = getattr(self.editor, 'stage_zoom', 1)
+        if zoom != 1:
+            center = rect.center()
+            rect.setSize(rect.size()*zoom)
+            rect.moveCenter(center)
+        return rect
 
     def layers(self):
         if not self.editor.document:

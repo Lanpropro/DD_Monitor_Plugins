@@ -102,8 +102,8 @@ class SubtitlePanel(QWidget):
         data = self.editor.document.data
         self.rows.clear()
         cues = placed_cues(data)
-        self.add_button.setEnabled(bool(data['clips']))
-        self.import_button.setEnabled(bool(data['clips']))
+        self.add_button.setEnabled(bool(data['clips'] or data['layers']))
+        self.import_button.setEnabled(bool(data['clips'] or data['layers']))
         self.export_button.setEnabled(bool(cues))
         for cue, start, end in cues:
             item = QTreeWidgetItem([f'{start:.3f} → {end:.3f}', cue['text']])
@@ -146,8 +146,10 @@ class SubtitlePanel(QWidget):
             self.editor.seek(self.start.value())
 
     def add(self):
-        from .project import placed_clips
-        end = next((stop for _, start, stop in placed_clips(self.editor.document.data) if start <= self.editor.position < stop), self.editor.position)
+        from .project import duration, placed_clips
+        data = self.editor.document.data
+        end = duration(data) if data.get('free_tracks') else next(
+            (stop for _, start, stop in placed_clips(data) if start <= self.editor.position < stop), self.editor.position)
         identity = self.editor.change(lambda data: set_cue(data, '', self.editor.position, min(end, self.editor.position+2), '字幕'))
         if identity:
             self.editor.select_item(identity)
@@ -189,7 +191,7 @@ class SubtitlePanel(QWidget):
             def change(data):
                 rows = anchor_cues(data, cues)
                 if not rows:
-                    raise ValueError('SRT中没有位于主视频范围内的字幕')
+                    raise ValueError('SRT 中没有位于工程时间轴范围内的字幕')
                 data.setdefault('subtitles', []).extend(rows)
             self.editor.change(change)
         self.editor.guard(load)

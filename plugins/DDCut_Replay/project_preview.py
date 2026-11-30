@@ -99,10 +99,12 @@ class ProjectPreview(QObject):
         self.project, self.display, self.clock = None, None, None
         self.sources, self.images, self.scenes = {}, {}, {}
         self.main_source_keys = {}
+        self.layer_source_keys, self.following_video = {}, {}
         self.audio_key = None
         self.ready, self.preparing, self.closed = False, True, False
         self.want_play, self.muted, self.ended = False, editor.muted.isChecked(), False
         self.rate = editor.playback_rate.rate()
+        self.volume = editor.volume.value() if hasattr(editor, 'volume') else 50
         self.stamp, self.pending_seek, self.seek_changed = 0, None, 0
         self.last_frame, self.buffer, self.frame_signature = None, None, None
         self.error, self.frame_ready = '', False
@@ -129,6 +131,23 @@ class ProjectPreview(QObject):
         self.stamp = min(self.position, max(0, duration(project)-.001))
         self.project = deepcopy(project)
         self.main_source_keys = main_source_keys(self.project['clips'])
+        self.layer_source_keys, self.following_video = {}, {}
+        videos = sorted((row for row in placed_layers(self.project) if row[0]['kind'] == 'video'),
+                        key=lambda row: (row[0]['track'], row[1]))
+        for _, rows in groupby(videos, key=lambda row: row[0]['track']):
+            previous = None
+            for item, start, end in rows:
+                key = ('overlay', item['id'])
+                if previous:
+                    before, stop, previous_key = previous
+                    if (abs(stop - start) < .000001 and before['source'] == item['source']
+                            and bool(before.get('contain')) == bool(item.get('contain'))
+                            and abs(before['in'] + before['duration']*before['speed'] - item['in']) < .000001):
+                        key = previous_key
+                    elif self.project.get('free_tracks'):
+                        self.following_video[before['id']] = item
+                self.layer_source_keys[item['id']] = key
+                previous = item, end, key
         self.error, self.ended = '', False
         self.generation += 1
         self.scenes.clear()
@@ -199,6 +218,11 @@ class ProjectPreview(QObject):
         if self.clock:
             self.clock.core.mute = self.muted
 
+    def set_volume(self, value):
+        self.volume = value
+        if self.clock:
+            self.clock.core.volume = value
+
     def set_rate(self, value):
         self.rate = value
         if self.clock:
@@ -249,13 +273,21 @@ class ProjectPreview(QObject):
                 item = draft
             visuals.append((item, start, stop))
             if item['kind'] == 'video':
-                key = ('overlay', item['id'])
+                key = self.layer_source_keys[item['id']]
                 active.add(key)
                 image, valid = self.source_frame(key, self.project['media'][item['source']],
                     item['in']+(stamp-start)*item['speed'], item['speed'],
-                    max(2, round(item['w']*width)), max(2, round(item['h']*height)), playing=playing)
+                    max(2, round(item['w']*width)), max(2, round(item['h']*height)),
+                    contain=item.get('contain', False), playing=playing)
                 video_images[item['id']] = image
                 ready &= valid
+                following = self.following_video.get(item['id'])
+                if following:
+                    key = self.layer_source_keys[following['id']]
+                    active.add(key)
+                    self.source_frame(key, self.project['media'][following['source']], following['in'], following['speed'],
+                        max(2, round(following['w']*width)), max(2, round(following['h']*height)),
+                        contain=following.get('contain', False))
         for key in set(self.sources)-active:
             self.sources.pop(key).close()
         self.frame_ready = bool(ready)
@@ -288,7 +320,7 @@ class ProjectPreview(QObject):
                     layer.images = self.images
                     painter.drawImage(0, 0, layer.frame_at(stamp))
                 else:
-                    for item, _, _ in rows:
+                    for item, start, _ in rows:
                         video = video_images[item['id']]
                         if video is None:
                             continue
@@ -297,7 +329,17 @@ class ProjectPreview(QObject):
                         w, h = item['w']*width, item['h']*height
                         painter.translate((item['x']+item['w']/2)*width, (item['y']+item['h']/2)*height)
                         painter.rotate(item.get('rotation',0))
-                        painter.drawImage(QRectF(-w/2,-h/2,w,h),video)
+                        bounds = QRectF(-w/2, -h/2, w, h)
+                        painter.drawImage(bounds, video)
+                        if self.project.get('free_tracks') and self.project.get('danmaku'):
+                            info = self.project['media'][item['source']]
+                            if info.get('danmaku_path') and not info.get('chat_burned'):
+                                key = (item['id'], video.width(), video.height())
+                                if key not in self.scenes:
+                                    self.scenes[key] = ChatScene(load_events(info), video.width(), video.height(),
+                                                                info.get('chat_size', 36), info.get('chat_opacity', 80))
+                                source_time = item['in'] + (stamp-start)*item['speed']
+                                painter.drawImage(bounds, self.scenes[key].frame_at(source_time-info.get('danmaku_offset', 0)))
                         painter.restore()
             if self.project.get('burn_subtitles',True):
                 painter.drawImage(0,0,SubtitleGraphics(self.project,width,height).frame_at(stamp))
@@ -305,9 +347,21 @@ class ProjectPreview(QObject):
             painter.end()
         self.last_frame, self.frame_signature = image, signature
         if dimensions and dimensions.get('w') and dimensions.get('h'):
+            viewport = QRectF(0, 0, dimensions['w'], dimensions['h'])
+            target = frame
+            if not viewport.contains(frame):
+                visible = frame.intersected(viewport).toAlignedRect()
+                picture = QImage(visible.size(), QImage.Format_ARGB32_Premultiplied)
+                picture.fill(Qt.black)
+                painter = QPainter(picture)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.drawImage(frame.translated(-visible.left(), -visible.top()), image)
+                painter.end()
+                image, target = picture, QRectF(visible)
             buffer = ctypes.create_string_buffer(image.constBits().tobytes())
-            self.display.command('overlay-add',61,round(frame.left()),round(frame.top()),
-                '&'+str(ctypes.addressof(buffer)),0,'bgra',width,height,image.bytesPerLine(),round(frame.width()),round(frame.height()))
+            self.display.command('overlay-add', 61, round(target.left()), round(target.top()),
+                '&'+str(ctypes.addressof(buffer)), 0, 'bgra', image.width(), image.height(), image.bytesPerLine(),
+                round(target.width()), round(target.height()))
             self.buffer = buffer
 
     def tick(self):
@@ -325,6 +379,7 @@ class ProjectPreview(QObject):
                 self.clock = AudioClock(self.editor.workspace.service.options()['ffmpeg'], self.project,
                     min(self.pending_seek,max(0,duration(self.project)-.001)), self.editor.hub.root/'work',self.muted)
                 self.clock.core.speed = self.rate
+                self.clock.core.volume = self.volume
                 self.pending_seek = None
             if self.clock:
                 error = self.clock.error()

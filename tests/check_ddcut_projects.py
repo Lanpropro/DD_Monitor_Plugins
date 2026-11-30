@@ -15,11 +15,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6.QtTest import QTest
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
+from ddcut_ranges_test.project_assets import RecordingPicker, TEXT_PRESETS, media_paths
 
 project = importlib.import_module('ddcut_ranges_test.project')
 engine = importlib.import_module('ddcut_ranges_test.project_media')
@@ -351,6 +352,8 @@ class ProjectTests(unittest.TestCase):
                     editor.import_button.click()
                 with self.subTest(state='cancelled import'):
                     self.assertTrue(editor.status.isHidden())
+                self.assertEqual(editor.timeline.rows, [('visual', 2), ('visual', 1), ('audio', 1), ('audio', 2)])
+                self.assertEqual(editor.split_button.size().width(), 36)
                 editor.add_track_button.click()
                 self.assertTrue(editor.track_menu.isVisible())
                 editor.track_menu.actions()[0].trigger()
@@ -358,12 +361,9 @@ class ProjectTests(unittest.TestCase):
                 timeline = editor.timeline
                 visual, = editor.document.data['extra_tracks']['visual']
                 self.assertIn(('visual', visual), timeline.rows)
-                app.processEvents()
-                index = next(i for i, row in enumerate(timeline.rows) if row[0] == 'audio_new')
-                click = QPoint(round(timeline.visible_window().left()) + 14, timeline.row_top(index) + 5)
-                editor.timeline_scroll.ensureVisible(click.x(), click.y(), 0, 10)
-                app.processEvents()
-                QTest.mouseClick(timeline, Qt.LeftButton, pos=click)
+                editor.add_track_button.click()
+                editor.track_menu.actions()[1].trigger()
+                editor.track_menu.close()
                 audio, = editor.document.data['extra_tracks']['audio']
                 self.assertIn(('audio', audio), timeline.rows)
                 editor.undo_button.click()
@@ -390,10 +390,52 @@ class ProjectTests(unittest.TestCase):
                 editor.inspector_restore.click()
                 self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
                 self.assertTrue(editor.materials_restore.isHidden() and editor.inspector_restore.isHidden())
-                editor.import_files([str(self.red), str(self.blue), str(self.audio), str(self.image)])
+                mime = QMimeData()
+                mime.setUrls([QUrl.fromLocalFile(str(path)) for path in (self.red, self.blue, self.audio, self.image)])
+                point = QPoint(15, 15)
+                enter = QDragEnterEvent(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                drop = QDropEvent(QPointF(point), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                app.sendEvent(editor.bin.viewport(), enter)
+                app.sendEvent(editor.bin.viewport(), drop)
+                self.assertTrue(enter.isAccepted() and drop.isAccepted())
                 until(lambda: not editor.imports)
                 self.assertTrue(editor.status.isHidden())
                 self.assertEqual(editor.bin.count(), 4)
+                hub.entries.extend([
+                    {'path': str(self.red), 'title': '录像库红色'},
+                    {'path': str(self.blue), 'title': '录像库蓝色'},
+                ])
+                picker = RecordingPicker(editor)
+                self.assertEqual(picker.recordings.count(), 2)
+                picker.recordings.selectAll()
+                with patch('ddcut_ranges_test.project_editor.RecordingPicker', return_value=picker), \
+                     patch.object(picker, 'exec', return_value=1):
+                    editor.choose_recordings()
+                until(lambda: not editor.imports)
+                picker.deleteLater()
+                self.assertEqual(editor.bin.count(), 4)
+                self.assertTrue({str(self.red), str(self.blue), str(self.audio), str(self.image)} <= set(media_paths([self.root])))
+                self.assertEqual(editor.document.data['media'][str(self.red)]['title'], '录像库红色')
+                editor.asset_tabs.setCurrentIndex(1)
+                app.processEvents()
+                emoji = next(widget for widget in editor.asset_pages.currentWidget().findChildren(ActionButton)
+                             if widget.accessibleName() == '添加 😀')
+                emoji.click()
+                sticker = editor.selected()[0]
+                raster = QImage(sticker['source'])
+                self.assertTrue(raster.hasAlphaChannel())
+                self.assertGreater(sum(raster.pixelColor(x, y).alpha() > 0 for x in range(0, raster.width(), 4)
+                                       for y in range(0, raster.height(), 4)), 80)
+                editor.history(False)
+                editor.asset_tabs.setCurrentIndex(2)
+                preset_name, preset = TEXT_PRESETS[1]
+                style = next(widget for widget in editor.asset_pages.currentWidget().findChildren(ActionButton)
+                             if widget.accessibleName() == '添加 ' + preset_name)
+                style.click()
+                self.assertEqual(editor.selected()[0]['color'], preset[0])
+                editor.history(False)
+                editor.asset_tabs.setCurrentIndex(0)
+
                 def select_file(path):
                     item = next(editor.bin.item(i) for i in range(editor.bin.count())
                                 if editor.bin.item(i).data(Qt.UserRole) == str(path))
@@ -428,54 +470,68 @@ class ProjectTests(unittest.TestCase):
                 editor.fields['out'].setValue(5)
                 editor.fields['speed'].setValue(2)
                 editor.apply_fields()
-                self.assertEqual(project.duration(editor.document.data), 2)
+                def videos():
+                    return [row for row in editor.document.data['layers'] if row['kind'] == 'video']
+                self.assertEqual(videos()[0]['duration'], 2)
+                self.assertEqual(videos()[0]['volume'], 0)
+                self.assertEqual([row['duration'] for row in editor.document.data['layers'] if row['kind'] == 'audio'], [6])
                 select_file(self.blue)
                 editor.append_selected()
                 editor.select_item(first)
                 editor.seek(1)
                 editor.split()
-                self.assertEqual(len(editor.document.data['clips']), 3)
+                self.assertEqual(len(videos()), 3)
                 editor.history(False)
-                self.assertEqual(len(editor.document.data['clips']), 2)
+                self.assertEqual(len(videos()), 2)
                 editor.history(True)
-                self.assertEqual(len(editor.document.data['clips']), 3)
-                # Drag a real timeline block to reorder the magnetic track.
+                self.assertEqual(len(videos()), 3)
+                # Drag the second source to a different video track, without moving its neighbors.
                 timeline = editor.timeline
                 timeline.reflow()
-                main = [block for block in timeline.blocks if block[4]]
-                last = main[-1]
+                last = next(block for block in timeline.blocks if block[0].get('source') == str(self.blue))
+                target = QPoint(round(last[3].center().x()), timeline.row_top(timeline.rows.index(('visual', 2))) + 16)
                 editor.debounce.stop()
                 QTest.mousePress(timeline, Qt.LeftButton, pos=last[3].center().toPoint())
-                QTest.mouseMove(timeline, QPoint(round(timeline.x(.1)), round(last[3].center().y())))
-                QTest.mouseRelease(timeline, Qt.LeftButton, pos=QPoint(round(timeline.x(.1)), round(last[3].center().y())))
-                self.assertEqual(editor.document.data['clips'][0]['source'], str(self.blue))
+                QTest.mouseMove(timeline, target)
+                QTest.mouseRelease(timeline, Qt.LeftButton, pos=target)
+                self.assertEqual(next(row['track'] for row in videos() if row['source'] == str(self.blue)), 2)
                 editor.history(False)
                 editor.seek(.3)
                 editor.add_text()
-                self.assertEqual(editor.selected()[0]['track'], visual)
+                self.assertEqual(editor.selected()[0]['track'], 2)
                 editor.text.setPlainText('UI工程文字\n第二行')
                 editor.fields['duration'].setValue(1)
                 editor.apply_fields()
                 select_file(self.image)
-                self.assertFalse(editor.append_button.isEnabled())
+                self.assertTrue(editor.append_button.isEnabled())
                 self.assertTrue(editor.overlay_actions['image'].isEnabled())
                 self.assertFalse(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('image')
                 select_file(self.audio)
-                self.assertFalse(editor.append_button.isEnabled())
+                self.assertTrue(editor.append_button.isEnabled())
                 self.assertTrue(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('audio')
-                self.assertEqual(editor.selected()[0]['track'], audio)
+                self.assertEqual(editor.selected()[0]['track'], 2)
                 editor.analyze_waveform()
                 until(lambda: not editor.waves)
                 self.assertTrue(editor.document.data['media'][str(self.audio)]['peaks'])
                 # Wait for the actual shared renderer before checking the preview player.
                 until(lambda: editor.runtime is not None and editor.runtime.ready and not editor.runtime.error, timeout=30)
+                editor.volume.setValue(73)
+                self.assertFalse(editor.muted.isChecked())
+                self.assertEqual(editor.volume_label.text(), '73%')
+                self.assertEqual(editor.runtime.clock.core.volume, 73)
+                normal = editor.stage.frame()
+                editor.stage_scale.setCurrentIndex(editor.stage_scale.findData(1.5))
+                self.assertAlmostEqual(editor.stage.frame().width(), normal.width()*1.5)
+                self.assertEqual(editor.stage.frame().center(), normal.center())
+                editor.stage_scale.setCurrentIndex(0)
                 editor.playback_rate.setValue(3)
                 self.assertEqual(editor.runtime.clock.core.speed, 2)
                 editor.seek(.25)
                 until(lambda: editor.runtime.ready)
                 self.assertEqual(editor.runtime.clock.core.speed, 2)
+                self.assertEqual(editor.runtime.clock.core.volume, 73)
                 editor.playback_rate.setValue(1)
                 self.assertEqual(editor.runtime.clock.core.speed, 1)
                 bar = editor.timeline_scroll.horizontalScrollBar()
@@ -525,7 +581,7 @@ class ProjectTests(unittest.TestCase):
                     self.assertGreater(picture.pixelColor(round(canvas.left()+canvas.width()*.7),
                         round(canvas.top()+canvas.height()*.8)).red(), 150,
                         str((canvas.getRect(),picture.size(),editor.position,
-                            editor.runtime.project['clips'][0]['source'],
+                            videos()[0]['source'],
                             editor.runtime.last_frame.pixelColor(round(editor.runtime.last_frame.width()*.7),round(editor.runtime.last_frame.height()*.8)).getRgb())))
                     if args.screenshots:
                         shutil.copyfile(frame, args.screenshots/frame.name)
@@ -539,9 +595,6 @@ class ProjectTests(unittest.TestCase):
                     screen_x = editor.screen.mapToGlobal(editor.screen.rect().center()).x()
                     play_x = editor.play_button.mapToGlobal(editor.play_button.rect().center()).x()
                     self.assertAlmostEqual(screen_x, play_x, delta=2)
-                    if size[0] >= 990:
-                        self.assertIs(editor.playback_rate.parentWidget(), editor.play_button.parentWidget())
-                        self.assertIs(editor.muted.parentWidget(), editor.play_button.parentWidget())
                     self.assertLess(editor.tool_rail.geometry().right(), editor.timeline_scroll.geometry().left())
                     self.assertTrue(editor.tool_rail.isAncestorOf(editor.split_button))
                     self.assertGreater(editor.export_button.y(), editor.right_tabs.geometry().bottom())
@@ -573,7 +626,7 @@ class ProjectTests(unittest.TestCase):
                 app.processEvents()
                 editor.playback.arrange()
                 self.assertTrue(editor.export_button.isVisible())
-                for control in (editor.muted, editor.playback_rate):
+                for control in (editor.muted, editor.volume, editor.volume_label, editor.playback_rate):
                     self.assertTrue(control.isVisible())
                     self.assertTrue(editor.playback.rect().contains(
                         control.mapTo(editor.playback, control.rect().bottomRight())))
@@ -611,7 +664,7 @@ class ProjectTests(unittest.TestCase):
                 exported = hub.jobs[-1]
                 until(lambda: exported.future.done(), timeout=30)
                 self.assertEqual(exported.state, 'done', exported.message)
-                self.assertEqual(len(editor.document.data['clips']), 3)
+                self.assertEqual(len(videos()), 3)
                 path = editor.document.path
                 editor.leave()
                 self.assertIsNone(editor.preview.core)
@@ -619,12 +672,12 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(view.project_list.topLevelItemCount(), 1)
                 view.project_list.setCurrentItem(view.project_list.topLevelItem(0))
                 view.open_project_selection()
-                self.assertEqual(len(view.project_editor.document.data['clips']), 3)
-                self.assertEqual(len(view.project_editor.document.data['layers']), 3)
+                self.assertEqual(len(videos()), 3)
+                self.assertEqual(len(view.project_editor.document.data['layers']), 7)
                 editor = view.project_editor
-                editor.select_item(editor.document.data['clips'][-1]['id'])
+                editor.select_item(max(videos(), key=lambda row: row['at'])['id'])
                 editor.duplicate()
-                self.assertEqual(len(editor.document.data['clips']), 4)
+                self.assertEqual(len(videos()), 4)
                 if args.native:
                     until(lambda: not editor.preview_dirty and not editor.runtime.error, timeout=30)
                     editor.seek(7.7)
@@ -648,6 +701,36 @@ class ProjectTests(unittest.TestCase):
                 host.deleteLater()
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
                 app.processEvents()
+
+    def test_independent_tracks_migrate_save_and_export(self):
+        from ddcut_ranges_test.subtitles import placed_cues, set_cue
+        data, first, second = self.document()
+        set_cue(data, '', 1, 1.5, 'existing caption')
+        overlay = project.add_layer(data, 'image', 2, str(self.image))
+        legacy = project.placed_layers(data)[0][1:]
+        project.use_free_tracks(data)
+        self.assertEqual(data['clips'], [])
+        self.assertEqual([(item['kind'], item['at'], item['volume']) for item in data['layers'][:3]],
+                         [('video', 0, 0), ('audio', 0, 1), ('video', 4, 0)])
+        self.assertEqual(placed_cues(data)[0][1:], (1, 1.5))
+        self.assertEqual(next((a, b) for item, a, b in project.placed_layers(data) if item['id'] == overlay), legacy)
+        path = self.root/'independent.ddcut.json'
+        doc = project.ProjectDocument(path, data)
+        doc.save()
+        voice = next(item for item in data['layers'] if item['kind'] == 'audio')
+        doc.commit(lambda _: voice.update(at=1))
+        restored = project.read_project(path)
+        self.assertEqual(project.placed_layers(restored)[1][1], 1)
+        self.assertEqual(project.placed_layers(restored)[0][1], 0)
+        output = self.root/'independent.mp4'
+        result = engine.render_project(media.Job('independent', 'test'), ffmpeg, restored, output, self.root/'work')
+        self.assertAlmostEqual(result['actual_duration'], 6, delta=.08)
+        self.assertTrue(Path(result['subtitle_path']).is_file())
+        pcm = run(ffmpeg, '-v', 'error', '-i', output, '-map', '0:a', '-ac', '1', '-ar', '8000',
+                  '-f', 's16le', '-').stdout
+        samples = array('h', pcm)
+        self.assertLess(max(map(abs, samples[:6000])), 10)
+        self.assertGreater(max(map(abs, samples[12000:16000])), 500)
 
     def test_missing_media_cancel_and_no_overwrite(self):
         value, first, _ = self.document()
@@ -861,7 +944,8 @@ class ProjectTests(unittest.TestCase):
                 until(lambda: (view.refresh_tasks() or True) and view.pending_project is None)
                 editor = view.project_editor
                 self.assertIs(view.library_review.currentWidget(), editor)
-                self.assertEqual([(row['start'], row['end']) for row in editor.document.data['clips']], [(1, 2), (3, 4)])
+                clips = [row for row in editor.document.data['layers'] if row['kind'] == 'video']
+                self.assertEqual([(row['in'], row['duration'], row['at']) for row in clips], [(1, 1, 0), (3, 1, 1)])
                 internal = editor.document.path
                 source.rename(moved)
                 editor.refresh()
@@ -870,12 +954,12 @@ class ProjectTests(unittest.TestCase):
                 with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=(str(moved), '')):
                     editor.relocate()
                 until(lambda: not editor.imports)
-                self.assertTrue(all(row['source'] == str(moved) for row in editor.document.data['clips']))
+                self.assertTrue(all(row['source'] == str(moved) for row in editor.document.data['layers']))
                 saved = self.root/'external-copy.ddcut.json'
                 with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(saved), '')):
                     editor.save_as()
                 self.assertTrue(saved.is_file())
-                self.assertEqual(project.read_project(saved)['clips'], editor.document.data['clips'])
+                self.assertEqual(project.read_project(saved)['layers'], editor.document.data['layers'])
                 editor.leave()
                 item = next(view.project_list.topLevelItem(i) for i in range(view.project_list.topLevelItemCount())
                             if Path(view.project_list.topLevelItem(i).data(0, Qt.UserRole)) == internal)

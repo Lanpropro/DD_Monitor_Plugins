@@ -14,7 +14,7 @@ from ddm import theme
 from .chat import load_events, write_json
 from .hls import input_options, read_segments
 from .media import Job, check_cancel, export_clip, probe, run_process, thumbnail
-from .project import duration, placed_clips, placed_layers, validate
+from .project import duration, placed_clips, placed_layers, project_has_content, validate
 from .subtitles import placed_cues
 from .subtitle_render import SubtitleGraphics
 from .subtitle_srt import srt_text
@@ -168,8 +168,8 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
     total = duration(project)
     end = total if length is None else min(total, begin + length)
     span = end - begin
-    if not project['clips'] or span <= 0:
-        raise ValueError('请先在主轨添加有效的视频片段')
+    if not project_has_content(project) or span <= 0:
+        raise ValueError('请先添加时间轴内容')
     target = Path(target)
     chat_target = target.with_suffix('.danmaku.json')
     subtitle_target = target.with_suffix('.srt')
@@ -264,18 +264,29 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
                 stream = input_count
                 if item['kind'] == 'video':
                     child = Job(job.title, 'export', cancel=job.cancel)
+                    burn = project.get('free_tracks') and project.get('danmaku') and info.get('danmaku_path') and not info.get('chat_burned')
                     result = export_clip(child, ffmpeg, info, source_in, source_in + segment_length * item['speed'],
-                                         'precise', folder / (item['id'] + '.mp4'), folder, encoding={'backend': 'software'})
+                                         'precise', folder / (item['id'] + '.mp4'), folder, bool(burn),
+                                         encoding={'backend': 'software'})
+                    if project.get('free_tracks') and info.get('danmaku_path') and not info.get('chat_burned'):
+                        for event in load_events(result):
+                            row = dict(event, time=event['time']/item['speed'] + offset)
+                            if row.get('kind') == 'super_chat':
+                                row['duration'] = row.get('duration', 60)/item['speed']
+                            events.append(row)
                     inputs += ['-i', result['output']]
                 else:
-                    inputs += ['-ss', f'{source_in:.6f}', '-t', f'{segment_length * item["speed"]:.6f}', '-i', info['path']]
+                    inputs += ['-ss', f'{source_in:.6f}', '-t', f'{segment_length * item["speed"]:.6f}',
+                               *(input_options(info['path']) if info.get('index_format') == 'hls' else ['-i', info['path']])]
                 input_count += 1
                 if item['kind'] == 'video':
                     w, h = max(2, round(item['w'] * width / 2) * 2), max(2, round(item['h'] * height / 2) * 2)
                     rotation = math.radians(item.get('rotation', 0))
                     rotated_w = max(2, math.ceil(abs(w * math.cos(rotation)) + abs(h * math.sin(rotation)) - 1e-7))
                     rotated_h = max(2, math.ceil(abs(w * math.sin(rotation)) + abs(h * math.cos(rotation)) - 1e-7))
-                    filters.append(f'[{stream}:v]setpts=(PTS-STARTPTS)/{item["speed"]}+{offset:.6f}/TB,scale={w}:{h},'
+                    scale = (f'scale={w}:{h}:force_original_aspect_ratio=decrease,'
+                             f'pad={w}:{h}:(ow-iw)/2:(oh-ih)/2' if item.get('contain') else f'scale={w}:{h}')
+                    filters.append(f'[{stream}:v]setpts=(PTS-STARTPTS)/{item["speed"]}+{offset:.6f}/TB,{scale},'
                                    f'setsar=1,format=rgba,rotate={rotation:.10f}:ow={rotated_w}:oh={rotated_h}:c=none,'
                                    f'colorchannelmixer=aa={item["opacity"]}[pip{stream}]')
                     name = f'picture{stream}'
@@ -283,7 +294,7 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
                     filters.append(f'[{video}][pip{stream}]overlay=x={x}:y={y}:format=rgb:'
                                    f'eof_action=pass:repeatlast=0:enable=\'gte(t,{offset:.6f})\'[{name}]')
                     video = name
-                if info.get('has_audio'):
+                if info.get('has_audio') and item['volume']:
                     elapsed = max(start, begin)-start
                     fades = f',asetpts=PTS-STARTPTS+{elapsed:.6f}/TB'
                     if item.get('fade_in', 0) > 0:

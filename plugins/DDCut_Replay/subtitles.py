@@ -9,6 +9,8 @@ def default_style():
 
 
 def placed_cues(project):
+    if project.get('free_tracks'):
+        return [(cue, cue['start'], cue['end']) for cue in sorted(project.get('subtitles', []), key=lambda row: row['start'])]
     from .project import placed_clips
     clips = {clip['id']: (clip, offset) for clip, offset, _ in placed_clips(project)}
     result = []
@@ -25,6 +27,11 @@ def placed_cues(project):
 
 def anchor_cues(project, cues):
     from .project import identity, placed_clips
+    if project.get('free_tracks'):
+        from .project import duration
+        end = duration(project)
+        return [dict(cue, id=identity(), end=min(cue['end'], end)) for cue in cues
+                if 0 <= cue['start'] < min(cue['end'], end)]
     rows = []
     for cue in cues:
         for clip, offset, stop in placed_clips(project):
@@ -40,7 +47,7 @@ def set_cue(project, identity, start, end, text):
         raise ValueError('字幕出点必须晚于入点')
     rows = anchor_cues(project, [dict(start=start, end=end, text=text)])
     if not rows:
-        raise ValueError('字幕必须位于主视频范围内')
+        raise ValueError('字幕必须位于工程时间轴范围内')
     if identity:
         rows[0]['id'] = identity
     project['subtitles'] = [cue for cue in project.get('subtitles', []) if cue['id'] != identity]+rows
@@ -49,7 +56,7 @@ def set_cue(project, identity, start, end, text):
 
 def validate_subtitles(project, anchors, ids):
     for cue in project.get('subtitles', []):
-        if cue['id'] in ids or cue['anchor'] not in anchors or not isinstance(cue['text'], str):
+        if cue['id'] in ids or (not project.get('free_tracks') and cue.get('anchor') not in anchors) or not isinstance(cue['text'], str):
             raise ValueError('字幕引用无效')
         if not all(isinstance(cue[key], (int, float)) and math.isfinite(cue[key]) for key in ('start', 'end')) or not 0 <= cue['start'] < cue['end']:
             raise ValueError('字幕时间无效')

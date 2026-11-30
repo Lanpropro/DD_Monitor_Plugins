@@ -1,4 +1,4 @@
-"""Project time ruler, magnetic video track and anchored visual/audio tracks."""
+"""Project time ruler and editable video, audio and caption tracks."""
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from ddm import theme
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
+from .project_assets import accept_file_reference
 from .subtitles import placed_cues
 from .timeline import timecode
 from .review_timeline import WHEEL_MODIFIERS, timeline_wheel_modifier
@@ -23,6 +24,7 @@ class ProjectTimeline(QWidget):
     panRequested = Signal(float)
     editRequested = Signal(dict)
     filesDropped = Signal(list)
+    mediaDropped = Signal(list, float, str, int)
     trackRequested = Signal(str)
 
     def __init__(self, preferences=None):
@@ -63,15 +65,17 @@ class ProjectTimeline(QWidget):
         self.setMinimumWidth(round(self.x(span) + 16))
         visual = sorted(project_track_numbers(self.project, 'visual'), reverse=True)
         audio = sorted(project_track_numbers(self.project, 'audio'))
-        next_track = next_project_track(self.project)
+        next_visual = next_project_track(self.project, 'visual')
+        next_audio = next_project_track(self.project, 'audio')
         self.rows = ([('subtitle', 0)] if captions else [])
-        if next_track <= 999:
-            self.rows.append(('visual_new', next_track))
+        if next_visual <= 999 and not self.project.get('free_tracks'):
+            self.rows.append(('visual_new', next_visual))
         self.rows.extend(('visual', track) for track in visual)
-        self.rows.append(('main', 0))
+        if not self.project.get('free_tracks'):
+            self.rows.append(('main', 0))
         self.rows.extend(('audio', track) for track in audio)
-        if next_track <= 999:
-            self.rows.append(('audio_new', next_track))
+        if next_audio <= 999 and not self.project.get('free_tracks'):
+            self.rows.append(('audio_new', next_audio))
         self.setMinimumHeight(max(180, RULER_HEIGHT + len(self.rows) * ROW_HEIGHT))
         positions = {row: self.row_top(index) for index, row in enumerate(self.rows)}
         self.blocks = []
@@ -170,7 +174,7 @@ class ProjectTimeline(QWidget):
             y = self.row_top(index)
             color = theme.ACCENT if kind.endswith('_new') else theme.TEXT1 if kind == 'main' else theme.TEXT2
             painter.setPen(theme.qcolor(color))
-            label = names.get(kind) or ('音频' if kind == 'audio' else '画面') + str(track)
+            label = names.get(kind) or ('音频 ' if kind == 'audio' else '视频 ') + str(track)
             painter.drawText(QRectF(lanes.left() + 10, y, HEADER_WIDTH - 12, ROW_HEIGHT), Qt.AlignVCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
@@ -219,7 +223,7 @@ class ProjectTimeline(QWidget):
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG), 2 if selected else 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
         peaks = info.get('peaks', [])
-        if peaks and not dragging:
+        if peaks and not dragging and (kind == 'audio' or not self.project.get('free_tracks')):
             painter.save()
             painter.setClipRect(rect.intersected(canvas))
             wave = QColor(theme.qcolor(color))
@@ -243,7 +247,7 @@ class ProjectTimeline(QWidget):
                     y = rect.bottom() - 4
                     painter.drawLine(QPointF(x, y), QPointF(x, y - peaks[index] * 15))
             painter.restore()
-        label = info.get('title', '') if main else {'text': '文字', 'image': '贴纸', 'video': '画中画',
+        label = info.get('title', '') if main or kind in ('video', 'audio', 'image') else {'text': '文字', 'image': '贴纸', 'video': '画中画',
                                                    'audio': '音频', 'subtitle': '字幕'}[kind]
         if kind in ('text', 'subtitle'):
             label += ' · ' + item['text']
@@ -372,9 +376,18 @@ class ProjectTimeline(QWidget):
         event.accept()
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
+        accept_file_reference(event)
 
     def dropEvent(self, event):
-        self.filesDropped.emit([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
-        event.acceptProposedAction()
+        if not accept_file_reference(event):
+            return
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if self.project and self.project.get('free_tracks'):
+            point = event.position()
+            lane, track = self.rows[self.row_index(point.y())]
+            if lane not in ('visual', 'audio') or point.y() < self.visible_window().top() + RULER_HEIGHT:
+                event.ignore()
+                return
+            self.mediaDropped.emit(paths, self.snapped(self.seconds(point.x())), lane, track)
+        else:
+            self.filesDropped.emit(paths)

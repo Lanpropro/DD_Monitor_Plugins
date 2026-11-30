@@ -198,12 +198,12 @@ class RealtimeTests(unittest.TestCase):
             absent=str(self.root/'absent.mp4')
             def break_source(value):
                 value['media'][absent]={**info,'path':absent}
-                value['clips'][0]['source']=absent
+                next(row for row in value['layers'] if row['id'] == identity)['source'] = absent
             editor.change(break_source)
             until(lambda:bool(editor.runtime.error))
             self.assertFalse(editor.runtime.want_play)
             self.assertTrue(editor.runtime.clock.core.pause)
-            editor.change(lambda value:value['clips'][0].update(source=str(playlist)))
+            editor.place_item(identity, {'source': str(playlist)})
             until(lambda:not editor.preview_dirty)
             self.assertFalse(editor.runtime.error)
             self.assertGreater(self.color(editor,.5,.5).blue(),180)

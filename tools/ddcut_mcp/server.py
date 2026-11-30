@@ -114,7 +114,7 @@ async def seek(pid: int, seconds: float) -> dict:
 
 @server.tool()
 async def select_clip(pid: int, index: int) -> dict:
-    """Select a main video clip in timeline order (zero-based)."""
+    """Select a video clip in timeline order (zero-based)."""
     return await request(pid, 'clip', index=index)
 
 
