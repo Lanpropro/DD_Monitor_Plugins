@@ -1,8 +1,21 @@
 """Grouped settings rows shared by the workspace preferences and recording page."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from ddm.ui import HintLabel, SelectControl, SettingsSurface, TitleLabel, ToggleSwitch
+from ddm.ui import HintLabel, SelectControl, SettingsSurface, StepperControl, TitleLabel, ToggleSwitch
+
+
+class SettingsStepper(StepperControl):
+    edited = Signal(object)
+
+    def __init__(self, spin):
+        super().__init__(spin)
+        spin.valueChanged.connect(self.edited.emit)
+
+    def load_value(self, value):
+        # Keep the host stepper's arrows in sync while suppressing preference writes.
+        with QSignalBlocker(self):
+            self.spin.setValue(value)
 
 
 class SettingsGroups(QScrollArea):

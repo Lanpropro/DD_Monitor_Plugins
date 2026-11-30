@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QFileDialog, QLabel, QLineEdit, QPushButton, QSpin
 from ddm.ui import SelectControl
 from shiboken6 import isValid
 
-from .settings_groups import settings_row, settings_toggle
+from .settings_groups import SettingsStepper, settings_row, settings_toggle
 
 
 MODES = [('仅本体：完整录像与即时回放', 'original'),
@@ -49,6 +49,7 @@ class RecordingOptions(QWidget):
         self.segment = QSpinBox()
         self.segment.setRange(1, 10)
         self.segment.setSuffix(' 秒')
+        self.segment_stepper = SettingsStepper(self.segment)
         create = getattr(owner.context, 'create_recording_preferences_editor', None)
         self.editor = create(self) if create is not None else None
         self.takeover = settings_toggle('接管本体录制设置', owner.takes_over_recording_settings())
@@ -74,7 +75,7 @@ class RecordingOptions(QWidget):
         self.sync()
         self.mode.currentIndexChanged.connect(self.apply_mode)
         self.directory.editingFinished.connect(self.apply_options)
-        self.segment.valueChanged.connect(self.apply_options)
+        self.segment_stepper.edited.connect(self.apply_options)
         self.danmaku.toggled.connect(self.apply_options)
         self.live_markers.toggled.connect(self.apply_live_markers)
         self.takeover.toggled.connect(self.apply_takeover)
@@ -116,9 +117,9 @@ class RecordingOptions(QWidget):
         if not isValid(self) or self.owner is None:
             return
         options = self.owner.clip_options()
+        self.segment_stepper.load_value(options.get('segment_seconds', 2))
         for widget, value, setter in [(self.mode, self.mode.findData(self.owner.capture_mode), 'setCurrentIndex'),
                 (self.directory, options.get('directory', ''), 'setText'),
-                (self.segment, options.get('segment_seconds', 2), 'setValue'),
                 (self.danmaku, options.get('danmaku', True), 'setChecked'),
                 (self.live_markers, self.owner.live_markers_enabled(), 'setChecked')]:
             previous = widget.blockSignals(True)

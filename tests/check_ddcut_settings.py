@@ -230,6 +230,10 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(self.owner.settings_panels)
             dialog.show_recording_settings()
             panel, = tuple(self.owner.settings_panels)
+            self.assertTrue(panel.segment_stepper.minus.isEnabled())
+            panel.segment_stepper.minus.click()
+            self.assertEqual(self.owner.clip_options()['segment_seconds'], 1)
+            self.assertFalse(panel.segment_stepper.minus.isEnabled())
             self.assertIs(dialog.settings_pages.currentWidget(), panel)
             self.assertFalse(panel.takeover.isEnabled())
             self.assertIsInstance(panel.mode, SelectControl)
@@ -273,6 +277,37 @@ class SettingsTests(unittest.TestCase):
         finally:
             dialog.close()
             dialog.deleteLater()
+            view.close()
+
+    def test_switching_material_syncs_stepper_bounds_without_writing_preferences(self):
+        from ddcut_settings_check.home_settings import HomeSettings
+        view = self.owner.workspace = module.Workspace(self.owner)
+        dialog = HomeSettings(view)
+        try:
+            with patch.object(view, 'set_material_chat_option') as chat, patch.object(view, 'set_material_heat_option') as heat:
+                view.current = {'chat_size': 72, 'chat_opacity': 60, 'heat_threshold': 50}
+                view.review_source_changed.emit()
+                size = dialog.material_chat['chat_size'].parentWidget()
+                opacity = dialog.material_chat['chat_opacity'].parentWidget()
+                threshold = dialog.heat_threshold.parentWidget()
+                self.assertTrue(size.minus.isEnabled())
+                self.assertFalse(size.plus.isEnabled())
+                self.assertTrue(opacity.minus.isEnabled() and opacity.plus.isEnabled())
+                self.assertFalse(threshold.minus.isEnabled())
+                view.current = {'chat_size': 18, 'heat_threshold': 80}
+                view.review_source_changed.emit()
+                self.assertFalse(size.minus.isEnabled())
+                self.assertTrue(size.plus.isEnabled())
+                self.assertTrue(threshold.minus.isEnabled())
+                chat.assert_not_called()
+                heat.assert_not_called()
+                size.plus.click()
+                threshold.minus.click()
+                chat.assert_called_once_with('chat_size', 19)
+                heat.assert_called_once_with('heat_threshold', 79)
+        finally:
+            view.current = None
+            dialog.close()
             view.close()
 
     def test_overview_settings_navigation_and_swap_preserve_the_player(self):

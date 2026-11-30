@@ -8,14 +8,14 @@ from ddm.motion import SettingsStack
 from ddm.settings_navigation import ICONS
 from ddm.settings_window import SettingsWindow
 from ddm.sidebar_navigation import PATHS
-from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel, StepperControl
+from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel
 
 from .chat_render import CHAT_SPEEDS
 from .highlights import SC_DEFAULT_WEIGHTS
 from .home_appearance import MATERIALS, POSITIONS, OverviewCard, OverviewCardMaterial, overview_appearance
 from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
-from .settings_groups import SettingsGroups, settings_choice, settings_row, settings_toggle
+from .settings_groups import SettingsGroups, SettingsStepper, settings_choice, settings_row, settings_toggle
 from .settings_island_follow import NativeIslandFollow
 from .settings_navigation import SettingsIsland, SettingsRail
 from .shortcut_settings import ShortcutSettings
@@ -136,8 +136,8 @@ class HomeSettings(SettingsWindow):
                 speed.currentIndexChanged.connect(lambda _index: view.set_material_chat_option('chat_speed', speed.currentData()))
                 settings_row(material, title, description, control)
             else:
-                control.valueChanged.connect(lambda value, key=key: view.set_material_chat_option(key, value))
-                self.number_row(material, title, description, control)
+                stepper = self.number_row(material, title, description, control)
+                stepper.edited.connect(lambda value, key=key: view.set_material_chat_option(key, value))
 
         _, highlights = review.group('亮点推荐', '按 30 秒窗口评分，普通弹幕每条 1 分。')
         self.sc_weight = settings_toggle('SC 参与排序', preferences.get('highlight_sc_enabled', True))
@@ -155,8 +155,8 @@ class HomeSettings(SettingsWindow):
             self.number_row(highlights, title, '加到所在统计窗口的亮点分数。', control)
             control.parentWidget().setEnabled(self.sc_weight.isChecked())
         self.heat_threshold = self.number_option(50, 100, suffix='%')
-        self.heat_threshold.valueChanged.connect(lambda value: view.set_material_heat_option('heat_threshold', value))
-        self.number_row(highlights, '当前素材峰值阈值', '相对最高分的百分比。', self.heat_threshold)
+        threshold = self.number_row(highlights, '当前素材峰值阈值', '相对最高分的百分比。', self.heat_threshold)
+        threshold.edited.connect(lambda value: view.set_material_heat_option('heat_threshold', value))
         self.heat_keywords = QLineEdit()
         self.heat_keywords.setPlaceholderText('全部弹幕')
         self.heat_keywords.setClearButtonEnabled(True)
@@ -310,24 +310,28 @@ class HomeSettings(SettingsWindow):
     @staticmethod
     def number_row(rows, title, description, control):
         control.setAccessibleName(title)
-        settings_row(rows, title, description, StepperControl(control))
+        stepper = SettingsStepper(control)
+        settings_row(rows, title, description, stepper)
+        return stepper
 
     def sync_material_options(self):
         current = self.view.current or {}
         for key, control in self.material_chat.items():
             value = self.view.material_chat_option(key)
-            with QSignalBlocker(control):
-                if key == 'chat_speed':
+            if key == 'chat_speed':
+                with QSignalBlocker(control):
                     control.setCurrentIndex(max(0, control.findData(value)))
-                    control.setEnabled(bool(current))
-                else:
-                    control.setValue(value)
-                    control.parentWidget().setEnabled(bool(current))
-        with QSignalBlocker(self.heat_keywords), QSignalBlocker(self.heat_threshold):
+                control.setEnabled(bool(current))
+            else:
+                stepper = control.parentWidget()
+                stepper.load_value(value)
+                stepper.setEnabled(bool(current))
+        with QSignalBlocker(self.heat_keywords):
             self.heat_keywords.setText(current.get('heat_keywords', ''))
-            self.heat_threshold.setValue(current.get('heat_threshold', 80))
             self.heat_keywords.setEnabled(bool(current))
-            self.heat_threshold.parentWidget().setEnabled(bool(current))
+        threshold = self.heat_threshold.parentWidget()
+        threshold.load_value(current.get('heat_threshold', 80))
+        threshold.setEnabled(bool(current))
 
     def set_review_chat_follow(self, enabled):
         self.view.hub.preferences['review_chat_follow'] = enabled
