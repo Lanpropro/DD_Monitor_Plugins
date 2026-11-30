@@ -580,6 +580,7 @@ class PlaybackCoordinator:
             "room_id": binding.bvid,      # 无冒号：start_tile 不会当平台房
             "live": False,                # 离线分支：宿主绝不联网取直播
             "live_known": True,
+            "live_catchup_enabled": False,  # 点播的前向缓存不代表落后直播进度。
             "supports_live_danmaku": False,
             "platform": "bilibili",
             "uname": str(getattr(binding.item, "owner_name", "") or ""),
