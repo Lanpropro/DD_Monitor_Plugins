@@ -323,6 +323,7 @@ class PlaybackDestinationTests(unittest.TestCase):
         wall = QObject()
         wall.tiles = tiles
         wall.layout_id = 'fixture'
+        wall.free_page = None
         wall._danmaku_cell = None
         wall._cell_order = lambda: list(range(6))
         wall.pane_danmaku = PaneDanmaku(wall, {})
