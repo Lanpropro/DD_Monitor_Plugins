@@ -281,6 +281,7 @@ class BiliWatchLaterPlugin(api.Plugin):
 
         self._sync_order_sidebar(read_preferences(context)['show_watch_order'])
         self._register_tile_control(context)
+        self.presentation.watch_custom_grid(context.window)
         # 应用级按键过滤器：全屏窗口/画中画浮窗成为活动窗口时，挂在
         # 主窗口上的 QShortcut(Qt.WindowShortcut) 不再派发，必须由这一层补上。
         self._bump_key_filter()

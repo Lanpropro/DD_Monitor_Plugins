@@ -84,7 +84,7 @@ from .scroll_input import MiddleDragScroller
 from .media_cards import MULTISELECT_IDLE, MULTISELECT_SELECT, PAGE_CONTENT_MARGIN, PAGE_ROW_SPACING, GridCard, RowCard, action_icon, multiselect_cancel, multiselect_is_confirming, selection_toggle
 from .wheel_scroll import WheelScrollAccumulator
 from .list_controller import Account as _Account, ListController, CACHE_TTL_SECONDS
-from .gallery_renderer import GalleryRenderer, COVER_REFETCH_DEBOUNCE_MS, _VISIBLE_ROW_MARGIN, PAGE_INITIAL_ROWS, PAGE_GROW_ROWS, PAGE_PREFETCH_PX, GRID_COLUMNS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, GRID_TARGET_CELL_WIDTH, GRID_INITIAL_CARDS, GRID_GROW_CARDS, GRID_PREFETCH_PX, GRID_KEEP_ROWS, GRID_BUILD_BATCH, GROW_SETTLE_MS, GRID_VISIBLE_MARGIN, GRID_COVER_BUDGET, ROW_BUILD_BATCH, ROW_BUILD_YIELD_MIN, GRID_BUILD_YIELD_MIN, grid_columns_for_width, first_visible_index
+from .gallery_renderer import GalleryRenderer, COVER_REFETCH_DEBOUNCE_MS, _VISIBLE_ROW_MARGIN, PAGE_INITIAL_ROWS, PAGE_GROW_ROWS, PAGE_PREFETCH_PX, GRID_COLUMNS, GRID_MIN_COLUMNS, GRID_MAX_COLUMNS, GRID_TARGET_CELL_WIDTH, GRID_INITIAL_CARDS, GRID_PREFETCH_PX, GRID_KEEP_ROWS, GRID_BUILD_BATCH, GROW_SETTLE_MS, GRID_VISIBLE_MARGIN, GRID_COVER_BUDGET, ROW_BUILD_BATCH, ROW_BUILD_YIELD_MIN, GRID_BUILD_YIELD_MIN, grid_columns_for_width, first_visible_index
 
 # v1.0 性能：缓存 60s 太短，超过一分钟的每次重开都要重新拉列表并走
 # 骨架屏；延长到 5 分钟，手动「刷新」仍可随时强制更新。
@@ -749,7 +749,8 @@ class WatchLaterPage(BrowserWindow):
             # 预留到最大列数的 stretch；超出当前列数的列为 0 宽，不占地方。
             self.grid_layout.setColumnStretch(col, 1 if col < self._grid_columns else 0)
         self.grid_scroll.setWidget(self.grid_widget)
-        self._wheel_scrollers = tuple(WheelScrollAccumulator(scroll, on_wheel=self._wheel_cancel_autoscroll)
+        self._wheel_scrollers = tuple(WheelScrollAccumulator(
+            scroll, on_wheel=self._wheel_cancel_autoscroll, wheel_speed=self._host_wheel_speed)
                                       for scroll in (self.list_scroll, self.grid_scroll))
 
         self.loading_view = SkeletonLoadingView(self)
@@ -1000,6 +1001,12 @@ class WatchLaterPage(BrowserWindow):
                 scroller.cancel()
             except Exception:
                 pass
+
+    def _host_wheel_speed(self) -> int:
+        presentation = getattr(self.context, 'settings_presentation', None)
+        if callable(presentation):
+            return presentation().get('settings_wheel_speed', 1)
+        return 1
 
     def _wheel_cancel_autoscroll(self) -> None:
         """需求 3：滚轮只在中键 autoscroll 真的进行中时才去结束它。
