@@ -368,12 +368,12 @@ class DDCutReplay(api.Plugin):
         if self.workspace and self.workspace.isVisible():
             self.workspace.refresh_tasks()
             if self._ticks % 8 == 0:
-                self.workspace.refresh_sources()
+                self.workspace.refresh_sources(periodic=True)
                 self.workspace.refresh_live()
 
     def on_unload(self):
         if self.workspace_mcp is not None:
-            self.workspace_mcp.server.close()
+            self.workspace_mcp.close()
             self.workspace_mcp = None
         for panel in tuple(self.settings_panels):
             panel.detach()

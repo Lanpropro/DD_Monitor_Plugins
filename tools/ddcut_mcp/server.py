@@ -58,6 +58,19 @@ async def capture_page(pid: int) -> Image:
 
 
 @server.tool()
+async def capture_preview_performance(pid: int, seconds: int = 8, drag: bool = False) -> dict:
+    """Measure the open review/editor for 2–30 s. Drag repeats a left-button gesture on the time ruler."""
+    started = await request(pid, 'performance_start', seconds=seconds, drag=drag)
+    async with asyncio.timeout(seconds + 20):
+        await asyncio.sleep(seconds)
+        while True:
+            report = await request(pid, 'performance_result', capture_id=started['capture_id'])
+            if report['status'] != 'running':
+                return report
+            await asyncio.sleep(.2)
+
+
+@server.tool()
 async def open_page(pid: int, page: Literal['home','library','projects','editor','settings','cover','inputs','tasks','close_tasks','dismiss']) -> dict:
     """Open a plugin workflow. Open home before using a closed workspace. Editor resumes or creates a project."""
     return await request(pid, 'page', page=page)

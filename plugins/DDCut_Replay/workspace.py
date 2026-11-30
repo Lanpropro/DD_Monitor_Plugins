@@ -1186,6 +1186,7 @@ class Workspace(QWidget):
 
     def show_library(self):
         self.show_browse_page(self.listing)
+        self.refresh_library(if_changed=True)
 
     def return_from_review(self):
         if self.review_origin is self.listing:
@@ -1784,7 +1785,7 @@ class Workspace(QWidget):
             self.report(error)
             return None
 
-    def refresh_sources(self):
+    def refresh_sources(self, *, periodic=False):
         def refresh():
             data = self.service.sources()
             self.sources_data = {item['source_id']: item for item in data}
@@ -1833,7 +1834,7 @@ class Workspace(QWidget):
                     records.append((entry, room_label, label, None))
             self.home.set_sources(tuple(records))
         self.guard(refresh)
-        self.guard(self.refresh_library)
+        self.guard(lambda: self.refresh_library(if_changed=periodic))
 
     def open_recording_task(self, source_id, session_id):
         entry = self.active_sources.get(source_id)
@@ -2034,23 +2035,32 @@ class Workspace(QWidget):
             self.hub.submit('扫描录制目录', 'scan', scan_recording_directories, directories)
         self.guard(submit)
 
-    def refresh_library(self, *_):
+    def refresh_library(self, *_, if_changed=False):
         if not hasattr(self, 'library'):
             return
-        if self.library_review.currentWidget() is self.home:
+        page = self.library_review.currentWidget()
+        if page is self.home:
             self.refresh_home()
+        self.refresh_review_materials()
+        if if_changed and page is not self.listing:
+            return
         kind = self.category.value()
+        rows = [entry for entry in self.library_tools.sorted_entries()
+                if entry['path'] not in self.active_paths and
+                (media_kind(entry) != 'clip' if kind == 'archive' else media_kind(entry) == kind)]
+        # Compare only the metadata used by the cards. HLS segments and chat can be large.
+        fields = ('path', 'title', 'created_at', 'ended_at', 'duration', 'size', 'cover_path', 'avatar_path')
+        signature = (kind, [(id(entry), media_kind(entry), *(entry.get(key) for key in fields),
+                             dict(entry.get('room') or {})) for entry in rows])
+        if if_changed and signature == getattr(self, '_library_signature', None):
+            return
         scroll = self.library.verticalScrollBar().value()
         selected = self.library.currentItem()
         selected_path = selected.data(Qt.UserRole) if selected else ''
         selected_paths = {item.data(Qt.UserRole) for item in self.library.selectedItems()}
         self.library.blockSignals(True)
         self.library.clear()
-        for entry in self.library_tools.sorted_entries():
-            entry_kind = media_kind(entry)
-            matches = entry_kind != 'clip' if kind == 'archive' else entry_kind == kind
-            if not matches or entry['path'] in self.active_paths:
-                continue
+        for entry in rows:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, entry['path'])
             self.library.addItem(item)
@@ -2064,7 +2074,7 @@ class Workspace(QWidget):
         self.filter_library()
         self.library.doItemsLayout()
         self.library.verticalScrollBar().setValue(scroll)
-        self.refresh_review_materials()
+        self._library_signature = signature
 
     def selected_entry(self):
         if self.library_tools.batch.isChecked():

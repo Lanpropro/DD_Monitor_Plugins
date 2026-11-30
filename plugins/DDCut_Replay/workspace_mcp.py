@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlid
                                QApplication, QComboBox, QDialog, QKeySequenceEdit, QLabel, QLineEdit, QMenu,
                                QPlainTextEdit, QSplitterHandle, QTabBar, QTextEdit, QWidget, QWidgetAction)
 
+from .preview_performance import PreviewPerformance
+
 
 PAGES = {'home': 'home', 'library': 'listing', 'review': 'review_panel', 'projects': 'project_page',
          'editor': 'project_editor', 'cover': 'cover_editor', 'inputs': 'rtmp_page'}
@@ -125,11 +127,16 @@ class WorkspaceMcp(QObject):
     def __init__(self, plugin):
         super().__init__(plugin.action)
         self.plugin = plugin
+        self.performance = PreviewPerformance(self)
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.UserAccessOption)
         self.server.newConnection.connect(self.accept)
         if not self.server.listen(f'DDCutReplay-mcp-{os.getpid()}'):
             raise RuntimeError(self.server.errorString())
+
+    def close(self):
+        self.performance.stop('endpoint-closed')
+        self.server.close()
 
     def accept(self):
         while self.server.hasPendingConnections():
@@ -159,6 +166,7 @@ class WorkspaceMcp(QObject):
 
     def dispatch(self, request):
         fields = {'state': (), 'controls': (), 'snapshot': (), 'page': ('page',),
+                  'performance_start': ('seconds', 'drag'), 'performance_result': ('capture_id',),
                   'settings_section': ('category', 'section'), 'tab': ('index',),
                   'material': ('index',), 'quick_material': ('index',), 'import': ('path',), 'seek': ('seconds',), 'clip': ('index',), 'press': ('button',)}
         if not isinstance(request, dict) or type(request.get('op')) is not str:
@@ -166,6 +174,8 @@ class WorkspaceMcp(QObject):
         op = request['op']
         if op not in fields or set(request) != {'op', *fields[op]}:
             raise ValueError('invalid-request')
+        if op == 'performance_result':
+            return self.performance.result(request['capture_id'])
         view = self.plugin.workspace
         popup = QApplication.activePopupWidget()
         foreground = popup or QApplication.activeModalWidget()
@@ -242,6 +252,8 @@ class WorkspaceMcp(QObject):
             dialog.subnavigation.setCurrentRow(section)
         elif dialog:
             raise ValueError('close-settings-first')
+        elif op == 'performance_start':
+            return self.performance.start(view, page, request['seconds'], request['drag'])
         elif op == 'import' and page in ('home', 'library'):
             if not isinstance(request['path'], str):
                 raise ValueError('invalid-local-video')

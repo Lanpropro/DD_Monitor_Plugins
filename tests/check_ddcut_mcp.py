@@ -26,13 +26,16 @@ async def verify_sdk(pid):
         tools = await session.list_tools()
         assert {tool.name for tool in tools.tools} == {
             'list_instances', 'get_state', 'inspect_controls', 'capture_page', 'open_page',
-            'settings_section', 'open_material', 'import_material', 'inspector_tab', 'seek', 'select_clip', 'press_control'}
+            'settings_section', 'open_material', 'import_material', 'inspector_tab', 'seek', 'select_clip',
+            'capture_preview_performance', 'press_control'}
         state = await session.call_tool('get_state', {'pid': pid})
         assert not state.isError and json.loads(state.content[0].text)['page'] == 'home', state
         picture = await session.call_tool('capture_page', {'pid': pid})
         assert not picture.isError and picture.content[0].mimeType == 'image/png', picture.isError
         valid = await session.call_tool('open_page', {'pid': pid, 'page': 'library'})
         assert not valid.isError, valid
+        missing = await session.call_tool('capture_preview_performance', {'pid': pid, 'seconds': 2})
+        assert missing.isError and 'preview-player-unavailable' in missing.content[0].text, missing
         with tempfile.TemporaryDirectory() as directory:
             other = Path(directory) / 'notes.txt'
             other.touch()
@@ -66,8 +69,87 @@ sys.modules[spec.name] = plugin
 spec.loader.exec_module(plugin)
 from ddcut_mcp_test.workspace_mcp import WorkspaceMcp
 from ddcut_mcp_test.workspace import Preview
+from ddcut_mcp_test.review_timeline import ReviewTimeline
+from ddcut_mcp_test.project_timeline import ProjectTimeline
+from ddcut_mcp_test.preview_performance import PreviewPerformance, PROPERTIES
 
 APP = QApplication.instance() or QApplication([])
+
+
+class PreviewPerformanceTests(unittest.TestCase):
+    def setUp(self):
+        self.window = QWidget()
+        self.window.setAttribute(Qt.WA_DontShowOnScreen)
+        self.window.resize(900, 250)
+        self.probe = PreviewPerformance(self.window)
+        self.window.project_editor = SimpleNamespace(runtime=None)
+
+    def tearDown(self):
+        self.probe.stop('test-ended')
+        self.window.close()
+        self.window.deleteLater()
+        APP.processEvents()
+
+    def test_review_drag_events_and_bounded_observers(self):
+        window = self.window
+        window.current = {'duration': 100}
+        timeline = window.timeline = ReviewTimeline()
+        QVBoxLayout(window).addWidget(timeline)
+        timeline.set_duration(100)
+        positions, observers, events = [], {}, []
+        timeline.seekRequested.connect(positions.append)
+        core = SimpleNamespace(handle=True, observe_property=observers.__setitem__,
+                               unobserve_property=lambda name, callback: observers.pop(name),
+                               register_event_callback=events.append, unregister_event_callback=events.remove)
+        window.preview = SimpleNamespace(core=core)
+        window.show()
+        for seconds, drag in ((1, True), (31, False), (True, False), (2, 'false')):
+            with self.assertRaisesRegex(ValueError, 'invalid-performance-options'):
+                self.probe.start(window, 'review', seconds, drag)
+        ticket = self.probe.start(window, 'review', 2, True)['capture_id']
+        self.assertEqual(self.probe.result(ticket), {'status': 'running'})
+        with self.assertRaisesRegex(ValueError, 'unknown-performance-capture'):
+            self.probe.result('invalid')
+        with self.assertRaisesRegex(ValueError, 'performance-capture-active'):
+            self.probe.start(window, 'review', 2, False)
+        QTest.qWait(250)
+        self.assertEqual(set(observers), set(PROPERTIES))
+        observers['time-pos']('time-pos', 70.)
+        QTest.qWait(1950)
+        report = self.probe.result(ticket)
+        self.assertEqual(report['status'], 'complete')
+        self.assertEqual(report['drag']['moves'], 20)
+        self.assertAlmostEqual(positions[0], 20)
+        self.assertAlmostEqual(positions[-1], 70)
+        self.assertIsNone(timeline.dragging)
+        self.assertGreater(report['heartbeat']['count'], 20)
+        self.assertTrue(any(s['mpv'].get('time-pos') == 70 for s in report['samples']))
+        self.assertIsNone(report['drag']['target_overlay_submitted_ms_after_release'])
+        self.assertEqual((observers, events), ({}, []))
+
+    def test_project_ready_frame_and_interruption(self):
+        window = self.window
+        timeline = ProjectTimeline()
+        QVBoxLayout(window).addWidget(timeline)
+        runtime = SimpleNamespace(frame_signature=(1, 0), buffer=object(), frame_ready=True, ready=True,
+                                  want_play=False, project={'render': {'fps': 30}}, sources={})
+        editor = window.project_editor = SimpleNamespace(timeline=timeline, runtime=runtime, document=object())
+        window.show()
+        timeline.length, timeline.scale = 10, 50
+        ticket = self.probe.start(window, 'editor', 2, True)['capture_id']
+        self.probe.release, self.probe.target = time.monotonic(), 7.0
+        timeline.position, runtime.frame_signature = 7.0, (1, 7.0)
+        self.probe.tick()
+        self.assertIsNone(self.probe.drag_result['target_overlay_submitted_ms_after_release'])
+        runtime.frame_ready, runtime.buffer = False, object()
+        self.probe.tick()
+        self.assertIsNone(self.probe.drag_result['target_overlay_submitted_ms_after_release'])
+        runtime.frame_ready, runtime.buffer = True, object()
+        self.probe.tick()
+        self.assertIsNotNone(self.probe.drag_result['target_overlay_submitted_ms_after_release'])
+        editor.document = object()
+        self.probe.tick()
+        self.assertEqual(self.probe.result(ticket)['status'], 'preview-changed')
 
 
 class WorkspaceMcpTests(unittest.TestCase):
@@ -86,7 +168,7 @@ class WorkspaceMcpTests(unittest.TestCase):
         self.endpoint = WorkspaceMcp(self.owner)
 
     def tearDown(self):
-        self.endpoint.server.close()
+        self.endpoint.close()
         self.view.close()
         self.host.close()
         self.host.deleteLater()

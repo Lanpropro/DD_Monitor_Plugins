@@ -45,6 +45,37 @@ class LibraryTests(unittest.TestCase):
         (folder / 'recording.json').write_text(json.dumps(entry), encoding='utf-8')
         return entry
 
+    def test_recording_poll_reuses_cards_and_refreshes_changed_rows_on_return(self):
+        hub = media.TaskHub(self.root / 'poll')
+        hub.add_entry(self.entry('first'))
+        host = QMainWindow()
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
+                                service=SimpleNamespace(sources=lambda: [], options=lambda: {}),
+                                preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        try:
+            view.show_library()
+            view.library.setCurrentRow(0)
+            card = view.library.itemWidget(view.library.item(0))
+            view.refresh_sources(periodic=True)
+            self.assertIs(view.library.itemWidget(view.library.item(0)), card)
+            self.assertEqual(view.library.currentRow(), 0)
+            view.library_review.setCurrentWidget(view.review_panel)
+            hub.add_entry(self.entry('second'))
+            with patch.object(view, 'fill_identity', wraps=view.fill_identity) as build:
+                view.refresh_sources(periodic=True)
+                build.assert_not_called()
+            self.assertEqual(len(view.review_assets.entries['archive']), 2)
+            view.show_library()
+            self.assertEqual(view.library.count(), 2)
+            hub.entries[0]['title'] = 'renamed'
+            view.refresh_sources(periodic=True)
+            self.assertTrue(any('renamed' in view.library.item(i).toolTip() for i in range(2)))
+        finally:
+            view.close()
+            host.close()
+            hub.close()
+
     def test_library_projects_and_chat_search_share_host_pinyin_matching(self):
         hub = media.TaskHub(self.root / 'pinyin')
         for entry in [self.entry('中文录播', room={'uname': '小明', 'room_id': '123'}),

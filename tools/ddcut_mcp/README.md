@@ -38,6 +38,17 @@ $env:DDCUT_REPLAY_MCP = '1'
 | `open_material(pid, index, "quick")` | 在总览的快捷回看面板载入已有素材。索引来自 `get_state(pid).materials`，载入后 `quick_ready` 为真。 |
 | `press_control(pid, "chat_options")`、`press_control(pid, "cut_options")` | 在素材预览打开弹幕快捷设置或切片导出选项。可用 `inspect_controls` 和 `capture_page` 检查弹窗，再调用 `open_page(pid, "dismiss")` 收起。 |
 
+## 实测预览和拖动时间尺
+
+在「素材预览」或「剪辑工程」载入同一份本地素材，保持窗口尺寸、缩放和播放速度一致。播放时调用 `capture_preview_performance(pid, 8)` 记录 8 秒。暂停后调用 `capture_preview_performance(pid, 8, True)`，工具会从当前可见媒体刻度的 20% 处按下左键，移动 20 步到 70% 处并松开，走页面自身的拖动和定位逻辑。每次可采集 2 至 30 秒。页面关闭、切换素材或拖动时打开弹窗，采样将提前结束，原因见 `status`。
+
+- `heartbeat` 是界面线程 16 毫秒定时器的观测间隔，包含 P95、最长间隔和间隔达到 50 毫秒的次数。
+- `samples` 每约 200 毫秒记录一次。播放器通过异步属性通知提供播放时钟、帧序号估值、视频帧的 SMPTE 时间码估值、解码和输出丢帧累计数及缓存状态。首条样本可能正在等待属性通知。工程页只观察当前主视频片段的源播放器，跨片段的累计数应分开比较。
+- 工程页的 `composed`、`overlay_submitted` 分别统计采样器观察到的新合成图像和已提交给本体播放器的画面。播放器提交就绪帧后，`last_ready_overlay_s` 记录对应的工程时间。显示器刷新率和实际扫描输出时间均不可从该接口读取。
+- `drag` 中的 `target_s` 是松键目标。工程的 `target_overlay_ready_before_release` 表示松手前已观察到目标附近的就绪帧；`target_overlay_submitted_ms_after_release` 记录松手后首次观察到目标附近新就绪帧提交的延迟。两项按工程帧时长匹配。素材页的 `playback_restart_ms_after_release` 记录松手后首次观测到的 libmpv 播放恢复事件。当前 libmpv 未提供素材画面的显示时间戳，无法取得的结果保留空值。
+
+需要定位素材页弹幕回调内的耗时时，可在启动同一测试实例前设 `DDCUT_REPLAY_TRACE=1`，对照该实例数据目录中的 `ddcut_replay/danmaku-capture.jsonl`。文件按秒列出最慢一次回调中播放器读时钟、位置通知、普通弹幕、SC 和提交叠层的分段耗时。
+
 ## 从素材剪出一段 MP4
 
 准备一段至少 6 秒的本地视频。以下是 MCP 工具调用顺序，`pid` 表示上一步选定的数字。
