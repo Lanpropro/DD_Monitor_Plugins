@@ -278,7 +278,7 @@ def check(app, host, native_dir, visible_alpha, quick=False, monitor_python=None
         viewer.show()
         app.processEvents()
         gpu = viewer.d3d11_picture
-        assert gpu is not None and not gpu.requested
+        assert gpu is not None and gpu.requested, 'New users start with D3D11'
         overlay = viewer.video_danmaku
         quick_layer = overlay._quick_layer
         if quick:
@@ -291,13 +291,15 @@ def check(app, host, native_dir, visible_alpha, quick=False, monitor_python=None
         viewer.match_settings = MatchSettingsDialog(viewer)
         renderer = viewer.match_settings.picture_renderer
         raster_index, d3d11_index = renderer.findData(False), renderer.findData(True)
-        assert '减轻卡顿' in renderer.itemText(d3d11_index)
-        assert '长间隔' in renderer.toolTip()
+        assert renderer.itemText(raster_index) == '光栅'
+        assert renderer.itemText(d3d11_index) == 'D3D11（试验）'
         if native_dir is None:
             assert gpu.directory.name == 'd3d11'
             assert gpu.directory.parent.name == 'native'
         assert raster_index != d3d11_index
-        assert renderer.isEnabled() and renderer.currentIndex() == raster_index
+        assert renderer.isEnabled() and renderer.currentIndex() == d3d11_index
+        renderer.setCurrentIndex(raster_index)
+        assert not gpu.requested and viewer.context.setting('main_picture_renderer') == 'raster'
         renderer.setCurrentIndex(d3d11_index)
         assert viewer.context.setting('main_picture_renderer') == 'd3d11'
         reopened = Viewer(plugins.PluginContext(manager, 'match_sync'), {})
