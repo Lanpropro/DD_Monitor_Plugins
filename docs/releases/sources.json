@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "bili-watchlater-v1.2",
+      "file": "RELEASE-bili-watchlater-v1.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "2968c0d9c57e158e8c3900c87466c193ea79d7ea",
+      "last_edit_verified": false,
+      "sha256": "b528d1b380413e0cfdbe68146cfb822e801e5eedb872ca430de611a318949f02"
+    },
+    {
       "tag": "bili-watchlater-v1.1",
       "file": "RELEASE-bili-watchlater-v1.1.md",
       "status": "online",
