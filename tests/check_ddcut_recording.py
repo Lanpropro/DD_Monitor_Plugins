@@ -395,6 +395,37 @@ class RecordingTests(unittest.TestCase):
             entry, = media.scan_directory(media.Job('scan', 'scan'), root)
             self.assertEqual(entry['recorded_markers'], [{'time': 1.5, 'title': '直播标记 1'}])
 
+    def test_scan_refreshes_sealed_archive_timing_without_erasing_annotations(self):
+        with tempfile.TemporaryDirectory(prefix='ddcut-repaired-') as temp:
+            root = Path(temp)
+            archive = root / 'DDCut_Replay' / 'repaired'
+            archive.mkdir(parents=True)
+            playlist = archive / 'archive.m3u8'
+            playlist.touch()
+            segment = {'path': str(archive / 'part.ts'), 'duration': 2.5}
+            repaired = {'path': str(playlist), 'created_at': 100, 'ended_at': 116,
+                        'recording': True, 'complete': True, 'index_format': 'hls',
+                        'duration': 2.5, 'segments': [segment]}
+            (archive / 'recording.json').write_text(json.dumps(repaired), encoding='utf-8')
+            plugin = module.DDCutReplay()
+            plugin.hub = media.TaskHub(root / 'catalog')
+            plugin.service = SimpleNamespace(options=lambda: {})
+            marker = {'time': 1.5, 'title': '保留的标记'}
+            ranges = [{'start': .5, 'end': 2.0}]
+            cached = {**repaired, 'duration': 35800, 'segments': [{**segment, 'duration': 35800}],
+                      'markers': [marker], 'ranges': ranges}
+            try:
+                plugin.hub.add_entry(cached)
+                scan = plugin.hub.submit('scan', 'scan', media.scan_directory, root)
+                wait_for(lambda: scan.future.done())
+                plugin.poll()
+                self.assertEqual(cached['duration'], 2.5)
+                self.assertEqual(cached['segments'], [segment])
+                self.assertEqual(cached['markers'], [marker])
+                self.assertEqual(cached['ranges'], ranges)
+            finally:
+                plugin.hub.close()
+
     def test_av1_copy_keeps_codec_and_uses_compatible_container(self):
         settings = {'recording_format': 'ts', 'recording_codec': 'copy'}
         session = module.ReplayRecordingSession(Tile('unused'), settings, True, Path('unused'), 'av1')

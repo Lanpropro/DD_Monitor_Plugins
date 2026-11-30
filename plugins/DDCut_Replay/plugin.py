@@ -384,6 +384,11 @@ class DDCutReplay(api.Plugin):
                             existing = next((item for item in self.hub.entries if item['path'] == entry['path']), None)
                             if existing:
                                 existing.update({key: value for key, value in entry.items() if key not in existing})
+                                if entry.get('complete') and entry.get('index_format') == 'hls':
+                                    # A sealed archive owns its media index. Keep user annotations
+                                    # on the catalog row while refreshing its playback timeline.
+                                    existing.update({key: entry[key] for key in ('duration', 'segments', 'complete', 'ended_at')
+                                                     if key in entry})
                                 if (import_recorded_markers(existing) and self.workspace
                                         and self.workspace.current is existing):
                                     self.workspace.refresh_markers()
