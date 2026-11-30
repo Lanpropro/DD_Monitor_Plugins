@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QSize, Signal
 from PySide6.QtGui import QDesktopServices, QIcon
-from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFrame, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QFrame, QLineEdit,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QListView, QListWidget, QListWidgetItem, QPushButton, QScrollBar, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QMessageBox)
@@ -15,7 +15,7 @@ from ddm import theme
 from ddm.playback_controls import DanmakuSettingsButton
 from ddm.search import matches_query
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
+from ddm.ui import SelectControl, ActionButton, AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .media import ACTIVE, probe, scan_directory, prepare_snapshot, export_clip, export_ranges, thumbnail
 from .hls import preview_options
@@ -50,8 +50,7 @@ def clock(seconds):
 
 
 def button(text, callback, box):
-    widget = QPushButton(text)
-    widget.setObjectName('IconButton')
+    widget = ActionButton(text)
     widget.setMinimumHeight(theme.CONTROL_HEIGHT)
     widget.clicked.connect(callback)
     box.addWidget(widget)
@@ -795,7 +794,8 @@ class Workspace(QWidget):
         self.chat_search.setPlaceholderText('搜索弹幕 / SC / 发送者')
         self.chat_search.textChanged.connect(self.filter_chat)
         filter_row.addWidget(self.chat_search, 1)
-        self.chat_kind = QComboBox()
+        self.chat_kind = SelectControl()
+        self.chat_kind.setAccessibleName('弹幕类型')
         for label, kind in [('全部弹幕', 'all'), ('普通弹幕', 'danmaku'), ('SC 醒目留言', 'super_chat')]:
             self.chat_kind.addItem(label, kind)
         self.chat_kind.currentIndexChanged.connect(self.filter_chat)
@@ -814,7 +814,8 @@ class Workspace(QWidget):
         self.chat_list.setItemDelegate(ChatDelegate(self.chat_list))
         self.chat_list.clicked.connect(self.seek_chat)
         chat_box.addWidget(self.chat_list, 1)
-        self.chat_scope = QComboBox()
+        self.chat_scope = SelectControl()
+        self.chat_scope.setAccessibleName('弹幕导出范围')
         self.chat_scope.addItem('导出整份录像弹幕', 'all')
         self.chat_scope.addItem('导出当前选区弹幕', 'selection')
         chat_box.addWidget(self.chat_scope)
@@ -868,11 +869,13 @@ class Workspace(QWidget):
         self.project_list = table(['工程', '最近编辑', '时长', '片段', '备注'])
         self.project_list.setAccessibleName('剪辑工程列表')
         self.project_list.setIconSize(QSize(72, 40))
-        self.project_list.itemDoubleClicked.connect(lambda *_: self.open_project_selection())
+        self.project_list.itemActivated.connect(lambda *_: self.open_project_selection())
         box.addWidget(self.project_list, 1)
         row = QHBoxLayout()
-        button('打开工程', self.open_project_selection, row)
-        button('删除工程文件', self.delete_project, row)
+        self.open_project_button = button('打开工程', self.open_project_selection, row)
+        self.delete_project_button = button('删除工程文件', self.delete_project, row)
+        self.project_list.itemSelectionChanged.connect(self.sync_project_actions)
+        self.sync_project_actions()
         row.addStretch()
         box.addLayout(row)
         self.library_review.addWidget(self.project_page)
@@ -995,6 +998,19 @@ class Workspace(QWidget):
         for index in range(self.project_list.topLevelItemCount()):
             item = self.project_list.topLevelItem(index)
             item.setHidden(not matches_query(item.text(0) + ' ' + item.text(4), query))
+        current = self.project_list.currentItem()
+        if current and current.isHidden():
+            self.project_list.setCurrentItem(None)
+        self.sync_project_actions()
+
+    def selected_project(self):
+        selected = self.project_list.selectedItems()
+        return selected[0] if selected and not selected[0].isHidden() else None
+
+    def sync_project_actions(self):
+        selected = self.selected_project() is not None
+        self.open_project_button.setEnabled(selected)
+        self.delete_project_button.setEnabled(selected)
 
     def new_project(self, *_):
         from .project import new_project, ProjectDocument
@@ -1021,7 +1037,7 @@ class Workspace(QWidget):
 
     def open_project_selection(self):
         from .project import ProjectDocument
-        item = self.project_list.currentItem()
+        item = self.selected_project()
         if item:
             self.guard(lambda: self.open_project_document(ProjectDocument(item.data(0, Qt.UserRole))))
 
@@ -1039,7 +1055,7 @@ class Workspace(QWidget):
             self.guard(load)
 
     def delete_project(self):
-        item = self.project_list.currentItem()
+        item = self.selected_project()
         if not item:
             return
         path = Path(item.data(0, Qt.UserRole))
@@ -1109,8 +1125,10 @@ class Workspace(QWidget):
         layout.addWidget(note)
         self.tasks = table(['任务', '状态', '进度', '结果/说明'])
         layout.addWidget(self.tasks, 1)
-        button('取消所选任务', self.cancel_task, layout)
-        button('打开成品所在位置', self.open_result, layout)
+        self.cancel_task_button = button('取消所选任务', self.cancel_task, layout)
+        self.open_result_button = button('打开成品所在位置', self.open_result, layout)
+        self.tasks.itemSelectionChanged.connect(self.sync_task_actions)
+        self.sync_task_actions()
         self.content.addWidget(self.task_panel)
         self.task_panel.hide()
 
@@ -1719,6 +1737,9 @@ class Workspace(QWidget):
             widget.setValue(value)
             widget.blockSignals(blocked)
 
+    def range_inputs(self):
+        return self.inpoint.value(), self.outpoint.value()
+
     def update_timeline_view(self):
         self.timeline_scroll.blockSignals(True)
         self.timeline_scroll.setRange(0, round(max(0, self.timeline.duration - self.timeline.span) * 1000))
@@ -2059,7 +2080,11 @@ class Workspace(QWidget):
     def import_media(self):
         path, _ = QFileDialog.getOpenFileName(self, '导入本地录像', '', '视频 (*.mp4 *.mkv *.mov *.ts *.flv *.webm)')
         if path:
-            self.load_entry({'path': str(Path(path).resolve()), 'title': Path(path).stem, 'created_at': time.time()})
+            self.import_media_path(path)
+
+    def import_media_path(self, path, *, paused=False):
+        self.load_entry({'path': str(Path(path).resolve()), 'title': Path(path).stem, 'created_at': time.time()},
+                        paused=paused)
 
     def open_selected(self):
         entry = self.selected_entry()
@@ -2232,7 +2257,7 @@ class Workspace(QWidget):
     def apply_range(self):
         if not self.current or self.current['selected_range'] < 0:
             return
-        start, end = self.inpoint.value(), self.outpoint.value()
+        start, end = self.range_inputs()
         if end <= start:
             return
         index = self.current['selected_range']
@@ -2248,7 +2273,7 @@ class Workspace(QWidget):
         ranges = self.current['ranges']
         selected = self.current['selected_range']
         start, end = self.current['selection']
-        draft = (self.inpoint.value(), self.outpoint.value())
+        draft = self.range_inputs()
         self.timeline.endpoints = tuple(value if index in self.review_endpoints else None
                                         for index, value in enumerate(draft))
         self.timeline.update()
@@ -2258,6 +2283,7 @@ class Workspace(QWidget):
         self.new_range_button.setEnabled(valid_draft)
         self.apply_range_button.setEnabled(selected >= 0 and valid_draft and changed)
         active = enabled_ranges(self.current)
+        self.ranges_all.setChecked(bool(ranges) and len(active) == len(ranges))
         all_valid = bool(active) and all(0 <= item['start'] < item['end'] <= self.current['duration'] for item in active)
         total = sum(max(0, item['end'] - item['start']) for item in active)
         if changed:
@@ -2276,8 +2302,8 @@ class Workspace(QWidget):
         scope = self.export_scope.currentData()
         can_export = self.current['duration'] > 0
         self.export_button.setEnabled(can_export)
-        self.cut_export.generate.setEnabled(can_export if scope == 'full' else valid if scope == 'current' else all_valid)
-        self.cut_export.summary.setText(f'{clock(start)} → {clock(end)}' if scope == 'current' and valid
+        self.cut_export.generate.setEnabled(can_export if scope == 'full' else valid_draft if scope == 'current' else all_valid)
+        self.cut_export.summary.setText(f'{clock(draft[0])} → {clock(draft[1])}' if scope == 'current' and valid_draft
                                        else label if scope == 'current' else f'整段时长 {clock(self.current["duration"])}'
                                        if scope == 'full' else f'{len(active)} 段 · 合计 {clock(total)}')
         self.review_project.setEnabled(all_valid)
@@ -2303,9 +2329,6 @@ class Workspace(QWidget):
         self.range_list.setVisible(bool(ranges))
         self.range_empty.setVisible(not ranges)
         self.ranges_all.setVisible(bool(ranges))
-        self.ranges_all.blockSignals(True)
-        self.ranges_all.setChecked(bool(ranges) and all(item.get('enabled', True) for item in ranges))
-        self.ranges_all.blockSignals(False)
         self.select_range(selected)
 
     def select_range(self, index):
@@ -2334,7 +2357,7 @@ class Workspace(QWidget):
         if not self.current or self.current['duration'] <= 0:
             return
         if start is None or isinstance(start, bool):
-            start, end = self.inpoint.value(), self.outpoint.value()
+            start, end = self.range_inputs()
         start, end = max(0, float(start)), min(self.current['duration'], float(end))
         if end <= start:
             return
@@ -2434,13 +2457,17 @@ class Workspace(QWidget):
     def range_toggled(self, item):
         if self.current:
             self.current['ranges'][self.range_list.row(item)]['enabled'] = item.checkState() == Qt.Checked
-            self.refresh_ranges()
+            self.refresh_selection()
+            self.hub.save()
 
     def toggle_all_ranges(self, checked):
         if self.current:
-            for item in self.current['ranges']:
-                item['enabled'] = checked
-            self.refresh_ranges()
+            with QSignalBlocker(self.range_list):
+                for index, item in enumerate(self.current['ranges']):
+                    item['enabled'] = checked
+                    self.range_list.item(index).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+            self.refresh_selection()
+            self.hub.save()
 
     def export_scope_changed(self, *_):
         precise = self.export_scope.currentData() == 'merge' or self.burn_chat.isChecked()
@@ -2511,7 +2538,7 @@ class Workspace(QWidget):
         if not self.current or not self.current.get('danmaku_path'):
             self.report('这份录像没有弹幕记录。')
             return
-        start, end = self.current['selection'] if self.chat_scope.currentData() == 'selection' else (0, self.current['duration'])
+        start, end = self.range_inputs() if self.chat_scope.currentData() == 'selection' else (0, self.current['duration'])
         if end <= start:
             self.report('请先选择有效的时间范围。')
             return
@@ -2562,7 +2589,7 @@ class Workspace(QWidget):
             return
         mode = self.mode.currentData()
         scope = self.export_scope.currentData()
-        start, end = (0, self.current['duration']) if scope == 'full' else self.current['selection']
+        start, end = (0, self.current['duration']) if scope == 'full' else self.range_inputs()
         burn = self.burn_chat.isChecked()
         encoding = self.encoding.value()
         suffix = '.mkv' if mode == 'copy' else '.mp4'
@@ -2797,14 +2824,21 @@ class Workspace(QWidget):
             if job.id == selected_id:
                 self.tasks.setCurrentItem(item)
         self.tasks.verticalScrollBar().setValue(scroll)
+        self.sync_task_actions()
 
     def selected_job(self):
-        item = self.tasks.currentItem()
+        selection = self.tasks.selectedItems()
+        item = selection[0] if selection else None
         return next((job for job in self.hub.jobs if item and job.id == item.data(0, Qt.UserRole)), None)
+
+    def sync_task_actions(self):
+        job = self.selected_job()
+        self.cancel_task_button.setEnabled(bool(job and job.state in ('queued', 'running')))
+        self.open_result_button.setEnabled(bool(job and job.state == 'done' and job.output and Path(job.output).is_file()))
 
     def cancel_task(self):
         job = self.selected_job()
-        if job:
+        if job and job.state in ('queued', 'running'):
             self.hub.cancel(job)
 
     def open_result(self):

@@ -223,6 +223,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_recording_page_saves_syncs_rejects_busy_and_unloads(self):
         from ddcut_settings_check.home_settings import HomeSettings
+        from ddm.ui import SelectControl
         view = self.owner.workspace = module.Workspace(self.owner)
         dialog = HomeSettings(view)
         try:
@@ -231,7 +232,10 @@ class SettingsTests(unittest.TestCase):
             panel, = tuple(self.owner.settings_panels)
             self.assertIs(dialog.settings_pages.currentWidget(), panel)
             self.assertFalse(panel.takeover.isEnabled())
-            panel.mode.setCurrentIndex(panel.mode.findData('clip'))
+            self.assertIsInstance(panel.mode, SelectControl)
+            self.assertEqual(panel.mode.height(), theme.CONTROL_HEIGHT)
+            self.assertIn('边录边看', panel.mode.itemData(panel.mode.findData('clip'), Qt.ToolTipRole))
+            QTest.keyClick(panel.mode, Qt.Key_Down)
             self.assertTrue(self.backend)
             self.assertEqual(self.owner.hub.preferences['capture_mode'], 'clip')
             self.assertFalse(hasattr(view, 'capture_switch'))
@@ -326,7 +330,7 @@ class SettingsTests(unittest.TestCase):
                         for x, y in (*clear_points, card_point)]
 
             follow = dashboard_pixels()
-            controls = (home.shortcuts.buttons[0], home.import_button, home.kind)
+            controls = (home.shortcuts.buttons[0], home.import_button)
 
             def control_pixels():
                 return [control.grab().toImage().pixelColor(13, 6) for control in controls]
@@ -403,7 +407,7 @@ class SettingsTests(unittest.TestCase):
             page.edits['open'].setKeySequence(QKeySequence('Ctrl+Alt+J'))
             self.assertEqual(self.owner.action.shortcut(), QKeySequence('Ctrl+Alt+J'))
             page.edits['cover_remove_alt'].clear()
-            self.assertTrue(view.keyboard.targets['cover_remove_alt'][0].key().isEmpty())
+            self.assertIsNone(view.cover_editor)
             saved = json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']
             from ddcut_settings_check.shortcut_bindings import sequence
             self.assertEqual(sequence(saved, 'mark'), QKeySequence('J'))
@@ -413,6 +417,59 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(edit.keySequence(), QKeySequence('M'))
             self.assertEqual(view.keyboard.targets['mark'][0].key(), QKeySequence('M'))
             dialog.close()
+            view.open_cover()
+            self.assertTrue(view.keyboard.targets['cover_remove_alt'][0].key().isEmpty())
+        finally:
+            view.close()
+
+    def test_project_filter_and_task_selection_keep_actions_on_visible_targets(self):
+        from ddcut_settings_check.project import ProjectDocument, new_project
+        from ddcut_settings_check.media import Job
+
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        try:
+            folder = self.owner.hub.root
+            document = ProjectDocument(folder / 'projects' / 'alpha.ddcut.json', new_project('Alpha'))
+            document.save()
+            view.show_projects()
+            self.assertFalse(view.delete_project_button.isEnabled())
+            view.project_list.setCurrentItem(view.project_list.topLevelItem(0))
+            self.assertTrue(view.open_project_button.isEnabled())
+            view.project_search.setText('Beta')
+            self.assertFalse(view.open_project_button.isEnabled())
+            self.assertFalse(view.delete_project_button.isEnabled())
+            with patch.object(view, 'open_project_document') as opened, patch('ddcut_settings_check.workspace.QMessageBox.question') as confirm:
+                view.open_project_selection()
+                view.delete_project()
+                opened.assert_not_called()
+                confirm.assert_not_called()
+            view.project_search.clear()
+            view.project_list.setCurrentItem(view.project_list.topLevelItem(0))
+            with patch.object(view, 'open_project_document') as opened:
+                QTest.keyClick(view.project_list, Qt.Key_Return)
+                self.assertEqual(opened.call_args.args[0].path, document.path)
+
+            job = Job('导出回归', 'export', state='running')
+            self.owner.hub.jobs.append(job)
+            view.toggle_tasks(True)
+            self.assertFalse(view.cancel_task_button.isEnabled())
+            view.tasks.setCurrentItem(view.tasks.topLevelItem(0))
+            self.assertTrue(view.cancel_task_button.isEnabled())
+            self.assertFalse(view.open_result_button.isEnabled())
+            job.state = 'cancelling'
+            view.refresh_tasks()
+            self.assertFalse(view.cancel_task_button.isEnabled())
+            target = folder / '成品.mp4'
+            target.touch()
+            job.state, job.output = 'done', str(target)
+            view.refresh_tasks()
+            self.assertTrue(view.open_result_button.isEnabled())
+            with patch.object(view, 'open_folder') as opened:
+                view.open_result_button.click()
+                opened.assert_called_once_with(str(target))
+            view.tasks.clearSelection()
+            self.assertFalse(view.open_result_button.isEnabled())
         finally:
             view.close()
 
@@ -484,7 +541,7 @@ class SettingsTests(unittest.TestCase):
         self.host.setCentralWidget(view)
         self.host.show()
         try:
-            for index, title, entry in ((1, '剪辑工程', 'show_projects'), (2, '封面制作', 'open_cover')):
+            for index, title, entry in ((1, '剪辑工程', 'open_recent_project'), (2, '封面制作', 'open_cover')):
                 with patch.object(view, entry) as open_workspace:
                     view.home.plugin_settings.click()
                     dialog = next(widget for widget in view.findChildren(QDialog, 'replayPluginSettings')

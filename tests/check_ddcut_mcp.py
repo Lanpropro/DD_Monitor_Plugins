@@ -1,0 +1,270 @@
+"""Local DDCut MCP regression. Uses only the test process's offscreen workspace and pipe."""
+import argparse
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+async def verify_sdk(pid):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    params = StdioServerParameters(command=sys.executable, args=[str(ROOT / 'tools/ddcut_mcp/server.py')])
+    async with stdio_client(params) as streams, ClientSession(*streams) as session:
+        await session.initialize()
+        tools = await session.list_tools()
+        assert {tool.name for tool in tools.tools} == {
+            'list_instances', 'get_state', 'inspect_controls', 'capture_page', 'open_page',
+            'settings_section', 'open_material', 'import_material', 'inspector_tab', 'seek', 'select_clip', 'press_control'}
+        state = await session.call_tool('get_state', {'pid': pid})
+        assert not state.isError and json.loads(state.content[0].text)['page'] == 'home', state
+        picture = await session.call_tool('capture_page', {'pid': pid})
+        assert not picture.isError and picture.content[0].mimeType == 'image/png', picture.isError
+        valid = await session.call_tool('open_page', {'pid': pid, 'page': 'library'})
+        assert not valid.isError, valid
+        with tempfile.TemporaryDirectory() as directory:
+            other = Path(directory) / 'notes.txt'
+            other.touch()
+            for path in (Path(directory) / 'missing.mp4', other):
+                result = await session.call_tool('import_material', {'pid': pid, 'path': str(path)})
+                assert result.isError and 'invalid-local-video' in result.content[0].text, result
+        invalid = await session.call_tool('press_control', {'pid': pid, 'button': 'split'})
+        assert invalid.isError, invalid
+
+
+if __name__ == '__main__' and sys.argv[1:2] == ['--sdk-client']:
+    asyncio.run(verify_sdk(int(sys.argv[2])))
+    sys.exit(0)
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--host', type=Path, required=True)
+parser.add_argument('--sdk-python', type=Path, help='Python with the MCP SDK installed')
+args, remainder = parser.parse_known_args()
+sys.path.insert(0, str(args.host.resolve()))
+os.environ.update(QT_QPA_PLATFORM='offscreen', DDM_NO_SAVE='1')
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QAction, QImage
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (QApplication, QDialog, QKeySequenceEdit, QMainWindow, QMenu, QPlainTextEdit,
+                               QPushButton, QScrollArea, QVBoxLayout, QWidget, QWidgetAction)
+
+spec = importlib.util.spec_from_file_location('ddcut_mcp_test', ROOT / 'plugins/DDCut_Replay/plugin.py')
+plugin = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = plugin
+spec.loader.exec_module(plugin)
+from ddcut_mcp_test.workspace_mcp import WorkspaceMcp
+from ddcut_mcp_test.workspace import Preview
+
+APP = QApplication.instance() or QApplication([])
+
+
+class WorkspaceMcpTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.host = QMainWindow()
+        self.host.setAttribute(Qt.WA_DontShowOnScreen)
+        self.hub = plugin.TaskHub(Path(self.directory.name))
+        self.owner = SimpleNamespace(context=SimpleNamespace(window=self.host), hub=self.hub,
+            action=QAction(self.host), service=SimpleNamespace(sources=lambda: [], options=lambda: {}),
+            preview_server=SimpleNamespace(source_url=lambda path: path), open=self.host.show,
+            independent_window_enabled=lambda: False)
+        self.view = self.owner.workspace = plugin.Workspace(self.owner)
+        self.host.setCentralWidget(self.view)
+        self.host.resize(1440, 900)
+        self.endpoint = WorkspaceMcp(self.owner)
+
+    def tearDown(self):
+        self.endpoint.server.close()
+        self.view.close()
+        self.host.close()
+        self.host.deleteLater()
+        APP.processEvents()
+        self.hub.close()
+        self.directory.cleanup()
+
+    def test_closed_page_and_command_whitelist(self):
+        dispatch = self.endpoint.dispatch
+        self.assertEqual(dispatch({'op': 'state'}), {'page': 'closed'})
+        for request in ([], {}, {'op': 'other'}, {'op': 'press', 'button': 'play', 'path': 'extra'}):
+            with self.assertRaisesRegex(ValueError, 'invalid-request'):
+                dispatch(request)
+        with self.assertRaisesRegex(ValueError, 'open-home-first'):
+            dispatch({'op': 'page', 'page': 'library'})
+        dispatch({'op': 'page', 'page': 'home'})
+        with self.assertRaisesRegex(ValueError, 'unknown-page'):
+            dispatch({'op': 'page', 'page': 'unknown'})
+        with self.assertRaisesRegex(ValueError, 'action-unavailable-on-page'):
+            dispatch({'op': 'press', 'button': 'split'})
+        for index in (-1, 0, True):
+            with self.assertRaisesRegex(ValueError, 'index-out-of-range'):
+                dispatch({'op': 'material', 'index': index})
+
+    def test_review_bounds_and_control_availability(self):
+        self.host.show()
+        waiting = {'source_id': 'test', 'session_id': 'test-session', 'room': {}}
+        self.view.show_waiting_recording(waiting, '等待可读素材')
+        dispatch = self.endpoint.dispatch
+        with self.assertRaisesRegex(ValueError, 'control-unavailable'):
+            dispatch({'op': 'seek', 'seconds': 1})
+        with patch.object(Preview, 'load'):
+            self.view.review(dict(path=str(Path(self.directory.name) / 'local.mp4'), title='素材', duration=3))
+        self.assertIn('ReviewTimeline', [row['type'] for row in dispatch({'op': 'controls'})])
+        for index in (-1, self.view.tools.count(), '1'):
+            with self.assertRaisesRegex(ValueError, 'index-out-of-range'):
+                dispatch({'op': 'tab', 'index': index})
+        for value in (-1, float('inf'), float('nan'), True, '2'):
+            with self.assertRaisesRegex(ValueError, 'invalid-time'):
+                dispatch({'op': 'seek', 'seconds': value})
+        with self.assertRaisesRegex(ValueError, 'control-unavailable'):
+            dispatch({'op': 'press', 'button': 'create_project'})
+        dispatch({'op': 'seek', 'seconds': 1.5})
+        self.assertEqual(dispatch({'op': 'state'})['position'], 1.5)
+        with self.assertRaisesRegex(ValueError, 'no-dismissible-overlay'):
+            dispatch({'op': 'page', 'page': 'dismiss'})
+        dispatch({'op': 'press', 'button': 'chat_options'})
+        self.assertEqual(dispatch({'op': 'state'})['blocking'], 'popup')
+        dispatch({'op': 'page', 'page': 'dismiss'})
+        self.assertFalse(self.view.review_chat_popup.isVisible())
+        self.view.cut_export.open()
+        self.assertEqual(dispatch({'op': 'state'})['blocking'], 'modal')
+        dispatch({'op': 'page', 'page': 'dismiss'})
+        self.assertFalse(self.view.cut_export.isVisible())
+        dispatch({'op': 'page', 'page': 'settings'})
+        with self.assertRaisesRegex(ValueError, 'close-settings-first'):
+            dispatch({'op': 'tab', 'index': 0})
+        with self.assertRaisesRegex(ValueError, 'index-out-of-range'):
+            dispatch({'op': 'settings_section', 'category': 0, 'section': -1})
+
+    def test_settings_island_and_capture_share_coordinates(self):
+        dispatch = self.endpoint.dispatch
+        self.host.show()
+        dispatch({'op': 'page', 'page': 'settings'})
+        settings = self.view.findChild(QDialog, 'replayPluginSettings')
+        settings.move(160, 10)
+        APP.processEvents()
+        controls = {row['label']: row['rect'] for row in dispatch({'op': 'controls'})}
+        category = controls[settings.navigation.accessibleName()]
+        section = controls[settings.subnavigation.accessibleName()]
+        offset = settings.subnavigation.mapToGlobal(QPoint()) - settings.navigation.mapToGlobal(QPoint())
+        self.assertAlmostEqual(section[0] - category[0], offset.x(), delta=1)
+        self.assertAlmostEqual(section[1] - category[1], offset.y(), delta=1)
+        image = QImage.fromData(base64.b64decode(dispatch({'op': 'snapshot'})))
+        self.assertGreater(image.width(), settings.width())
+        for x, y, width, height in (category, section):
+            self.assertGreaterEqual(min(x, y), 0)
+            self.assertLessEqual(x + width, image.width())
+            self.assertLessEqual(y + height, image.height())
+
+    def test_blocked_modal_and_popup_inspect_visible_foreground(self):
+        dispatch = self.endpoint.dispatch
+        self.host.show()
+        modal = QDialog(self.view)
+        layout = QVBoxLayout(modal)
+        notes = QPlainTextEdit()
+        notes.setAccessibleName('字幕正文')
+        notes.setPlainText('private subtitle contents')
+        layout.addWidget(notes)
+        keys = QKeySequenceEdit()
+        keys.setAccessibleName('分割快捷键')
+        layout.addWidget(keys)
+        scroll = QScrollArea()
+        scroll.setFixedSize(300, 100)
+        layout.addWidget(scroll)
+        content = QWidget()
+        content.setFixedSize(250, 400)
+        scroll.setWidget(content)
+        partial = QPushButton('部分可见', content)
+        partial.setGeometry(0, 0, 90, 40)
+        below = QPushButton('卷出窗口', content)
+        below.setGeometry(0, 300, 90, 40)
+        modal.open()
+        APP.processEvents()
+        scroll.verticalScrollBar().setValue(15)
+        try:
+            self.assertEqual(dispatch({'op': 'state'})['blocking'], 'modal')
+            with self.assertRaisesRegex(ValueError, 'close-modal-first'):
+                dispatch({'op': 'page', 'page': 'library'})
+            with self.assertRaisesRegex(ValueError, 'close-modal-first'):
+                dispatch({'op': 'page', 'page': 'dismiss'})
+            rows = {r['label']: r for r in dispatch({'op': 'controls'})}
+            self.assertEqual(rows['字幕正文']['type'], 'QPlainTextEdit')
+            self.assertEqual(rows['分割快捷键']['type'], 'QKeySequenceEdit')
+            self.assertNotIn('private subtitle contents', str(rows))
+            self.assertNotIn('卷出窗口', rows)
+            self.assertEqual(rows['部分可见']['rect'][3], 25)
+            self.assertNotIn(self.view.home.import_button.accessibleName(), rows)
+            menu = QMenu(modal)
+            action = QWidgetAction(menu)
+            action.setDefaultWidget(QPushButton('菜单内按钮', menu))
+            menu.addAction(action)
+            menu.popup(notes.mapToGlobal(QPoint()))
+            APP.processEvents()
+            try:
+                self.assertEqual(dispatch({'op': 'state'})['blocking'], 'popup')
+                with self.assertRaisesRegex(ValueError, 'close-popup-first'):
+                    dispatch({'op': 'page', 'page': 'library'})
+                with self.assertRaisesRegex(ValueError, 'close-popup-first'):
+                    dispatch({'op': 'page', 'page': 'dismiss'})
+                labels = [r['label'] for r in dispatch({'op': 'controls'})]
+                self.assertIn('菜单内按钮', labels)
+                self.assertNotIn('字幕正文', labels)
+            finally:
+                menu.close()
+        finally:
+            modal.close()
+        dispatch({'op': 'page', 'page': 'library'})
+        self.assertIs(self.view.library_review.currentWidget(), self.view.listing)
+
+    def test_visible_control_metadata_and_real_pipe(self):
+        self.host.show()
+        self.view.show_library()
+        self.view.search.setText('private field contents')
+        server = self.endpoint.server
+        self.assertEqual(server.socketOptions(), QLocalServer.UserAccessOption)
+        socket = QLocalSocket()
+        socket.connectToServer(server.serverName())
+        self.assertTrue(socket.waitForConnected(2000), socket.errorString())
+        socket.write(b'{"op":"controls"}\n')
+        socket.flush()
+        deadline = time.monotonic() + 4
+        while not socket.canReadLine() and time.monotonic() < deadline:
+            QTest.qWait(5)
+        result = json.loads(bytes(socket.readLine()))['result']
+        self.assertTrue(result)
+        self.assertNotIn('private field contents', json.dumps(result))
+        for control in result:
+            self.assertEqual(set(control), {'label', 'style', 'type', 'enabled', 'rect'})
+            self.assertEqual(len(control['rect']), 4)
+        self.assertNotIn(self.view.review_in.accessibleName(), [control['label'] for control in result])
+        png = self.endpoint.dispatch({'op': 'snapshot'})
+        self.assertTrue(base64.b64decode(png).startswith(b'\x89PNG\r\n\x1a\n'))
+
+    @unittest.skipUnless(args.sdk_python and os.name == 'nt', 'requires Windows and --sdk-python')
+    def test_real_stdio_tools(self):
+        self.host.show()
+        with subprocess.Popen([str(args.sdk_python), __file__, '--sdk-client', str(os.getpid())],
+                              creationflags=subprocess.CREATE_NO_WINDOW) as client:
+            end = time.monotonic() + 35
+            while client.poll() is None and time.monotonic() < end:
+                QTest.qWait(15)
+            if client.poll() is None:
+                client.kill()
+                self.fail('SDK client timeout')
+            self.assertEqual(client.returncode, 0)
+        self.assertIs(self.view.library_review.currentWidget(), self.view.listing)
+
+
+if __name__ == '__main__':
+    unittest.main(argv=[sys.argv[0], *remainder])

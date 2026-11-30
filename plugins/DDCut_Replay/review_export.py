@@ -1,7 +1,7 @@
 """Cut export options shown on demand, using the host's standard dialog controls."""
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
 
-from ddm.ui import ActionButton, HintLabel, TitleLabel
+from ddm.ui import SelectControl, ActionButton, HintLabel, TitleLabel
 
 from .encoding_widgets import EncodingOptions
 
@@ -18,7 +18,8 @@ class ReviewExport(QDialog):
         self.title = HintLabel()
         box.addWidget(self.title)
         form = QFormLayout()
-        self.scope = QComboBox()
+        self.scope = SelectControl()
+        self.scope.setAccessibleName('导出范围')
         for label, key in (('当前选区', 'current'), ('启用选区：每段单独导出', 'separate'),
                            ('启用选区：按顺序拼接', 'merge'), ('整段范围', 'full')):
             self.scope.addItem(label, key)
@@ -26,7 +27,8 @@ class ReviewExport(QDialog):
         self.summary = HintLabel()
         self.summary.setWordWrap(True)
         form.addRow('', self.summary)
-        self.mode = QComboBox()
+        self.mode = SelectControl()
+        self.mode.setAccessibleName('封装与编码')
         self.mode.addItem('快速复制 · 保留原编码', 'copy')
         self.mode.addItem('精确切片 · 重编码 MP4', 'precise')
         form.addRow('封装与编码', self.mode)

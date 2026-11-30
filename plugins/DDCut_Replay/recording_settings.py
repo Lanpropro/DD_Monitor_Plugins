@@ -1,7 +1,8 @@
 """DDCut recording preferences for the plugin settings window."""
 from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QFileDialog, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget
+from ddm.ui import SelectControl
 from shiboken6 import isValid
 
 from .settings_groups import settings_row, settings_toggle
@@ -13,7 +14,7 @@ MODES = [('仅本体：完整录像与即时回放', 'original'),
 
 
 def mode_combo():
-    combo = QComboBox()
+    combo = SelectControl()
     for label, value in MODES:
         combo.addItem(label, value)
         combo.setItemData(combo.count()-1, label, Qt.ToolTipRole)

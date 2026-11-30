@@ -2,11 +2,11 @@
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QSize, Signal
-from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
 
 from ddm.search import matches_query
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap
+from ddm.ui import SelectControl, ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap
 
 from .library_widgets import MediaCover, date_range, media_type, picture
 from .timeline import timecode
@@ -115,7 +115,7 @@ class ReviewLibrary(QFrame):
         filters = QHBoxLayout()
         filters.setSpacing(5)
         filters.addWidget(self.category, 1)
-        self.kind = QComboBox()
+        self.kind = SelectControl()
         self.kind.setAccessibleName('素材类型')
         for label in ('全部类型', '原版录像', '切片素材', '即时重放', '本地视频'):
             self.kind.addItem(label, label if label != '全部类型' else '')

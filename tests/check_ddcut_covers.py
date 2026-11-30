@@ -155,8 +155,11 @@ class CoverTests(unittest.TestCase):
 
     def test_embedded_ui_gestures_ratio_sync_frame_race_export_and_reopen(self):
         from ddcut_ranges_test.graphic_geometry import geometry
+        from ddm.ui import SelectControl
         hub = media.TaskHub(self.root/'cover-ui')
         host = QMainWindow()
+        ui.theme.apply('dark')
+        host.setStyleSheet(ui.theme.qss())
         host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
         if args.native:
             host.move(-30000, -30000)
@@ -176,6 +179,19 @@ class CoverTests(unittest.TestCase):
             editor = view.cover_editor
             self.assertIs(view.library_review.currentWidget(), editor)
             self.assertFalse(editor.isWindow())
+            style = view.project_editor.text_style
+            for control in (editor.format, editor.ratios, editor.presets, editor.align, style.align, style.presets):
+                self.assertIsInstance(control, SelectControl)
+                self.assertEqual(control.height(), ui.theme.CONTROL_HEIGHT)
+            style.set_values({'align': 'right'})
+            self.assertEqual(style.values()['align'], 'right')
+            editor.format.showPopup()
+            self.assertEqual(editor.format.view().window().objectName(), 'SelectPopup')
+            self.assertTrue(editor.format.view().window().isVisible())
+            QTest.keyClick(editor.format.view(), Qt.Key_Down)
+            QTest.keyClick(editor.format.view(), Qt.Key_Return)
+            self.assertEqual(editor.format.currentText(), 'JPEG')
+            editor.format.setCurrentText('PNG')
             pending = editor.frame_job[0]
             editor.set_background(str(self.red_image()))
             until(lambda: pending.future.done(), timeout=30)
@@ -238,6 +254,18 @@ class CoverTests(unittest.TestCase):
             editor.apply_fields()
             self.assertEqual(editor.document.data['views']['wide']['elements'][0]['text'], '封面文字\n第二行')
             editor.add_sticker(self.image)
+            sticker = editor.selection
+            editor.layers.setFocus()
+            QTest.keyClick(editor.layers, Qt.Key_Down)
+            self.assertEqual(editor.selection, identity)
+            self.assertEqual(editor.canvas.selection, identity)
+            self.assertTrue(editor.raise_layer.isEnabled())
+            self.assertFalse(editor.lower_layer.isEnabled())
+            self.assertEqual(editor.text.toPlainText(), '4:3独立内容')
+            editor.canvas.selected.emit(sticker)
+            self.assertEqual(editor.layers.currentItem().data(Qt.UserRole), sticker)
+            self.assertFalse(editor.raise_layer.isEnabled())
+            self.assertTrue(editor.lower_layer.isEnabled())
             editor.fields['rotation'].setValue(35)
             editor.apply_fields()
             for size in ((920, 600), (1440, 900)):

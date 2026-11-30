@@ -4,6 +4,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
+from ddm import theme
 from .cover_model import SIZES
 from .cover_render import crop_rect, render_cover
 from .graphic_geometry import geometry
@@ -59,7 +60,7 @@ class CoverCanvas(QWidget):
             _, _, corners, rotate = geometry(item, virtual)
             painter.setClipRect(actual.adjusted(-10, -10, 10, 10))
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(QColor('#00b5df'), 2))
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2))
             painter.setBrush(Qt.NoBrush)
             painter.drawPolygon(QPolygonF(corners))
             painter.drawLine((corners[0]+corners[1])/2, rotate)

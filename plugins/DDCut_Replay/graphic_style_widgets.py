@@ -1,9 +1,10 @@
 """Project text inspector, using the cover style vocabulary and host Qt controls."""
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFontComboBox,
     QFormLayout, QLineEdit, QPushButton, QSizePolicy, QWidget)
 from ddm import theme
+from ddm.ui import SelectControl
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 
 
@@ -31,11 +32,13 @@ class TextStyleOptions(QWidget):
             field.setPlaceholderText('#RRGGBB，留空关闭')
             self.fields[key] = field
             form.addRow(title, field)
-        self.align = QComboBox()
+        self.align = SelectControl()
+        self.align.setAccessibleName('文字对齐')
         for title, value in [('左对齐', 'left'), ('居中', 'center'), ('右对齐', 'right')]:
             self.align.addItem(title, value)
         form.addRow('文字对齐', self.align)
-        self.presets = QComboBox()
+        self.presets = SelectControl()
+        self.presets.setAccessibleName('文字样式')
         for title, values in TEXT_PRESETS:
             self.presets.addItem(title, values)
         form.addRow('文字样式', self.presets)

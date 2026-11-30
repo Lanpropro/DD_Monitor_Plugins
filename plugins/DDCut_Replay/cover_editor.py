@@ -1,11 +1,12 @@
 """Embedded dual-ratio cover editor. Drafts own state; tasks receive snapshots."""
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
 from PySide6.QtGui import QFont, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QVBoxLayout, QWidget)
+    QScrollArea, QSizePolicy, QSlider, QSplitter, QVBoxLayout, QWidget)
+from ddm.ui import ActionButton, SelectControl
 from .cover_canvas import CoverCanvas
 from .cover_media import capture_frame
 from .cover_model import CoverDocument, SIZES, change_element, identity, new_cover, new_element, write_cover
@@ -32,7 +33,8 @@ class CoverEditor(QWidget):
         self.button('新建', lambda: self.open_source(self.source, self.project_document, force_new=True), row)
         self.button('打开草稿', self.open_draft, row)
         self.button('另存草稿', self.save_as, row)
-        self.format = QComboBox()
+        self.format = SelectControl()
+        self.format.setAccessibleName('封面导出格式')
         self.format.addItems(['PNG', 'JPEG'])
         row.addWidget(self.format)
         self.export_button = self.button('导出双封面', self.export, row)
@@ -54,7 +56,8 @@ class CoverEditor(QWidget):
         row.addWidget(self.scrubber, 1)
         box.addLayout(row)
         row = QHBoxLayout()
-        self.ratios = QComboBox()
+        self.ratios = SelectControl()
+        self.ratios.setAccessibleName('封面画幅')
         self.ratios.addItem('16:9 · 1920×1080', 'wide')
         self.ratios.addItem('4:3 · 1440×1080', 'home')
         self.ratios.currentIndexChanged.connect(self.switch_ratio)
@@ -83,7 +86,8 @@ class CoverEditor(QWidget):
         self.button('添加文字', self.add_text, tools)
         self.button('导入贴纸', self.choose_sticker, tools)
         tools.addWidget(QLabel('文字样式'))
-        self.presets = QComboBox()
+        self.presets = SelectControl()
+        self.presets.setAccessibleName('封面文字样式')
         from .graphic_style import TEXT_PRESETS
         for title, values in TEXT_PRESETS:
             self.presets.addItem(title, values)
@@ -91,16 +95,17 @@ class CoverEditor(QWidget):
         self.button('应用所选样式', self.apply_preset, tools)
         tools.addWidget(QLabel('图层 · 上方显示在前'))
         self.layers = QListWidget()
+        self.layers.setObjectName('FollowList')
         self.layers.setAccessibleName('封面图层')
-        self.layers.itemClicked.connect(lambda item: self.select(item.data(Qt.UserRole)))
+        self.layers.currentItemChanged.connect(lambda item, _: self.select(item.data(Qt.UserRole) if item else ''))
         tools.addWidget(self.layers, 1)
         row = QHBoxLayout()
-        self.button('上移', lambda: self.reorder(1), row)
-        self.button('下移', lambda: self.reorder(-1), row)
+        self.raise_layer = self.button('上移', lambda: self.reorder(1), row)
+        self.lower_layer = self.button('下移', lambda: self.reorder(-1), row)
         tools.addLayout(row)
         row = QHBoxLayout()
-        self.button('复制', self.duplicate, row)
-        self.button('删除', self.remove, row)
+        self.copy_layer = self.button('复制', self.duplicate, row)
+        self.remove_layer = self.button('删除', self.remove, row)
         tools.addLayout(row)
         self.other = QLabel()
         self.other.setAlignment(Qt.AlignCenter)
@@ -143,13 +148,15 @@ class CoverEditor(QWidget):
             field = QCheckBox(title)
             self.fields[key] = field
             form.addRow(field)
-        self.align = QComboBox()
+        self.align = SelectControl()
+        self.align.setAccessibleName('封面文字对齐')
         for title, value in [('居中', 'center'), ('左对齐', 'left'), ('右对齐', 'right')]:
             self.align.addItem(title, value)
         form.addRow('文字对齐', self.align)
-        apply = self.button('应用属性', self.apply_fields, form)
-        apply.setObjectName('PrimaryButton')
-        self.button('元素居中', lambda: self.edit_element(dict(x=(1-self.current()['w'])/2, y=(1-self.current()['h'])/2)) if self.current() else None, form)
+        self.apply_button = self.button('应用属性', self.apply_fields, form)
+        self.apply_button.setObjectName('PrimaryButton')
+        self.apply_button.setProperty('updateAction', True)
+        self.center_button = self.button('元素居中', lambda: self.edit_element(dict(x=(1-self.current()['w'])/2, y=(1-self.current()['h'])/2)) if self.current() else None, form)
         for field in [self.text, self.font, self.align, *self.fields.values()]:
             field.setMinimumWidth(0)
             field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred if field is self.text else QSizePolicy.Fixed)
@@ -170,8 +177,7 @@ class CoverEditor(QWidget):
             workspace.keyboard.bind(key, self.canvas, self.remove, context=Qt.WidgetShortcut)
 
     def button(self, title, callback, layout):
-        button = QPushButton(title)
-        button.setObjectName('IconButton')
+        button = ActionButton(title)
         button.clicked.connect(callback)
         layout.addRow(button) if isinstance(layout, QFormLayout) else layout.addWidget(button)
         return button
@@ -229,13 +235,12 @@ class CoverEditor(QWidget):
         self.zoom.setValue(data['views'][self.ratio]['frame']['zoom']*100)
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
-        self.layers.clear()
-        for row in reversed(data['views'][self.ratio]['elements']):
-            item = QListWidgetItem(row['text'].splitlines()[0] if row['kind'] == 'text' and row['text'] else '贴纸' if row['kind'] == 'image' else '空文字')
-            item.setData(Qt.UserRole, row['id'])
-            self.layers.addItem(item)
-            if row['id'] == self.selection:
-                self.layers.setCurrentItem(item)
+        with QSignalBlocker(self.layers):
+            self.layers.clear()
+            for row in reversed(data['views'][self.ratio]['elements']):
+                item = QListWidgetItem(row['text'].splitlines()[0] if row['kind'] == 'text' and row['text'] else '贴纸' if row['kind'] == 'image' else '空文字')
+                item.setData(Qt.UserRole, row['id'])
+                self.layers.addItem(item)
         other = 'home' if self.ratio == 'wide' else 'wide'
         try:
             self.other.setPixmap(QPixmap.fromImage(render_cover(data, other, cache=self.canvas.cache)).scaled(160, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -247,10 +252,17 @@ class CoverEditor(QWidget):
         return next((row for row in self.document.data['views'][self.ratio]['elements'] if row['id'] == self.selection), None) if self.document else None
 
     def select(self, identity):
-        self.selection = identity
-        self.canvas.selection = identity
+        row = next((i for i in range(self.layers.count()) if self.layers.item(i).data(Qt.UserRole) == identity), -1)
+        with QSignalBlocker(self.layers):
+            self.layers.setCurrentRow(row)
+        self.selection = identity if row >= 0 else ''
+        self.canvas.selection = self.selection
         self.canvas.update()
         item = self.current()
+        self.raise_layer.setEnabled(row > 0)
+        self.lower_layer.setEnabled(0 <= row < self.layers.count() - 1)
+        for button in (self.copy_layer, self.remove_layer, self.apply_button, self.center_button):
+            button.setEnabled(item is not None)
         text_selected = item is not None and item['kind'] == 'text'
         for field in (self.text, self.font, self.align):
             field.setEnabled(text_selected)

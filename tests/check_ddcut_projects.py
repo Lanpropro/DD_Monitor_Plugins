@@ -17,6 +17,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6.QtTest import QTest
+from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
 
 project = importlib.import_module('ddcut_ranges_test.project')
 engine = importlib.import_module('ddcut_ranges_test.project_media')
@@ -217,6 +218,25 @@ class ProjectTests(unittest.TestCase):
                 self.assertIs(editor.title.parentWidget(), editor.screen.parentWidget())
                 self.assertTrue(all(widget.parentWidget() is editor.inspector
                                     for widget in (editor.save_button, editor.save_as_button, editor.export_button)))
+                with self.subTest(state='empty project'):
+                    self.assertFalse(editor.export_button.isEnabled())
+                    self.assertFalse(editor.append_button.isEnabled())
+                    self.assertFalse(editor.subtitle_panel.add_button.isEnabled())
+                    self.assertFalse(editor.subtitle_panel.export_button.isEnabled())
+                self.assertIsInstance(editor.subtitle_panel.font, FontSelectControl)
+                self.assertIsInstance(editor.subtitle_panel.add_button, ActionButton)
+                self.assertIsInstance(editor.chat, ToggleSwitch)
+                self.assertTrue(all(isinstance(field.parentWidget(), StepperControl)
+                                    for field in [*editor.fields.values(), editor.frame_rate, editor.encoding.bitrate]))
+                for selector in (editor.canvas, editor.subtitle_panel.position, editor.encoding.codec,
+                                 editor.encoding.priority, editor.encoding.backend):
+                    self.assertIsInstance(selector, SelectControl)
+                    self.assertTrue(selector.accessibleName())
+                editor.show_status('')
+                with patch.object(QFileDialog, 'getOpenFileNames', return_value=([], '')):
+                    editor.import_button.click()
+                with self.subTest(state='cancelled import'):
+                    self.assertTrue(editor.status.isHidden())
                 editor.add_track_button.click()
                 self.assertTrue(editor.track_menu.isVisible())
                 editor.track_menu.actions()[0].trigger()
@@ -258,6 +278,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertTrue(editor.materials_restore.isHidden() and editor.inspector_restore.isHidden())
                 editor.import_files([str(self.red), str(self.blue), str(self.audio), str(self.image)])
                 until(lambda: not editor.imports)
+                self.assertTrue(editor.status.isHidden())
                 self.assertEqual(editor.bin.count(), 4)
                 def select_file(path):
                     item = next(editor.bin.item(i) for i in range(editor.bin.count())
@@ -267,8 +288,28 @@ class ProjectTests(unittest.TestCase):
                     self.assertTrue(card.property('active'))
                     self.assertEqual((card.thumbnail.width(), card.thumbnail.height()), (72, 41))
                 select_file(self.red)
-                editor.append_selected()
+                self.assertTrue(editor.append_button.isEnabled())
+                editor.append_button.click()
                 first = editor.selected_id
+                self.assertTrue(editor.export_button.isEnabled())
+                editor.inspector_tabs.setCurrentIndex(2)
+                editor.chat.click()
+                with self.subTest(state='change project settings with clip selected'):
+                    self.assertEqual(editor.right_tabs.currentIndex(), 2)
+                editor.chat.click()
+                editor.inspector_tabs.setCurrentIndex(1)
+                panel = editor.subtitle_panel
+                self.assertTrue(panel.add_button.isEnabled())
+                self.assertFalse(panel.text.isEnabled())
+                panel.add_button.click()
+                self.assertTrue(panel.text.isEnabled() and panel.export_button.isEnabled())
+                self.assertEqual(panel.rows.currentItem().data(0, Qt.UserRole), editor.selected_id)
+                editor.select_item(first)
+                self.assertFalse(panel.text.isEnabled())
+                self.assertIsNone(panel.rows.currentItem())
+                editor.history(False)
+                self.assertFalse(panel.export_button.isEnabled())
+                self.assertIs(editor.right_tabs.currentWidget(), editor.inspector_scroll)
                 editor.fields['in'].setValue(1)
                 editor.fields['out'].setValue(5)
                 editor.fields['speed'].setValue(2)
@@ -302,8 +343,13 @@ class ProjectTests(unittest.TestCase):
                 editor.fields['duration'].setValue(1)
                 editor.apply_fields()
                 select_file(self.image)
+                self.assertFalse(editor.append_button.isEnabled())
+                self.assertTrue(editor.overlay_actions['image'].isEnabled())
+                self.assertFalse(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('image')
                 select_file(self.audio)
+                self.assertFalse(editor.append_button.isEnabled())
+                self.assertTrue(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('audio')
                 self.assertEqual(editor.selected()[0]['track'], audio)
                 editor.analyze_waveform()

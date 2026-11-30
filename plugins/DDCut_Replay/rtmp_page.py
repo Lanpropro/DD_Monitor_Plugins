@@ -1,7 +1,8 @@
 """Embedded RTMP room controls, using the host's forms and buttons."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QHeaderView, QMessageBox, QPushButton, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFormLayout, QHBoxLayout, QLineEdit,
+    QHeaderView, QMessageBox, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ddm.ui import ActionButton, HintLabel, TitleLabel
 
 
 class RtmpPage(QWidget):
@@ -12,17 +13,13 @@ class RtmpPage(QWidget):
         self.signature = None
         box = QVBoxLayout(self)
         heading = QHBoxLayout()
-        title = QLabel('外部输入')
-        title.setObjectName('SettingsTitle')
-        heading.addWidget(title)
+        heading.addWidget(TitleLabel('外部输入'))
         heading.addStretch()
-        back = QPushButton('返回录像库')
-        back.setObjectName('IconButton')
+        back = ActionButton('返回总览')
         back.clicked.connect(workspace.show_home)
         heading.addWidget(back)
         box.addLayout(heading)
-        hint = QLabel('OBS选择自定义服务，复制服务器地址和密钥。推荐H.264 / AAC、2秒关键帧；每次推流保存一份切片格式录像，可边录边看。不采集平台弹幕。')
-        hint.setWordWrap(True)
+        hint = HintLabel('在 OBS 中选择自定义服务，复制所选输入的服务器地址和密钥。推荐 H.264 / AAC 和 2 秒关键帧。每次推流会保存为一份可回看的切片录像，不采集平台弹幕。')
         box.addWidget(hint)
         self.list = QTreeWidget()
         self.list.setHeaderLabels(['房间','状态','端口','已录时长 / 提示'])
@@ -33,9 +30,10 @@ class RtmpPage(QWidget):
         self.list.itemSelectionChanged.connect(self.select)
         box.addWidget(self.list,1)
         actions = QHBoxLayout()
+        self.room_actions = {}
         for label,method in [('启用',lambda:self.enable(True)),('停用',lambda:self.enable(False)),('移除输入',self.remove),('回看本次推流',self.review)]:
-            button = QPushButton(label)
-            button.setObjectName('IconButton')
+            button = ActionButton(label)
+            self.room_actions[label] = button
             button.clicked.connect(method)
             actions.addWidget(button)
         box.addLayout(actions)
@@ -48,8 +46,10 @@ class RtmpPage(QWidget):
         for label,field in [('OBS服务器',self.address),('推流密钥',self.key)]:
             row = QHBoxLayout()
             row.addWidget(field)
-            copy = QPushButton('复制')
-            copy.setObjectName('IconButton')
+            copy = ActionButton('复制')
+            copy.setAccessibleName('复制' + label)
+            copy.setEnabled(False)
+            field.textChanged.connect(lambda text, copy=copy: copy.setEnabled(bool(text)))
             copy.clicked.connect(lambda _checked=False,field=field:QApplication.clipboard().setText(field.text()))
             row.addWidget(copy)
             form.addRow(label,row)
@@ -64,8 +64,12 @@ class RtmpPage(QWidget):
         row.addWidget(self.name,1)
         row.addWidget(self.port)
         row.addWidget(self.lan)
-        add = QPushButton('添加输入')
+        add = ActionButton('添加输入')
         add.setObjectName('PrimaryButton')
+        add.setProperty('updateAction', True)
+        add.setEnabled(False)
+        self.name.setMaxLength(80)
+        self.name.textChanged.connect(lambda text: add.setEnabled(bool(text.strip())))
         add.clicked.connect(self.add)
         row.addWidget(add)
         form.addRow(row)
@@ -81,13 +85,13 @@ class RtmpPage(QWidget):
         self.link = QLineEdit()
         self.link.setPlaceholderText('ddcut://live.bilibili.com/123')
         shortcuts.addWidget(self.link,1)
-        open_link = QPushButton('打开添加窗口')
-        open_link.setObjectName('IconButton')
+        open_link = ActionButton('打开添加窗口')
         open_link.setEnabled(self.links is not None)
         open_link.clicked.connect(lambda:workspace.guard(lambda:self.links.request(self.link.text())))
         shortcuts.addWidget(open_link)
         box.addLayout(shortcuts)
         self.setEnabled(self.inputs is not None)
+        self.select()
 
     def enable_links(self, value):
         self.workspace.guard(lambda:self.links.set_enabled(value))
@@ -99,15 +103,15 @@ class RtmpPage(QWidget):
         item = self.list.currentItem()
         return item.data(0,Qt.UserRole) if item else ''
 
-    def refresh(self):
+    def refresh(self, selected=None):
         if self.inputs is None:
             return
         rows = self.inputs.rows()
         signature = str(rows)
-        if signature == self.signature:
+        if signature == self.signature and selected is None:
             return
         self.signature = signature
-        selected = self.current()
+        selected = self.current() if selected is None else selected
         self.list.blockSignals(True)
         self.list.clear()
         names = dict(starting='启动中',waiting='等待推流',recording='正在录制',disabled='已停用',error='启动失败')
@@ -116,6 +120,8 @@ class RtmpPage(QWidget):
             detail = state['error'] or (f"{info['duration']:.1f} 秒" if info else '等待首个可读分段' if state['state']=='recording' else '')
             item = QTreeWidgetItem([definition['name'],names[state['state']],str(definition['port']),detail])
             item.setData(0,Qt.UserRole,definition['id'])
+            item.setData(1,Qt.UserRole,state['state'])
+            item.setData(3,Qt.UserRole,state['state']=='recording' and bool(info))
             self.list.addTopLevelItem(item)
             if definition['id']==selected:
                 self.list.setCurrentItem(item)
@@ -126,6 +132,12 @@ class RtmpPage(QWidget):
 
     def select(self):
         definition = next((row for row in self.inputs.definitions if row['id']==self.current()),None) if self.inputs else None
+        item = self.list.currentItem()
+        state = item.data(1, Qt.UserRole) if item else ''
+        self.room_actions['启用'].setEnabled(bool(definition and (not definition['enabled'] or state == 'error')))
+        self.room_actions['停用'].setEnabled(bool(definition and definition['enabled']))
+        self.room_actions['移除输入'].setEnabled(bool(definition))
+        self.room_actions['回看本次推流'].setEnabled(bool(item and item.data(3, Qt.UserRole)))
         self.address.setText(f"rtmp://127.0.0.1:{definition['port']}/live" if definition else '')
         self.key.setText(definition['key'] if definition else '')
 
@@ -133,7 +145,7 @@ class RtmpPage(QWidget):
         definition = self.workspace.guard(lambda:self.inputs.add(self.name.text(),port=self.port.value(),lan=self.lan.isChecked()))
         if definition:
             self.name.clear()
-            self.refresh()
+            self.refresh(selected=definition['id'])
 
     def enable(self, value):
         if self.current():

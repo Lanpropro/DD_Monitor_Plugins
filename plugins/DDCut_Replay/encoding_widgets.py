@@ -1,6 +1,7 @@
 """Qt controls shared by the replay and project export panels."""
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QSpinBox, QWidget
+from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtWidgets import QFormLayout, QSpinBox, QWidget
+from ddm.ui import SelectControl, StepperControl
 from .encoding import normalize
 
 
@@ -12,10 +13,12 @@ class EncodingOptions(QWidget):
         form = QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        self.codec, self.priority, self.backend = QComboBox(), QComboBox(), QComboBox()
+        self.codec, self.priority, self.backend = SelectControl(), SelectControl(), SelectControl()
         for label, value in [('自动（优先硬件）', 'auto'), ('软件（CPU）', 'software')]:
             self.backend.addItem(label, value)
-        self.backend.setToolTip('自动方式先做实际试编码，硬件不可用时回退软件；任务记录实际编码器。')
+        backend_hint = '自动方式先做实际试编码，硬件不可用时回退软件；任务记录实际编码器。'
+        self.backend.setToolTip(backend_hint)
+        self.backend.currentTextChanged.connect(lambda _: self.backend.setToolTip(backend_hint))
         for label, value in [('H.264', 'h264'), ('H.265', 'h265')]:
             self.codec.addItem(label, value)
         for label, value in [('速度优先', 'speed'), ('画质优先', 'quality')]:
@@ -27,7 +30,8 @@ class EncodingOptions(QWidget):
         self.bitrate.setKeyboardTracking(False)
         for label, field in [('视频编码', self.codec), ('编码方式', self.backend), ('编码优先', self.priority), ('视频码率', self.bitrate)]:
             field.setMinimumWidth(0)
-            form.addRow(label, field)
+            field.setAccessibleName(label)
+            form.addRow(label, StepperControl(field) if field is self.bitrate else field)
         self.codec.currentIndexChanged.connect(self.changed)
         self.priority.currentIndexChanged.connect(self.changed)
         self.backend.currentIndexChanged.connect(self.changed)
@@ -38,10 +42,7 @@ class EncodingOptions(QWidget):
 
     def set_value(self, value):
         value = normalize(value)
-        for field, setting in [(self.codec, value['codec']), (self.backend, value['backend']), (self.priority, value['priority']), (self.bitrate, value['bitrate'])]:
-            field.blockSignals(True)
-            if field is self.bitrate:
-                field.setValue(setting)
-            else:
+        with QSignalBlocker(self):
+            for field, setting in [(self.codec, value['codec']), (self.backend, value['backend']), (self.priority, value['priority'])]:
                 field.setCurrentIndex(field.findData(setting))
-            field.blockSignals(False)
+            self.bitrate.setValue(value['bitrate'])

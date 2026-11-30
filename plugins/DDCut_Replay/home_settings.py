@@ -170,15 +170,15 @@ class HomeSettings(SettingsWindow):
         self.settings_pages.addWidget(review)
         shortcuts.body.addStretch(1)
         self.settings_pages.addWidget(shortcuts)
-        project = self.make_workflow_page('剪辑工程', '画幅、轨道和导出参数在各自的工程中调整。', view.show_projects)
+        project = self.make_workflow_page('剪辑工程', '画幅、轨道和导出参数在各自的工程中调整。', view.open_recent_project)
         cover = self.make_workflow_page('封面制作', '画布、图层和导出格式在封面制作中调整。', view.open_cover)
 
         self.catalog = (
-            ('录制', ICONS['recording'], (('本体录制', PATHS['monitor'], None),
+            ('录制', ICONS['recording'], (('本体录制', ICONS['recording'], None),
                                        ('切片录制', PATHS['open_folder'], None))),
             ('总览', PATHS['functions'], (('快捷回看', PATHS['filter_all'], quick_review),)),
             ('创作', PATHS['layout'], (('素材预览', PATHS['filter_all'], review),
-                                     ('剪辑工程', PATHS['wall_settings'], project),
+                                     ('剪辑工程', PATHS['layout'], project),
                                      ('封面制作', ICONS['appearance'], cover))),
             ('通用', PATHS['settings'], (('独立窗口', PATHS['pip'], window),
                                        ('外观', ICONS['appearance'], backdrop),

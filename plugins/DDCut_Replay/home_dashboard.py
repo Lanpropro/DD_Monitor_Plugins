@@ -2,13 +2,13 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ddm import theme
 from ddm.search import matches_query
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ActionButton, ElidedLabel, HintLabel, TitleLabel
+from ddm.ui import SelectControl, ActionButton, ElidedLabel, HintLabel, TitleLabel
 from ddm.ui.progress import SettingsProgressBar
 
 from .library_data import human_size
@@ -175,11 +175,8 @@ class RecordingHome(QScrollArea):
         self.search.setMinimumWidth(0)
         self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         filters.addWidget(self.search, 1)
-        self.kind = QComboBox()
-        self.kind.setObjectName('replayOverviewType')
+        self.kind = SelectControl()
         self.kind.setAccessibleName('最近素材类型')
-        self.kind.setCursor(Qt.PointingHandCursor)
-        self.kind.setFixedHeight(max(32, theme.CONTROL_HEIGHT))
         for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
                            ('replay', '即时重放'), ('local', '本地视频')):
             self.kind.addItem(label, key)

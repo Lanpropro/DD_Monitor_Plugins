@@ -3,10 +3,11 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal, QSize
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QScrollArea,
     QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
-from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel, TitleLabel
+from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel, SelectControl, StepperControl, TitleLabel, ToggleSwitch
+from .settings_groups import settings_row
 from .project import (add_layer, add_project_track, anchor_at, append_clip, duplicate_item, duration, next_project_track,
                       placed_clips, placed_layers, remove_item, split_clip, write_project)
 from .project_media import inspect_file, render_project, waveform
@@ -45,6 +46,7 @@ class ProjectEditor(QWidget):
         self.position, self.playing = 0, False
         self.imports, self.waves = [], []
         self._preview_pending, self._force_preview = False, False
+        self._loading_canvas = False
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(8)
@@ -84,18 +86,20 @@ class ProjectEditor(QWidget):
         self.bin.currentItemChanged.connect(self.update_material_selection)
         self.bin.setAccessibleDescription('双击视频可添加到主视频轨')
         self.bin.setAccessibleName('工程引用的外部文件')
-        self.bin.itemDoubleClicked.connect(lambda *_: self.append_selected())
+        self.bin.itemDoubleClicked.connect(lambda *_: self.append_button.click())
         files.addWidget(self.bin, 1)
-        button('添加到主视频', self.append_selected, files)
+        self.append_button = button('添加到主视频', self.append_selected, files)
         media_actions = ActionButton('素材操作')
         menu = AnimatedMenu(media_actions)
-        menu.addAction('添加为画中画', lambda: self.add_media_layer('video'))
-        menu.addAction('添加为音频', lambda: self.add_media_layer('audio'))
-        menu.addAction('添加为贴纸', lambda: self.add_media_layer('image'))
-        menu.addAction('添加文字', self.add_text)
+        self.overlay_actions = {
+            'video': menu.addAction('添加为画中画', lambda: self.add_media_layer('video')),
+            'audio': menu.addAction('添加为音频', lambda: self.add_media_layer('audio')),
+            'image': menu.addAction('添加为贴纸', lambda: self.add_media_layer('image')),
+        }
+        self.text_action = menu.addAction('添加文字', self.add_text)
         menu.addSeparator()
-        menu.addAction('分析波形', self.analyze_waveform)
-        menu.addAction('重新定位文件', self.relocate)
+        self.waveform_action = menu.addAction('分析波形', self.analyze_waveform)
+        self.relocate_action = menu.addAction('重新定位文件', self.relocate)
         media_actions.setMenu(menu)
         files.addWidget(media_actions)
         top.addWidget(left)
@@ -187,7 +191,7 @@ class ProjectEditor(QWidget):
             field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             field.setAccessibleName(label)
             self.fields[key] = field
-            self.form.addRow(label, field)
+            self.form.addRow(label, StepperControl(field))
         self.text = QPlainTextEdit()
         self.text.setMinimumHeight(55)
         self.text.setMaximumHeight(90)
@@ -224,7 +228,8 @@ class ProjectEditor(QWidget):
         self.note.setPlaceholderText('工程备注')
         self.note.editingFinished.connect(self.rename)
         props.addWidget(self.note)
-        self.canvas = QComboBox()
+        self.canvas = SelectControl()
+        self.canvas.setAccessibleName('工程画布')
         self.canvas.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         for title, size in [('横屏 1280×720', (1280, 720)), ('横屏 1920×1080', (1920, 1080)),
                             ('竖屏 720×1280', (720, 1280)), ('方形 1080×1080', (1080, 1080))]:
@@ -235,12 +240,14 @@ class ProjectEditor(QWidget):
         self.frame_rate = QSpinBox()
         self.frame_rate.setRange(1, 60)
         self.frame_rate.setValue(30)
-        self.frame_rate.editingFinished.connect(self.canvas_changed)
+        self.frame_rate.setKeyboardTracking(False)
+        self.frame_rate.setAccessibleName('工程帧率')
+        self.frame_rate.valueChanged.connect(self.canvas_changed)
         props.addWidget(QLabel('工程帧率'))
-        props.addWidget(self.frame_rate)
-        self.chat = QCheckBox('压制主轨来源弹幕')
+        props.addWidget(StepperControl(self.frame_rate))
+        self.chat = ToggleSwitch('压制主轨来源弹幕')
         self.chat.toggled.connect(self.canvas_changed)
-        props.addWidget(self.chat)
+        settings_row(props, '压制主轨来源弹幕', '', self.chat)
         self.encoding = EncodingOptions()
         self.encoding.changed.connect(lambda: self.change(lambda data: data.update(encoding=self.encoding.value())))
         props.addWidget(QLabel('导出设置'))
@@ -409,6 +416,21 @@ class ProjectEditor(QWidget):
             card = self.bin.itemWidget(item) if item is not None else None
             if card is not None:
                 card.set_active(active)
+        self.update_material_actions()
+
+    def update_material_actions(self):
+        data = self.document.data
+        info = data['media'].get(self.selected_file(), {})
+        has_clips = bool(data['clips'])
+        video = info.get('type') == 'video'
+        audio = info.get('type') == 'audio' or bool(info.get('has_audio'))
+        self.append_button.setEnabled(video)
+        self.overlay_actions['video'].setEnabled(has_clips and video)
+        self.overlay_actions['audio'].setEnabled(has_clips and audio)
+        self.overlay_actions['image'].setEnabled(has_clips and info.get('type') == 'image')
+        self.text_action.setEnabled(has_clips)
+        self.waveform_action.setEnabled(audio)
+        self.relocate_action.setEnabled(bool(info))
 
     def show_status(self, message):
         self.status.setText(message)
@@ -463,7 +485,7 @@ class ProjectEditor(QWidget):
         self.timeline.set_project(data, self.selected_id)
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
-        self.canvas.blockSignals(True)
+        self._loading_canvas = True
         index = self.canvas.findData((data['render']['width'], data['render']['height']))
         if index >= 0:
             self.canvas.setCurrentIndex(index)
@@ -471,16 +493,17 @@ class ProjectEditor(QWidget):
             self.canvas.addItem(f'自定义 {data["render"]["width"]}×{data["render"]["height"]}',
                                 (data['render']['width'], data['render']['height']))
             self.canvas.setCurrentIndex(self.canvas.count()-1)
-        self.canvas.blockSignals(False)
         self.frame_rate.setValue(data['render']['fps'])
-        self.chat.blockSignals(True)
         self.chat.setChecked(data.get('danmaku', False))
-        self.chat.blockSignals(False)
+        self._loading_canvas = False
         self.encoding.set_value(data.get('encoding'))
         self.subtitle_panel.refresh()
-        self.select_item(self.selected_id)
+        self.select_item(self.selected_id, reveal=False)
+        self.update_material_actions()
         self.clock.setText(timecode(self.position) + ' / ' + timecode(duration(data)))
         self.play_button.setEnabled(bool(data['clips']))
+        self.export_button.setEnabled(bool(data['clips']))
+        self.export_button.setToolTip('' if data['clips'] else '请先添加主视频片段')
         self.add_track_button.setEnabled(next_project_track(data) <= 999)
 
     def change(self, operation):
@@ -507,17 +530,18 @@ class ProjectEditor(QWidget):
                 return item, False, start, end
         return None
 
-    def select_item(self, item_id):
+    def select_item(self, item_id, *, reveal=True):
         self.selected_id = item_id
         self.timeline.selection = item_id
         self.timeline.update()
         block = next((row for row in self.timeline.blocks if row[0]['id'] == item_id), None)
         visible_tracks = self.timeline.visible_window().adjusted(HEADER_WIDTH, RULER_HEIGHT, 0, 0)
-        if block and not visible_tracks.intersects(block[3]):
+        if reveal and block and not visible_tracks.intersects(block[3]):
             self.timeline_scroll.ensureVisible(round(block[3].center().x()), round(block[3].center().y()), 40, 20)
         selected = self.selected()
         self.selected_label.setText('选择时间轴上的片段' if not selected else '主视频片段' if selected[1] else {'text': '文字', 'image': '贴纸', 'video': '画中画', 'audio': '音频'}[selected[0]['kind']])
         for key, field in self.fields.items():
+            control = field.parentWidget()
             visible = selected is not None
             if selected:
                 item, main, start, end = selected
@@ -529,8 +553,9 @@ class ProjectEditor(QWidget):
                           'out': item['end'] if main else item.get('in', 0) + item['duration'] * item.get('speed', 1)}
                 field.setValue(values.get(key, item.get(key, 0) * (100 if key in ('volume', 'x', 'y', 'w', 'h', 'opacity') else 1)))
                 field.setReadOnly(main and key in ('at', 'duration') or not main and key == 'out')
-            field.setVisible(visible)
-            self.form.labelForField(field).setVisible(visible)
+                control.minus.setVisible(not field.isReadOnly())
+                control.plus.setVisible(not field.isReadOnly())
+            self.form.setRowVisible(control, visible)
         text_visible = selected is not None and not selected[1] and selected[0]['kind'] == 'text'
         for field in (self.text, self.color):
             field.setVisible(text_visible)
@@ -545,17 +570,19 @@ class ProjectEditor(QWidget):
         if image_visible:
             self.image_flip.setChecked(selected[0].get('flip', False))
         caption = any(cue['id'] == item_id for cue in self.document.data.get('subtitles', []))
-        if caption:
+        self.subtitle_panel.select(item_id)
+        if reveal and caption:
             self.right_tabs.setCurrentWidget(self.subtitle_panel)
-            self.subtitle_panel.select(item_id)
-        elif selected is not None:
+        elif reveal and selected is not None:
             self.right_tabs.setCurrentIndex(0)
         self.apply_button.setVisible(selected is not None)
         self.remove_button.setEnabled(bool(selected or caption))
         self.split_button.setEnabled(bool(selected or caption))
         self.duplicate_button.setEnabled(bool(selected or caption))
-        self.previous_button.setEnabled(bool(selected and selected[1]))
-        self.next_button.setEnabled(bool(selected and selected[1]))
+        main = bool(selected and selected[1])
+        clips = self.document.data['clips']
+        self.previous_button.setEnabled(main and clips[0]['id'] != item_id)
+        self.next_button.setEnabled(main and clips[-1]['id'] != item_id)
         self.visual_tools.setVisible(selected is not None and not selected[1] and selected[0]['kind'] != 'audio')
         convertible = selected is not None and (selected[1] or selected[0]['kind'] == 'video')
         self.convert_button.setVisible(convertible)
@@ -654,7 +681,7 @@ class ProjectEditor(QWidget):
         self.import_files(paths)
 
     def import_files(self, paths, append=False):
-        if not self.document:
+        if not self.document or not paths:
             return
         for path in paths:
             job = self.hub.submit('读取工程文件：' + Path(path).name, 'project_import', inspect_file,
@@ -858,7 +885,7 @@ class ProjectEditor(QWidget):
             self.change(lambda data: data.update(title=title, note=note))
 
     def canvas_changed(self, *_):
-        if self.document:
+        if self.document and not self._loading_canvas:
             size, fps, chat = self.canvas.currentData(), self.frame_rate.value(), self.chat.isChecked()
             self.change(lambda data: data.update(render={'width': size[0], 'height': size[1], 'fps': fps}, danmaku=chat))
 
@@ -892,12 +919,18 @@ class ProjectEditor(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, '导出剪辑工程', self.document.data['title']+'.mp4',
                                              '视频 (*.mp4)', options=QFileDialog.Option.DontUseNativeDialog)
         if path:
-            if Path(path).suffix.lower() != '.mp4':
-                path += '.mp4'
-            self.guard(lambda: self.hub.submit('导出工程：'+self.document.data['title'], 'export', render_project,
-                self.workspace.service.options()['ffmpeg'], deepcopy(self.document.data), path, self.hub.root/'work',
-                project_path=str(self.document.path)))
-            self.workspace.toggle_tasks(True)
+            self.guard(lambda: self.export_to(path))
+
+    def export_to(self, path):
+        if not self.document or not self.document.data['clips']:
+            raise ValueError('请先添加主视频片段')
+        if Path(path).suffix.lower() != '.mp4':
+            path = str(path) + '.mp4'
+        job = self.hub.submit('导出工程：'+self.document.data['title'], 'export', render_project,
+            self.workspace.service.options()['ffmpeg'], deepcopy(self.document.data), path, self.hub.root/'work',
+            project_path=str(self.document.path))
+        self.workspace.toggle_tasks(True)
+        return job
 
     @property
     def position(self):
@@ -1004,6 +1037,8 @@ class ProjectEditor(QWidget):
             if self.document is document:
                 self.refresh()
                 self.request_preview()
+                if not self.imports and self.status.text() == '正在读取外部文件信息…':
+                    self.show_status('')
         for item in list(self.waves):
             job, document, path = item
             if job.future.done():

@@ -1,9 +1,10 @@
 """Manual caption inspector; project document owns all editable caption state."""
 from pathlib import Path
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFontComboBox,
-    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ddm.ui import ActionButton, FontSelectControl, SelectControl
 from .subtitles import anchor_cues, default_style, placed_cues, set_cue
 from .subtitle_srt import parse_srt, srt_text
 
@@ -15,9 +16,9 @@ class SubtitlePanel(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(2, 2, 2, 2)
         row = QHBoxLayout()
-        self.action('添加字幕', self.add, row)
-        self.action('导入SRT', self.import_srt, row)
-        self.action('导出SRT', self.export_srt, row)
+        self.add_button = self.action('添加字幕', self.add, row)
+        self.import_button = self.action('导入SRT', self.import_srt, row)
+        self.export_button = self.action('导出SRT', self.export_srt, row)
         box.addLayout(row)
         self.rows = QTreeWidget()
         self.rows.setHeaderLabels(['时间', '字幕'])
@@ -47,22 +48,24 @@ class SubtitlePanel(QWidget):
             field.setAccessibleName(title)
             form.addRow(title+' 秒', field)
         row = QHBoxLayout()
-        self.action('当前时间作入点', lambda: self.mark_time(self.start), row)
-        self.action('当前时间作出点', lambda: self.mark_time(self.end), row)
+        mark_start = self.action('当前时间作入点', lambda: self.mark_time(self.start), row)
+        mark_end = self.action('当前时间作出点', lambda: self.mark_time(self.end), row)
         form.addRow(row)
         self.text = QPlainTextEdit()
         self.text.setMaximumHeight(90)
         self.text.setAccessibleName('字幕文本')
         form.addRow(self.text)
         row = QHBoxLayout()
-        self.action('应用字幕', self.apply, row)
-        self.action('删除字幕', self.remove, row)
+        apply = self.action('应用字幕', self.apply, row)
+        remove = self.action('删除字幕', self.remove, row)
+        self.cue_controls = (self.start, self.end, mark_start, mark_end, self.text, apply, remove)
         form.addRow(row)
         self.burn = QCheckBox('将字幕压入视频')
         self.burn.toggled.connect(self.apply_style)
         form.addRow(self.burn)
         self.fields = {}
-        self.font = QFontComboBox()
+        self.font = FontSelectControl()
+        self.font.setAccessibleName('字幕字体')
         form.addRow('字体', self.font)
         for key, label, low, high in [('size', '字号(1080p)', 8, 200), ('outline', '描边(1080p)', 0, 12), ('margin', '边距 %', 0, 40)]:
             field = QDoubleSpinBox()
@@ -74,7 +77,8 @@ class SubtitlePanel(QWidget):
             field = QLineEdit()
             self.fields[key] = field
             form.addRow(label, field)
-        self.position = QComboBox()
+        self.position = SelectControl()
+        self.position.setAccessibleName('字幕位置')
         for title, value in [('下方居中', 'bottom'), ('画面居中', 'middle'), ('上方居中', 'top')]:
             self.position.addItem(title, value)
         form.addRow('字幕位置', self.position)
@@ -86,8 +90,7 @@ class SubtitlePanel(QWidget):
         scroll.setWidget(content)
 
     def action(self, title, callback, layout):
-        button = QPushButton(title)
-        button.setObjectName('IconButton')
+        button = ActionButton(title)
         button.clicked.connect(callback)
         if isinstance(layout, QFormLayout):
             layout.addRow(button)
@@ -99,13 +102,14 @@ class SubtitlePanel(QWidget):
         data = self.editor.document.data
         self.rows.clear()
         cues = placed_cues(data)
+        self.add_button.setEnabled(bool(data['clips']))
+        self.import_button.setEnabled(bool(data['clips']))
+        self.export_button.setEnabled(bool(cues))
         for cue, start, end in cues:
             item = QTreeWidgetItem([f'{start:.3f} → {end:.3f}', cue['text']])
             item.setData(0, Qt.UserRole, cue['id'])
             item.setToolTip(1, cue['text'])
             self.rows.addTopLevelItem(item)
-            if cue['id'] == self.editor.selected_id:
-                self.rows.setCurrentItem(item)
         hidden = len(data.get('subtitles', []))-len(cues)
         self.hint.setText(f'{len(cues)}条字幕，{hidden}条在裁剪范围外。双击字幕定位；时间轴可拖动打轴。')
         style = {**default_style(), **data.get('subtitle_style', {})}
@@ -123,10 +127,14 @@ class SubtitlePanel(QWidget):
         self.burn.blockSignals(True)
         self.burn.setChecked(data.get('burn_subtitles', True))
         self.burn.blockSignals(False)
-        self.select(self.editor.selected_id)
 
     def select(self, identity):
-        row = next((row for row in placed_cues(self.editor.document.data) if row[0]['id'] == identity), None)
+        cues = placed_cues(self.editor.document.data)
+        index = next((i for i, row in enumerate(cues) if row[0]['id'] == identity), None)
+        row = cues[index] if index is not None else None
+        self.rows.setCurrentItem(self.rows.topLevelItem(index) if row else None)
+        for control in self.cue_controls:
+            control.setEnabled(row is not None)
         self.start.setValue(row[1] if row else self.editor.position)
         self.end.setValue(row[2] if row else self.editor.position+2)
         self.text.setPlainText(row[0]['text'] if row else '')
@@ -153,7 +161,7 @@ class SubtitlePanel(QWidget):
     def apply(self):
         identity = self.editor.selected_id
         if not any(cue['id'] == identity for cue in self.editor.document.data.get('subtitles', [])):
-            self.editor.status.setText('请先选择一条字幕')
+            self.editor.show_status('请先选择一条字幕')
             return
         self.editor.change(lambda data: set_cue(data, identity, self.start.value(), self.end.value(), self.text.toPlainText()))
 
@@ -193,5 +201,5 @@ class SubtitlePanel(QWidget):
                 target = Path(path if path.lower().endswith('.srt') else path+'.srt')
                 with target.open('x', encoding='utf-8-sig') as handle:
                     handle.write(srt_text(self.editor.document.data))
-                self.editor.status.setText('字幕已导出：'+str(target))
+                self.editor.show_status('字幕已导出：'+str(target))
             self.editor.guard(save)

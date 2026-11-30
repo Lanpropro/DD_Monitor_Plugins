@@ -351,6 +351,21 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
                          ['素材预览', '剪辑工程', '封面制作', '外部输入', '后台任务'])
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
+        for action in (view.open_button, view.review_tasks, view.export_button):
+            self.assertIsInstance(action, ui.ActionButton)
+            self.assertEqual(action.cursor().shape(), Qt.PointingHandCursor)
+        for selector, values in (
+            (view.home.kind, ['', 'original', 'material', 'replay', 'local']),
+            (view.review_assets.kind, ['', '原版录像', '切片素材', '即时重放', '本地视频']),
+            (view.library_tools.sort, ['created_at', 'title', 'duration', 'size']),
+            (view.library_tools.span, [12, 24]),
+            (view.export_scope, ['current', 'separate', 'merge', 'full']),
+            (view.mode, ['copy', 'precise']),
+            (view.chat_kind, ['all', 'danmaku', 'super_chat']),
+            (view.chat_scope, ['all', 'selection']),
+        ):
+            self.assertIsInstance(selector, ui.SelectControl)
+            self.assertEqual([selector.itemData(i) for i in range(selector.count())], values)
         self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
         self.assertEqual([view.tools.tabText(i) for i in range(view.tools.count())], ['选区', '弹幕', '亮点'])
@@ -631,6 +646,64 @@ class DDCutReplayTests(unittest.TestCase):
             view.close()
             host.close()
             reopened.close()
+
+    def test_current_export_uses_visible_endpoints_and_preserves_saved_ranges(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': FFMPEG}),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        try:
+            events = [dict(kind='danmaku', time=stamp, text=text) for stamp, text in
+                      ((.5, '已保存选区内'), (2, '当前入出点内'))]
+            sidecar = self.source.with_suffix('.danmaku.json')
+            sidecar.write_text(json.dumps(events), encoding='utf-8')
+            self.entry['danmaku_path'] = str(sidecar)
+            with patch.object(ui.Preview, 'load'):
+                view.review(self.entry)
+            view.set_review_point(0, .25)
+            view.set_review_point(1, 1.25)
+            self.assertTrue(view.cut_export.generate.isEnabled())
+            view.new_range_button.click()
+            view.inpoint.setValue(1.75)
+            view.outpoint.setValue(3.25)
+            view.ranges_all.click()
+            self.assertEqual((view.inpoint.value(), view.outpoint.value()), (1.75, 3.25))
+            self.assertFalse(view.current['ranges'][0]['enabled'])
+            view.range_list.item(0).setCheckState(Qt.Checked)
+            self.assertTrue(view.ranges_all.isChecked())
+            self.assertEqual(view.current['selection'], [.25, 1.25])
+            view.mode.setCurrentIndex(view.mode.findData('precise'))
+            target = self.root / 'current-draft.mp4'
+            self.assertEqual(view.cut_export.summary.text(), '00:00:01.750 → 00:00:03.250')
+            with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(target), '')):
+                QTimer.singleShot(0, view.cut_export.generate.click)
+                view.export_button.click()
+            job = wait_job(next(item for item in self.hub.jobs if item.kind == 'export'))
+            self.assertEqual(job.state, 'done', job.message)
+            self.assertEqual((job.result['requested_start'], job.result['requested_end']), (1.75, 3.25))
+            self.assertAlmostEqual(job.result['actual_duration'], 1.5, delta=.1)
+            self.assertEqual(view.current['ranges'], [{'start': .25, 'end': 1.25, 'enabled': True}])
+            view.chat_model.events = events
+            view.chat_scope.setCurrentIndex(view.chat_scope.findData('selection'))
+            chat_target = self.root / 'selected-chat.json'
+            with patch.object(ui.QFileDialog, 'getSaveFileName', return_value=(str(chat_target), '')):
+                view.export_chat('json')
+            chat = json.loads(chat_target.read_text(encoding='utf-8'))
+            self.assertEqual([(row['time'], row['text']) for row in chat], [(.25, '当前入出点内')])
+            view.outpoint.setValue(1)
+            self.assertFalse(view.cut_export.generate.isEnabled())
+            view.export_scope.setCurrentIndex(view.export_scope.findData('merge'))
+            self.assertTrue(view.cut_export.generate.isEnabled())
+        finally:
+            view.close()
+            host.close()
+            host.deleteLater()
+            APP.processEvents()
 
     def test_review_keeps_material_search_and_ranges_between_switches(self):
         host = QMainWindow()
@@ -1175,7 +1248,7 @@ class DDCutReplayTests(unittest.TestCase):
             view.outpoint.lineEdit().selectAll()
             QTest.keyClicks(view.outpoint.lineEdit(), '00:00:02.500')
             self.assertEqual(view.outpoint.value(), 2.5)
-            self.assertFalse(view.cut_export.generate.isEnabled())
+            self.assertTrue(view.cut_export.generate.isEnabled())
             self.assertTrue(view.new_range_button.isEnabled())
             with patch.object(view.preview, 'position', return_value=0):
                 view.new_range_button.click()

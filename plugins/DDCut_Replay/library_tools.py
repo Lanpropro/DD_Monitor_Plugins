@@ -4,9 +4,9 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import QDate, QObject, Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QDateEdit, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QScrollArea, QWidget)
-from ddm.ui import ActionButton, AnimatedMenu, ElidedLabel
+from ddm.ui import SelectControl, ActionButton, AnimatedMenu, ElidedLabel
 
 from .library_calendar import ArchiveDay
 from .library_data import collect_stats, deletion_plan, delete_files, human_size, identity, on_date
@@ -21,7 +21,8 @@ class LibraryTools(QObject):
         self.future, self.stats_job, self.stats, self.next_check = None, None, None, 0
         self.batch = QCheckBox('批量选择')
         self.batch.toggled.connect(self.batch_changed)
-        self.sort = QComboBox()
+        self.sort = SelectControl()
+        self.sort.setAccessibleName('录像排序')
         for title, key in [('最新录制', 'created_at'), ('标题', 'title'), ('时长', 'duration'), ('文件大小', 'size')]:
             self.sort.addItem(title, key)
         self.sort.currentIndexChanged.connect(workspace.refresh_library)
@@ -56,7 +57,7 @@ class LibraryTools(QObject):
             button.setObjectName('IconButton')
             button.clicked.connect(lambda checked=False, step=direction: self.calendar.move(step))
             navigation.addWidget(button)
-        self.span = QComboBox()
+        self.span = SelectControl()
         for hours in (12, 24):
             self.span.addItem(f'{hours}小时', hours)
         self.span.setCurrentIndex(1)

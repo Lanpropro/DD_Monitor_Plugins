@@ -43,6 +43,7 @@ class DDCutReplay(api.Plugin):
         self.links = None
         self.settings_panels = WeakSet()
         self.backends = None
+        self.workspace_mcp = None
 
     def on_load(self, context):
         self.context = context
@@ -110,6 +111,9 @@ class DDCutReplay(api.Plugin):
             self.timer.setInterval(250)
             self.timer.timeout.connect(self.poll)
             self.timer.start()
+            if os.environ.get('DDCUT_REPLAY_MCP') == '1':
+                from .workspace_mcp import WorkspaceMcp
+                self.workspace_mcp = WorkspaceMcp(self)
 
     def _register_background_clip_backend(self):
         register = getattr(self.service, 'register_background_clip_backend', None)
@@ -368,6 +372,9 @@ class DDCutReplay(api.Plugin):
                 self.workspace.refresh_live()
 
     def on_unload(self):
+        if self.workspace_mcp is not None:
+            self.workspace_mcp.server.close()
+            self.workspace_mcp = None
         for panel in tuple(self.settings_panels):
             panel.detach()
         self.settings_panels.clear()

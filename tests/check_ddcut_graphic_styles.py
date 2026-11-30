@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import check_ddcut_projects as fixtures
 from check_ddcut_projects import app, args, remainder, engine, media, project, run, ffmpeg, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer
@@ -86,6 +87,10 @@ class StyleTests(unittest.TestCase):
         self.assertGreater(result.pixelColor(300, 10).red(), 200)
 
     def test_native_editor_style_controls_preview_export_and_reopen(self):
+        if not args.native:
+            display = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
+            display.start()
+            self.addCleanup(display.stop)
         hub = media.TaskHub(self.root/'style-ui')
         host = QMainWindow()
         ui.theme.apply('dark')
@@ -125,18 +130,23 @@ class StyleTests(unittest.TestCase):
             editor.text_style.align.setCurrentIndex(1)
             editor.apply_fields()
             stored = deepcopy(editor.selected()[0]['text_style'])
-            until(lambda: editor.preview.core is not None and not editor.preview_dirty, timeout=30)
+            until(lambda: editor.runtime and (editor.runtime.error or not editor.preview_dirty), timeout=30)
+            self.assertFalse(editor.runtime.error, editor.runtime.error)
+            image = editor.runtime.last_frame
             if args.native:
                 until(lambda: editor.runtime.ready and editor.preview.core.time_pos is not None)
                 frame = self.root/'styled-native.png'
                 editor.preview.core.command('screenshot-to-file', str(frame), 'window')
                 image = QImage(str(frame))
-                yellow = sum(image.pixelColor(x,y).red()>130 and image.pixelColor(x,y).green()>100 and image.pixelColor(x,y).blue()<100
-                             for x in range(0,image.width(),2) for y in range(0,image.height(),2))
-                self.assertGreater(yellow, 15)
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     image.save(str(args.screenshots/'styled-native.png'))
+            self.assertIsNotNone(image)
+            self.assertFalse(image.isNull())
+            yellow = sum(image.pixelColor(x,y).red()>130 and image.pixelColor(x,y).green()>100 and image.pixelColor(x,y).blue()<100
+                         for x in range(0,image.width(),2) for y in range(0,image.height(),2))
+            self.assertGreater(yellow, 15)
+            if args.native:
                 stage = editor.stage
                 geometry = importlib.import_module('ddcut_ranges_test.graphic_geometry').geometry
                 item = editor.selected()[0]

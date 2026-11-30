@@ -64,6 +64,37 @@ class RtmpTests(unittest.TestCase):
     def tick(self):
         self.inputs.poll()
 
+    def test_new_input_selects_its_credentials_and_only_available_actions(self):
+        from ddcut_ranges_test.rtmp_page import RtmpPage
+        from ddm.ui import ActionButton
+        workspace = SimpleNamespace(owner=SimpleNamespace(inputs=self.inputs), guard=lambda callback: callback(), show_home=lambda: None)
+        page = RtmpPage(workspace)
+        try:
+            page.refresh()
+            self.assertFalse(any(button.isEnabled() for button in page.room_actions.values()))
+            add = next(button for button in page.findChildren(ActionButton) if button.text() == '添加输入')
+            copy = next(button for button in page.findChildren(ActionButton) if button.accessibleName() == '复制推流密钥')
+            self.assertFalse(copy.isEnabled())
+            self.assertFalse(add.isEnabled())
+            for name in ('第一路', '第二路'):
+                page.name.setText(name)
+                add.click()
+                definition = self.inputs.definitions[-1]
+                self.assertEqual(page.current(), definition['id'])
+                self.assertIn(str(definition['port']), page.address.text())
+                self.assertEqual(page.key.text(), definition['key'])
+                self.assertTrue(copy.isEnabled())
+            self.assertFalse(page.room_actions['启用'].isEnabled())
+            self.assertFalse(page.room_actions['回看本次推流'].isEnabled())
+            page.room_actions['停用'].click()
+            self.assertTrue(page.room_actions['启用'].isEnabled())
+            self.assertFalse(page.room_actions['停用'].isEnabled())
+            page.list.setCurrentItem(page.list.topLevelItem(0))
+            self.assertEqual(page.key.text(), self.inputs.definitions[0]['key'])
+            self.assertTrue(page.room_actions['停用'].isEnabled())
+        finally:
+            page.close()
+
     def test_acknowledgement_units_ping_and_active_shutdown(self):
         sent = []
         class Session:
