@@ -327,6 +327,73 @@ class DDCutReplayTests(unittest.TestCase):
             view.close()
             host.close()
 
+    def test_home_probe_keeps_progress_inside_watch(self):
+        host = QMainWindow()
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': FFMPEG}),
+            preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        watch = view.home.watch
+        try:
+            with patch.object(self.hub, 'submit', return_value=SimpleNamespace(id='probe')) as submit:
+                view.load_entry(self.entry, home=True, paused=True)
+                self.assertEqual(view.pending_review, 'probe')
+                self.assertEqual(watch.placeholder.text(), '正在读取录像…')
+                self.assertTrue(view.status.isHidden())
+
+                view.report_export(str(self.source), '已生成切片')
+                with patch.object(watch.preview, 'load'):
+                    view.finish_review_request(self.entry, 'import')
+                self.assertEqual(view.status.text(), '已生成切片')
+                self.assertFalse(view.status_action.isHidden())
+
+                view.load_entry(self.entry, home=True, paused=True)
+                view.open_full_from_home()
+                self.assertEqual(submit.call_count, 2)
+                self.assertFalse(view.pending_entry[2])
+                self.assertIn('正在探测', view.status.text())
+                with patch.object(view.full_preview, 'load'), patch.object(view.review_audio, 'start'):
+                    view.finish_review_request(self.entry, 'import')
+                self.assertIs(view.library_review.currentWidget(), view.review_panel)
+                self.assertTrue(view.status.isHidden())
+
+            view.load_entry({**self.entry, 'path': str(self.root / 'missing.mp4')}, home=True)
+            self.assertEqual(watch.placeholder.text(), '无法读取录像')
+            self.assertIn('原录像已移动或删除', view.status.text())
+            self.assertFalse(view.status.isHidden())
+        finally:
+            view.close()
+            host.close()
+
+    def test_home_geometry_is_ready_when_the_embedded_workspace_opens(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        host.resize(1500, 960)
+        host.show()
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {}),
+            preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        view.setParent(host, Qt.Widget)
+        home = view.home
+        def positions():
+            controls = (*home.tiles, home.shortcuts, home.watch, home.watch.timeline, home.watch.play)
+            return [(w.mapTo(home, QPoint()), w.size()) for w in controls]
+        try:
+            for width in (1500, 940, 620, 1500):
+                with self.subTest(width=width):
+                    view.hide()
+                    view.resize(width, host.height())
+                    view.show()
+                    opening = positions()
+                    QTest.qWait(40)
+                    self.assertEqual(opening, positions())
+                    columns = 3 if home.viewport().width() >= 650 else 2
+                    self.assertEqual(sum(tile.y() == home.tiles[0].y() for tile in home.tiles), columns)
+        finally:
+            view.close()
+            host.close()
+
     def test_workspace_uses_host_components_and_readable_rows(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)

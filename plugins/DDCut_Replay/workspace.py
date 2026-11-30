@@ -2102,7 +2102,10 @@ class Workspace(QWidget):
 
     def load_entry(self, entry, *, start=0, home=False, paused=False):
         request = (entry['path'], start, home, paused)
+        progress = '正在探测本地录像，完成后打开回看。'
         if self.pending_review and self.pending_entry and self.pending_entry[0] == entry['path']:
+            if self.pending_entry[2] and not home:
+                self.report(progress)
             self.pending_entry = request
             return
         if any(job.kind == 'library_delete' and job.state in ACTIVE for job in self.hub.jobs):
@@ -2137,7 +2140,8 @@ class Workspace(QWidget):
             job = self.hub.submit('打开：' + entry['title'], 'import', inspect)
             self.pending_review = job.id
             self.pending_entry = request
-            self.report('正在探测本地录像，完成后打开回看。')
+            if not home:
+                self.report(progress)
         self.guard(submit)
         if home and not self.pending_review:
             self.home.watch.placeholder.setText('无法读取录像')
@@ -2241,8 +2245,8 @@ class Workspace(QWidget):
             self.review_layout.widget(1).setEnabled(True)
             self.inspector.setEnabled(True)
             self.show_review_page('live' if live_source else 'archive', live_source[0] if live_source else entry['path'])
+            self.report('')
         self.preview.show()
-        self.report('')
         seeking_on_load = 0 < start < duration
         self.preview.start_paused = paused or seeking_on_load
         self.guard(lambda: self.preview.load(entry['path']))

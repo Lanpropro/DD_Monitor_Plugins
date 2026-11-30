@@ -1,7 +1,7 @@
 """Overview, recent recordings and quick playback for the recording workspace."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -236,10 +236,18 @@ class RecordingHome(QScrollArea):
         for index in range(3):
             self.metrics.setColumnStretch(index, int(index < columns))
         self.middle.setDirection(QBoxLayout.LeftToRight if side_tools else QBoxLayout.TopToBottom)
+        self.middle.activate()
+        self.dashboard.layout().activate()
 
     def resizeEvent(self, event):
-        super().resizeEvent(event)
         self.fit()
+        super().resizeEvent(event)
+        # The shortcut and playback rows wrap at their own assigned widths.
+        # Propagate their new heights before Qt paints the surrounding cards.
+        for widget in (self.shortcuts, self.shortcuts.parentWidget(), self.middle.parentWidget(),
+                       self.watch, self.dashboard):
+            widget.layout().activate()
+        QCoreApplication.sendPostedEvents(self, QEvent.LayoutRequest)
 
     def set_sources(self, records):
         self.recording_panel.set_records(records)
