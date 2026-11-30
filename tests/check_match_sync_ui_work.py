@@ -100,6 +100,7 @@ def check(app, host, module):
                 assert emitted[-1]['color'] == row.color
                 assert emitted[-1]['emoticons'] == incoming['emoticons'] and emitted[-1]['self_sent']
                 assert emitted[-1]['source_label'] == '主播一' and emitted[-1]['source_room'] == '1'
+                viewer.panel.flush_playback_events()
                 assert '【主播一】 观众' in viewer.panel.body.toPlainText(), 'Keep source labels in the chat list'
                 recorded = dict(viewer.replay.messages[-1][1])
                 assert recorded['text'] == incoming['text'], 'Keep original replay text'
@@ -117,11 +118,11 @@ def check(app, host, module):
                     plain = dict(recorded, color=color)
                     viewer.overlay_pending['1'] = (base, plain)
                     viewer._render_overlay(base, {'1': 0})
-                    assert emitted[-1]['text'] == '【主播一】 ' + incoming['text']
+                    assert emitted[-1]['text'] == incoming['text'] and emitted[-1]['color'] == row.color
                     assert plain['text'] == incoming['text'], 'Fallback must not change the chat/replay event'
             return {'passed': True, 'resize_full_rebuilds': 0, 'messages_preserved': 100,
                     'playback_updates': 125, 'metadata_refreshes': 4, 'platform_polls': 0, 'immediate_controls': True,
-                    'colored_overlay_without_source_prefix': True, 'uncolored_prefix_preserved': True,
+                    'colored_overlay_without_source_prefix': True, 'missing_color_uses_room_color': True,
                     'replay_overlay_consistent': True, 'sidebar_source_preserved': True}
         finally:
             panel.close()
