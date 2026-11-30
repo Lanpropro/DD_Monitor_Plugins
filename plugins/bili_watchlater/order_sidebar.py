@@ -1,7 +1,7 @@
 """Virtualized large cards: one drag works both inside the queue and on wall tiles."""
-from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QLabel, QListView,
+from PySide6.QtCore import QMimeData, QPersistentModelIndex, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QLabel, QListView, QMenu,
                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 from ddm import motion, theme
 from .models import VOD_MIME, format_duration
@@ -99,6 +99,7 @@ class OrderList(QListView):
     reordered = Signal(str, object)
     chosen = Signal(object)
     items_replaced = Signal()
+    removed_from_order = Signal(str)
 
     def __init__(self, page, parent=None):
         super().__init__(parent)
@@ -138,6 +139,12 @@ class OrderList(QListView):
         self.lift_trace = LiftTrace(self)
         self.avoidance = OrderAvoidance(self)
         self.drop_y = None
+        self._menu_index = QPersistentModelIndex()
+        self._item_menu = QMenu(self)
+        self._item_menu.setToolTipsVisible(True)
+        self._remove_from_account = self._item_menu.addAction('从稍后再看删除')
+        self._remove_from_account.triggered.connect(self.remove_account_item)
+        self._item_menu.addAction('从播放列表移除', self.remove_order_item)
 
     def set_on_wall(self, bvids):
         keys = set(bvids)
@@ -178,6 +185,31 @@ class OrderList(QListView):
     def mouseReleaseEvent(self, event):
         self._press_pos = None
         super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event):
+        keyboard = event.reason() == QContextMenuEvent.Reason.Keyboard
+        index = self.currentIndex() if keyboard else self.indexAt(event.pos())
+        item = index.data(Qt.UserRole)
+        if item is None or self.isRowHidden(index.row()):
+            event.ignore()
+            return
+        self._menu_index = QPersistentModelIndex(index)
+        reason = self.page._remove_reason(item)
+        self._remove_from_account.setEnabled(not reason)
+        self._remove_from_account.setToolTip(reason or '从 B 站账号的稍后再看删除')
+        point = self.viewport().mapToGlobal(self.visualRect(index).center()) if keyboard else event.globalPos()
+        self._item_menu.popup(point)
+        event.accept()
+
+    def remove_account_item(self):
+        item = self._menu_index.data(Qt.UserRole)
+        if item is not None:
+            self.page._confirm_remove(item)
+
+    def remove_order_item(self):
+        item = self._menu_index.data(Qt.UserRole)
+        if item is not None:
+            self.removed_from_order.emit(item.bvid)
 
     def drag_mime(self, item):
         mime = QMimeData()
@@ -433,6 +465,7 @@ class OrderSidebar(QWidget):
         box.addWidget(self.list,1)
         self.list.chosen.connect(play)
         self.list.reordered.connect(self.reorder)
+        self.list.removed_from_order.connect(self.remove)
         self.query = ''
         self.list.items_replaced.connect(lambda: self.set_filter(self.query))
 
@@ -440,13 +473,19 @@ class OrderSidebar(QWidget):
         items = self.order.snapshot()
         self.list.replace(items)
         empty = ('没有未看完的视频；可在设置中选择包含已看完内容。'
-                 if self.order.items and not self.order.include_finished else
+                 if not items and self.order.snapshot(include_finished=True) else
+                 '播放列表为空。' if self.order.items else
                  '列表为空；打开稍后再看页面可刷新或登录。')
         self.status.setText('' if items else empty)
         self.status.setVisible(not items)
 
     def reorder(self, key, before):
         if self.order.move(key, before):
+            self.refresh()
+            self.order_changed.emit()
+
+    def remove(self, key):
+        if self.order.remove(key):
             self.refresh()
             self.order_changed.emit()
 

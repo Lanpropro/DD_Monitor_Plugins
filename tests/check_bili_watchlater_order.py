@@ -8,7 +8,7 @@ from ddm_plugin_bili_watchlater.watch_order import WatchOrder
 from ddm_plugin_bili_watchlater.order_sidebar import OrderSidebar, ORDER_MIME
 from ddm_plugin_bili_watchlater import card_preview, widgets
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, Signal
-from PySide6.QtGui import QDrag, QDropEvent, QIcon, QMouseEvent
+from PySide6.QtGui import QContextMenuEvent, QDrag, QDropEvent, QIcon, QMouseEvent
 from PySide6.QtTest import QTest
 
 
@@ -52,6 +52,27 @@ class OrderTests(unittest.TestCase):
         self.assertFalse(self.order.move('video0','video0'))
         self.assertFalse(self.order.move('unknown','video0'))
         self.assertFalse(self.saved)
+
+    def test_local_removal_preserves_canonical_list_and_is_persisted_per_account(self):
+        self.assertTrue(self.order.remove('video1'))
+        self.assertFalse(self.order.remove('video1'))
+        self.assertFalse(self.order.remove('unknown'))
+        self.assertEqual(self.order.items, self.items)
+        self.assertEqual(self.keys(), ['video0', 'video2', 'video3'])
+        self.assertIs(self.order.next_after('video0'), self.items[2])
+        self.assertIs(self.order.next_after('video1'), self.items[2])
+        self.assertTrue(self.order.move('video3', 'video0'))
+        self.order.update(self.items, 'account-A')
+        self.assertEqual(self.keys(), ['video3', 'video0', 'video2'])
+
+        other = WatchOrder(self.context)
+        other.update(self.items, 'account-B')
+        self.assertEqual(other.snapshot(), self.items)
+        self.assertTrue(other.remove('video2'))
+        other.update(self.items, 'account-A')
+        self.assertEqual([item.bvid for item in other.snapshot()], self.keys())
+        other.update(self.items, 'account-B')
+        self.assertEqual(other.snapshot(), [self.items[i] for i in (0, 1, 3)])
 
     def test_wheel_distance_matches_host_follow_scroll_after_layout_and_resize(self):
         from PySide6.QtGui import QWheelEvent
@@ -273,6 +294,68 @@ class OrderTests(unittest.TestCase):
         page._geometry_settings=Mock()
         self.addCleanup(lambda: (page.shutdown(),page.deleteLater(),APP.sendPostedEvents(None,QEvent.DeferredDelete)))
         return page
+
+    def test_sidebar_context_menu_targets_clicked_item_and_keeps_local_removal_offline(self):
+        page = self.page()
+        play = Mock()
+        panel = OrderSidebar(page, self.order, play)
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        changed = Mock()
+        panel.order_changed.connect(changed)
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, '_pump'), \
+                patch.object(page, '_remove_reason', return_value='') as reason, \
+                patch.object(page, '_confirm_remove') as delete:
+            panel.resize(300, 650)
+            panel.show()
+            APP.processEvents()
+            view = panel.list
+            view.setCurrentIndex(view.model().index(0, 0))
+            point = view.visualRect(view.model().index(1, 0)).center()
+
+            def open_menu():
+                event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, point,
+                                          view.viewport().mapToGlobal(point))
+                APP.sendEvent(view.viewport(), event)
+                self.assertTrue(event.isAccepted())
+                menu = APP.activePopupWidget()
+                self.assertIs(menu, view._item_menu)
+                return {action.text(): action for action in menu.actions()}
+
+            actions = open_menu()
+            actions['从稍后再看删除'].trigger()
+            view._item_menu.close()
+            delete.assert_called_once_with(self.items[1])
+            self.assertEqual(self.order.snapshot(), self.items)
+            changed.assert_not_called()
+            reason.return_value = '请先登录 B 站'
+            actions = open_menu()
+            self.assertFalse(actions['从稍后再看删除'].isEnabled())
+            actions['从播放列表移除'].trigger()
+            view._item_menu.close()
+            delete.assert_called_once_with(self.items[1])
+            changed.assert_called_once_with()
+            play.assert_not_called()
+            self.assertEqual(view.model().items, [self.items[i] for i in (0, 2, 3)])
+            self.assertEqual(self.order.items, self.items)
+
+    def test_sidebar_context_menu_drops_stale_keyboard_target_after_model_reset(self):
+        page = self.page()
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, '_remove_reason', return_value=''), \
+                patch.object(page, '_confirm_remove') as delete, patch.object(page, 'refresh_from_wall'):
+            panel.refresh()
+            view = panel.list
+            view.setCurrentIndex(view.model().index(1, 0))
+            event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint(), QPoint())
+            APP.sendEvent(view.viewport(), event)
+            self.assertTrue(event.isAccepted())
+            panel.reorder('video3', 'video0')
+            for action in view._item_menu.actions():
+                action.trigger()
+            view._item_menu.close()
+            delete.assert_not_called()
+            self.assertEqual(self.keys(), ['video3', 'video0', 'video1', 'video2'])
 
     def test_queue_cards_render_click_and_produce_payload_accepted_by_real_tile_filter(self):
         page=self.page()
