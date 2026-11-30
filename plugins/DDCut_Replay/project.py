@@ -38,10 +38,12 @@ def placed_clips(project):
     return result
 
 
-def placed_layers(project):
+def placed_layers(project, draft=None):
     anchors = {clip['id']: (clip, offset) for clip, offset, _ in placed_clips(project)}
     result = []
     for layer in project['layers']:
+        if draft is not None and layer['id'] == draft['id']:
+            layer = draft
         if 'at' in layer:
             result.append((layer, layer['at'], layer['at'] + layer['duration']))
             continue

@@ -154,6 +154,110 @@ class TrackTests(unittest.TestCase):
             scroll.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_sticker_track_drag_composites_before_release_and_undoes_once(self):
+        if not args.native:
+            preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
+            preview.start()
+            self.addCleanup(preview.stop)
+        hub = media.TaskHub(self.root/'sticker-track')
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
+        if args.native:
+            host.move(-30000, -30000)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
+            preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        data = project.new_project('贴纸拖动', free_tracks=True)
+        data['render'] = {'width': 320, 'height': 180, 'fps': 20}
+        data['media'] = {str(self.image): self.media_info[str(self.image)]}
+        sticker = project.add_layer(data, 'image', 2, str(self.image))
+        project.add_layer(data, 'text', .5)
+        data['layers'][-1]['opacity'] = 0
+        doc = project.ProjectDocument(hub.root/'projects/sticker.ddcut.json', data)
+        try:
+            doc.save()
+            view.open_project_document(doc)
+            editor = view.project_editor
+            timeline = editor.timeline
+            editor.seek(1)
+            until(lambda: editor.runtime and editor.runtime.ready and editor.runtime.last_frame is not None)
+            runtime = editor.runtime
+            def green():
+                frame = runtime.last_frame
+                return frame.pixelColor(frame.width()//4, frame.height()//4).green()
+            self.assertEqual(green(), 0)
+            block = next(block for block in timeline.blocks if block[0]['id'] == sticker)
+            start = block[3].center().toPoint()
+            over_head = start - QPoint(round(timeline.scale*2), 0)
+            audio = QPoint(over_head.x(), timeline.row_top(timeline.rows.index(('audio', 1))) + 15)
+            occupied = QPoint(over_head.x(), timeline.row_top(timeline.rows.index(('visual', data['layers'][-1]['track']))) + 15)
+            before = deepcopy(doc.data)
+            QTest.mousePress(timeline, Qt.LeftButton, pos=start)
+            QTest.mouseMove(timeline, over_head)
+            self.assertGreater(green(), 200)
+            self.assertEqual(editor.stage.current()['id'], sticker)
+            visible_frame = runtime.last_frame
+            QTest.mouseMove(timeline, over_head + QPoint(round(timeline.scale/2), 0))
+            self.assertAlmostEqual(editor.stage.current()['at'], .5)
+            self.assertIs(runtime.last_frame, visible_frame)
+            QTest.mouseMove(timeline, start)
+            self.assertEqual(green(), 0)
+            QTest.mouseMove(timeline, over_head)
+            self.assertGreater(green(), 200)
+            QTest.keyClick(timeline, Qt.Key_Escape)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=over_head)
+            self.assertEqual(green(), 0)
+            self.assertEqual(doc.data, before)
+            QTest.mousePress(timeline, Qt.LeftButton, pos=start)
+            QTest.mouseMove(timeline, over_head)
+            QTest.mouseMove(timeline, occupied)
+            self.assertEqual(green(), 0)
+            QTest.mouseMove(timeline, over_head)
+            self.assertGreater(green(), 200)
+            QTest.mouseMove(timeline, audio)
+            self.assertEqual(green(), 0)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=audio)
+            self.assertIn('同类轨道', editor.status.text())
+            self.assertEqual(doc.data, before)
+            QTest.mousePress(timeline, Qt.LeftButton, pos=start)
+            QTest.mouseMove(timeline, over_head)
+            self.assertEqual(len(doc.undo_stack), 0)
+            samples = []
+            draw = runtime.draw
+            def record(*args):
+                draw(*args)
+                samples.append(green())
+            with patch.object(runtime, 'draw', side_effect=record):
+                QTest.mouseRelease(timeline, Qt.LeftButton, pos=over_head)
+            self.assertTrue(samples)
+            self.assertGreater(min(samples), 200)
+            self.assertEqual(doc.data['layers'][0]['at'], 0)
+            self.assertEqual(len(doc.undo_stack), 1)
+            editor.history(False)
+            until(lambda: green() == 0)
+            self.assertEqual(doc.data['layers'], before['layers'])
+            # An animated sticker shifts phase even while both placements cover the playhead.
+            editor.change(lambda data: data['layers'][0].update(sticker_motion='bounce'))
+            until(lambda: runtime.project['layers'][0].get('sticker_motion') == 'bounce')
+            QTest.mousePress(timeline, Qt.LeftButton, pos=start)
+            QTest.mouseMove(timeline, over_head)
+            first_pose = runtime.last_frame.copy()
+            QTest.mouseMove(timeline, over_head + QPoint(round(timeline.scale * .35), 0))
+            self.assertNotEqual(first_pose, runtime.last_frame)
+            QTest.keyClick(timeline, Qt.Key_Escape)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=over_head)
+            self.assertEqual(green(), 0)
+        finally:
+            view.close()
+            hub.close()
+            host.close()
+            host.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_real_qt_independent_track_drag_history_and_export(self):
         if not args.native:
             preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)

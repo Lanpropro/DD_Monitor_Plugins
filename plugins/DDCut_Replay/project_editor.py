@@ -447,6 +447,7 @@ class ProjectEditor(QWidget):
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.zoomRequested.connect(self.zoom)
         self.timeline.editRequested.connect(self.timeline_edit)
+        self.timeline.stickerPreviewChanged.connect(self.preview_sticker_edit)
         self.timeline.mediaDropped.connect(self.drop_on_track)
         self.timeline.trackRequested.connect(self.add_track)
         self.split_button.toggled.connect(self.timeline.set_cut_mode)
@@ -629,7 +630,7 @@ class ProjectEditor(QWidget):
         self.export_button.setToolTip('' if content else '请先添加时间轴内容')
         self.add_track_button.setEnabled(any(next_project_track(data, lane) <= 999 for lane in ('visual', 'audio')))
 
-    def change(self, operation):
+    def change(self, operation, *, preview_first=False):
         if not self.document:
             return
         def apply():
@@ -637,8 +638,15 @@ class ProjectEditor(QWidget):
             result = self.document.commit(operation)
             if self.document.revision == revision:
                 return result
+            sync_preview = preview_first and self.runtime is not None and self.isVisible()
+            if sync_preview:
+                # refresh() clears the drag draft and redraws the stage immediately.
+                self.inspector_draft = None
+                self.debounce.stop()
+                self.launch_preview()
             self.refresh()
-            self.request_preview()
+            if not sync_preview:
+                self.request_preview()
             return result
         return self.guard(apply)
 
@@ -761,7 +769,7 @@ class ProjectEditor(QWidget):
     @staticmethod
     def place_on_track(data, item, start, length, track):
         audio = item['kind'] == 'audio'
-        if any(other is not item and (other['kind'] == 'audio') == audio and other['track'] == track
+        if any(other['id'] != item['id'] and (other['kind'] == 'audio') == audio and other['track'] == track
                and start < end - 1e-6 and start + length > begin + 1e-6
                for other, begin, end in placed_layers(data)):
             raise ValueError('目标轨道的这段时间已有片段。')
@@ -778,10 +786,10 @@ class ProjectEditor(QWidget):
         self.apply_fields()
 
     def place_item(self, identity, values):
-        def operation(data):
-            item = next(row for row in data['layers'] if row['id'] == identity)
-            item.update(values)
-        self.change(operation)
+        if self.document:
+            item = next((row for row in self.document.data['layers'] if row['id'] == identity), None)
+            if item:
+                self.change(lambda data: item.update(values), preview_first=item['kind'] == 'image')
 
     def place_selected(self, action):
         selected = self.selected()
@@ -1043,6 +1051,43 @@ class ProjectEditor(QWidget):
         if identity:
             self.select_item(identity)
 
+    def edited_layer(self, item, edit):
+        draft = dict(item)
+        start, end = edit['start'], edit['end']
+        track = item['track']
+        stamp = edit['preview']
+        if edit['edge'] == 'move':
+            if edit['target_kind'] != ('audio' if item['kind'] == 'audio' else 'visual'):
+                raise ValueError('请将内容拖到同类轨道。')
+            end += stamp-start
+            start, track = stamp, edit['track']
+        elif edit['edge'] == 'left':
+            if item['kind'] in ('video', 'audio') or item.get('sticker_motion'):
+                draft['in'] += (stamp-start)*item['speed']
+            start = stamp
+        else:
+            end = stamp
+        if end-start < (.001 if self.document.data.get('free_tracks') else .04):
+            raise ValueError('轨道内容时长必须大于0')
+        self.place_on_track(self.document.data, draft, start, end-start, track)
+        for key in ('fade_in', 'fade_out'):
+            draft[key] = min(draft[key], draft['duration'])
+        return draft
+
+    def preview_sticker_edit(self, edit):
+        draft = None
+        if edit:
+            selected = self.selected()
+            if selected is None or selected[0]['id'] != edit['id']:
+                return
+            try:
+                draft = self.edited_layer(selected[0], edit)
+            except ValueError:
+                pass  # Moving through an incompatible or occupied track restores the saved frame.
+        if draft != self.inspector_draft:
+            self.inspector_draft = draft
+            self.guard(self.stage.update)
+
     def timeline_edit(self, edit):
         cue = next((row for row in self.document.data.get('subtitles', []) if row['id'] == edit['id']), None)
         if cue:
@@ -1056,26 +1101,11 @@ class ProjectEditor(QWidget):
                 end = edit['preview']
             self.change(lambda data: set_cue(data, cue['id'], start, end, cue['text']))
             return
-        def operation(data):
-            item = next(row for row in data['layers'] if row['id'] == edit['id'])
-            start, end = edit['start'], edit['end']
-            track = item['track']
-            stamp = edit['preview']
-            if edit['edge'] == 'move':
-                if edit['target_kind'] != ('audio' if item['kind'] == 'audio' else 'visual'):
-                    raise ValueError('请将内容拖到同类轨道。')
-                end += stamp-start
-                start, track = stamp, edit['track']
-            elif edit['edge'] == 'left':
-                if item['kind'] in ('video', 'audio') or item.get('sticker_motion'):
-                    item['in'] += (stamp-start)*item['speed']
-                start = stamp
-            else:
-                end = stamp
-            self.place_on_track(data, item, start, end-start, track)
-            for key in ('fade_in', 'fade_out'):
-                item[key] = min(item[key], item['duration'])
-        self.change(operation)
+        item = next((row for row in self.document.data['layers'] if row['id'] == edit['id']), None)
+        if item is not None:
+            draft = self.guard(lambda: self.edited_layer(item, edit))
+            if draft is not None:
+                self.change(lambda data: item.update(draft), preview_first=item['kind'] == 'image')
 
     def history(self, redo):
         if self.document:

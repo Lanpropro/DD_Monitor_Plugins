@@ -25,6 +25,7 @@ class ProjectTimeline(QWidget):
     zoomRequested = Signal(float, float)
     panRequested = Signal(float)
     editRequested = Signal(dict)
+    stickerPreviewChanged = Signal(object)
     filesDropped = Signal(list)
     mediaDropped = Signal(list, float, str, int)
     trackRequested = Signal(str)
@@ -57,6 +58,8 @@ class ProjectTimeline(QWidget):
         theme.signals().changed.connect(self.update)
 
     def set_project(self, project, selected=''):
+        if self.drag and project is not self.project:
+            self.cancel_drag()
         self.project, self.selection = project, selected
         self.reflow()
 
@@ -303,10 +306,18 @@ class ProjectTimeline(QWidget):
         if self.cut_mode == active:
             return
         self.cut_mode, self.cut_hover = active, None
-        self.drag = None
+        self.cancel_drag()
         self.scrubbing = False
         self.setCursor(ProjectToolButton.cut_cursor() if active else Qt.ArrowCursor)
         self.cutModeChanged.emit(active)
+        self.update()
+
+    def cancel_drag(self):
+        if self.drag is None:
+            return
+        move, self.drag = self.drag, None
+        if move['kind'] == 'image':
+            self.stickerPreviewChanged.emit(None)
         self.update()
 
     def cut_target(self, point):
@@ -358,7 +369,7 @@ class ProjectTimeline(QWidget):
         self.selection = item['id']
         self.selected.emit(item['id'])
         edge = 'left' if abs(point.x() - rect.left()) < 7 else 'right' if abs(point.x() - rect.right()) < 7 else 'move'
-        self.drag = {'id': item['id'], 'edge': edge, 'main': main, 'start': start, 'end': end,
+        self.drag = {'id': item['id'], 'kind': item.get('kind'), 'edge': edge, 'main': main, 'start': start, 'end': end,
                      'origin': point, 'preview': start, 'row': self.row_index(point.y()), 'moved': False}
         self.update()
 
@@ -369,12 +380,16 @@ class ProjectTimeline(QWidget):
         initial = move['end'] if move['edge'] == 'right' else move['start']
         move['preview'] = self.snapped(initial + delta.x() / self.scale, move['id'])
         move['row'] = self.row_index(point.y())
+        if move['edge'] == 'move':
+            move['target_kind'], move['track'] = self.rows[move['row']]
 
     def mouseMoveEvent(self, event):
         if self.scrubbing:
             self.scrub(event)
         elif self.drag:
             self.update_drag(event.position())
+            if self.drag['kind'] == 'image':
+                self.stickerPreviewChanged.emit(self.drag if self.drag['moved'] else None)
             self.update()
         elif self.cut_mode:
             self.cut_hover = self.cut_target(event.position())
@@ -392,9 +407,9 @@ class ProjectTimeline(QWidget):
             self.update_drag(event.position())
             move, self.drag = self.drag, None
             if move['moved']:
-                if move['edge'] == 'move':
-                    move['target_kind'], move['track'] = self.rows[move['row']]
                 self.editRequested.emit(move)
+            if move['kind'] == 'image':
+                self.stickerPreviewChanged.emit(None)
             self.update()
 
     def keyPressEvent(self, event):
@@ -402,8 +417,9 @@ class ProjectTimeline(QWidget):
             self.set_cut_mode(False)
             event.accept()
         elif event.key() == Qt.Key_Escape and (self.drag or self.scrubbing):
-            self.drag, self.scrubbing = None, False
-            self.update()
+            self.cancel_drag()
+            self.scrubbing = False
+            event.accept()
         else:
             super().keyPressEvent(event)
 
@@ -414,9 +430,16 @@ class ProjectTimeline(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event):
+        if self.drag:
+            self.cancel_drag()
         self.set_cut_mode(False)
         self.scrubbing = False
         super().hideEvent(event)
+
+    def event(self, event):
+        if event.type() in (QEvent.UngrabMouse, QEvent.FocusOut) and self.drag:
+            self.cancel_drag()
+        return super().event(event)
 
     def wheelEvent(self, event):
         pixel, angle = event.pixelDelta(), event.angleDelta()

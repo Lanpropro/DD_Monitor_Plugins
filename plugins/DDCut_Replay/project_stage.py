@@ -2,7 +2,7 @@
 import ctypes
 import math
 import re
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QTransform
 from .project import placed_layers
 from .project_assets import STICKER_MIME, dragged_sticker
@@ -99,14 +99,11 @@ class ProjectStage(QObject):
     def layers(self):
         if not self.editor.document:
             return []
-        return sorted([item for item, start, end in placed_layers(self.editor.document.data)
+        return sorted([item for item, start, end in placed_layers(self.editor.document.data, self.editor.inspector_draft)
                        if item['kind'] != 'audio' and start <= self.editor.position < end], key=lambda item: item['track'])
 
     def current(self):
-        item = next((item for item in self.layers() if item['id'] == self.editor.selected_id), None)
-        if item and self.editor.inspector_draft and self.editor.inspector_draft['id'] == item['id']:
-            return self.editor.inspector_draft
-        return item
+        return next((item for item in self.layers() if item['id'] == self.editor.selected_id), None)
 
     def native_input(self, core, action, point):
         if core is not self.preview.core:
@@ -159,6 +156,8 @@ class ProjectStage(QObject):
         kinds = {QEvent.MouseButtonPress: 'down', QEvent.MouseMove: 'move', QEvent.MouseButtonRelease: 'up',
                  QEvent.MouseButtonDblClick: 'edit'}
         if event.type() in kinds and (event.type() == QEvent.MouseMove or event.button() == Qt.LeftButton):
+            if event.type() == QEvent.MouseMove and not self.drag:
+                return True
             self.pointer(kinds[event.type()], self.picture_point(event.position()))
             return True
         if event.type() == QEvent.KeyPress:
@@ -177,7 +176,9 @@ class ProjectStage(QObject):
     def pointer(self, action, point):
         if not self.editor.document or self.editor.preview_dirty:
             return
-        frame = self.frame()
+        if action in ('move', 'up') and not self.drag:
+            return
+        frame = self.drag['frame'] if self.drag else self.frame()
         if frame.isEmpty():
             return
         if action == 'edit':
@@ -193,9 +194,8 @@ class ProjectStage(QObject):
                     break
             return
         if action == 'down' and not self.drag:
-            self.editor.playing = False
-            if self.preview.core:
-                self.preview.core.pause = True
+            if self.editor.playing:
+                self.editor.playing = False
             current = self.current()
             mode = 'move'
             corner = None
@@ -216,9 +216,10 @@ class ProjectStage(QObject):
                         break
             self.editor.select_item(current['id'] if current else '')
             if current:
-                self.drag = dict(item=dict(current), draft=dict(current), origin=point, frame=frame, mode=mode, corner=corner)
-                self.editor.preview_hint.setText('拖动调整位置，角点等比缩放，圆点旋转；松开更新预览，Esc取消。')
-        elif action == 'move' and self.drag:
+                self.drag = dict(item=dict(current), draft=dict(current), origin=point, last_point=point,
+                                 frame=frame, mode=mode, corner=corner)
+                self.editor.preview_hint.setText('拖动调整位置，角点等比缩放，圆点旋转。Esc 取消。')
+        elif action in ('move', 'up') and self.drag and self.drag['last_point'] != point:
             drag = self.drag
             item, frame = drag['item'], drag['frame']
             draft = dict(item)
@@ -255,7 +256,10 @@ class ProjectStage(QObject):
                              y=(center.y()-frame.top())/frame.height()-h/2)
             draft['x'], draft['y'] = max(-1, min(2, draft['x'])), max(-1, min(2, draft['y']))
             drag['draft'] = draft
-        elif action == 'up' and self.drag:
+            drag['last_point'] = point
+        elif action == 'move':
+            return
+        if action == 'up' and self.drag:
             draft = self.drag['draft']
             self.drag = None
             keys = ('x', 'y', 'w', 'h', 'rotation') + (('font_size',) if draft['kind'] == 'text' else ())
@@ -296,23 +300,34 @@ class ProjectStage(QObject):
         width, height = dimensions.get('w', 0), dimensions.get('h', 0)
         if not width or not height:
             return
-        frame = self.frame()
+        frame = self.drag['frame'] if self.drag else self.frame()
         guides = tuple(self.drag.get('snap_'+key, False) for key in ('x', 'y')) if self.drag else (False, False)
         signature = (width, height, frame.getRect(), guides, tuple(item.get(key, 0) for key in ('x', 'y', 'w', 'h', 'rotation')))
         if signature == self.signature:
             return
-        image = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+        _, _, corners, rotate = geometry(item, frame)
+        lines = []
+        if guides[0]:
+            lines.append((QPointF(frame.center().x(), frame.top()), QPointF(frame.center().x(), frame.bottom())))
+        if guides[1]:
+            lines.append((QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y())))
+        extent = QPolygonF([*corners, rotate, *(point for line in lines for point in line)]).boundingRect()
+        bounds = extent.adjusted(-7, -7, 7, 7).toAlignedRect().intersected(QRect(0, 0, width, height))
+        if bounds.isEmpty():
+            if self.visible:
+                core.overlay_remove(63)
+            self.buffer, self.signature, self.visible = None, signature, False
+            return
+        image = QImage(bounds.size(), QImage.Format_ARGB32_Premultiplied)
         image.fill(Qt.transparent)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
-        _, _, corners, rotate = geometry(item, frame)
+        painter.translate(-bounds.topLeft())
         painter.setPen(QPen(QColor('#00b5e2'), 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawPolygon(QPolygonF(corners))
-        if guides[0]:
-            painter.drawLine(QPointF(frame.center().x(), frame.top()), QPointF(frame.center().x(), frame.bottom()))
-        if guides[1]:
-            painter.drawLine(QPointF(frame.left(), frame.center().y()), QPointF(frame.right(), frame.center().y()))
+        for start, end in lines:
+            painter.drawLine(start, end)
         painter.drawLine((corners[0]+corners[1])/2, rotate)
         painter.setBrush(QColor('#ffffff'))
         for point in corners:
@@ -320,5 +335,6 @@ class ProjectStage(QObject):
         painter.drawEllipse(rotate, 5, 5)
         painter.end()
         buffer = ctypes.create_string_buffer(image.constBits().tobytes())
-        core.overlay_add(63, 0, 0, '&'+str(ctypes.addressof(buffer)), 0, 'bgra', width, height, image.bytesPerLine())
+        core.overlay_add(63, bounds.x(), bounds.y(), '&'+str(ctypes.addressof(buffer)), 0, 'bgra',
+                         image.width(), image.height(), image.bytesPerLine())
         self.buffer, self.signature, self.visible = buffer, signature, True

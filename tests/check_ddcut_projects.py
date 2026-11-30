@@ -3,6 +3,7 @@ from copy import deepcopy
 from array import array
 from contextlib import nullcontext
 from concurrent.futures import Future
+import ctypes
 import importlib
 from pathlib import Path
 import shutil
@@ -1058,6 +1059,109 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
         invalid['layers'][0]['rotation'] = float('nan')
         with self.assertRaises(ValueError):
             project.validate(invalid)
+
+    def test_canvas_drag_commits_release_position_and_ignores_idle_motion(self):
+        from ddcut_ranges_test.project_stage import ProjectStage
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QWidget
+
+        editor = QWidget()
+        editor.preview = QWidget(editor)
+        editor.preview.core = None
+        editor.preview_dirty = False
+        editor.document = object()
+        editor.snap = Mock()
+        editor.snap.isChecked.return_value = False
+        editor.place_item = Mock()
+        stage = ProjectStage(editor)
+        frame = QRectF(0, 0, 400, 300)
+        item = dict(id='sticker', kind='image', x=.1, y=.2, w=.25, h=.25, rotation=0)
+        origin = QPointF(100, 100)
+        stage.drag = dict(item=item, draft=dict(item), origin=origin, last_point=origin, frame=frame, mode='move')
+        with patch.object(stage, 'frame', return_value=frame) as read_frame, patch.object(stage, 'update') as draw:
+            stage.pointer('move', origin + QPointF(10, 15))
+            stage.pointer('move', origin + QPointF(20, 15))
+            stage.pointer('move', origin + QPointF(40, 15))
+            self.assertEqual(draw.call_count, 3)
+            self.assertAlmostEqual(stage.drag['draft']['x'], .2)
+            stage.pointer('move', origin + QPointF(40, 15))
+            self.assertEqual(draw.call_count, 3)
+            stage.pointer('up', origin + QPointF(80, 30))
+            editor.place_item.assert_called_once()
+            identity, values = editor.place_item.call_args.args
+            self.assertEqual(identity, item['id'])
+            self.assertAlmostEqual(values['x'], .3)
+            self.assertAlmostEqual(values['y'], .3)
+            draw.reset_mock()
+            read_frame.reset_mock()
+            stage.pointer('move', origin)
+            draw.assert_not_called()
+            read_frame.assert_not_called()
+
+    def test_stage_handles_submit_only_visible_bounds_including_snap_guides(self):
+        from ddcut_ranges_test.project_stage import ProjectStage
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QWidget
+
+        editor = QWidget()
+        editor.preview = QWidget(editor)
+        core = editor.preview.core = Mock(osd_dimensions={'w': 1200, 'h': 800})
+        editor.playing, editor.preview_dirty, editor.runtime = False, False, None
+        stage = ProjectStage(editor)
+        stage.core = core
+        item = dict(id='sticker', kind='image', x=.2, y=.3, w=.12, h=.1, rotation=25)
+        stage.drag = dict(draft=item, frame=QRectF(0, 0, 1200, 800))
+        with patch.object(stage, 'sync_shortcuts'):
+            stage.update()
+            args = core.overlay_add.call_args.args
+            self.assertTrue(0 < args[1] < 400 and 0 < args[2] < 300)
+            self.assertLess(args[6] * args[7], 1200 * 800 // 8)
+            self.assertIsInstance(stage.buffer, ctypes.Array)
+            self.assertEqual(args[3], '&'+str(ctypes.addressof(stage.buffer)))
+            self.assertGreaterEqual(ctypes.sizeof(stage.buffer), args[7] * args[8])
+            self.assertTrue(any(bytes(stage.buffer)[:args[7] * args[8]]))
+            stage.drag['snap_x'] = True
+            stage.update()
+            args = core.overlay_add.call_args.args
+            self.assertEqual((args[2], args[7]), (0, 800))
+            self.assertLessEqual(args[1], 600)
+            self.assertGreater(args[1] + args[6], 600)
+            stage.drag['snap_x'] = False
+            item['x'] = 2
+            stage.update()
+            core.overlay_remove.assert_called_once_with(63)
+            self.assertIsNotNone(stage.drag)
+            item['x'] = -.04
+            stage.update()
+            self.assertTrue(stage.visible)
+            self.assertEqual(core.overlay_add.call_args.args[1], 0)
+
+    def test_preview_overlay_keeps_its_bgra_pixels_independent_of_qimage(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtWidgets import QWidget
+
+        editor = QWidget()
+        editor.preview = QWidget(editor)
+        editor.muted = SimpleNamespace(isChecked=lambda: True)
+        editor.playback_rate = SimpleNamespace(rate=lambda: 1)
+        editor.stage = SimpleNamespace(frame=lambda: QRectF(0, 0, 320, 180))
+        runtime = preview_module.ProjectPreview(editor)
+        runtime.project = project.new_project('图片预览')
+        runtime.project['render'] = {'width': 320, 'height': 180, 'fps': 20}
+        runtime.display = Mock(osd_dimensions={'w': 320, 'h': 180})
+        runtime.draw()
+        args = runtime.display.command.call_args.args
+        self.assertEqual(args[:2], ('overlay-add', 61))
+        self.assertIsInstance(runtime.buffer, ctypes.Array)
+        self.assertEqual(args[4], '&'+str(ctypes.addressof(runtime.buffer)))
+        size = args[8] * args[9]
+        self.assertGreaterEqual(ctypes.sizeof(runtime.buffer), size)
+        pixels = bytes(runtime.buffer)[:size]
+        self.assertEqual(pixels, runtime.last_frame.constBits().tobytes())
+        runtime.last_frame.fill(Qt.red)
+        self.assertEqual(bytes(runtime.buffer)[:size], pixels)
+        runtime.close()
+        self.assertIsNone(runtime.buffer)
 
     @unittest.skipUnless(args.native, 'Native project stage check is explicit')
     def test_native_stage_selection_move_resize_rotate_cancel_history_and_layers(self):

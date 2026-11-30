@@ -265,14 +265,20 @@ class ProjectPreview(QObject):
                 key = self.main_source_keys[following['id']]
                 active.add(key)
                 self.source_frame(key, self.project['media'][following['source']], following['start'], following['speed'], width, height, contain=True)
-        visuals = []
-        for item, start, stop in sorted(placed_layers(self.project), key=lambda row: row[0]['track']):
+        visuals, image_layout = [], []
+        for item, start, stop in sorted(placed_layers(self.project, draft), key=lambda row: row[0]['track']):
             if item['kind'] == 'audio' or not start <= stamp < stop:
                 continue
-            if draft and draft['id'] == item['id']:
-                item = draft
             visuals.append((item, start, stop))
-            if item['kind'] == 'video':
+            if item['kind'] == 'image':
+                # Moving a still along a track affects this frame only when its
+                # visibility or stacking changes. Canvas edits also change these fields.
+                motion = item.get('sticker_motion')
+                phase = stamp - start + item.get('in', 0) if motion else None
+                image_layout.append((len(visuals), item['id'], item['source'], item['x'], item['y'],
+                                     item['w'], item['h'], item.get('rotation', 0), item['opacity'],
+                                     item.get('flip', False), motion, phase))
+            elif item['kind'] == 'video':
                 key = self.layer_source_keys[item['id']]
                 active.add(key)
                 image, valid = self.source_frame(key, self.project['media'][item['source']],
@@ -293,7 +299,8 @@ class ProjectPreview(QObject):
         self.frame_ready = bool(ready)
         dimensions = self.display.osd_dimensions if self.display is not None else None
         display_ready = bool(dimensions and dimensions.get('w') and dimensions.get('h'))
-        signature = (self.generation, stamp, width, height, frame.getRect(), display_ready, str(draft), id(main_image),
+        other_draft = str(draft) if draft and draft['kind'] != 'image' else None
+        signature = (self.generation, stamp, width, height, frame.getRect(), display_ready, tuple(image_layout), other_draft, id(main_image),
                      tuple((key, id(image)) for key, image in video_images.items()))
         if signature == self.frame_signature:
             return

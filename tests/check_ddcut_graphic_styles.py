@@ -154,9 +154,10 @@ class StyleTests(unittest.TestCase):
                 corners = geometry(item, frame)[2]
                 revision = editor.document.revision
                 stage.pointer('down', corners[2])
-                stage.pointer('move', corners[0]+(corners[2]-corners[0])*1.1)
+                target = corners[0]+(corners[2]-corners[0])*1.1
+                stage.pointer('move', target)
                 self.assertGreater(stage.drag['draft']['font_size'], 170)
-                stage.pointer('up', corners[2])
+                stage.pointer('up', target)
                 self.assertEqual(editor.document.revision, revision+1)
                 until(lambda: not editor.preview_dirty, timeout=30)
                 item = editor.selected()[0]
