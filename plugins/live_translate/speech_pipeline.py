@@ -20,9 +20,12 @@ class SpeechPipeline:
 
     def reset(self, options=None):
         if options is not None:
-            self.options = self.translator.options = options
+            self.options = options
+            if self.translator is not None:
+                self.translator.options = options
         self.vad.reset()
-        self.translator.reset()
+        if self.translator is not None:
+            self.translator.reset()
         self.segments.reset()
         self.cached = None
         self.previous.clear()
@@ -105,8 +108,10 @@ class SpeechPipeline:
         if not text and not job.final:
             return None
         began = time.monotonic()
-        self.translator.current = current
-        translated, warning = self.translator.run(text) if job.final and text else ('', '')
+        translated, warning = '', ''
+        if self.translator is not None and job.final and text:
+            self.translator.current = current
+            translated, warning = self.translator.run(text)
         if not current():
             return None
         review = getattr(self.translator, 'review', {}) if job.final and text else {}

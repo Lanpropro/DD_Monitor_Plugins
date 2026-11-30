@@ -1,0 +1,84 @@
+"""One room's bounded queue of finalized sentences. Only the ASR thread polls it."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from time import monotonic
+
+from .translation import translate
+
+
+class LiveTranslation:
+    def __init__(self, api_key):
+        self.api_key = api_key
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='live-translation')
+        self.pending = deque()
+        self.context = deque(maxlen=2)
+        self.generation = 0
+        self.future = None
+        self.active = None
+
+    def reset(self):
+        self.generation += 1
+        self.pending.clear()
+        self.context.clear()
+        self.active = None
+
+    def close(self):
+        self.reset()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.api_key = ''
+
+    def enqueue(self, caption, options, current):
+        if not options.endpoint or options.translation_mode == 'original':
+            return
+        generation = self.generation
+        operation = partial(translate, caption['text'], options, self.api_key, context=tuple(self.context),
+                            current=lambda: generation == self.generation and current())
+        self.context.append(caption['text'][:128])
+        dropped = self.pending.popleft()[0] if len(self.pending) == 2 else None
+        self.pending.append((caption, operation, options.timeout, current))
+        self._start_next()
+        if dropped is not None:
+            return dict(event='translation_skipped', segment_id=dropped['segment_id'],
+                        revision=dropped['revision'], reason='backlog')
+
+    @staticmethod
+    def _request(operation):
+        details = {}
+        began = monotonic()
+        translated, warning = operation(diagnostics=details)
+        return translated, warning, details, monotonic() - began
+
+    def poll(self):
+        update = None
+        if self.active is not None:
+            caption, started, timeout, current = self.active
+            if self.future.done() or monotonic() - started >= timeout:
+                translated, warning, details, elapsed = '', '', {}, timeout
+                if self.future.done():
+                    try:
+                        translated, warning, details, elapsed = self.future.result()
+                    except Exception:
+                        warning = '翻译请求失败，当前句保留原文'
+                if elapsed >= timeout:
+                    translated, warning = '', '翻译超过等待上限，当前句保留原文'
+                if current():
+                    update = dict(event='translation', segment_id=caption['segment_id'],
+                                  revision=caption['revision'], text=caption['text'], translated=translated,
+                                  warning=warning, has_translation=bool(translated),
+                                  translation_ms=round(elapsed * 1000, 1), asr_ms=caption['asr_ms'],
+                                  translation_attempts=details.get('attempts', 0),
+                                  quality_reasons=details.get('reasons', []))
+                self.active = None
+        self._start_next()
+        return update
+
+    def _start_next(self):
+        if self.active is not None or self.future is not None and not self.future.done():
+            return
+        while self.pending:
+            caption, operation, timeout, current = self.pending.popleft()
+            if current():
+                self.active = caption, monotonic(), timeout, current
+                self.future = self.pool.submit(self._request, operation)
+                return
