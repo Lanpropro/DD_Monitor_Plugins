@@ -3,11 +3,12 @@ from collections import defaultdict
 import time
 from weakref import WeakSet
 
-from PySide6.QtCore import QByteArray, QPoint, QRectF, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QByteArray, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QToolTip
+from PySide6.QtWidgets import QWidget
 
+from ddm import motion, theme
 from ddm.playback_controls import TileButton
 from ddm.plugins import TileControl
 from ddm.room_artwork import room_platform
@@ -71,6 +72,7 @@ class LiveMarkerButton(TileButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(LABEL)
         self.setToolTip(LABEL)
+        self.confirmation = None
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -83,9 +85,86 @@ class LiveMarkerButton(TileButton):
                f'{PATHS["pin"]}</svg>')
         QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(center.x() - 9, center.y() - 9, 18, 18))
 
-    def show_feedback(self, number):
-        anchor = self.mapToGlobal(QPoint(self.width() // 2, -32))
-        QToolTip.showText(anchor, f'已添加标记 {number}', self, self.rect(), 1200)
+    def show_feedback(self):
+        if self.confirmation is None:
+            self.confirmation = MarkerConfirmation(self)
+        self.confirmation.flash()
+
+    def clear_feedback(self):
+        if self.confirmation is not None:
+            self.confirmation.dismiss()
+
+    def hideEvent(self, event):
+        self.clear_feedback()
+        super().hideEvent(event)
+
+
+class MarkerConfirmation(QWidget):
+    """A single non-interactive checkmark anchored above the pin."""
+
+    def __init__(self, anchor):
+        super().__init__(anchor, Qt.ToolTip | Qt.FramelessWindowHint
+                         | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setFixedSize(30, 30)
+        self.setAccessibleName('已添加切片录制标记')
+        self.strength = 0.
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(motion.CONTROL_FEEDBACK_MS)
+        self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.animation.valueChanged.connect(self.set_strength)
+        self.animation.finished.connect(self.hide_when_faded)
+        self.hold = QTimer(self, singleShot=True, interval=560)
+        self.hold.timeout.connect(self.fade)
+
+    def flash(self):
+        anchor = self.parentWidget()
+        self.move(anchor.mapToGlobal(QPoint((anchor.width() - self.width()) // 2, -self.height() - 5)))
+        self.animation.stop()
+        self.animated = motion.enabled()
+        self.set_strength(.72 if self.animated else 1.)
+        self.show()
+        if self.animated:
+            self.transition_to(1.)
+        self.hold.start()
+
+    def transition_to(self, target):
+        self.animation.setStartValue(self.strength)
+        self.animation.setEndValue(target)
+        self.animation.start()
+
+    def set_strength(self, strength):
+        self.strength = strength
+        self.update()
+
+    def fade(self):
+        if self.animated:
+            self.transition_to(0.)
+        else:
+            self.dismiss()
+
+    def hide_when_faded(self):
+        if self.strength == 0.:
+            self.hide()
+
+    def dismiss(self):
+        self.hold.stop()
+        self.animation.stop()
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setOpacity(self.strength)
+        painter.translate(QRectF(self.rect()).center())
+        scale = .94 + .06 * self.strength
+        painter.scale(scale, scale)
+        painter.setPen(QPen(QColor(255, 255, 255, 45), 1.))
+        painter.setBrush(QColor(27, 29, 32, 235))
+        painter.drawEllipse(QPointF(), 13.5, 13.5)
+        painter.setPen(QPen(QColor(theme.SUCCESS).lighter(150), 2.3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline(QPolygonF([QPointF(-5.5, 0), QPointF(-1.8, 3.8), QPointF(5.8, -4.5)]))
 
 
 class LiveMarkerControl(TileControl):
@@ -101,7 +180,10 @@ class LiveMarkerControl(TileControl):
         button.clicked.connect(self.mark)
 
     def set_room(self, room):
-        self.room = room_key(room)
+        key = room_key(room)
+        if key != self.room:
+            self.widget.clear_feedback()
+        self.room = key
         self.controller.sync()
 
     def show_button(self, visible):
@@ -112,9 +194,8 @@ class LiveMarkerControl(TileControl):
     def mark(self):
         if self.room is None:
             return
-        number = self.controller.mark(self.room)
-        if number is not None:
-            self.widget.show_feedback(number)
+        if self.controller.mark(self.room) is not None:
+            self.widget.show_feedback()
 
     def shortcut_sequence(self):
         return sequence(self.controller.preferences, 'live_mark')

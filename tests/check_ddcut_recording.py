@@ -25,10 +25,11 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QWidget
+from ddm import motion
 from ddm.app_shortcuts import AppShortcuts
 from ddm.plugins import PluginContext, PluginManager
 from ddm.recording import RecordingManager, RecordingSession, input_args
@@ -161,14 +162,15 @@ class RecordingTests(unittest.TestCase):
                             self.assertEqual(bar.indexOf(group), bar.indexOf(live.recording_button) - 1)
                             self.assertIn(group, live.bottom.contrast_groups[1])
                             APP.setActiveWindow(live)
-                            with patch.object(QToolTip, 'showText') as feedback:
+                            with patch.object(mark, 'show_feedback', wraps=mark.show_feedback) as feedback:
                                 QTest.mouseClick(mark, Qt.LeftButton)
+                                confirmation = mark.confirmation
+                                self.assertTrue(confirmation.isVisible())
                                 QTest.keyClick(live, Qt.Key_P)
                                 repeat = QKeyEvent(QEvent.KeyPress, Qt.Key_P, Qt.NoModifier, 'p', True)
                                 APP.sendEvent(live, repeat)
-                                self.assertEqual([call.args[1] for call in feedback.call_args_list],
-                                                 ['已添加标记 1', '已添加标记 2'])
-                                self.assertTrue(all(call.args[2] is mark for call in feedback.call_args_list))
+                                self.assertEqual(feedback.call_count, 2)
+                                self.assertIs(mark.confirmation, confirmation)
                                 editor = QLineEdit(live)
                                 editor.show()
                                 editor.setFocus()
@@ -182,9 +184,10 @@ class RecordingTests(unittest.TestCase):
                                 QTest.keyClick(live, Qt.Key_M)
                                 self.assertEqual(feedback.call_count, 2)
                                 QTest.keyClick(live, Qt.Key_K)
-                                self.assertEqual(feedback.call_args.args[1], '已添加标记 3')
+                                self.assertEqual(feedback.call_count, 3)
                             panel.live_markers.setChecked(False)
                             self.assertTrue(mark.isHidden())
+                            self.assertFalse(confirmation.isVisible())
                             panel.live_markers.setChecked(True)
                             self.assertTrue(json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))
                                             ['preferences']['live_recording_markers'])
@@ -297,6 +300,37 @@ class RecordingTests(unittest.TestCase):
                                 grid_tile.close()
                                 grid_tile.deleteLater()
                             host.close()
+
+    def test_confirmation_position_retrigger_and_reduced_motion(self):
+        from ddcut_recording_test.live_marker_control import LiveMarkerButton
+
+        button = LiveMarkerButton()
+        button.move(220, 150)
+        button.show()
+        APP.processEvents()
+        try:
+            with patch.object(motion, 'enabled', return_value=True):
+                button.show_feedback()
+                badge = button.confirmation
+                self.assertTrue(badge.isVisible())
+                self.assertTrue(badge.windowFlags() & Qt.WindowTransparentForInput)
+                top = button.mapToGlobal(QPoint())
+                self.assertEqual(badge.x() + badge.width() // 2, top.x() + button.width() // 2)
+                self.assertLess(badge.geometry().bottom(), top.y())
+                wait_for(lambda: badge.strength == 1.)
+                badge.fade()
+                button.show_feedback()
+                self.assertIs(button.confirmation, badge)
+                wait_for(lambda: badge.strength == 1.)
+                wait_for(lambda: not badge.isVisible())
+            with patch.object(motion, 'enabled', return_value=False):
+                button.show_feedback()
+                self.assertTrue(badge.isVisible())
+                self.assertEqual(badge.strength, 1.)
+                wait_for(lambda: not badge.isVisible())
+        finally:
+            button.close()
+            button.deleteLater()
 
     def test_live_marker_alignment_skips_disconnected_time_and_preserves_edits(self):
         segments = [{'wall_start': 100, 'duration': 3}, {'wall_start': 115, 'duration': 6}]
