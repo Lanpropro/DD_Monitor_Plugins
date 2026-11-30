@@ -29,6 +29,10 @@ def main():
                 for path in (ROOT / "plugins").glob("*/plugin.json")}
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert all(f"| `{plugin_id}` | {version} |" in readme for plugin_id, version in versions.items())
+    watchlater_version = versions["bili_watchlater"]
+    watchlater_readme = (ROOT / "plugins/bili_watchlater/README.md").read_text(encoding="utf-8")
+    assert f"版本 **{watchlater_version}**" in watchlater_readme
+    assert f"bili_watchlater-{watchlater_version}.zip" in watchlater_readme
     domestic_version = versions["domestic_live"]
     domestic_readme = (ROOT / "plugins/domestic_live/README.md").read_text(encoding="utf-8")
     assert domestic_readme.startswith(f"# 国内直播平台 v{domestic_version}\n")
