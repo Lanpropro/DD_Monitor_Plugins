@@ -579,8 +579,15 @@ class SettingsTests(unittest.TestCase):
                 view.home.plugin_settings.click()
                 dialog = view.findChild(QDialog, 'replayPluginSettings')
                 self.assertFalse(dialog.independent_window.isChecked())
-                dialog.independent_window.setChecked(True)
-                APP.processEvents()
+                reparent = view.setParent
+                attached_settings = []
+                def observe_reparent(parent, flags):
+                    attached_settings.append(view.findChild(QDialog, 'replayPluginSettings') is not None)
+                    reparent(parent, flags)
+                with patch.object(view, 'setParent', side_effect=observe_reparent):
+                    dialog.independent_window.setChecked(True)
+                    APP.processEvents()
+                self.assertEqual(attached_settings, [False])
                 self.assertIs(self.owner.workspace, view)
                 self.assertTrue(view.isWindow() and view.isVisible())
                 self.assertIsNone(view.parentWidget())
@@ -595,12 +602,18 @@ class SettingsTests(unittest.TestCase):
                 self.assertTrue(wall.isVisible())
                 self.owner.open()
                 self.assertTrue(view.isWindow() and view.isVisible())
+                view.setWindowFlags(view.windowFlags() | Qt.NoDropShadowWindowHint)
+                view.show()
                 self.owner.set_independent_window(False)
                 APP.processEvents()
                 self.assertIs(self.owner.workspace, view)
                 self.assertIs(view.parentWidget(), container)
                 self.assertFalse(view.isWindow())
                 self.assertTrue(wall.isHidden())
+                self.owner.set_independent_window(True)
+                APP.processEvents()
+                self.assertTrue(view.isWindow() and view.isVisible())
+                self.assertTrue(view.windowFlags() & Qt.NoDropShadowWindowHint)
             finally:
                 view.close()
                 view.deleteLater()

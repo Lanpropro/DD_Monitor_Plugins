@@ -5,9 +5,9 @@ import sys
 from weakref import WeakSet
 from pathlib import Path
 
-from PySide6.QtCore import QRect, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QMessageBox, QStyle, QToolBar, QToolButton
+from PySide6.QtWidgets import QDialog, QMessageBox, QStyle, QToolBar, QToolButton
 
 from ddm import config
 from ddm import plugins as api
@@ -272,14 +272,21 @@ class DDCutReplay(api.Plugin):
             return
         first_open = self.workspace is None
         if first_open:
+            self._independent_flags = Qt.Window
             self.workspace = Workspace(self)
             self.workspace.closed.connect(self._workspace_closed)
         workspace = self.workspace
+        if workspace.isWindow() and not independent:
+            # Reuse the host's title bar flags on the next detach.
+            self._independent_flags = workspace.windowFlags()
         if workspace.isVisible() and workspace.isWindow() != independent:
             workspace.close()
+            # Qt queues deletion on close. Finish it before restyling the workspace tree.
+            for dialog in workspace.findChildren(QDialog, 'replayPluginSettings'):
+                QCoreApplication.sendPostedEvents(dialog, QEvent.DeferredDelete)
         if independent:
             if not workspace.isWindow():
-                workspace.setParent(None, Qt.Window)
+                workspace.setParent(None, self._independent_flags)
                 area = self.context.window.screen().availableGeometry()
                 bounds = QRect(0, 0, min(area.width(), 1200), min(area.height() - 48, 800))
                 bounds.moveCenter(area.center())
