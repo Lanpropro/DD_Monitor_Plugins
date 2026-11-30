@@ -16,6 +16,7 @@ from ddm import images
 from ddm.room_artwork import room_platform
 from ddm.follow_folders import PLATFORM_NAMES
 from .hls import input_options, read_segments, write_playlist
+from .live_markers import align_markers
 from ddm.danmaku_content import content_runs
 
 
@@ -23,6 +24,7 @@ class ReplayRecordingSession(RecordingSession):
     supports_replay = False
     recording_mode = 'clip'
     clip_options = {}
+    live_marker_controls = None
     def __init__(self, tile, settings, recording, folder, video_codec=''):
         # HLS storage follows the source codec. AVC/HEVC use TS; the host's
         # existing AV1 compatibility rule selects MP4, emitted here as fMP4.
@@ -39,6 +41,16 @@ class ReplayRecordingSession(RecordingSession):
         self._danmaku_pending = []
         self.danmaku_error = ''
         self._emoticon_loaders = {}
+        self._live_marker_times = []
+        if self.live_marker_controls is not None:
+            self.live_marker_controls.sessions.add(self)
+
+    def can_add_live_marker(self):
+        return (self.recording and not self.stopping and self._archive is not None and not self._saved
+                and self.process is not None and self.process.poll() is None)
+
+    def add_live_marker(self, timestamp):
+        self._live_marker_times.append(timestamp)
 
     @property
     def wants_danmaku(self):
@@ -122,6 +134,7 @@ class ReplayRecordingSession(RecordingSession):
             self._stamp = None
             self._info = None
             self._segments = []
+            self._live_marker_times.clear()
             self._saved = False
         return self._archive
 
@@ -178,6 +191,9 @@ class ReplayRecordingSession(RecordingSession):
         path = self._archive / 'recording.json'
         temporary = path.with_suffix('.json.tmp')
         if complete:
+            if self._live_marker_times:
+                self._info['recorded_markers'] = align_markers(
+                    self._live_marker_times, self._segments, self._archive_started)
             self._info['ended_at'] = time.time()
         temporary.write_text(json.dumps({**self._info, 'recording': self.recording,
             'complete': complete, 'danmaku_error': self.danmaku_error}, ensure_ascii=False), encoding='utf-8')
@@ -208,6 +224,8 @@ class ReplayRecordingSession(RecordingSession):
         write_playlist(Path(self._info['path']), self._segments, complete=True)
         self._write_metadata(complete=True)
         self._saved = True
+        if self.live_marker_controls is not None and self._info.get('recorded_markers'):
+            self.live_marker_controls.completed.append({**self._info, 'complete': True, 'recording': True})
         return Path(self._info['path'])
 
     def snapshot_info(self, parts):

@@ -25,10 +25,13 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 from ddm.plugins import PluginContext, PluginManager
 from ddm.recording import RecordingManager, RecordingSession, input_args
 from ddm.capture_control import CaptureControl
+from ddm.widgets import Tile as LiveTile
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('ddcut_recording_test', ROOT / 'plugins/DDCut_Replay/plugin.py')
@@ -37,6 +40,7 @@ sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 media = sys.modules[spec.name + '.media']
 ui = sys.modules[spec.name + '.workspace']
+markers = sys.modules[spec.name + '.live_markers']
 APP = QApplication.instance() or QApplication([])
 FFMPEG = shutil.which('ffmpeg')
 
@@ -103,12 +107,25 @@ class RecordingTests(unittest.TestCase):
                     manager.window = host
                     context = PluginContext(manager, 'ddcut_replay')
                     plugin = module.DDCutReplay()
+                    live = LiveTile(tile.room)
+                    other = LiveTile({**tile.room, 'platform': 'other'})
+                    for grid_tile in (live, other):
+                        grid_tile.resize(900, 350)
+                        grid_tile.show()
+                        manager.attach_tile(grid_tile)
                     with patch.object(module.config, 'data_root', return_value=str(root / fmt)), \
                          patch('ddm.recording.input_args', side_effect=lambda url, headers: ['-re', *input_args(url, headers)]):
                         plugin.on_load(context)
                         plugin.set_recording_settings_takeover(True)
                         plugin.set_capture_mode('clip')
                         try:
+                            panel = plugin.create_recording_settings_panel(host)
+                            mark = next(widget for widget in live.findChildren(QWidget)
+                                        if widget.property('ddcutLiveMarker'))
+                            other_mark = next(widget for widget in other.findChildren(QWidget)
+                                              if widget.property('ddcutLiveMarker'))
+                            self.assertFalse(panel.live_markers.isChecked())
+                            self.assertTrue(mark.isHidden())
                             # This is the same control method wired to the main
                             # window's original tile recording signal.
                             host.capture_control.toggle_recording(tile)
@@ -124,6 +141,18 @@ class RecordingTests(unittest.TestCase):
                             self.assertNotIn('#EXT-X-ENDLIST', live_text)
                             self.assertIsNone(session.process.poll())
                             self.assertTrue(all(Path(p['path']).is_file() and not p['path'].endswith('.tmp') for p in first['segments']))
+                            self.assertTrue(mark.isHidden())
+                            panel.live_markers.setChecked(True)
+                            self.assertTrue(mark.isVisible())
+                            self.assertTrue(other_mark.isHidden())
+                            with patch.object(plugin.live_marker_controls, 'notify') as notify:
+                                QTest.mouseClick(mark, Qt.LeftButton)
+                                notify.assert_called_once_with('已添加切片录制标记')
+                            panel.live_markers.setChecked(False)
+                            self.assertTrue(mark.isHidden())
+                            panel.live_markers.setChecked(True)
+                            self.assertTrue(json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))
+                                            ['preferences']['live_recording_markers'])
                             if fmt == 'av1':
                                 self.assertIn('#EXT-X-MAP:', live_text)
                                 self.assertTrue(all(Path(p['init']).is_file() for p in first['segments']))
@@ -197,6 +226,9 @@ class RecordingTests(unittest.TestCase):
                                     self.assertIsNone(view.live_source)
                                     self.assertEqual(view.current['path'], old_path)
                                     self.assertTrue(json.loads(Path(old_path).with_name('recording.json').read_text(encoding='utf-8'))['complete'])
+                                    self.assertEqual(len(view.timeline.markers), 1)
+                                    plugin.poll()
+                                    self.assertEqual(len(view.timeline.markers), 1)
                                     self.assertFalse(host.recorder.save_replay(tile))
                                     self.assertFalse(list((root / fmt / 'replays').glob('*')))
                             plugin.on_unload()
@@ -211,12 +243,35 @@ class RecordingTests(unittest.TestCase):
                             self.assertIn('#EXT-X-ENDLIST', vod_text)
                             self.assertGreater(saved['duration'], first['duration'])
                             self.assertTrue(all(Path(p['path']).is_file() for p in saved['segments']))
-                            self.assertTrue(media.scan_directory(media.Job('scan', 'scan'), root / fmt))
+                            recorded, = saved['recorded_markers']
+                            self.assertEqual(recorded['title'], '直播标记 1')
+                            self.assertGreater(recorded['time'], 0)
+                            self.assertLessEqual(recorded['time'], saved['duration'])
+                            scanned = media.scan_directory(media.Job('scan', 'scan'), root / fmt)
+                            entry = next(item for item in scanned if item['path'] == first['path'])
+                            self.assertEqual(entry['recorded_markers'], [recorded])
                         finally:
                             host.recorder.shutdown()
                             if plugin.timer and plugin.timer.isActive():
                                 plugin.on_unload()
+                            for grid_tile in (live, other):
+                                manager.detach_tile(grid_tile)
+                                grid_tile.close()
+                                grid_tile.deleteLater()
                             host.close()
+
+    def test_live_marker_alignment_skips_disconnected_time_and_preserves_edits(self):
+        segments = [{'wall_start': 100, 'duration': 3}, {'wall_start': 115, 'duration': 6}]
+        recorded = markers.align_markers([99, 102.25, 110, 117, 126], segments, 100)
+        self.assertEqual([mark['time'] for mark in recorded], [0, 2.25, 3, 5, 9])
+        manual = {'time': 1, 'title': '手动标记'}
+        entry = {'recorded_markers': recorded, 'markers': [manual]}
+        self.assertTrue(markers.import_recorded_markers(entry))
+        self.assertEqual(entry['markers'][1], manual)
+        entry['markers'] = [manual]
+        entry['recorded_markers'] = recorded
+        self.assertFalse(markers.import_recorded_markers(entry))
+        self.assertEqual(entry['markers'], [manual])
 
     def test_av1_copy_keeps_codec_and_uses_compatible_container(self):
         settings = {'recording_format': 'ts', 'recording_codec': 'copy'}

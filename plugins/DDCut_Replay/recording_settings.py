@@ -54,6 +54,7 @@ class RecordingOptions(QWidget):
         self.takeover = settings_toggle('接管本体录制设置', owner.takes_over_recording_settings())
         self.takeover.setEnabled(self.editor is not None)
         self.danmaku = settings_toggle('采集弹幕', True)
+        self.live_markers = settings_toggle('直播控制栏标记', owner.live_markers_enabled())
         from .recording_settings_view import build_recording_view
         self.page, self.sections = build_recording_view(
             self, self.editor.recording_controls() if self.editor is not None else None)
@@ -75,6 +76,7 @@ class RecordingOptions(QWidget):
         self.directory.editingFinished.connect(self.apply_options)
         self.segment.valueChanged.connect(self.apply_options)
         self.danmaku.toggled.connect(self.apply_options)
+        self.live_markers.toggled.connect(self.apply_live_markers)
         self.takeover.toggled.connect(self.apply_takeover)
         if self.editor is not None:
             self.editor.save_error.connect(self.show_error)
@@ -117,12 +119,14 @@ class RecordingOptions(QWidget):
         for widget, value, setter in [(self.mode, self.mode.findData(self.owner.capture_mode), 'setCurrentIndex'),
                 (self.directory, options.get('directory', ''), 'setText'),
                 (self.segment, options.get('segment_seconds', 2), 'setValue'),
-                (self.danmaku, options.get('danmaku', True), 'setChecked')]:
+                (self.danmaku, options.get('danmaku', True), 'setChecked'),
+                (self.live_markers, self.owner.live_markers_enabled(), 'setChecked')]:
             previous = widget.blockSignals(True)
             getattr(widget, setter)(value)
             widget.blockSignals(previous)
         can_select = self.owner.allows_capture_mode_selection()
         self.mode.setEnabled(can_select)
+        self.live_markers.setEnabled(self.owner.live_marker_controls is not None)
         descriptions = {'original': '当前仅本体录制：选择仅切片或同时录制后，切片设置生效。',
                         'clip': '当前仅切片录制：格子按钮只保存切片归档，本体录像与即时回放不运行。',
                         'both': '当前同时录制：格子按钮保存本体录像与切片归档，本体即时回放可用。'}
@@ -142,6 +146,15 @@ class RecordingOptions(QWidget):
         options = dict(directory=str(Path(text).expanduser().resolve()) if text else '',
             segment_seconds=self.segment.value(), danmaku=self.danmaku.isChecked())
         self.apply_change(lambda: self.owner.set_clip_options(options))
+
+    def apply_live_markers(self, enabled):
+        try:
+            self.owner.set_live_markers_enabled(enabled)
+        except OSError as error:
+            self.sync()
+            self.show_error(str(error))
+        else:
+            self.show_error('')
 
     def apply_change(self, callback):
         try:

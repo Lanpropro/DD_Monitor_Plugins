@@ -7,16 +7,27 @@ from .recorder import ReplayRecordingSession
 class DualRecordingSession(RecordingSession):
     recording_mode = 'both'
     clip_options = {}
+    live_marker_controls = None
 
     def __init__(self, tile, settings, recording, folder, video_codec=''):
         super().__init__(tile, settings, recording, folder, video_codec)
         clip_type = type('CompanionHls', (ReplayRecordingSession,), {'clip_options': dict(self.clip_options)})
         destination = Path(self.clip_options.get('directory') or folder).expanduser().resolve()
         self.clip = clip_type(tile, settings, recording, destination, video_codec)
+        self.clip.live_marker_controls = self.live_marker_controls
         self.clip.session_id = self.session_id
         self.clip.created_at = self.created_at
         self._completed_clips = []
         self._clip_save_error = ''
+        if self.live_marker_controls is not None:
+            self.live_marker_controls.sessions.add(self)
+
+    def can_add_live_marker(self):
+        self._sync_clip()
+        return self.clip.can_add_live_marker()
+
+    def add_live_marker(self, timestamp):
+        self.clip.add_live_marker(timestamp)
 
     def _sync_clip(self):
         self.clip.process = self.process
@@ -90,8 +101,10 @@ class DualRecordingSession(RecordingSession):
         return paths, self._clip_save_error
 
 
-def configured_backends(options):
+def configured_backends(options, live_marker_controls=None):
     options = dict(options)
     return (type('ClipCapture', (ReplayRecordingSession,),
-                {'clip_options': options, 'recording_directory': options.get('directory', '')}),
-            type('DualCapture', (DualRecordingSession,), {'clip_options': options}))
+                {'clip_options': options, 'recording_directory': options.get('directory', ''),
+                 'live_marker_controls': live_marker_controls}),
+            type('DualCapture', (DualRecordingSession,), {'clip_options': options,
+                 'live_marker_controls': live_marker_controls}))

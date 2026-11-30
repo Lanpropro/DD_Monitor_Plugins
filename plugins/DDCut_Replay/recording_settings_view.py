@@ -43,6 +43,7 @@ def build_recording_view(options, controls):
     settings_row(clips, '切片保存目录', '留空时沿用本体录像保存位置。', directory_field(options.directory, options.browse_button))
     settings_row(clips, 'HLS 目标分段时长', '分段在关键帧封口，实际时长可能超过设定值。', StepperControl(options.segment))
     settings_row(clips, '采集弹幕', '保存用于录像回看和亮点分析的弹幕。', options.danmaku)
+    settings_row(clips, '直播控制栏标记', '切片录制期间显示图钉。录制保存后，可在素材预览时间轴查看标记。', options.live_markers)
     page.body.addStretch(1)
     return page, sections
 

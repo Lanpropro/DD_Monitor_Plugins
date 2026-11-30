@@ -19,8 +19,9 @@ ROOT=Path(__file__).resolve().parents[1] if Path(__file__).parent.name=='tests' 
 sys.path.insert(0,str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM']='offscreen'
 os.environ['DDM_NO_SAVE']='1'
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 from ddm import recording, images
+from ddm.plugins import TileControlContext
 from ddm.recording_service import RecordingService
 app=QApplication([])
 spec=importlib.util.spec_from_file_location('ddcut_av1_dual',ROOT/'plugins/DDCut_Replay/plugin.py')
@@ -28,6 +29,7 @@ module=importlib.util.module_from_spec(spec)
 sys.modules[spec.name]=module
 spec.loader.exec_module(module)
 from ddcut_av1_dual.dual_recorder import configured_backends
+from ddcut_av1_dual.live_marker_control import LiveMarkerControls
 from ddcut_av1_dual.recording_settings import scan_recording_directories
 from ddcut_av1_dual.media import Job, probe
 ffmpeg=shutil.which('ffmpeg')
@@ -60,7 +62,11 @@ with tempfile.TemporaryDirectory(prefix='ddcut-dual-av1-') as temporary:
     recorder=recording.RecordingManager(settings)
     host=SimpleNamespace(recorder=recorder,capture_control=SimpleNamespace(),wall=SimpleNamespace(tiles=[tile]))
     service=RecordingService(SimpleNamespace(window=host,_active=True))
-    clip,dual=configured_backends(dict(directory=str(root/'clips'),segment_seconds=1,danmaku=False))
+    notices = []
+    controls = LiveMarkerControls(notices.append, enabled=True)
+    widget_context = TileControlContext(QWidget(), tile.room, lambda: None)
+    mark = controls.make_control(widget_context)
+    clip,dual=configured_backends(dict(directory=str(root/'clips'),segment_seconds=1,danmaku=False), controls)
     service.register_backend(clip,enabled=False)
     service.select_backend(dual)
     original_input=recording.input_args
@@ -74,15 +80,25 @@ with tempfile.TemporaryDirectory(prefix='ddcut-dual-av1-') as temporary:
             info=session.review_info()
             assert info['format']=='fmp4' and info['video_codec']=='av1'
             assert all(Path(row['init']).is_file() for row in info['segments'])
+            controls.sync()
+            assert not mark.widget.isHidden()
+            mark.widget.click()
+            assert notices == ['已添加切片录制标记']
             snapshot=service.snapshot(str(id(tile)),session.session_id)
             assert all(Path(path).is_relative_to(root/'clips') for path in snapshot['parts'])
             service.release(snapshot['lease'])
             recorder.stop(tile)
+            controls.sync()
+            assert mark.widget.isHidden()
             until(lambda: not recorder.sessions and not recorder.exports)
             native,=list((root/'native').glob('*.mp4'))
             assert probe(Job('probe','native'),ffmpeg,native,root/'work')['duration']>0
             assert Path(info['danmaku_path']).read_text(encoding='utf-8')==''
-            assert json.loads(Path(info['path']).with_name('recording.json').read_text(encoding='utf-8'))['complete']
+            metadata = json.loads(Path(info['path']).with_name('recording.json').read_text(encoding='utf-8'))
+            assert metadata['complete']
+            recorded, = metadata['recorded_markers']
+            assert 0 < recorded['time'] <= metadata['duration']
+            assert controls.completed[0]['recorded_markers'] == [recorded]
             def codec(path):
                 result=json.loads(subprocess.check_output([shutil.which('ffprobe'),'-v','error','-select_streams','v:0',
                     '-show_entries','stream=codec_name','-of','json',str(path)]))

@@ -43,6 +43,7 @@ class DDCutReplay(api.Plugin):
         self.links = None
         self.settings_panels = WeakSet()
         self.backends = None
+        self.live_marker_controls = None
         self.workspace_mcp = None
 
     def on_load(self, context):
@@ -87,6 +88,11 @@ class DDCutReplay(api.Plugin):
         if self.service is not None:
             self.preview_server = ArchiveServer()
             self.hub = TaskHub(Path(config.data_root()) / 'ddcut_replay')
+            register_control = getattr(context, 'register_tile_control', None)
+            if register_control is not None:
+                from .live_marker_control import LiveMarkerControls
+                self.live_marker_controls = LiveMarkerControls(context.notify, self.live_markers_enabled())
+                register_control('live-marker', self.live_marker_controls.make_control)
             set_entry_shortcut(action, sequence(self.hub.preferences, 'open'))
             from .rtmp_inputs import RtmpInputs, InputRecordingService
             self.inputs = RtmpInputs(self.service,self.hub)
@@ -94,7 +100,7 @@ class DDCutReplay(api.Plugin):
             from .deep_links import DeepLinks
             self.links = DeepLinks(self)
             from .dual_recorder import configured_backends
-            self.backends = configured_backends(self.clip_options())
+            self.backends = configured_backends(self.clip_options(), self.live_marker_controls)
             if self.takes_over_recording_settings():
                 try:
                     self.context.set_recording_settings_managed(True)
@@ -140,7 +146,7 @@ class DDCutReplay(api.Plugin):
         if selector is not None:
             if self.backends is None:
                 from .dual_recorder import configured_backends
-                self.backends = configured_backends(self.clip_options())
+                self.backends = configured_backends(self.clip_options(), self.live_marker_controls)
             selector(None if mode == 'original' else self.backends[mode == 'both'])
         elif mode == 'both':
             raise RuntimeError('请更新配套本体，以支持同时录制')
@@ -158,7 +164,7 @@ class DDCutReplay(api.Plugin):
         options = dict(directory=str(options.get('directory') or ''),
                        segment_seconds=seconds, danmaku=bool(options.get('danmaku', True)))
         from .dual_recorder import configured_backends
-        backends = configured_backends(options)
+        backends = configured_backends(options, self.live_marker_controls)
         selector = getattr(self.service, 'select_backend', None)
         if selector is None:
             raise RuntimeError('请更新配套本体，以支持独立切片录制设置')
@@ -175,6 +181,17 @@ class DDCutReplay(api.Plugin):
         panel = RecordingOptions(self, parent)
         self.settings_panels.add(panel)
         return panel
+
+    def live_markers_enabled(self):
+        return self.hub.preferences.get('live_recording_markers', False) is True
+
+    def set_live_markers_enabled(self, enabled):
+        self.save_presentation_preference('live_recording_markers', enabled)
+        if self.live_marker_controls is not None:
+            self.live_marker_controls.enabled = enabled
+            self.live_marker_controls.sync()
+        for panel in self.settings_panels:
+            panel.sync()
 
     def takes_over_recording_settings(self):
         return (hasattr(self.context, 'set_recording_settings_managed')
@@ -310,6 +327,8 @@ class DDCutReplay(api.Plugin):
 
     def poll(self):
         self._ticks += 1
+        if self.live_marker_controls is not None:
+            self.live_marker_controls.sync()
         if self.inputs:
             self.inputs.poll()
         if self.links:
@@ -317,6 +336,19 @@ class DDCutReplay(api.Plugin):
         if self.workspace and hasattr(self.workspace,'rtmp_page'):
             self.workspace.rtmp_page.refresh()
         changed = False
+        if self.live_marker_controls is not None:
+            completed = self.live_marker_controls.completed
+            while completed:
+                try:
+                    self.hub.add_entry(completed[0].copy())
+                except OSError as error:
+                    self.context.log(f'切片录制标记索引保存失败：{error}')
+                    break
+                completed.pop(0)
+                changed = True
+            if changed and self.workspace:
+                self.workspace.refresh_markers()
+                self.workspace.sync_home_review()
         for job in self.hub.jobs:
             if job.delivered or job.future is None or not job.future.done():
                 continue
@@ -337,13 +369,16 @@ class DDCutReplay(api.Plugin):
                     self.workspace.library_tools.next_check = 0
             if job.state == 'done':
                 if job.kind == 'scan':
+                    from .live_markers import import_recorded_markers
                     pending = set(self.service.options().get('pending_outputs', []))
                     for entry in job.result:
                         if entry['path'] not in pending and not self.hub.is_forgotten(entry['path']):
                             existing = next((item for item in self.hub.entries if item['path'] == entry['path']), None)
                             if existing:
                                 existing.update({key: value for key, value in entry.items() if key not in existing})
+                                import_recorded_markers(existing)
                             else:
+                                import_recorded_markers(entry)
                                 self.hub.entries.append(entry)
                 elif job.kind in {'snapshot', 'import'}:
                     self.hub.add_entry(job.result)

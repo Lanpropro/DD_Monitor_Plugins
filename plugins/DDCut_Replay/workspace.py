@@ -35,6 +35,7 @@ from .highlights import HighlightReader, sc_weights
 from .review_highlight_cards import ReviewHighlightCards
 from .review_chat_settings import MATERIAL_CHAT_DEFAULTS, ReviewChatPopup
 from .selections import restore_ranges, enabled_ranges
+from .live_markers import import_recorded_markers
 from .chat import ChatReader, trim_events, write_json, write_ass
 from .chat_render import ReplayChat
 from .replay_diagnostics import replay_trace
@@ -1952,29 +1953,28 @@ class Workspace(QWidget):
         try:
             info = self.service.live_recording(*self.live_source)
         except RuntimeError:
+            info = None
+        if info is None or info['path'] != self.current['path']:
             # Stop/rotation closes an archive. Pick up its final short segment
             # without silently switching the user's selection to a new archive.
             metadata = Path(self.current['path']).with_name('recording.json')
+            next_archive = info is not None
             if metadata.is_file():
                 import json
                 info = json.loads(metadata.read_text(encoding='utf-8'))
-            else:
+            elif not next_archive:
                 return
             self.live_source = None
             self.live_button.hide()
-            self.review_state.setText('录制已结束 · 本地录像')
+            self.review_state.setText('本段录制已保存' if next_archive else '录制已结束 · 本地录像')
             self.review_assets.select('archive', self.current['path'])
-        if info['path'] != self.current['path']:
-            self.live_source = None
-            self.live_button.hide()
-            self.review_state.setText('本段录制已保存')
-            self.review_assets.select('archive', self.current['path'])
-            if self.library_review.currentWidget() is self.review_panel:
-                self.review_audio.start(self.current)
-            self.report('本段录制已保存。可从录像库打开正在录制的新分段。')
-            return
-        if info['duration'] > self.timeline.duration or info.get('ended_at'):
+            if next_archive:
+                self.report('本段录制已保存。可从录像库打开正在录制的新分段。')
+        if info is not None and info['path'] == self.current['path'] and (
+                info['duration'] > self.timeline.duration or info.get('ended_at')):
             self.current.update(info)
+            if import_recorded_markers(self.current):
+                self.refresh_markers()
             for spin in (self.inpoint, self.outpoint):
                 spin.setMaximum(info['duration'])
             self.timeline.segments = info.get('segments', [])

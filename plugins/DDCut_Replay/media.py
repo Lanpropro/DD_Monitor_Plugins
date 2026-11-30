@@ -452,13 +452,16 @@ class TaskHub:
 
     def add_entry(self, entry):
         from .library_data import identity
+        from .live_markers import import_recorded_markers
         forgotten = self.preferences.get('library_hidden', [])
         self.preferences['library_hidden'] = [path for path in forgotten if path != identity(entry['path'])]
         existing = next((item for item in self.entries if item['path'] == entry['path']), None)
         if existing is None:
+            import_recorded_markers(entry)
             self.entries.insert(0, entry)
         else:
             existing.update(entry)
+            import_recorded_markers(existing)
         self.save()
 
     def is_forgotten(self, path):
