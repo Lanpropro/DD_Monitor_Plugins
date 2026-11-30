@@ -175,6 +175,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.tile.stream_headers['Referer'], 'https://www.bilibili.com/')
         self.assertEqual(self.tile.room['watchlater_bvid'], binding.bvid)
         self.assertFalse(self.tile.room['live'])
+        self.assertIs(self.tile.room.get('live_catchup_enabled'), False)
         self.assertIs(self.tile.room.get(api.ROOM_SUPPORTS_LIVE_DANMAKU), False)
         self.assertTrue(self.tile.room['video_danmaku_enabled'])
         wall = self.window.wall
