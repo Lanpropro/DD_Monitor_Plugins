@@ -150,7 +150,8 @@ class ScrollingMergeTests(unittest.TestCase):
         area.resize(400, 300)
         area.show()
         APP.processEvents()
-        wheel = WheelScrollAccumulator(area)
+        speed = 3
+        wheel = WheelScrollAccumulator(area, wheel_speed=lambda: speed)
         bar = area.verticalScrollBar()
         try:
             bar.setValue(100)
@@ -166,6 +167,14 @@ class ScrollingMergeTests(unittest.TestCase):
             self.assertEqual(wheel.pending(), -30)
             wheel.flush()
             self.assertEqual(bar.value(), 370)
+            notch = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, -120),
+                                Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            wheel.eventFilter(area.viewport(), notch)
+            self.assertEqual(wheel.pending(), 3 * wheel.value_delta(notch))
+            wheel.flush()
+            speed = 2
+            wheel.eventFilter(area.viewport(), notch)
+            self.assertEqual(wheel.pending(), 2 * wheel.value_delta(notch))
             wheel._pending = 100000
             wheel.flush()
             self.assertEqual(bar.value(), bar.maximum())
@@ -230,6 +239,22 @@ class ScrollingMergeTests(unittest.TestCase):
         page._maybe_grow_page()
         self.assertLess(page._grow_settle_timer.remainingTime(), first)
         page._grow_settle_timer.stop()
+
+    def test_grid_pagination_adds_one_row_without_reentering_event_loop(self):
+        page = self.page()
+        page._view_mode, page._visible = 'grid', True
+        page._items = [models.WatchLaterItem(aid=i + 1, bvid=f'fixture{i}') for i in range(40)]
+        page._items_version += 1
+        page._render()
+        columns = page.renderer._grid_columns
+        before = page._render_limit
+        bar = page.grid_scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        with patch.object(page.renderer, 'yield_during_build') as yield_events:
+            page.renderer.grow_page()
+        self.assertEqual(page._render_limit, before + columns - before % columns)
+        self.assertEqual(len(page._cards), page._render_limit)
+        yield_events.assert_not_called()
 
     def test_remove_keeps_expanded_page_and_inactive_view(self):
         page = self.page()

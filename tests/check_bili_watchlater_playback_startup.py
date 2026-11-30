@@ -142,6 +142,30 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn('secret', text)
         self.assertNotIn(binding.bvid, text)
 
+    def test_new_decoder_session_reattaches_dash_audio_after_load_once(self):
+        owner, binding, tile, player, props = self.make_playback(position=None, duration=0.)
+        binding.audio_session = 'old'
+        player.play_session = 'new'
+        owner.playback.mpv_command = command = Mock(return_value=True)
+        with patch.object(trace, 'record'):
+            owner.playback.tick_binding(binding, [tile])
+            command.assert_not_called()
+            props['time-pos'] = 0.
+            owner.playback.tick_binding(binding, [tile])
+            owner.playback.tick_binding(binding, [tile])
+        command.assert_called_once_with(player, 'audio-add', binding.stream.audio_url, 'select')
+        self.assertEqual(binding.pending_audio, '')
+
+    def test_new_decoder_session_leaves_muxed_audio_to_player(self):
+        owner, binding, tile, player, _ = self.make_playback(position=0.)
+        binding.stream = SimpleNamespace(is_dash=False, audio_url='')
+        binding.audio_session = 'old'
+        player.play_session = 'new'
+        owner.playback.mpv_command = command = Mock()
+        with patch.object(trace, 'record'):
+            owner.playback.tick_binding(binding, [tile])
+        command.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

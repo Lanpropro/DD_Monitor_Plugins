@@ -288,7 +288,13 @@ class LayoutSnapshotTests(unittest.TestCase):
         from ddm_plugin_bili_watchlater.placement_layout import snapshot_wall
         tiles = [TileFixture({'room_id': str(i), 'uname': f'主播{i}'}) for i in range(3)]
         tiles += [TileFixture({}) for _ in range(3)]
-        wall = SimpleNamespace(tiles=tiles, layout_id='corner', _danmaku_cell=None, _cell_order=lambda: list(range(6)))
+        from PySide6.QtWidgets import QWidget
+        wall = QWidget()
+        self.addCleanup(wall.deleteLater)
+        wall.tiles = tiles
+        wall.layout_id = 'corner'
+        wall._danmaku_cell = None
+        wall._cell_order = lambda: list(range(6))
         wall.pane_danmaku = PaneDanmaku(wall, {})
         wall.pane_danmaku.settings['corner'] = {3: tiles[0], 4: tiles[1]}
         candidates = tiles[:3] + [tiles[5]]
