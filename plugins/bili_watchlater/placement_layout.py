@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from PySide6.QtCore import QRect, QRectF
 from ddm import layouts, resize_layout
+from .custom_grid import video_cells
 
 
 @dataclass
@@ -39,7 +40,12 @@ def snapshot_wall(wall, candidates, binding_for, cover_for):
     # Read saved divider ratios through the same geometry engine as the wall.
     rectangles = {}
     control = getattr(wall, 'layout_control', None)
-    if control is not None and (wall.layout_id == 'corner' or wall.layout_id in wall._partitions):
+    grid_cells = video_cells(wall)
+    if grid_cells is not None:
+        cells = grid_cells
+        area = wall._corner_area()
+        aspect = max(1, area.width()) / max(1, area.height())
+    elif control is not None and (wall.layout_id == 'corner' or wall.layout_id in wall._partitions):
         tree, weights, _widgets, minimum, defaults = control.border_model()
         width, height = max(1, wall.width()), max(1, wall.height())
         rects, _dividers = resize_layout.geometry(tree, QRect(0, 0, width, height), wall.grid.spacing(),
@@ -50,7 +56,10 @@ def snapshot_wall(wall, candidates, binding_for, cover_for):
     else:
         aspect = 16 / 9
     result = []
-    for index, (row, col, row_span, col_span) in enumerate(cells):
+    for index, geometry in enumerate(cells):
+        if geometry is None:
+            continue
+        row, col, row_span, col_span = geometry
         rect = rectangles.get(index, QRectF(col / columns, row / rows, col_span / columns, row_span / rows))
         tile = tiles.get(index)
         if index in chats:

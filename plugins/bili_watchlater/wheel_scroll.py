@@ -60,11 +60,14 @@ class WheelScrollAccumulator(QObject):
         area: QScrollArea,
         on_wheel: Callable[[], None] | None = None,
         parent: QObject | None = None,
+        *,
+        wheel_speed: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(parent if parent is not None else area.viewport())
         self._area = area
         self._viewport = area.viewport()
         self._on_wheel = on_wheel
+        self._wheel_speed = wheel_speed
         self._pending = 0.0
         self._enabled = True
         self._installed = False
@@ -228,6 +231,8 @@ class WheelScrollAccumulator(QObject):
         if not delta:
             # 纯横向滚轮 / 无有效增量：放行给宿主原生处理，不吞。
             return False
+        if self._wheel_speed is not None and not event.pixelDelta().y():
+            delta *= self._wheel_speed()
         # 滚轮出现即结束中键 autoscroll（见模块 docstring 的顺序说明）。
         if self._on_wheel is not None:
             try:

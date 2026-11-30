@@ -4,6 +4,7 @@ import bisect
 import os
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
+from .custom_grid import sync_visibility
 from .motion_trace import measure
 from .playback_binding import VodBinding as _VodBinding, _as_int, _video_page_url
 
@@ -217,7 +218,7 @@ class PlaybackCoordinator:
             # 同一个正在播放的视频再次拖到另一个格子 = 移动画面，保留解码器。
             if old.state in ("playing", "paused"):
                 from .tile_swap import swap_tiles_preserving_players
-                if swap_tiles_preserving_players(window, old.tile, tile):
+                if swap_tiles_preserving_players(self.owner._host_window(), old.tile, tile):
                     self.owner._sync_tile_widgets(old.tile)
                     self.owner._sync_tile_widgets(tile)
                     return
@@ -593,6 +594,7 @@ class PlaybackCoordinator:
         }
         try:
             tile.set_room(synthetic)
+            sync_visibility(getattr(self.owner._host_window(), 'wall', None))
         except Exception as error:
             self.owner._log("synthetic room failed type=" + type(error).__name__)
             self.release_binding(binding, restart=True)
@@ -635,13 +637,8 @@ class PlaybackCoordinator:
             # 首播时宿主内核在 _play_on 内部才 bind，上面的写入是空操作；
             # 节拍器在文件加载后校验位置，丢了才补 seek（v1.0 实际运行环境证据）。
             binding.pending_seek = start
-        binding.pending_audio = ""
-        binding.audio_attempts = 0
-        if getattr(stream, "is_dash", False):
-            audio_url = getattr(stream, "audio_url", "") or ""
-            if isinstance(audio_url, str) and audio_url.strip():
-                binding.pending_audio = audio_url.strip()
         binding.stream = stream
+        self.prepare_audio(binding, getattr(player, 'play_session', None))
         binding._trace_tick = binding._trace_count = 0
         binding._trace_paused = None
         binding.cid = _as_int(getattr(stream, "cid", 0)) or binding.cid
@@ -715,6 +712,13 @@ class PlaybackCoordinator:
         self.owner._sync_fullscreen_state(tile)
         self.ensure_tick_timer()
         self.owner._sync_order_wall_marks()
+
+    @staticmethod
+    def prepare_audio(binding, session) -> None:
+        binding.audio_session = session
+        binding.audio_attempts = 0
+        audio_url = getattr(binding.stream, 'audio_url', '') if getattr(binding.stream, 'is_dash', False) else ''
+        binding.pending_audio = audio_url.strip() if isinstance(audio_url, str) else ''
 
     def on_host_player_state(self, binding, state: str) -> None:
         """只观察宿主播放器状态，绝不回写宿主（宿主自己的槽已接好）。"""
@@ -930,6 +934,7 @@ class PlaybackCoordinator:
             prev = binding.prev_room
             try:
                 tile.set_room(prev if prev and prev.get("room_id") else None)
+                sync_visibility(getattr(self.owner._host_window(), 'wall', None))
             except Exception:
                 pass
             if (restart and not self.owner._shutting_down and prev
@@ -1220,6 +1225,7 @@ class PlaybackCoordinator:
         if tile is not binding.tile:
             # 秒切回退路径：合成房间搬到了别的格子 → 控件跟着搬。
             old_cell = binding.cell
+            self.owner._restore_order_pill(binding, None)
             binding.tile = tile
             for widget in (binding.strip, binding.card, binding.line,
                            binding.badge):
@@ -1309,6 +1315,11 @@ class PlaybackCoordinator:
                 binding.state = "paused"
             except Exception:
                 pass
+        # The host can reload the same player after a decoder fallback. Each
+        # load discards the previous file's external tracks.
+        session = getattr(player, 'play_session', None)
+        if session and binding.audio_session is not None and session != binding.audio_session:
+            self.prepare_audio(binding, session)
         # DASH 音轨只能在文件加载后挂（v1.0 实际运行环境证据）。
         if binding.pending_audio and loaded:
             if self.mpv_command(
