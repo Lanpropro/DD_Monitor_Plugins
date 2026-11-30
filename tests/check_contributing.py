@@ -295,15 +295,14 @@ class ContributionGuideTests(unittest.TestCase):
                 self.assertIn(f']({note.name})', index)
                 self.assertIn(f'`{plugin_id}`', source)
                 self.assertIn('## 待发布', source)
-                if plugin_id == 'bili_watchlater':
-                    self.assertIn('尚无公开发布', source)
-                    self.assertIn('验收通过', source)
-                    self.assertIn('等待配套本体', source)
-                    self.assertIn('尚未公开发布', source)
-                elif '尚无公开发布' in source:
+                if '尚无公开发布' in source:
                     self.assertIn(f'](../releases/RELEASE-{plugin_id.replace("_", "-")}-v', source)
                 else:
                     self.assertRegex(source, r'https://github\.com/Lanpropro/DD_Monitor_Plugins/(?:releases/tag|tree)/')
+                if plugin_id == 'bili_watchlater':
+                    self.assertIn('## 已发布 v1.0', source)
+                    self.assertIn('## 已发布 v1.1', source)
+                    self.assertIn('/releases/tag/bili-watchlater-v1.1', source)
         self.assertIn('(docs/changes/README.md)', (ROOT / 'README.md').read_text(encoding='utf-8'))
         self.assertIn('(docs/changes/README.md)', (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8'))
 

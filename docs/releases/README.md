@@ -8,8 +8,6 @@
 
 ## 待发布草稿
 
-- [B站稍后再看 1.1](RELEASE-bili-watchlater-v1.1.md) · 修复点播误触发直播追帧。
-
 
 - [虎牙直播1.0](RELEASE-huya-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [斗鱼直播1.0](RELEASE-douyu-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
@@ -17,12 +15,14 @@
 - [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
-- [B站稍后再看1.0发布正文](RELEASE-bili-watchlater-v1.0.md) · [验收及联发记录](DRAFT-bili-watchlater-v1.0.md)：维护者已验收，含2026-11-18实时弹幕来源排除修复；等待含侧栏页面、共享拖影与来源筛选能力的配套本体版本及正式集成标签，未公开发布。
+- [0.8 热修复 1 与 B站稍后再看 1.0 联发记录](DRAFT-bili-watchlater-v1.0.md)
 
 ## 当前在线发布说明
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| B站稍后再看 | [1.1](RELEASE-bili-watchlater-v1.1.md) | [bili-watchlater-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) |
+| B站稍后再看 | [1.0](RELEASE-bili-watchlater-v1.0.md) | [bili-watchlater-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.0) |
 | 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0) |
 | 比赛二路同步 | [2.0（包版本 2.0.3）](RELEASE-match-sync-v2.0.3.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.0.3) · 插件商店可获取 |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
