@@ -1,8 +1,17 @@
 # B站稍后再看增量记录
 
-> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.1 ｜ 更新：2026-11-30 ｜ 读者：维护者
+> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.2 ｜ 更新：2026-11-30 ｜ 读者：维护者
 
-插件 ID：`bili_watchlater`。当前公开基线为 [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)。
+插件 ID：`bili_watchlater`。当前公开基线为 [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2)。
+
+## 已发布 v1.2（2026-11-30）
+
+- 自定义布局按实际格位选片，空白格右键可添加稍后再看视频。与直播格或未开播格换位时保留播放会话，直播接管格子后恢复原状态徽章。
+- 网格逐行补载，列表和网格跟随本体滚轮灵敏度。隔离 Windows 窗口使用 255 条公开条目进行 MCP 对照，网格构建峰值从 163.4 ms 降至 17.9 ms，滚动事件间隔 P95 从 31.6 ms 降至 22.3 ms。
+- 本体解码回退重载后，插件重新挂载 DASH 独立音轨。隔离 libmpv 测试确认音频输出恢复。报告中的关闭邻格引发解码异常尚未复现。
+- 观看顺序侧栏支持从 B 站稍后再看删除视频，或仅从本机播放列表移除。后者按账号记住，自动连播会跳过该条。
+- 标签源码 `8079bb2e0f116cbb98e5d98d6b0f7a0fcddecf0c`，公开 ZIP 313299 字节，SHA-256 `af35a4d0bea72fe3eac0fe9918140db24297464f979bedd104f3a9214c97a30d`。公开附件已重新下载并与标签源码逐文件核对。 [下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.2/bili_watchlater-1.2.zip)
+- [Issue #121](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/121) · [develop #124](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/124) · [main #125](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/125) · [发布工作流](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/46454342691)
 
 ## 已发布 v1.1（2026-11-30）
 
@@ -16,15 +25,6 @@
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 310165 字节，SHA-256 `e5cd0732adb0bddee0287107cd48e63ce7b6e882755da3332b0b37c5a34f7505`。
 
 ## 待发布
-
-### 2026-11-30｜自定义布局选片、换格与滚动（待人工验收）
-
-- 自定义九格及十六格按当前实际布局显示选位图，空白区域右键可打开稍后再看。点播在自定义布局与有直播内容或未开播房间的格子互换时保留播放器，直播接管后恢复自己的状态徽章。
-- 网格分页一次补齐一行，鼠标滚轮跟随本体的滚轮灵敏度。隔离 Windows 窗口使用 255 条公开视频资料和 MCP 同序列对照，网格单次构建峰值从 163.4 ms 降到 17.9 ms，滚动事件间隔 P95 从 31.6 ms 降到 22.3 ms。报告者环境和人工手感待复测。
-- 本体解码回退重载后，插件重新挂载 DASH 独立音轨。隔离 Windows 实例主动触发 libmpv 解码回退，修复前选中音轨从 1 条降为 0，修复后恢复为 1 条并恢复音频输出。关闭邻格引发解码异常的现场条件仍待复测。
-- 观看顺序侧栏的卡片右键支持从 B 站稍后再看删除，或仅从本机播放列表移除。仅本机移除按账号记住，刷新列表和自动连播时跳过该条。
-- 基于正式 1.1 源码，候选包清单为 1.2。 [Issue #121](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/121)
-- 维护者已确认可准备发布。插件源码冻结在 `8079bb2e0f116cbb98e5d98d6b0f7a0fcddecf0c`，等待开发与发布分支集成。 [1.2 发布说明草稿](../releases/RELEASE-bili-watchlater-v1.2.md)
 
 ### 2026-11-19｜1.0正式发布准备
 
