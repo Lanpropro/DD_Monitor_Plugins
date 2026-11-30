@@ -37,6 +37,7 @@ class VodBinding:
         self.pending_seek = 0.0
         self.seek_issued = False
         self.pending_audio = ""
+        self.audio_session = None
         self.audio_attempts = 0
         self.strip = None
         self.card = None

@@ -322,12 +322,14 @@ class HostTests(unittest.TestCase):
                 menu.close()
         tile = mapped[5].target
         self.assertTrue(tile.isHidden())
-        self.tile = tile
-        binding = self.binding()
         stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
         workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
-        with patch('ddm.app.TilePlayer', return_value=Mock()), patch.object(workers.DanmakuRequest, 'start'):
-            self.plugin._inject_playback(binding, stream, 0)
+        playback = self.plugin.playback
+        with patch('ddm.app.TilePlayer', return_value=Mock()), \
+                patch.object(workers.VodResolveRequest, 'start'), patch.object(workers.DanmakuRequest, 'start'):
+            self.plugin._place_item_from_page(self.item, tile)
+            binding = self.plugin._bindings[self.item.bvid]
+            playback.on_vod_completed(binding.request_id, playback.account_generation, stream)
         self.assertFalse(tile.isHidden())
         self.assertIs(wall.pane_danmaku.cell_tiles()[5], tile)
         self.plugin._release_binding(binding, restart=False)
