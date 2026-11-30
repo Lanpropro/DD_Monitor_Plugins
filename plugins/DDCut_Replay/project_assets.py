@@ -4,13 +4,21 @@ from pathlib import Path
 from PySide6.QtCore import QDir, QFileInfo, QMimeData, QRectF, QSortFilterProxyModel, Qt, QUrl, Signal
 from PySide6.QtGui import QDrag, QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFileSystemModel, QGridLayout,
-                               QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QTreeView, QVBoxLayout, QWidget)
-from ddm.ui import ActionButton, HintLabel, TitleLabel
+                               QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QTreeView, QVBoxLayout, QWidget)
+from ddm.ui import ActionButton, HintLabel, SelectControl, TitleLabel
+from .emoji_stickers import EMOJI
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 from .graphic_text import draw_text
 
 MEDIA_SUFFIXES = frozenset('.mp4 .mkv .mov .ts .flv .webm .m3u8 .mp3 .wav .flac .m4a .aac .ogg .opus .png .jpg .jpeg .webp .gif'.split())
-EMOJI = '😀 😄 😂 😅 🥰 😎 🤔 😮 😭 😡 👍 👏 🙌 👀 💡 🎉 🔥 ⭐ ❤️ ✨'.split()
+STICKER_MIME = 'application/x-ddcut-emoji-sticker'
+
+
+def dragged_sticker(mime):
+    if not mime.hasFormat(STICKER_MIME):
+        return None
+    flag, _, text = bytes(mime.data(STICKER_MIME)).decode('utf-8', errors='replace').partition(':')
+    return (text, flag == '1') if flag in ('0', '1') and text in EMOJI else None
 
 
 def media_paths(paths):
@@ -149,6 +157,37 @@ class AssetTabs(QTabBar):
         return self.tabSizeHint(index)
 
 
+class StickerButton(ActionButton):
+    def __init__(self, text, choices):
+        super().__init__()
+        self.emoji = text
+        self.choices = choices
+        self.press = None
+
+    def mousePressEvent(self, event):
+        self.press = event.position() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.press = None
+        super().mouseReleaseEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self.press is None or not event.buttons() & Qt.LeftButton
+                or (event.position()-self.press).manhattanLength() < QApplication.startDragDistance()):
+            return super().mouseMoveEvent(event)
+        self.press = None
+        self.setDown(False)
+        mime = QMimeData()
+        mime.setData(STICKER_MIME, f'{int(self.choices.mode.currentData())}:{self.emoji}'.encode())
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        picture = self.icon().pixmap(56, 56)
+        drag.setPixmap(picture)
+        drag.setHotSpot(picture.rect().center())
+        drag.exec(Qt.CopyAction)
+
+
 class GraphicChoices(QWidget):
     def __init__(self, editor, *, stickers):
         super().__init__()
@@ -160,20 +199,25 @@ class GraphicChoices(QWidget):
         self.buttons = []
         self.columns = 0
         self.stretch_row = 0
-        self.add = None
-        if not stickers:
+        if stickers:
+            self.mode = SelectControl()
+            self.mode.setAccessibleName('Emoji 贴纸类型')
+            self.mode.addItem('静态 Emoji', False)
+            self.mode.addItem('动态 Emoji', True)
+            self.add = self.mode
+        else:
             self.add = ActionButton('添加文字')
             self.add.clicked.connect(editor.add_text)
         entries = [(value, None) for value in EMOJI] if stickers else TEXT_PRESETS
         for title, preset in entries:
-            button = ActionButton('')
+            button = StickerButton(title, self) if stickers else ActionButton('')
             button.setAccessibleName(f'添加 {title}')
-            button.setToolTip(f'添加 {title}')
+            button.setToolTip(f'点击添加 {title}，或拖到画面' if stickers else f'添加 {title}')
             if stickers:
                 image = emoji_image(title)
                 button.setMinimumHeight(36)
                 button.setIconSize(image.size().scaled(25, 25, Qt.KeepAspectRatio))
-                button.clicked.connect(lambda _=False, text=title: editor.add_emoji(text))
+                button.clicked.connect(lambda _=False, text=title: editor.add_emoji(text, dynamic=self.mode.currentData()))
             else:
                 image = QImage(144, 50, QImage.Format_ARGB32_Premultiplied)
                 image.fill(Qt.transparent)
@@ -200,9 +244,8 @@ class GraphicChoices(QWidget):
         self.grid.setRowStretch(self.stretch_row, 0)
         while self.grid.count():
             self.grid.takeAt(0)
-        offset = int(self.add is not None)
-        if self.add is not None:
-            self.grid.addWidget(self.add, 0, 0, 1, columns)
+        offset = 1
+        self.grid.addWidget(self.add, 0, 0, 1, columns)
         for index, button in enumerate(self.buttons):
             self.grid.addWidget(button, index//columns+offset, index%columns)
         self.stretch_row = offset + (len(self.buttons)+columns-1)//columns
@@ -254,6 +297,7 @@ class ExternalMaterialLibrary(QWidget):
         add = ActionButton('加入工程')
         add.clicked.connect(lambda: self.add_paths(self.tree.selectionModel().selectedRows()))
         box.addWidget(add)
+        self.picker = None
         saved = editor.hub.preferences.get('project_external_library', '')
         self.root = Path(saved) if saved else None
         if self.root and self.root.is_dir():
@@ -262,10 +306,26 @@ class ExternalMaterialLibrary(QWidget):
             self.tree.hide()
 
     def choose(self):
-        folder = QFileDialog.getExistingDirectory(self, '连接 Billfish 或本地素材库',
-                                                   str(self.root) if self.root else '')
-        if not folder:
+        if self.picker is not None:
+            self.picker.raise_()
+            self.picker.activateWindow()
             return
+        picker = QFileDialog(self)
+        picker.setOption(QFileDialog.DontUseNativeDialog)
+        picker.setOption(QFileDialog.ShowDirsOnly)
+        picker.setFileMode(QFileDialog.Directory)
+        picker.setWindowTitle('连接 Billfish 或本地素材库')
+        picker.setDirectory(str(self.root) if self.root else QDir.homePath())
+        picker.setAttribute(Qt.WA_DeleteOnClose)
+        picker.fileSelected.connect(self.connect_folder)
+        picker.finished.connect(self.picker_finished)
+        self.picker = picker
+        picker.open()
+
+    def picker_finished(self):
+        self.picker = None
+
+    def connect_folder(self, folder):
         path = Path(folder)
         if path.name.casefold() == '.bf':
             self.editor.show_status('请选择素材库的根文件夹。')

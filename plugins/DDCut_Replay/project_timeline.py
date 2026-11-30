@@ -2,7 +2,7 @@
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from ddm import theme
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
@@ -10,7 +10,7 @@ from .project_assets import accept_file_reference
 from .project_tools import ProjectToolButton
 from .subtitles import placed_cues
 from .timeline import timecode
-from .review_timeline import WHEEL_MODIFIERS, timeline_wheel_modifier
+from .review_timeline import WHEEL_MODIFIERS, audio_waveform_path, timeline_wheel_modifier
 
 HEADER_WIDTH = 84
 RULER_HEIGHT = 30
@@ -241,20 +241,16 @@ class ProjectTimeline(QWidget):
             wave = QColor(theme.qcolor(color))
             wave.setAlpha(175)
             if kind == 'audio':
-                center = rect.top() + 20 + (rect.height()-22)/2
-                height = max(1, (rect.height()-24)/2)
-                left, right = ceil(max(rect.left(), canvas.left())), ceil(min(rect.right(), canvas.right()))
-                path = QPainterPath()
-                step = item['speed'] * len(peaks) / (max(.001, info['duration']) * self.scale)
-                for x in range(left, right):
-                    offset = item['in']*len(peaks)/max(.001, info['duration']) + (x-rect.left())*step
-                    begin = min(len(peaks)-1, max(0, int(offset)))
-                    end = min(len(peaks), max(begin+1, ceil(offset+step)))
-                    amplitude = max(peaks[begin:end])*height
-                    path.moveTo(x, center-amplitude)
-                    path.lineTo(x, center+amplitude)
-                painter.setPen(QPen(wave, 1))
-                painter.drawPath(path)
+                lane = rect.adjusted(1, 17, -1, -2).intersected(canvas)
+                rate = len(peaks) / max(.001, info['duration'])
+                pixels = self.scale / (item['speed'] * rate)
+                origin = rect.left() - item['in'] * rate * pixels
+                first = max(0, floor((lane.left() - origin) / pixels))
+                last = min(len(peaks), ceil((lane.right() - origin) / pixels))
+                painter.setClipRect(lane)
+                painter.fillPath(audio_waveform_path(peaks, lane, first, last,
+                                                    lambda index: origin + index * pixels),
+                                 theme.qcolor(theme.ACCENT))
             else:
                 painter.setPen(wave)
                 for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):
@@ -355,6 +351,7 @@ class ProjectTimeline(QWidget):
             return
         hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
         if hit is None:
+            self.selected.emit('')
             self.scrub(event)
             return
         item, start, end, rect, main = hit

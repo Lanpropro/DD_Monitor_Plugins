@@ -20,6 +20,24 @@ def timeline_wheel_modifier(preferences, action):
     return WHEEL_DEFAULTS[action]
 
 
+def audio_waveform_path(peaks, lane, first, last, to_x):
+    baseline = lane.bottom() - 1
+    path = QPainterPath()
+    if first >= last:
+        return path
+    # Combine samples narrower than a pixel so dense timelines preserve peaks.
+    step = max(1, int(1 / max(.000001, to_x(first + 1) - to_x(first))))
+    path.moveTo(to_x(first), baseline)
+    for index in range(first, last, step):
+        stop = min(last, index + step)
+        height = max(.75, max(peaks[index:stop]) * (lane.height() - 4))
+        path.lineTo(to_x(index), baseline - height)
+        path.lineTo(to_x(stop), baseline - height)
+    path.lineTo(to_x(last), baseline)
+    path.closeSubpath()
+    return path
+
+
 class ReviewTimeline(HomeTimeline):
     MIN_ZOOM = .5
     endpointDragFinished = Signal()
@@ -262,17 +280,9 @@ class ReviewTimeline(HomeTimeline):
             rate = len(self.waveform) / self.duration
             first = max(0, int(self.view_start * rate))
             last = min(len(self.waveform), int((self.view_start + self.span) * rate) + 2)
-            baseline = lane.bottom() - 1
-            path = QPainterPath()
-            path.moveTo(self.x_for(first / rate), baseline)
-            for index in range(first, last):
-                x = self.x_for(index / rate)
-                height = max(.75, self.waveform[index] * (lane.height() - 4))
-                path.lineTo(x, baseline - height)
-                path.lineTo(self.x_for((index + 1) / rate), baseline - height)
-            path.lineTo(self.x_for(last / rate), baseline)
-            path.closeSubpath()
-            self.waveform_key, self.waveform_path = key, path
+            self.waveform_path = audio_waveform_path(self.waveform, lane, first, last,
+                                                    lambda index: self.x_for(index / rate))
+            self.waveform_key = key
         painter.save()
         painter.setClipRect(lane)
         painter.fillPath(self.waveform_path, accent)

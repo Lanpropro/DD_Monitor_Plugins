@@ -5,6 +5,7 @@ import re
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QTransform
 from .project import placed_layers
+from .project_assets import STICKER_MIME, dragged_sticker
 from .graphic_geometry import geometry
 
 
@@ -22,6 +23,7 @@ class ProjectStage(QObject):
         self.signature = None
         self.visible = False
         self.preview.setMouseTracking(True)
+        self.preview.setAcceptDrops(True)
         self.preview.setFocusPolicy(Qt.StrongFocus)
         self.preview.installEventFilter(self)
         self.nativeInput.connect(self.native_input, Qt.QueuedConnection)
@@ -57,12 +59,12 @@ class ProjectStage(QObject):
         for key in self.native_keys:
             self.core.unregister_key_binding(key)
         self.native_keys.clear()
-        for action in ('project_play', 'project_undo', 'project_redo', 'project_split'):
+        for action in self.editor.shortcut_actions:
             portable = keyboard.sequence(action).toString(QKeySequence.PortableText)
-            if not re.fullmatch(r'(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:Space|[A-Z0-9])', portable):
+            if not re.fullmatch(r'(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:Space|Del|[A-Z0-9=-])', portable):
                 continue
             parts = portable.split('+')
-            parts[-1] = 'SPACE' if parts[-1] == 'Space' else parts[-1].lower()
+            parts[-1] = {'Space': 'SPACE', 'Del': 'DEL'}.get(parts[-1], parts[-1].lower())
             key = '+'.join(parts)
             core = self.core
             def pressed(state, *_, action=action, core=core):
@@ -109,34 +111,60 @@ class ProjectStage(QObject):
     def native_input(self, core, action, point):
         if core is not self.preview.core:
             return
-        if action == 'project_play':
-            self.editor.toggle_play()
-        elif action == 'project_undo' or action == 'project_redo':
-            self.editor.history(action == 'project_redo')
-        elif action == 'project_split':
-            self.editor.split()
+        if callback := self.editor.shortcut_actions.get(action):
+            callback()
         elif action in ('ESC', 'cancel'):
-            self.editor.timeline.set_cut_mode(False)
+            if action == 'ESC':
+                self.editor.timeline.set_cut_mode(False)
             self.cancel()
         elif action in ('LEFT', 'RIGHT', 'UP', 'DOWN'):
             self.nudge(action)
         elif point:
             self.pointer(action, QPointF(point.get('x', 0), point.get('y', 0)))
 
+    def picture_point(self, point):
+        dimensions = self.preview.core.osd_dimensions if self.preview.core else None
+        if not dimensions:
+            return point
+        return QPointF(point.x()*dimensions.get('w', self.preview.width())/max(1, self.preview.width()),
+                       point.y()*dimensions.get('h', self.preview.height())/max(1, self.preview.height()))
+
+    def sticker_drop(self, event):
+        sticker = dragged_sticker(event.mimeData())
+        if self.editor.document is None or not sticker or not event.possibleActions() & Qt.CopyAction:
+            event.ignore()
+            return
+        if event.type() == QEvent.DragEnter:
+            # Accept the drag stream so it can move from the letterbox onto the picture.
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            return
+        frame, point = self.frame(), self.picture_point(event.position())
+        if not frame.contains(point):
+            event.ignore()
+            return
+        if event.type() == QEvent.Drop:
+            center = ((point.x()-frame.left())/frame.width(), (point.y()-frame.top())/frame.height())
+            if not self.editor.add_emoji(sticker[0], dynamic=sticker[1], center=center):
+                event.ignore()
+                return
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
     def eventFilter(self, watched, event):
+        if (event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop)
+                and event.mimeData().hasFormat(STICKER_MIME)):
+            self.sticker_drop(event)
+            return True
         kinds = {QEvent.MouseButtonPress: 'down', QEvent.MouseMove: 'move', QEvent.MouseButtonRelease: 'up',
                  QEvent.MouseButtonDblClick: 'edit'}
         if event.type() in kinds and (event.type() == QEvent.MouseMove or event.button() == Qt.LeftButton):
-            point = event.position()
-            if self.preview.core:
-                dimensions = self.preview.core.osd_dimensions or {}
-                point = QPointF(point.x()*dimensions.get('w', self.preview.width())/max(1, self.preview.width()),
-                                point.y()*dimensions.get('h', self.preview.height())/max(1, self.preview.height()))
-            self.pointer(kinds[event.type()], point)
+            self.pointer(kinds[event.type()], self.picture_point(event.position()))
             return True
         if event.type() == QEvent.KeyPress:
             keys = {Qt.Key_Left: 'LEFT', Qt.Key_Right: 'RIGHT', Qt.Key_Up: 'UP', Qt.Key_Down: 'DOWN'}
             if event.key() == Qt.Key_Escape:
+                self.editor.timeline.set_cut_mode(False)
                 self.cancel()
                 return True
             if event.key() in keys:

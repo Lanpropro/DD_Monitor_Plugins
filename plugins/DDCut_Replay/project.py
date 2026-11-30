@@ -308,6 +308,10 @@ def validate(project):
         if layer['kind'] == 'text' and 'text_style' in layer:
             from .graphic_style import validate_style
             validate_style(layer['text_style'])
+        if 'sticker_motion' in layer:
+            from .emoji_stickers import MOTIONS
+            if layer['kind'] != 'image' or layer['sticker_motion'] not in MOTIONS.values():
+                raise ValueError('动态贴纸样式无效')
         if layer['kind'] == 'image' and not isinstance(layer.get('flip', False), bool):
             raise ValueError('贴纸翻转开关无效')
         if layer['kind'] in ('audio', 'video'):

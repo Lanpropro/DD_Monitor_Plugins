@@ -17,10 +17,10 @@ from unittest.mock import Mock, patch
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QWheelEvent
-from PySide6.QtWidgets import QFileDialog, QMainWindow
+from PySide6.QtWidgets import QFileDialog, QLineEdit, QMainWindow
 from PySide6.QtTest import QTest
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
-from ddcut_ranges_test.project_assets import RecordingPicker, TEXT_PRESETS, media_paths
+from ddcut_ranges_test.project_assets import RecordingPicker, STICKER_MIME, TEXT_PRESETS, media_paths
 from ddcut_ranges_test.project_transcription import REQUIRED, apply_transcript, transcribe_project
 
 project = importlib.import_module('ddcut_ranges_test.project')
@@ -380,7 +380,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(project.read_project(path)['extra_tracks'], {'visual': [visual], 'audio': [audio]})
                 self.assertEqual([editor.inspector_tabs.tabText(i) for i in range(editor.inspector_tabs.count())],
                                  ['属性', '字幕', '工程'])
-                self.assertEqual(editor.right_tabs.currentIndex(), 2)
+                self.assertEqual(editor.right_tabs.currentIndex(), 1)
                 editor.inspector_tabs.setCurrentIndex(1)
                 self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
                 editor.materials_minimize.click()
@@ -763,7 +763,16 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 until(lambda: not editor.preview_dirty and str(self.red) in editor.timeline.waveforms)
                 self.assertTrue(editor.timeline.waveforms[str(self.red)])
                 self.assertGreater(timeline_module.ROW_HEIGHT, 46)
+                self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
+                editor.select_item(audio)
+                self.assertTrue(editor.sound_card.isVisible())
+                self.assertFalse(editor.clip_card.isVisible())
+                self.assertFalse(editor.fields['at'].isVisible())
+                editor.more_button.click()
+                self.assertTrue(editor.fields['at'].isVisible())
+                editor.more_button.click()
                 editor.select_item(video)
+                self.assertTrue(editor.clip_card.isVisible() and editor.apply_button.isVisible())
                 editor.seek(1.25)
                 until(lambda: not editor.preview_dirty)
                 runtime = editor.runtime
@@ -802,6 +811,14 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 self.assertFalse(timeline.cut_mode or editor.split_button.isChecked())
 
                 if args.native:
+                    editor.preview.core.command('keypress', 'c')
+                    until(lambda: timeline.cut_mode)
+                    editor.preview.core.command('keypress', 'v')
+                    until(lambda: not timeline.cut_mode)
+                    editor.preview.core.command('keypress', 'n')
+                    until(lambda: not editor.snap.isChecked())
+                    editor.preview.core.command('keypress', 'n')
+                    until(lambda: editor.snap.isChecked())
                     editor.preview.core.command('keypress', 'Ctrl+z')
                     until(lambda: len(doc.data['layers']) == 2)
                     editor.preview.core.command('keypress', 'SPACE')
@@ -831,9 +848,19 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 shutil.copyfile(self.image, child/'sticker.png')
                 shutil.copyfile(self.image, folder/'.bf'/'thumbnail.png')
                 library = editor.external_library
-                with patch.object(QFileDialog, 'getExistingDirectory', return_value=str(folder)):
-                    editor.connect_library()
+                editor.connect_library()
                 self.assertIs(editor.asset_pages.currentWidget(), library)
+                picker = library.picker
+                self.assertTrue(picker.testOption(QFileDialog.DontUseNativeDialog))
+                self.assertTrue(picker.isVisible())
+                ticks = []
+                QTimer.singleShot(0, lambda: ticks.append(True))
+                until(lambda: bool(ticks))
+                picker.setDirectory(str(folder))
+                app.processEvents()
+                picker.findChild(QLineEdit, 'fileNameEdit').clear()
+                picker.accept()
+                until(lambda: library.picker is None)
                 self.assertEqual(library.root, folder)
                 until(lambda: library.filter.rowCount(library.tree.rootIndex()) == 1)
                 parent = QPersistentModelIndex(library.filter.index(0, 0, library.tree.rootIndex()))
@@ -855,6 +882,35 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                     self.assertTrue(all(button.geometry().right() < choices.width() for button in choices.buttons))
                     self.assertGreater(choices.buttons[-1].y(), choices.buttons[0].y())
 
+                editor.asset_tabs.setCurrentIndex(1)
+                stickers = editor.asset_pages.currentWidget().widget()
+                stickers.mode.setCurrentIndex(1)
+                self.assertTrue(stickers.mode.currentData())
+                editor.seek(1.25)
+                until(lambda: not editor.preview_dirty)
+                frame = editor.stage.frame()
+                native_size = editor.preview.core.osd_dimensions or {}
+                drop_point = QPoint(round((frame.left()+frame.width()*.68)*editor.preview.width()
+                                          /native_size.get('w', editor.preview.width())),
+                                    round((frame.top()+frame.height()*.40)*editor.preview.height()
+                                          /native_size.get('h', editor.preview.height())))
+                mime = QMimeData()
+                mime.setData(STICKER_MIME, '1:😀'.encode())
+                enter = QDragEnterEvent(drop_point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                drop = QDropEvent(QPointF(drop_point), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                app.sendEvent(editor.preview, enter)
+                app.sendEvent(editor.preview, drop)
+                self.assertTrue(enter.isAccepted() and drop.isAccepted())
+                item = editor.selected()[0]
+                self.assertEqual(item['sticker_motion'], 'bounce')
+                self.assertAlmostEqual(item['x']+item['w']/2, .68, delta=.02)
+                self.assertAlmostEqual(item['y']+item['h']/2, .40, delta=.02)
+                self.assertGreater(item['track'], 1)
+                editor.history(False)
+                self.assertFalse(any(row['kind'] == 'image' for row in doc.data['layers']))
+                editor.history(True)
+                self.assertTrue(any(row.get('sticker_motion') == 'bounce' for row in project.read_project(doc.path)['layers']))
+
                 editor.inspector_tabs.setCurrentIndex(1)
                 panel = editor.subtitle_panel
                 self.assertTrue(panel.auto_button.isEnabled())
@@ -874,6 +930,35 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 host.close()
                 host.deleteLater()
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_new_toolbar_defaults_preserve_existing_shortcuts(self):
+        from ddcut_ranges_test.shortcut_bindings import sequence
+        preferences = {'keyboard_shortcuts': {'project_split': 'C'}}
+        self.assertEqual(sequence(preferences, 'project_split').toString(), 'C')
+        self.assertTrue(sequence(preferences, 'project_knife').isEmpty())
+        self.assertEqual(sequence({}, 'project_knife').toString(), 'C')
+
+    def test_dynamic_stickers_keep_phase_across_export(self):
+        from ddcut_ranges_test.emoji_stickers import EMOJI, MOTIONS, sticker_pose
+        self.assertEqual(set(EMOJI), set(MOTIONS))
+        self.assertTrue(all(sticker_pose(name, .38) != sticker_pose(name, 0) for name in set(MOTIONS.values())))
+        data = project.new_project(free_tracks=True)
+        data.update(render={'width': 320, 'height': 180, 'fps': 25})
+        data['media'][str(self.image)] = deepcopy(self.media_info[str(self.image)])
+        project.place_media(data, str(self.image), 0, 2)
+        data['layers'][0].update(x=.35, y=.35, w=.25, h=.25, duration=1, sticker_motion='bounce')
+        graphics = engine.ProjectGraphics(data, 320, 180)
+        def top_green(image):
+            return next(y for y in range(image.height()) if image.pixelColor(148, y).green() > 150)
+        difference = top_green(graphics.frame_at(.01))-top_green(graphics.frame_at(.36))
+        self.assertGreater(difference, 6)
+        output = self.root/'dynamic-sticker.mp4'
+        engine.render_project(media.Job('emoji motion', 'test'), ffmpeg, data, output, self.root/'work')
+        def exported(stamp):
+            frame = self.root/f'motion-{stamp}.png'
+            run(ffmpeg, '-v', 'error', '-ss', str(stamp), '-i', output, '-frames:v', '1', str(frame))
+            return QImage(str(frame))
+        self.assertAlmostEqual(top_green(exported(0))-top_green(exported(.36)), difference, delta=2)
 
     def test_independent_tracks_migrate_save_and_export(self):
         from ddcut_ranges_test.subtitles import placed_cues, set_cue

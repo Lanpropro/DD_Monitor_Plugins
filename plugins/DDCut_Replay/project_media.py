@@ -18,6 +18,7 @@ from .project import duration, placed_clips, placed_layers, project_has_content,
 from .subtitles import placed_cues
 from .subtitle_render import SubtitleGraphics
 from .subtitle_srt import srt_text
+from .emoji_stickers import sticker_pose
 from .graphic_style import TEXT_DEFAULTS
 from .graphic_text import draw_text
 
@@ -117,7 +118,13 @@ class ProjectGraphics:
             rect = QRectF(item['x'] * self.width, item['y'] * self.height,
                           item['w'] * self.width, item['h'] * self.height)
             painter.translate(rect.center())
-            painter.rotate(item.get('rotation', 0))
+            turn = item.get('rotation', 0)
+            if motion := item.get('sticker_motion'):
+                offset, scale, spin = sticker_pose(motion, stamp-start+item.get('in', 0))
+                painter.translate(0, rect.height()*offset)
+                painter.scale(scale, scale)
+                turn += spin
+            painter.rotate(turn)
             if item['kind'] == 'text' and 'text_style' in item:
                 rect = QRectF(-rect.width()/2, -rect.height()/2, rect.width(), rect.height())
             else:
