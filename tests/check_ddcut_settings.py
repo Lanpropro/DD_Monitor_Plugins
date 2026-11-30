@@ -389,9 +389,13 @@ class SettingsTests(unittest.TestCase):
         try:
             view.home.plugin_settings.click()
             dialog = view.findChild(QDialog, 'replayPluginSettings')
+            self.assertIsNone(dialog.shortcut_options)
             dialog.navigation.setCurrentRow(3)
             dialog.subnavigation.setCurrentRow(2)
             page = dialog.settings_pages.currentWidget()
+            dialog.subnavigation.setCurrentRow(1)
+            dialog.subnavigation.setCurrentRow(2)
+            self.assertIs(dialog.settings_pages.currentWidget(), page)
             self.assertEqual(dialog.subnavigation.currentItem().text(), '快捷键')
             edit = page.edits['mark']
             self.assertEqual(edit.objectName(), 'ShortcutEdit')

@@ -46,6 +46,7 @@ class HomeSettings(SettingsWindow):
         self._island_follow = NativeIslandFollow() if QApplication.platformName() == 'windows' else None
         self.navigation = self.navigation_island.rail
         self.recording_options = None
+        self.shortcut_options = None
 
         window, window_rows = self.make_page('独立窗口')
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
@@ -165,11 +166,8 @@ class HomeSettings(SettingsWindow):
         view.review_source_changed.connect(self.sync_material_options)
         self.sync_material_options()
 
-        shortcuts = ShortcutSettings(view.keyboard, view.timeline)
         review.body.addStretch(1)
         self.settings_pages.addWidget(review)
-        shortcuts.body.addStretch(1)
-        self.settings_pages.addWidget(shortcuts)
         project = self.make_workflow_page('剪辑工程', '画幅、轨道和导出参数在各自的工程中调整。', view.open_recent_project)
         cover = self.make_workflow_page('封面制作', '画布、图层和导出格式在封面制作中调整。', view.open_cover)
 
@@ -182,7 +180,7 @@ class HomeSettings(SettingsWindow):
                                      ('封面制作', ICONS['appearance'], cover))),
             ('通用', PATHS['settings'], (('独立窗口', PATHS['pip'], window),
                                        ('外观', ICONS['appearance'], backdrop),
-                                       ('快捷键', ICONS['shortcuts'], shortcuts))),
+                                       ('快捷键', ICONS['shortcuts'], None))),
         )
         self.last_subpage = [0] * len(self.catalog)
         self.navigation.fill(self.catalog)
@@ -275,6 +273,12 @@ class HomeSettings(SettingsWindow):
                 self.settings_pages.addWidget(self.recording_options)
             widget = self.recording_options
             widget.select_section(index)
+        elif widget is None and subpage == '快捷键':
+            if self.shortcut_options is None:
+                self.shortcut_options = ShortcutSettings(self.view.keyboard, self.view.timeline)
+                self.shortcut_options.body.addStretch(1)
+                self.settings_pages.addWidget(self.shortcut_options)
+            widget = self.shortcut_options
         self.settings_pages.show_page(self.settings_pages.indexOf(widget), animate=bool(QApplication.mouseButtons()))
         self.window_header.breadcrumb.setText(f'插件设置  ›  {title}  ›  {subpage}')
 
