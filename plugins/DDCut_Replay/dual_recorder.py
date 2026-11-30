@@ -27,7 +27,7 @@ class DualRecordingSession(RecordingSession):
         return self.clip.can_add_live_marker()
 
     def add_live_marker(self, timestamp):
-        self.clip.add_live_marker(timestamp)
+        return self.clip.add_live_marker(timestamp)
 
     def _sync_clip(self):
         self.clip.process = self.process

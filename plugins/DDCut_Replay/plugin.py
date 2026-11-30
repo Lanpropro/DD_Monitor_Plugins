@@ -91,7 +91,7 @@ class DDCutReplay(api.Plugin):
             register_control = getattr(context, 'register_tile_control', None)
             if register_control is not None:
                 from .live_marker_control import LiveMarkerControls
-                self.live_marker_controls = LiveMarkerControls(context.notify, self.live_markers_enabled())
+                self.live_marker_controls = LiveMarkerControls(self.hub.preferences, self.live_markers_enabled())
                 register_control('live-marker', self.live_marker_controls.make_control)
             set_entry_shortcut(action, sequence(self.hub.preferences, 'open'))
             from .rtmp_inputs import RtmpInputs, InputRecordingService

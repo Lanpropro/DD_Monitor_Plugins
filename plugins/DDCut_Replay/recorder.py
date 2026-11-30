@@ -51,6 +51,7 @@ class ReplayRecordingSession(RecordingSession):
 
     def add_live_marker(self, timestamp):
         self._live_marker_times.append(timestamp)
+        return len(self._live_marker_times)
 
     @property
     def wants_danmaku(self):

@@ -5,6 +5,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 
 GROUPS = (
     ('插件入口', (('open', '打开或关闭录制与切片', 'Ctrl+Shift+R'),)),
+    ('直播录制', (('live_mark', '在鼠标所在的直播格子添加标记', 'P'),)),
     ('快捷回看与素材预览', (
         ('play', '播放／暂停', 'Space'),
         ('mark', '添加标记', 'M'), ('in', '设置入点', 'I'), ('out', '设置出点', 'O'),

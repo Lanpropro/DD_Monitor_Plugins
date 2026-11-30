@@ -62,8 +62,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-dual-av1-') as temporary:
     recorder=recording.RecordingManager(settings)
     host=SimpleNamespace(recorder=recorder,capture_control=SimpleNamespace(),wall=SimpleNamespace(tiles=[tile]))
     service=RecordingService(SimpleNamespace(window=host,_active=True))
-    notices = []
-    controls = LiveMarkerControls(notices.append, enabled=True)
+    controls = LiveMarkerControls({}, enabled=True)
     widget_context = TileControlContext(QWidget(), tile.room, lambda: None)
     mark = controls.make_control(widget_context)
     clip,dual=configured_backends(dict(directory=str(root/'clips'),segment_seconds=1,danmaku=False), controls)
@@ -82,8 +81,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-dual-av1-') as temporary:
             assert all(Path(row['init']).is_file() for row in info['segments'])
             controls.sync()
             assert not mark.widget.isHidden()
-            mark.widget.click()
-            assert notices == ['已添加切片录制标记']
+            assert controls.mark(mark.room) == 1
             snapshot=service.snapshot(str(id(tile)),session.session_id)
             assert all(Path(path).is_relative_to(root/'clips') for path in snapshot['parts'])
             service.release(snapshot['lease'])

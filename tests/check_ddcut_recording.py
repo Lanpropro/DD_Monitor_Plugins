@@ -25,9 +25,11 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
+from PySide6.QtWidgets import QApplication, QLineEdit, QMainWindow, QToolTip, QWidget
+from ddm.app_shortcuts import AppShortcuts
 from ddm.plugins import PluginContext, PluginManager
 from ddm.recording import RecordingManager, RecordingSession, input_args
 from ddm.capture_control import CaptureControl
@@ -41,6 +43,7 @@ spec.loader.exec_module(module)
 media = sys.modules[spec.name + '.media']
 ui = sys.modules[spec.name + '.workspace']
 markers = sys.modules[spec.name + '.live_markers']
+keyboard = sys.modules[spec.name + '.shortcut_bindings']
 APP = QApplication.instance() or QApplication([])
 FFMPEG = shutil.which('ffmpeg')
 
@@ -103,12 +106,17 @@ class RecordingTests(unittest.TestCase):
                     host._pending_capture = {}
                     host._recording_enabled = lambda: True
                     host._start_capture = host.capture_control.start_capture
+                    host._fullscreen_tile = None
+                    host.shortcuts = {}
                     manager = PluginManager(plugins_dir=str(root / 'no-plugins'), enabled=[])
                     manager.window = host
                     context = PluginContext(manager, 'ddcut_replay')
                     plugin = module.DDCutReplay()
                     live = LiveTile(tile.room)
                     other = LiveTile({**tile.room, 'platform': 'other'})
+                    host._tile_under_cursor = lambda: live
+                    shortcuts = AppShortcuts(host)
+                    APP.installEventFilter(shortcuts)
                     for grid_tile in (live, other):
                         grid_tile.resize(900, 350)
                         grid_tile.show()
@@ -145,9 +153,36 @@ class RecordingTests(unittest.TestCase):
                             panel.live_markers.setChecked(True)
                             self.assertTrue(mark.isVisible())
                             self.assertTrue(other_mark.isHidden())
-                            with patch.object(plugin.live_marker_controls, 'notify') as notify:
+                            bar = live.bottom.layout()
+                            self.assertEqual(mark.objectName(), 'TileCtrl')
+                            self.assertEqual(mark.size(), live.danmaku_settings_button.size())
+                            group = mark.parentWidget().parentWidget()
+                            self.assertEqual(bar.indexOf(group), bar.indexOf(live.danmaku_settings_button) + 1)
+                            self.assertEqual(bar.indexOf(group), bar.indexOf(live.recording_button) - 1)
+                            self.assertIn(group, live.bottom.contrast_groups[1])
+                            APP.setActiveWindow(live)
+                            with patch.object(QToolTip, 'showText') as feedback:
                                 QTest.mouseClick(mark, Qt.LeftButton)
-                                notify.assert_called_once_with('已添加切片录制标记')
+                                QTest.keyClick(live, Qt.Key_P)
+                                repeat = QKeyEvent(QEvent.KeyPress, Qt.Key_P, Qt.NoModifier, 'p', True)
+                                APP.sendEvent(live, repeat)
+                                self.assertEqual([call.args[1] for call in feedback.call_args_list],
+                                                 ['已添加标记 1', '已添加标记 2'])
+                                self.assertTrue(all(call.args[2] is mark for call in feedback.call_args_list))
+                                editor = QLineEdit(live)
+                                editor.show()
+                                editor.setFocus()
+                                QTest.keyClick(editor, Qt.Key_P)
+                                self.assertEqual(editor.text(), 'p')
+                                self.assertEqual(feedback.call_count, 2)
+                                editor.hide()
+                                bindings = keyboard.ShortcutBindings(plugin.hub.preferences, plugin.hub.save)
+                                bindings.set_sequence('live_mark', QKeySequence('K'))
+                                QTest.keyClick(live, Qt.Key_P)
+                                QTest.keyClick(live, Qt.Key_M)
+                                self.assertEqual(feedback.call_count, 2)
+                                QTest.keyClick(live, Qt.Key_K)
+                                self.assertEqual(feedback.call_args.args[1], '已添加标记 3')
                             panel.live_markers.setChecked(False)
                             self.assertTrue(mark.isHidden())
                             panel.live_markers.setChecked(True)
@@ -226,9 +261,9 @@ class RecordingTests(unittest.TestCase):
                                     self.assertIsNone(view.live_source)
                                     self.assertEqual(view.current['path'], old_path)
                                     self.assertTrue(json.loads(Path(old_path).with_name('recording.json').read_text(encoding='utf-8'))['complete'])
-                                    self.assertEqual(len(view.timeline.markers), 1)
+                                    self.assertEqual(len(view.timeline.markers), 3)
                                     plugin.poll()
-                                    self.assertEqual(len(view.timeline.markers), 1)
+                                    self.assertEqual(len(view.timeline.markers), 3)
                                     self.assertFalse(host.recorder.save_replay(tile))
                                     self.assertFalse(list((root / fmt / 'replays').glob('*')))
                             plugin.on_unload()
@@ -243,14 +278,17 @@ class RecordingTests(unittest.TestCase):
                             self.assertIn('#EXT-X-ENDLIST', vod_text)
                             self.assertGreater(saved['duration'], first['duration'])
                             self.assertTrue(all(Path(p['path']).is_file() for p in saved['segments']))
-                            recorded, = saved['recorded_markers']
-                            self.assertEqual(recorded['title'], '直播标记 1')
-                            self.assertGreater(recorded['time'], 0)
-                            self.assertLessEqual(recorded['time'], saved['duration'])
+                            recorded = saved['recorded_markers']
+                            self.assertEqual([mark['title'] for mark in recorded],
+                                             ['直播标记 1', '直播标记 2', '直播标记 3'])
+                            for mark in recorded:
+                                self.assertGreater(mark['time'], 0)
+                                self.assertLessEqual(mark['time'], saved['duration'])
                             scanned = media.scan_directory(media.Job('scan', 'scan'), root / fmt)
                             entry = next(item for item in scanned if item['path'] == first['path'])
-                            self.assertEqual(entry['recorded_markers'], [recorded])
+                            self.assertEqual(entry['recorded_markers'], recorded)
                         finally:
+                            APP.removeEventFilter(shortcuts)
                             host.recorder.shutdown()
                             if plugin.timer and plugin.timer.isActive():
                                 plugin.on_unload()
