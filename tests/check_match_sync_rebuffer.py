@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 def check(app, host, module):
@@ -32,6 +32,27 @@ def check(app, host, module):
             shifts={'1':0.,'2':-2.5}
             before=dict(viewer.alignment.lags)
             with patch.object(module.time,'monotonic',return_value=100.):
+                with patch.object(history, 'bounds_at', wraps=history.bounds_at) as lookup:
+                    assert viewer._recover_clock(115., shifts) == 115.
+                    assert lookup.call_args_list == [call(115.)], lookup.call_args_list
+                    lookup.reset_mock()
+                    viewer.offset_repositioning = True
+                    with patch.object(viewer, 'offset_target', '1'):
+                        assert viewer._recover_clock(99., shifts) == 100.1
+                    assert lookup.call_args_list == [call(99.), call(100.1)]
+
+                replacement = History()
+                replacement.start, replacement.end = 140., 170.
+
+                def reconnect(_position):
+                    main.decoder.history = replacement
+                    return history.bounds()
+
+                with patch.object(main.decoder, 'history', history), patch.object(history, 'bounds_at', side_effect=reconnect), \
+                        patch.object(replacement, 'bounds_at', wraps=replacement.bounds_at) as lookup:
+                    assert viewer._recover_clock(115., shifts) == 164.
+                    lookup.assert_called_once_with(115.)
+
                 held=viewer._recover_clock(129.96,shifts)
                 assert viewer.sync_waiting and abs(held-129.95)<1e-8
                 for available in (.35,.5,1.,3.,5.9):
@@ -59,6 +80,7 @@ def check(app, host, module):
                 main.paused=True
                 assert viewer._recover_clock(500.,shifts)==500.
             return dict(passed=True,media_playback=False,safety_reserve_before_resume=True,
+                        single_live_lookup=True, reposition_rechecked=True, reconnect_rechecked=True,
                         small_capacity_resumes=True,manual_offsets_preserved=True,
                         same_history_preserved=True,pause_preserved=True)
         finally:
