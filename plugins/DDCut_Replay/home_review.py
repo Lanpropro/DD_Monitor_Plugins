@@ -195,7 +195,7 @@ class ReviewToolButton(NavigationButton):
     def _paint_icon(self, painter):
         if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
                              'chat', 'speaker', 'speaker_muted', 'clear_all', 'zoom_in', 'zoom_out', 'zoom_fit',
-                             'move_up', 'move_down', 'range_saved', 'save_range'):
+                             'move_up', 'move_down', 'range_saved', 'save_range', 'cut'):
             return super()._paint_icon(painter)
         color = icon_color(self)
         if self.kind in ('skip_back', 'skip_forward'):
@@ -223,6 +223,11 @@ class ReviewToolButton(NavigationButton):
             painter.drawRoundedRect(QRectF(-7, -7, 14, 14), 2, 2)
             painter.drawPolyline(QPolygonF([QPointF(-4, 5), QPointF(-4, 0), QPointF(4, 0), QPointF(4, 5)]))
             painter.drawLine(QPointF(2, -6), QPointF(2, -3))
+        elif self.kind == 'cut':
+            painter.drawEllipse(QPointF(-5, -4.5), 2.5, 2.5)
+            painter.drawEllipse(QPointF(-5, 4.5), 2.5, 2.5)
+            painter.drawLine(QPointF(-3, -3), QPointF(7, 6))
+            painter.drawLine(QPointF(-3, 3), QPointF(7, -6))
         elif self.kind in ('zoom_in', 'zoom_out'):
             painter.drawEllipse(QRectF(-7, -7, 11, 11))
             painter.drawLine(QPointF(2.5, 2.5), QPointF(7.5, 7.5))

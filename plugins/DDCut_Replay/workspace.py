@@ -431,7 +431,7 @@ class Workspace(QWidget):
 
         # The host's light-mode primary-button rule otherwise makes disabled
         # labels white on the disabled white background.
-        for primary in (self.open_button, self.export_button):
+        for primary in (self.open_button, self.review_project):
             primary.setStyleSheet(f'QPushButton#PrimaryButton[updateAction="true"]:disabled {{color: {theme.TEXT3};}}')
 
     def page(self, name):
@@ -770,15 +770,14 @@ class Workspace(QWidget):
         self.inspector_scroll = inspector_page(inspector)
         tools.addTab(self.inspector_scroll, '选区')
         inspector_actions = QHBoxLayout()
-        self.review_project = HomeReview.add_button(inspector_actions, '新建工程', 'open_folder', self.project_from_ranges)
+        self.export_button = HomeReview.add_button(inspector_actions, '生成切片…', 'cut', self.open_cut_export)
+        self.export_button.setEnabled(False)
+        self.review_project = button('新建工程', self.project_from_ranges, inspector_actions)
+        self.review_project.setObjectName('PrimaryButton')
+        self.review_project.setProperty('updateAction', True)
         self.review_project.setToolTip('用已启用选区新建工程')
         self.review_project.setEnabled(False)
-        self.export_button = button('生成切片…', self.open_cut_export, inspector_actions)
-        self.export_button.setObjectName('PrimaryButton')
-        self.export_button.setProperty('updateAction', True)
-        self.export_button.setEnabled(False)
-        inspector_actions.setStretch(0, 1)
-        inspector_actions.setStretch(1, 2)
+        inspector_actions.setStretch(1, 1)
         inspector_layout.addLayout(inspector_actions)
         chat_page = QWidget()
         chat_box = QVBoxLayout(chat_page)

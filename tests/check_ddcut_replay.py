@@ -351,7 +351,7 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
                          ['素材预览', '剪辑工程', '封面制作', '外部输入', '后台任务'])
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
-        for action in (view.open_button, view.review_tasks, view.export_button):
+        for action in (view.open_button, view.review_tasks, view.review_project):
             self.assertIsInstance(action, ui.ActionButton)
             self.assertEqual(action.cursor().shape(), Qt.PointingHandCursor)
         for selector, values in (
@@ -366,7 +366,11 @@ class DDCutReplayTests(unittest.TestCase):
         ):
             self.assertIsInstance(selector, ui.SelectControl)
             self.assertEqual([selector.itemData(i) for i in range(selector.count())], values)
-        self.assertEqual(view.export_button.objectName(), 'PrimaryButton')
+        self.assertEqual(view.review_project.objectName(), 'PrimaryButton')
+        self.assertEqual(view.review_project.text(), '新建工程')
+        self.assertFalse(view.export_button.text())
+        self.assertEqual(view.export_button.accessibleName(), '生成切片…')
+        self.assertEqual(view.export_button.cursor().shape(), Qt.PointingHandCursor)
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
         self.assertEqual([view.tools.tabText(i) for i in range(view.tools.count())], ['选区', '弹幕', '亮点'])
         try:
@@ -1260,6 +1264,10 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertFalse(view.move_range_down.isEnabled())
             self.assertIn('1/1 段', view.range_summary.text())
             self.assertTrue(view.cut_export.generate.isEnabled())
+            self.assertTrue(view.review_project.isEnabled())
+            with patch.object(view, 'start_project_from_ranges') as create:
+                QTest.mouseClick(view.review_project, Qt.LeftButton)
+                create.assert_called_once_with([{'start': 1, 'end': 2.5, 'enabled': True}])
             view.inpoint.setValue(3)
             self.assertFalse(view.cut_export.generate.isEnabled())
             self.assertFalse(view.new_range_button.isEnabled())
@@ -1317,8 +1325,10 @@ class DDCutReplayTests(unittest.TestCase):
                 view.toggle_tasks(False)
                 self.assertEqual(view.tools.isHidden(), view.inspector.isHidden())
                 if not view.inspector.isHidden():
-                    self.assertTrue(view.export_button.isVisible())
-                    self.assertTrue(view.rect().contains(view.export_button.mapTo(view, view.export_button.rect().bottomRight())))
+                    for action in (view.export_button, view.review_project):
+                        self.assertTrue(action.isVisible())
+                        self.assertTrue(view.rect().contains(action.mapTo(view, action.rect().bottomRight())))
+                    self.assertGreater(view.review_project.width(), view.export_button.width())
             # Selection handles must update the time inputs using mouse drags.
             view.set_selection(.5, 2)
             timeline = view.timeline
