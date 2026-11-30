@@ -104,15 +104,28 @@ class LiveMarkerButton(TileButton):
 
 
 class MarkerConfirmation(QWidget):
-    """A single non-interactive checkmark anchored above the pin."""
+    """A checkmark painted from the pin's center to its resting point above it."""
+
+    SIZE = 30
+    GAP = 5
+    OVERSHOOT_PAD = 8
 
     def __init__(self, anchor):
         super().__init__(anchor, Qt.ToolTip | Qt.FramelessWindowHint
                          | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(30, 30)
+        self.lift_distance = (anchor.height() + self.SIZE) // 2 + self.GAP
+        # Keep the native window fixed while the painted badge travels.
+        self.setFixedSize(self.SIZE, self.OVERSHOOT_PAD + self.SIZE + self.lift_distance)
         self.setAccessibleName('已添加切片录制标记')
+        self.lift_progress = 1.
+        self.lift_animation = QVariantAnimation(self)
+        self.lift_animation.setDuration(motion.SWITCH_TRANSITION_MS)
+        self.lift_animation.setEasingCurve(motion.SWITCH_TRANSITION_EASING)
+        self.lift_animation.setStartValue(0.)
+        self.lift_animation.setEndValue(1.)
+        self.lift_animation.valueChanged.connect(self.set_lift_progress)
         self.strength = 0.
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(motion.CONTROL_FEEDBACK_MS)
@@ -124,14 +137,22 @@ class MarkerConfirmation(QWidget):
 
     def flash(self):
         anchor = self.parentWidget()
-        self.move(anchor.mapToGlobal(QPoint((anchor.width() - self.width()) // 2, -self.height() - 5)))
+        self.move(anchor.mapToGlobal(QPoint((anchor.width() - self.width()) // 2,
+                                            -self.SIZE - self.GAP - self.OVERSHOOT_PAD)))
+        self.lift_animation.stop()
         self.animation.stop()
         self.animated = motion.enabled()
-        self.set_strength(.72 if self.animated else 1.)
+        self.set_lift_progress(0. if self.animated else 1.)
+        self.set_strength(.50 if self.animated else 1.)
         self.show()
         if self.animated:
+            self.lift_animation.start()
             self.transition_to(1.)
         self.hold.start()
+
+    def set_lift_progress(self, progress):
+        self.lift_progress = progress
+        self.update()
 
     def transition_to(self, target):
         self.animation.setStartValue(self.strength)
@@ -154,15 +175,20 @@ class MarkerConfirmation(QWidget):
 
     def dismiss(self):
         self.hold.stop()
+        self.lift_animation.stop()
         self.animation.stop()
         self.hide()
+
+    def badge_center(self):
+        radius = self.SIZE / 2
+        return QPointF(radius, self.OVERSHOOT_PAD + radius + (1 - self.lift_progress) * self.lift_distance)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setOpacity(self.strength)
-        painter.translate(QRectF(self.rect()).center())
-        scale = .94 + .06 * self.strength
+        painter.translate(self.badge_center())
+        scale = .84 + .16 * min(1., self.lift_progress)
         painter.scale(scale, scale)
         painter.setPen(QPen(QColor(255, 255, 255, 45), 1.))
         painter.setBrush(QColor(27, 29, 32, 235))
