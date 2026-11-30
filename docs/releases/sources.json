@@ -6,11 +6,29 @@
     {
       "tag": "bili-watchlater-v1.1",
       "file": "RELEASE-bili-watchlater-v1.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "86b846c1da0fdac766c254414c539eb10966f1d8",
-      "last_edit_verified": false,
-      "sha256": "980e9b44d3f0d9931844d4ab3dc7b9764ec5f2179fd233e09ff1740bb6519e8e"
+      "status": "online",
+      "source_kind": "github_release",
+      "release_id": 462970814,
+      "release_updated_at": "2026-11-30T05:59:03Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1",
+      "last_edit_verified": true,
+      "raw_body_sha256": "980e9b44d3f0d9931844d4ab3dc7b9764ec5f2179fd233e09ff1740bb6519e8e",
+      "sha256": "980e9b44d3f0d9931844d4ab3dc7b9764ec5f2179fd233e09ff1740bb6519e8e",
+      "release_name": "B站稍后再看 v1.1",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-11-30T05:58:17Z",
+      "release_published_at": "2026-11-30T05:59:03Z",
+      "source_commit": "86b846c1da0fdac766c254414c539eb10966f1d8",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 811356474,
+          "name": "bili_watchlater-1.1.zip",
+          "size": 310357,
+          "sha256": "29d4bcd9ad7577df2928ddfa63018d3884df5cd6f41513026fc630ed1774a189",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.1/bili_watchlater-1.1.zip"
+        }
+      ]
     },
     {
       "tag": "match-sync-v2.0.3",

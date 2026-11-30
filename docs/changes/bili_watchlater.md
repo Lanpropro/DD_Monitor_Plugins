@@ -1,8 +1,14 @@
 # B站稍后再看增量记录
 
-> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.0 ｜ 更新：2026-11-18 ｜ 读者：维护者
+> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.1 ｜ 更新：2026-11-30 ｜ 读者：维护者
 
-插件 ID：`bili_watchlater`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.0)。
+插件 ID：`bili_watchlater`。当前公开基线为 [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)。
+
+## 已发布 v1.1（2026-11-30）
+
+- 修复本体直播追帧误用于点播而导致的倍速播放。MCP 使用公开样片和真实 libmpv 验证切画质、刷新重连、暂停后继续均保持 1.00×。真实 B 站账号与 CDN 链路待验收。
+- [Issue #115](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/115) · [develop #116](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/116) · [main #117](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/117) · [正式发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)
+- 标签源码 `86b846c1da0fdac766c254414c539eb10966f1d8`，正式 ZIP 310357 字节，SHA-256 `29d4bcd9ad7577df2928ddfa63018d3884df5cd6f41513026fc630ed1774a189`。 [下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.1/bili_watchlater-1.1.zip)
 
 ## 已发布 v1.0（2026-11-19）
 
