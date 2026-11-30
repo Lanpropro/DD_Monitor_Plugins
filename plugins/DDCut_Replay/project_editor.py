@@ -13,8 +13,8 @@ from .settings_groups import settings_row
 from .project import (add_layer, add_project_track, append_clip, duplicate_item, duration, identity,
                       next_project_track, place_media, placed_layers, project_has_content, remove_item,
                       use_free_tracks, write_project)
-from .project_assets import (ProjectMaterialList, RecordingPicker, choose_folder, emoji_image,
-                             graphic_choices, media_paths, text_preset_values)
+from .project_assets import (AssetTabs, ExternalMaterialLibrary, GraphicChoices, ProjectMaterialList, RecordingPicker,
+                             choose_folder, emoji_image, media_paths, text_preset_values)
 from .project_media import inspect_file, render_project, waveform
 from .project_timeline import HEADER_WIDTH, ROW_HEIGHT, RULER_HEIGHT, ProjectTimeline
 from .project_stage import ProjectStage
@@ -32,6 +32,9 @@ from .review_layout import (WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs
 from .review_library import ReviewMaterialCard
 
 
+GEOMETRY_FIELDS = ('x', 'y', 'w', 'h', 'opacity', 'rotation')
+
+
 class ProjectEditor(QWidget):
     backRequested = Signal()
 
@@ -44,7 +47,10 @@ class ProjectEditor(QWidget):
         self.position, self.playing = 0, False
         self.imports, self.waves = [], []
         self._preview_pending, self._force_preview = False, False
-        self._loading_canvas = False
+        self._loading_canvas = self._loading_fields = False
+        self.inspector_draft = None
+        self.wave_sources = {}
+        self.wave_queue_pending = False
         self.stage_zoom = 1
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -69,7 +75,7 @@ class ProjectEditor(QWidget):
         box.addWidget(self.vertical, 1)
         self.vertical.addWidget(top)
         left = self.materials = QFrame(objectName='replayLibrarySidebar')
-        left.setMinimumWidth(175)
+        left.setMinimumWidth(184)
         files = QVBoxLayout(left)
         files.setContentsMargins(8, 6, 8, 8)
         row = QHBoxLayout()
@@ -87,7 +93,7 @@ class ProjectEditor(QWidget):
         self.bin.setAccessibleName('工程引用的外部文件')
         self.bin.filesDropped.connect(self.import_files)
         self.bin.itemDoubleClicked.connect(lambda *_: self.append_button.click())
-        self.asset_tabs = ReviewInspectorTabs()
+        self.asset_tabs = AssetTabs()
         self.asset_tabs.setObjectName('replayInspectorTabs')
         self.asset_tabs.setAccessibleName('工程素材分类')
         files.addWidget(self.asset_tabs)
@@ -114,6 +120,7 @@ class ProjectEditor(QWidget):
         self.source_menu.addAction('导入文件…', self.choose_files)
         self.source_menu.addAction('从录像库选择…', self.choose_recordings)
         self.source_menu.addAction('导入文件夹…', self.choose_material_folder)
+        self.source_menu.addAction('连接素材库…', self.connect_library)
         sources.setMenu(self.source_menu)
         sources.setToolTip('也可从资源管理器或 Billfish 拖入原文件')
         self.bin.setToolTip('可从资源管理器或 Billfish 拖入原文件')
@@ -122,8 +129,10 @@ class ProjectEditor(QWidget):
         actions.addWidget(sources, 1)
         actions.addWidget(media_actions, 1)
         local_box.addLayout(actions)
-        for label, page in (('素材', local), ('贴纸', inspector_page(graphic_choices(self, stickers=True))),
-                            ('文字', inspector_page(graphic_choices(self, stickers=False)))):
+        self.external_library = ExternalMaterialLibrary(self)
+        for label, page in (('素材', local), ('贴纸', inspector_page(GraphicChoices(self, stickers=True))),
+                            ('文字', inspector_page(GraphicChoices(self, stickers=False))),
+                            ('素材库', self.external_library)):
             self.asset_tabs.addTab(label)
             self.asset_pages.addWidget(page)
         self.asset_tabs.currentChanged.connect(self.asset_pages.setCurrentIndex)
@@ -243,6 +252,10 @@ class ProjectEditor(QWidget):
         self.image_flip = QCheckBox('水平翻转贴纸')
         self.form.addRow(self.image_flip)
         self.apply_button = button('应用属性', self.apply_fields, details)
+        self.geometry_hint = QLabel('画面即时预览，应用属性后保存。', objectName='SettingsHint', wordWrap=True)
+        details.addWidget(self.geometry_hint)
+        for key in GEOMETRY_FIELDS:
+            self.fields[key].valueChanged.connect(self.preview_geometry)
         self.visual_tools = QWidget()
         tools = QVBoxLayout(self.visual_tools)
         tools.setContentsMargins(0, 0, 0, 0)
@@ -370,7 +383,8 @@ class ProjectEditor(QWidget):
         self.track_menu.addAction('添加音频轨', lambda: self.add_track('audio'))
         self.undo_button = ProjectToolButton.add(row, '撤销', 'undo', lambda: self.history(False))
         self.redo_button = ProjectToolButton.add(row, '重做', 'redo', lambda: self.history(True))
-        self.split_button = ProjectToolButton.add(row, '在播放头处分割 (S)', 'split', self.split)
+        self.split_button = ProjectToolButton.add(row, '剃刀工具，点击轨道片段分割', 'split')
+        self.split_button.setCheckable(True)
         self.duplicate_button = ProjectToolButton.add(row, '复制片段', 'duplicate', self.duplicate)
         self.remove_button = HomeReview.add_button(row, '删除片段', 'clear', self.remove)
         self.snap = ProjectToolButton.add(row, '吸附', 'snap')
@@ -401,6 +415,9 @@ class ProjectEditor(QWidget):
         self.timeline.editRequested.connect(self.timeline_edit)
         self.timeline.mediaDropped.connect(self.drop_on_track)
         self.timeline.trackRequested.connect(self.add_track)
+        self.split_button.toggled.connect(self.timeline.set_cut_mode)
+        self.timeline.cutModeChanged.connect(self.split_button.setChecked)
+        self.timeline.cutRequested.connect(self.split_at)
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setFrameShape(QFrame.NoFrame)
         self.timeline_scroll.setMinimumHeight(100)
@@ -412,7 +429,7 @@ class ProjectEditor(QWidget):
         tracks.addWidget(self.timeline_scroll, 1)
         timeline_box.addLayout(tracks, 1)
         self.vertical.addWidget(bottom)
-        self.vertical.setSizes([420, 300])
+        self.vertical.setSizes([405, 336])
         self.vertical.setStretchFactor(0, 1)
         self.debounce = QTimer(self)
         self.debounce.setSingleShot(True)
@@ -427,7 +444,7 @@ class ProjectEditor(QWidget):
             ('project_remove', self.remove), ('project_duplicate', self.duplicate),
             ('project_undo', lambda: self.history(False)), ('project_redo', lambda: self.history(True)),
         ):
-            workspace.keyboard.bind(key, self.timeline, callback)
+            workspace.keyboard.bind(key, self, callback, repeat=False)
         workspace.keyboard.bind('project_save', self, self.save)
 
     def resizeEvent(self, event):
@@ -500,6 +517,7 @@ class ProjectEditor(QWidget):
     def open_document(self, document):
         self.shutdown_preview()
         self.document = document
+        self.timeline.set_cut_mode(False)
         use_free_tracks(document.data)
         self.asset_tabs.setCurrentIndex(0)
         self.position, self.selected_id = 0, ''
@@ -535,7 +553,10 @@ class ProjectEditor(QWidget):
             self.bin.setItemWidget(item, card)
             if key == path:
                 self.bin.setCurrentItem(item)
+        self.timeline.waveforms = {path: value for path, (fingerprint, value) in self.wave_sources.items()
+                                   if path in data['media'] and self.wave_fingerprint(data['media'][path]) == fingerprint}
         self.timeline.set_project(data, self.selected_id)
+        self.wave_queue_pending = True
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
         self._loading_canvas = True
@@ -579,6 +600,8 @@ class ProjectEditor(QWidget):
         return next((row for row in placed_layers(self.document.data) if row[0]['id'] == self.selected_id), None)
 
     def select_item(self, item_id, *, reveal=True):
+        self.inspector_draft = None
+        self._loading_fields = True
         self.selected_id = item_id
         self.timeline.selection = item_id
         self.timeline.update()
@@ -624,10 +647,27 @@ class ProjectEditor(QWidget):
             self.right_tabs.setCurrentIndex(0)
         self.apply_button.setVisible(selected is not None)
         self.remove_button.setEnabled(bool(selected or caption))
-        self.split_button.setEnabled(bool(selected or caption))
+        self.split_button.setEnabled(bool(self.timeline.blocks))
+        if not self.timeline.blocks:
+            self.timeline.set_cut_mode(False)
         self.duplicate_button.setEnabled(bool(selected or caption))
         self.visual_tools.setVisible(bool(kind and kind != 'audio'))
+        self.geometry_hint.setVisible(bool(kind and kind != 'audio'))
+        self._loading_fields = False
         self.stage.update()
+
+    def preview_geometry(self):
+        if self._loading_fields:
+            return
+        selected = self.selected()
+        if not selected or selected[0]['kind'] == 'audio':
+            return
+        item, start, end = selected
+        values = {key: self.fields[key].value()/(1 if key == 'rotation' else 100) for key in GEOMETRY_FIELDS}
+        self.inspector_draft = dict(item, **values)
+        if not start <= self.position < end:
+            self.seek(start+min((end-start)/2, .02))
+        self.guard(self.stage.update)
 
     def apply_fields(self):
         selected = self.selected()
@@ -727,6 +767,10 @@ class ProjectEditor(QWidget):
         if dialog.exec():
             entries = {str(Path(row['path']).resolve()): row for row in dialog.entries()}
             self.import_files(entries, entries=entries)
+
+    def connect_library(self):
+        self.asset_tabs.setCurrentIndex(self.asset_pages.indexOf(self.external_library))
+        self.external_library.choose()
 
     def choose_material_folder(self):
         folder = choose_folder(self)
@@ -838,12 +882,45 @@ class ProjectEditor(QWidget):
         if item_id := self.change(operation):
             self.select_item(item_id)
 
-    def analyze_waveform(self):
-        path = self.selected_file()
+    @staticmethod
+    def wave_fingerprint(info):
+        try:
+            stat = Path(info['path']).stat()
+        except OSError:
+            return None
+        return stat.st_size, stat.st_mtime_ns, info['duration']
+
+    def analyze_waveform(self, path=None, *, manual=True):
+        path = path or self.selected_file()
         if path:
+            info = self.document.data['media'][path]
+            fingerprint = self.wave_fingerprint(info)
+            if fingerprint is None:
+                return
+            for index, (job, document, source, key, save) in enumerate(self.waves):
+                if source == path and key == fingerprint and document is self.document:
+                    if manual and not save:
+                        self.waves[index] = job, document, source, key, True
+                    return
             job = self.hub.submit('分析音频波形：' + Path(path).name, 'project_waveform', waveform,
-                                  self.workspace.service.options()['ffmpeg'], deepcopy(self.document.data['media'][path]), self.hub.root / 'work')
-            self.waves.append((job, self.document, path))
+                                  self.workspace.service.options()['ffmpeg'], deepcopy(info), self.hub.root / 'work')
+            self.waves.append((job, self.document, path, fingerprint, manual))
+
+    def queue_visible_audio(self):
+        if self.waves:
+            return
+        data = self.document.data
+        for item in data['layers']:
+            if item['kind'] != 'audio':
+                continue
+            path = item['source']
+            info = data['media'][path]
+            cached = self.wave_sources.get(path)
+            if info.get('has_audio') and not info.get('peaks') and (
+                    cached is None or cached[0] != self.wave_fingerprint(info)):
+                self.analyze_waveform(path, manual=False)
+                if self.waves:
+                    break
 
     def relocate(self):
         original = self.selected_file()
@@ -856,20 +933,23 @@ class ProjectEditor(QWidget):
             self.imports.append((job, self.document, False, original))
 
     def split(self):
-        cue = next((row for row in placed_cues(self.document.data) if row[0]['id'] == self.selected_id), None) if self.document else None
-        if cue and cue[1]+.04 < self.position < cue[2]-.04:
+        self.split_at(self.selected_id, self.position)
+
+    def split_at(self, item_id, stamp):
+        if not self.document:
+            return
+        cue = next((row for row in placed_cues(self.document.data) if row[0]['id'] == item_id), None)
+        if cue and cue[1]+.04 < stamp < cue[2]-.04:
             def operation(data):
                 original = next(row for row in data['subtitles'] if row['id'] == cue[0]['id'])
-                cut = self.position
-                data['subtitles'].append(dict(original, id=identity(), start=cut))
-                original['end'] = cut
+                data['subtitles'].append(dict(original, id=identity(), start=stamp))
+                original['end'] = stamp
             self.change(operation)
             return
-        selected = self.selected()
+        selected = next((row for row in placed_layers(self.document.data) if row[0]['id'] == item_id), None)
         if selected is None:
             return
         item, start, end = selected
-        stamp = self.position
         if not start + .04 < stamp < end - .04:
             return
         def operation(data):
@@ -1105,6 +1185,7 @@ class ProjectEditor(QWidget):
             self.runtime.set_rate(self.playback_rate.rate())
 
     def tick(self):
+        self.subtitle_panel.tick_transcription()
         while self.imports and self.imports[0][0].future.done():
             job, document, append, original = self.imports.pop(0)
             if job.state != 'done':
@@ -1138,18 +1219,29 @@ class ProjectEditor(QWidget):
                 if not self.imports and self.status.text() == '正在读取外部文件信息…':
                     self.show_status('')
         for item in list(self.waves):
-            job, document, path = item
-            if job.future.done():
-                self.waves.remove(item)
-                if job.state == 'done' and path in document.data['media']:
-                    document.data['media'][path]['peaks'] = job.result
+            job, document, path, key, manual = item
+            if not job.future.done():
+                continue
+            self.waves.remove(item)
+            self.wave_queue_pending = True
+            info = document.data['media'].get(path)
+            if not info or self.wave_fingerprint(info) != key:
+                continue
+            self.wave_sources[path] = key, job.result if job.state == 'done' else []
+            if job.state == 'done':
+                if manual:
+                    info['peaks'] = job.result
                     self.guard(document.save)
-                    if document is self.document:
-                        self.timeline.reflow()
-                elif job.state != 'done':
-                    self.show_status(job.message)
+                if document is self.document:
+                    self.timeline.waveforms[path] = job.result
+                    self.timeline.update()
+            elif manual:
+                self.show_status(job.message)
         if not self.isVisible() or not self.document:
             return
+        if self.wave_queue_pending and not self.waves:
+            self.wave_queue_pending = False
+            self.queue_visible_audio()
         if self.runtime:
             if self.runtime.error:
                 self.preview_hint.setText('预览失败：'+self.runtime.error)
@@ -1193,6 +1285,7 @@ class ProjectEditor(QWidget):
         if self.document and self.document.path == Path(path):
             self.shutdown_preview()
             document = self.document
+            self.subtitle_panel.cancel_transcription(document)
             for row in self.imports + self.waves:
                 if row[1] is document:
                     self.hub.cancel(row[0])

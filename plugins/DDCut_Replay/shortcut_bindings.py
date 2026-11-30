@@ -45,6 +45,7 @@ class ShortcutBindings:
         self.save = save
         self.action = action
         self.targets = {}
+        self.revision = 0
 
     def sequence(self, key):
         return sequence(self.preferences, key)
@@ -82,3 +83,4 @@ class ShortcutBindings:
             set_entry_shortcut(self.action, keys)
         for shortcut in self.targets.get(key, ()):
             shortcut.setKey(keys)
+        self.revision += 1

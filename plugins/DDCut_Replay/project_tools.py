@@ -1,5 +1,6 @@
 """Icon buttons for actions specific to the project editor."""
-from PySide6.QtCore import QByteArray, QRectF
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import QCursor, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from ddm.dock_feedback import icon_color
@@ -31,3 +32,17 @@ class ProjectToolButton(NavigationButton):
                'stroke-linecap="round" stroke-linejoin="round">'
                + self.PATHS[self.kind] + '</svg>')
         QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(-9, -9, 18, 18))
+
+    @classmethod
+    def cut_cursor(cls):
+        pixmap = QPixmap(28, 28)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for color, width in (('#15171a', 4), ('#ffffff', 1.7)):
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+                   f'stroke="{color}" stroke-width="{width}" stroke-linecap="round">'
+                   + cls.PATHS['split'] + '</svg>')
+            QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(2, 2, 24, 24))
+        painter.end()
+        return QCursor(pixmap, 14, 14)

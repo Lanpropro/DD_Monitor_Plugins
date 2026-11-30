@@ -7,13 +7,15 @@ from PySide6.QtWidgets import QWidget
 from ddm import theme
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
 from .project_assets import accept_file_reference
+from .project_tools import ProjectToolButton
 from .subtitles import placed_cues
 from .timeline import timecode
 from .review_timeline import WHEEL_MODIFIERS, timeline_wheel_modifier
 
 HEADER_WIDTH = 84
 RULER_HEIGHT = 30
-ROW_HEIGHT = 46
+ROW_HEIGHT = 54
+CUT_SNAP_DISTANCE = 8
 TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200)
 
 
@@ -26,6 +28,8 @@ class ProjectTimeline(QWidget):
     filesDropped = Signal(list)
     mediaDropped = Signal(list, float, str, int)
     trackRequested = Signal(str)
+    cutRequested = Signal(str, float)
+    cutModeChanged = Signal(bool)
 
     def __init__(self, preferences=None):
         super().__init__()
@@ -41,6 +45,9 @@ class ProjectTimeline(QWidget):
         self.blocks = []
         self.drag = None
         self.scrubbing = False
+        self.cut_mode = False
+        self.cut_hover = None
+        self.waveforms = {}
         self.setMinimumHeight(180)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
@@ -87,7 +94,7 @@ class ProjectTimeline(QWidget):
                 elif lane == 'subtitle':
                     item = dict(item, kind='subtitle')
                 main = lane == 'main'
-                rect = QRectF(self.x(start), positions[row], max(5, (end - start) * self.scale), 42 if main else 38)
+                rect = QRectF(self.x(start), positions[row], max(5, (end - start) * self.scale), ROW_HEIGHT - (4 if main else 6))
                 self.blocks.append((item, start, end, rect, main))
         self.update()
 
@@ -150,6 +157,11 @@ class ProjectTimeline(QWidget):
                 rect = draft
             if rect.intersects(canvas):
                 self.paint_block(painter, item, rect, main, canvas, draft is not None)
+        if self.cut_hover:
+            _, stamp, rect = self.cut_hover
+            line_x = self.x(stamp)
+            painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1, Qt.DashLine))
+            painter.drawLine(QPointF(line_x, rect.top()+1), QPointF(line_x, rect.bottom()-1))
         painter.restore()
         self.paint_headers(painter, lanes, left)
         self.paint_ruler(painter, visible, left)
@@ -222,23 +234,27 @@ class ProjectTimeline(QWidget):
         painter.setBrush(theme.qcolor(theme.mix(theme.CONTENT, color, .34 if selected else .21)))
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG), 2 if selected else 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
-        peaks = info.get('peaks', [])
+        peaks = self.waveforms.get(item.get('source')) or info.get('peaks', [])
         if peaks and not dragging and (kind == 'audio' or not self.project.get('free_tracks')):
             painter.save()
             painter.setClipRect(rect.intersected(canvas))
             wave = QColor(theme.qcolor(color))
             wave.setAlpha(175)
             if kind == 'audio':
-                baseline = rect.bottom() - 2
-                left, right = max(rect.left(), canvas.left()), min(rect.right(), canvas.right())
-                path = QPainterPath(QPointF(left, baseline))
-                for x in range(ceil(left), ceil(right)):
-                    source = item['in'] + (x - rect.left()) / self.scale * item.get('speed', 1)
-                    index = min(len(peaks) - 1, max(0, int(source / max(.001, info['duration']) * len(peaks))))
-                    path.lineTo(x, baseline - peaks[index] * (rect.height() - 6))
-                path.lineTo(right, baseline)
-                path.closeSubpath()
-                painter.fillPath(path, wave)
+                center = rect.top() + 20 + (rect.height()-22)/2
+                height = max(1, (rect.height()-24)/2)
+                left, right = ceil(max(rect.left(), canvas.left())), ceil(min(rect.right(), canvas.right()))
+                path = QPainterPath()
+                step = item['speed'] * len(peaks) / (max(.001, info['duration']) * self.scale)
+                for x in range(left, right):
+                    offset = item['in']*len(peaks)/max(.001, info['duration']) + (x-rect.left())*step
+                    begin = min(len(peaks)-1, max(0, int(offset)))
+                    end = min(len(peaks), max(begin+1, ceil(offset+step)))
+                    amplitude = max(peaks[begin:end])*height
+                    path.moveTo(x, center-amplitude)
+                    path.lineTo(x, center+amplitude)
+                painter.setPen(QPen(wave, 1))
+                painter.drawPath(path)
             else:
                 painter.setPen(wave)
                 for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):
@@ -286,6 +302,35 @@ class ProjectTimeline(QWidget):
                     return lane.removesuffix('_new')
         return ''
 
+    def set_cut_mode(self, active):
+        active = bool(active)
+        if self.cut_mode == active:
+            return
+        self.cut_mode, self.cut_hover = active, None
+        self.drag = None
+        self.scrubbing = False
+        self.setCursor(ProjectToolButton.cut_cursor() if active else Qt.ArrowCursor)
+        self.cutModeChanged.emit(active)
+        self.update()
+
+    def cut_target(self, point):
+        visible = self.visible_window()
+        if point.x() < visible.left() + HEADER_WIDTH or point.y() < visible.top() + RULER_HEIGHT:
+            return None
+        for item, start, end, rect, _ in reversed(self.blocks):
+            if not rect.contains(point):
+                continue
+            stamp = self.seconds(point.x())
+            if self.snap and abs(point.x()-self.x(self.position)) <= CUT_SNAP_DISTANCE:
+                stamp = self.position
+            else:
+                fps = self.project['render']['fps']
+                stamp = round(stamp*fps)/fps
+            if start+.04 < stamp < end-.04:
+                return item['id'], stamp, rect
+            return None
+        return None
+
     def mousePressEvent(self, event):
         if self.project is None or event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
@@ -300,6 +345,13 @@ class ProjectTimeline(QWidget):
         if point.y() < visible.top() + RULER_HEIGHT:
             self.scrubbing = True
             self.scrub(event)
+            return
+        if self.cut_mode:
+            target = self.cut_target(point)
+            if target:
+                self.cutRequested.emit(*target[:2])
+                self.cut_hover = self.cut_target(point)
+                self.update()
             return
         hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
         if hit is None:
@@ -327,6 +379,9 @@ class ProjectTimeline(QWidget):
         elif self.drag:
             self.update_drag(event.position())
             self.update()
+        elif self.cut_mode:
+            self.cut_hover = self.cut_target(event.position())
+            self.update()
         else:
             self.setCursor(Qt.PointingHandCursor if self.new_track_at(event.position()) else Qt.ArrowCursor)
 
@@ -346,13 +401,23 @@ class ProjectTimeline(QWidget):
             self.update()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape and (self.drag or self.scrubbing):
+        if event.key() == Qt.Key_Escape and self.cut_mode:
+            self.set_cut_mode(False)
+            event.accept()
+        elif event.key() == Qt.Key_Escape and (self.drag or self.scrubbing):
             self.drag, self.scrubbing = None, False
             self.update()
         else:
             super().keyPressEvent(event)
 
+    def leaveEvent(self, event):
+        if self.cut_hover:
+            self.cut_hover = None
+            self.update()
+        super().leaveEvent(event)
+
     def hideEvent(self, event):
+        self.set_cut_mode(False)
         self.scrubbing = False
         super().hideEvent(event)
 

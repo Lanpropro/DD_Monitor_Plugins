@@ -325,7 +325,9 @@ class WorkspaceMcp(QObject):
                 directory.mkdir(exist_ok=True)
                 path = directory / f'edit-{uuid4().hex}.mp4'
                 return {'job': editor.export_to(str(path)).id, 'output': str(path)}
-            if key == 'cut_options':
+            if key == 'split':
+                editor.split()
+            elif key == 'cut_options':
                 QTimer.singleShot(0, control, control.click)
             else:
                 control.click()

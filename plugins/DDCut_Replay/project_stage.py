@@ -1,8 +1,9 @@
 """Selection handles inside libmpv; gestures commit once, never on every move."""
 import ctypes
 import math
+import re
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QTransform
 from .project import placed_layers
 from .graphic_geometry import geometry
 
@@ -14,6 +15,8 @@ class ProjectStage(QObject):
         super().__init__(editor)
         self.editor, self.preview = editor, editor.preview
         self.core = None
+        self.native_keys = set()
+        self.shortcut_revision = -1
         self.drag = None
         self.buffer = None
         self.signature = None
@@ -25,6 +28,8 @@ class ProjectStage(QObject):
 
     def attach(self):
         self.core = core = self.preview.core
+        self.native_keys.clear()
+        self.shortcut_revision = -1
         self.signature, self.buffer, self.visible = None, None, False
         if core is None:
             return
@@ -43,6 +48,29 @@ class ProjectStage(QObject):
                 if state[:1] in ('d', 'p', 'r'):
                     self.nativeInput.emit(core, key, None)
             core.register_key_binding(key, pressed)
+        self.sync_shortcuts()
+
+    def sync_shortcuts(self):
+        keyboard = self.editor.workspace.keyboard
+        if self.shortcut_revision == keyboard.revision:
+            return
+        for key in self.native_keys:
+            self.core.unregister_key_binding(key)
+        self.native_keys.clear()
+        for action in ('project_play', 'project_undo', 'project_redo', 'project_split'):
+            portable = keyboard.sequence(action).toString(QKeySequence.PortableText)
+            if not re.fullmatch(r'(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:Space|[A-Z0-9])', portable):
+                continue
+            parts = portable.split('+')
+            parts[-1] = 'SPACE' if parts[-1] == 'Space' else parts[-1].lower()
+            key = '+'.join(parts)
+            core = self.core
+            def pressed(state, *_, action=action, core=core):
+                if state[:1] in ('d', 'p'):
+                    self.nativeInput.emit(core, action, None)
+            core.register_key_binding(key, pressed)
+            self.native_keys.add(key)
+        self.shortcut_revision = keyboard.revision
 
     def frame(self):
         dimensions = self.preview.core.osd_dimensions if self.preview.core else None
@@ -73,12 +101,22 @@ class ProjectStage(QObject):
                        if item['kind'] != 'audio' and start <= self.editor.position < end], key=lambda item: item['track'])
 
     def current(self):
-        return next((item for item in self.layers() if item['id'] == self.editor.selected_id), None)
+        item = next((item for item in self.layers() if item['id'] == self.editor.selected_id), None)
+        if item and self.editor.inspector_draft and self.editor.inspector_draft['id'] == item['id']:
+            return self.editor.inspector_draft
+        return item
 
     def native_input(self, core, action, point):
         if core is not self.preview.core:
             return
-        if action in ('ESC', 'cancel'):
+        if action == 'project_play':
+            self.editor.toggle_play()
+        elif action == 'project_undo' or action == 'project_redo':
+            self.editor.history(action == 'project_redo')
+        elif action == 'project_split':
+            self.editor.split()
+        elif action in ('ESC', 'cancel'):
+            self.editor.timeline.set_cut_mode(False)
             self.cancel()
         elif action in ('LEFT', 'RIGHT', 'UP', 'DOWN'):
             self.nudge(action)
@@ -217,9 +255,11 @@ class ProjectStage(QObject):
 
     def update(self):
         core = self.preview.core
+        if core is not None and core is self.core:
+            self.sync_shortcuts()
         item = self.drag['draft'] if self.drag else self.current()
         if self.editor.runtime and self.editor.runtime.ready:
-            self.editor.runtime.refresh_frame(item if self.drag else None)
+            self.editor.runtime.refresh_frame(item if self.drag else self.editor.inspector_draft)
         if core is None or core is not self.core or self.editor.playing or self.editor.preview_dirty or item is None:
             if self.visible:
                 self.clear()

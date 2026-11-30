@@ -73,7 +73,7 @@ def waveform(job, ffmpeg, info, work):
         run_process(job, [ffmpeg, '-y', '-v', 'error', *inputs, '-vn', '-ac', '1', '-ar', '8000',
                           '-t', str(info['duration']), '-f', 'f32le', str(target)], work, duration=info['duration'])
         samples = target.stat().st_size // 4
-        size = max(1, math.ceil(samples / 2048))
+        size = max(400, math.ceil(samples / 32768))
         peaks = []
         with target.open('rb') as handle:
             while block := handle.read(size * 4):

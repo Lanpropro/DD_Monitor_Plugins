@@ -1,10 +1,13 @@
 """Manual caption inspector; project document owns all editable caption state."""
+from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from ddm.ui import ActionButton, FontSelectControl, SelectControl
+from .project_audio import audio_signature
+from .project_transcription import RecognitionSetup, apply_transcript, transcribe_project, validate_runtime
 from .subtitles import anchor_cues, default_style, placed_cues, set_cue
 from .subtitle_srt import parse_srt, srt_text
 
@@ -13,8 +16,21 @@ class SubtitlePanel(QWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
+        self.recognition = None
         box = QVBoxLayout(self)
         box.setContentsMargins(2, 2, 2, 2)
+        row = QHBoxLayout()
+        self.auto_button = self.action('自动识别字幕', self.start_transcription, row)
+        self.auto_button.setObjectName('PrimaryButton')
+        self.auto_button.setAccessibleName('自动识别字幕')
+        self.recognition_settings = self.action('设置', self.setup_transcription, row)
+        self.recognition_settings.setAccessibleName('自动字幕设置')
+        self.cancel_button = self.action('取消', lambda: self.cancel_transcription(), row)
+        self.cancel_button.hide()
+        box.addLayout(row)
+        self.recognition_status = QLabel(objectName='SettingsHint', wordWrap=True)
+        self.recognition_status.hide()
+        box.addWidget(self.recognition_status)
         row = QHBoxLayout()
         self.add_button = self.action('添加字幕', self.add, row)
         self.import_button = self.action('导入SRT', self.import_srt, row)
@@ -89,6 +105,75 @@ class SubtitlePanel(QWidget):
         self.action('应用样式', self.apply_style, form)
         scroll.setWidget(content)
 
+    def update_recognition_actions(self):
+        document = self.editor.document
+        has_voice = bool(document and any(
+            item['kind'] == 'audio' and item['volume'] > 0
+            and document.data['media'][item['source']].get('has_audio')
+            for item in document.data['layers']))
+        self.auto_button.setEnabled(has_voice and self.recognition is None)
+        self.auto_button.setToolTip('识别工程混音并生成可编辑的字幕' if has_voice else '请先在工程中添加带声音的音频片段。')
+        self.cancel_button.setVisible(self.recognition is not None)
+        self.recognition_settings.setEnabled(self.recognition is None)
+
+    def recognition_paths(self):
+        settings = self.editor.hub.preferences.get('project_transcription', {})
+        return settings.get('model', ''), settings.get('python', '')
+
+    def setup_transcription(self):
+        dialog = RecognitionSetup(self, *self.recognition_paths())
+        if not dialog.exec():
+            return False
+        model, python = dialog.paths()
+        self.editor.hub.preferences['project_transcription'] = dict(model=model, python=python)
+        self.editor.guard(self.editor.hub.save)
+        return True
+
+    def start_transcription(self):
+        if not self.auto_button.isEnabled():
+            return
+        try:
+            validate_runtime(*self.recognition_paths())
+        except ValueError:
+            if not self.setup_transcription():
+                return
+        editor, document = self.editor, self.editor.document
+        audio = deepcopy(document.data)
+        job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
+                                editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
+                                *self.recognition_paths())
+        self.recognition = job, document, audio_signature(audio)
+        self.recognition_status.setText('正在准备工程音轨…')
+        self.recognition_status.show()
+        self.update_recognition_actions()
+
+    def cancel_transcription(self, document=None):
+        if self.recognition and (document is None or self.recognition[1] is document):
+            self.editor.hub.cancel(self.recognition[0])
+
+    def tick_transcription(self):
+        if not self.recognition:
+            return
+        job, document, signature = self.recognition
+        if not job.future.done():
+            self.recognition_status.setText(job.message or '正在准备工程音轨…')
+            return
+        self.recognition = None
+        editor = self.editor
+        self.update_recognition_actions()
+        if document is not editor.document:
+            self.recognition_status.hide()
+            return
+        if job.state != 'done':
+            self.recognition_status.setText(job.message)
+        elif audio_signature(document.data) != signature:
+            self.recognition_status.setText('识别期间工程音轨有变动，请重新识别。')
+        elif not job.result['cues']:
+            self.recognition_status.setText('未识别到可生成字幕的语音。')
+        else:
+            count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
+            self.recognition_status.setText(f'已生成 {count} 条字幕，可在下方校对。' if count is not None else '无法写入字幕。')
+
     def action(self, title, callback, layout):
         button = ActionButton(title)
         button.clicked.connect(callback)
@@ -100,6 +185,7 @@ class SubtitlePanel(QWidget):
 
     def refresh(self):
         data = self.editor.document.data
+        self.update_recognition_actions()
         self.rows.clear()
         cues = placed_cues(data)
         self.add_button.setEnabled(bool(data['clips'] or data['layers']))

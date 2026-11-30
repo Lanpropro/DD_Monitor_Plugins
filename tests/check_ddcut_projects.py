@@ -15,12 +15,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6.QtTest import QTest
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
 from ddcut_ranges_test.project_assets import RecordingPicker, TEXT_PRESETS, media_paths
+from ddcut_ranges_test.project_transcription import REQUIRED, apply_transcript, transcribe_project
 
 project = importlib.import_module('ddcut_ranges_test.project')
 engine = importlib.import_module('ddcut_ranges_test.project_media')
@@ -701,6 +702,178 @@ class ProjectTests(unittest.TestCase):
                 host.deleteLater()
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
                 app.processEvents()
+
+    def test_transcription_pipeline_uses_edited_mix_and_keeps_manual_cues(self):
+        data = project.new_project(free_tracks=True)
+        data['media'][str(self.audio)] = deepcopy(self.media_info[str(self.audio)])
+        project.place_media(data, str(self.audio), 1, length=2)
+        folder = self.root/'asr-model'
+        for name in REQUIRED:
+            path = folder/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        fake = self.root/'fake-asr.py'
+        fake.write_text("""import json, sys, wave
+from pathlib import Path
+with wave.open(sys.argv[2], 'rb') as file:
+    assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (16000, 1, 2)
+    assert set(file.readframes(12000)) == {0}
+    file.setpos(20000)
+    assert len(set(file.readframes(12000))) > 16
+Path(sys.argv[3]).write_text(json.dumps({'cues': [
+    {'start': 1.2, 'end': 1.7, 'text': 'a'},
+    {'start': 1.9, 'end': 4.0, 'text': 'b'},
+    {'start': 4.0, 'end': 5.0, 'text': 'outside'}]}), encoding='utf-8')
+""", encoding='utf-8')
+        result = transcribe_project(media.Job('speech', 'test'), ffmpeg, data, self.root/'work',
+                                    str(folder), sys.executable, worker=fake)
+        self.assertEqual([(cue['text'], cue['end']) for cue in result['cues']], [('a', 1.7), ('b', 3)])
+        from ddcut_ranges_test.subtitles import set_cue
+        manual = set_cue(data, '', 1.3, 1.6, 'manual')
+        for _ in range(2):
+            self.assertEqual(apply_transcript(data, result['cues']), 1)
+            self.assertEqual([(cue['text'], cue.get('origin')) for cue in data['subtitles']],
+                             [('manual', None), ('b', 'auto')])
+        self.assertEqual(data['subtitles'][0]['id'], manual)
+
+    def test_editor_knife_shortcuts_geometry_and_connected_media(self):
+        hub = media.TaskHub(self.root/'follow-up-ui')
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
+        if args.native:
+            host.move(-30000, -30000)
+        ui.theme.apply('dark')
+        host.setStyleSheet(ui.theme.qss())
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        with (nullcontext() if args.native else patch.object(ui.Preview, 'load', load_headless_preview)):
+            view = ui.Workspace(owner)
+            host.setCentralWidget(view)
+            host.resize(1300, 920)
+            host.show()
+            try:
+                data = project.new_project(free_tracks=True)
+                data['media'][str(self.red)] = deepcopy(self.media_info[str(self.red)])
+                video = project.append_clip(data, str(self.red))
+                audio = next(row['id'] for row in data['layers'] if row['kind'] == 'audio')
+                doc = project.ProjectDocument(hub.root/'projects/tools.ddcut.json', data)
+                view.open_project_document(doc)
+                editor = view.project_editor
+                until(lambda: not editor.preview_dirty and str(self.red) in editor.timeline.waveforms)
+                self.assertTrue(editor.timeline.waveforms[str(self.red)])
+                self.assertGreater(timeline_module.ROW_HEIGHT, 46)
+                editor.select_item(video)
+                editor.seek(1.25)
+                until(lambda: not editor.preview_dirty)
+                runtime = editor.runtime
+                def red():
+                    frame = runtime.last_frame
+                    return frame.pixelColor(round(frame.width()*.8), frame.height()//2).red()
+                until(lambda: red() > 200)
+                editor.fields['x'].setValue(-56)
+                until(lambda: red() < 15)
+                self.assertEqual(editor.inspector_draft['x'], -.56)
+                self.assertEqual(editor.selected()[0]['x'], 0)
+                editor.apply_button.click()
+                self.assertEqual(editor.selected()[0]['x'], -.56)
+
+                timeline = editor.timeline
+                editor.select_item('')
+                self.assertTrue(editor.split_button.isEnabled())
+                editor.split_button.click()
+                self.assertTrue(timeline.cut_mode)
+                self.assertFalse(timeline.cursor().pixmap().isNull())
+                _, _, _, rect, _ = next(row for row in timeline.blocks if row[0]['id'] == audio)
+                editor.seek(1.25)
+                point = QPoint(round(timeline.x(timeline.position)+5), round(rect.center().y()))
+                editor.timeline_scroll.ensureVisible(point.x(), point.y(), 0, 10)
+                app.processEvents()
+                move = QMouseEvent(QEvent.MouseMove, QPointF(point), QPointF(timeline.mapToGlobal(point)),
+                                   Qt.NoButton, Qt.NoButton, Qt.NoModifier)
+                app.sendEvent(timeline, move)
+                self.assertIsNotNone(timeline.cut_hover, (point, rect, timeline.visible_window(), timeline.position))
+                self.assertAlmostEqual(timeline.cut_hover[1], timeline.position)
+                QTest.mouseClick(timeline, Qt.LeftButton, pos=point)
+                self.assertEqual(len([row for row in doc.data['layers'] if row['kind'] == 'audio']), 2)
+                self.assertAlmostEqual(next(row['at'] for row in doc.data['layers'] if row['kind'] == 'audio' and row['id'] != audio), 1.25, delta=.02)
+                self.assertEqual(len([row for row in doc.data['layers'] if row['kind'] == 'video']), 1)
+                QTest.keyClick(timeline, Qt.Key_Escape)
+                self.assertFalse(timeline.cut_mode or editor.split_button.isChecked())
+
+                if args.native:
+                    editor.preview.core.command('keypress', 'Ctrl+z')
+                    until(lambda: len(doc.data['layers']) == 2)
+                    editor.preview.core.command('keypress', 'SPACE')
+                    until(lambda: editor.playing)
+                    editor.preview.core.command('keypress', 'SPACE')
+                    until(lambda: not editor.playing)
+                else:
+                    host.activateWindow()
+                    editor.volume.setFocus()
+                    app.processEvents()
+                    QTest.keyClick(editor.volume, Qt.Key_Z, Qt.ControlModifier)
+                    self.assertEqual(len(doc.data['layers']), 2)
+                    QTest.keyClick(editor.volume, Qt.Key_Space)
+                    self.assertTrue(editor.playing)
+                    QTest.keyClick(editor.volume, Qt.Key_Space)
+                    self.assertFalse(editor.playing)
+                    editor.title.setFocus()
+                    editor.title.setCursorPosition(len(editor.title.text()))
+                    QTest.keyClick(editor.title, Qt.Key_Space)
+                    self.assertTrue(editor.title.text().endswith(' '))
+                    self.assertFalse(editor.playing)
+
+                folder = self.root/'billfish'
+                child = folder/'Images'
+                child.mkdir(parents=True)
+                (folder/'.bf').mkdir()
+                shutil.copyfile(self.image, child/'sticker.png')
+                shutil.copyfile(self.image, folder/'.bf'/'thumbnail.png')
+                library = editor.external_library
+                with patch.object(QFileDialog, 'getExistingDirectory', return_value=str(folder)):
+                    editor.connect_library()
+                self.assertIs(editor.asset_pages.currentWidget(), library)
+                self.assertEqual(library.root, folder)
+                until(lambda: library.filter.rowCount(library.tree.rootIndex()) == 1)
+                parent = QPersistentModelIndex(library.filter.index(0, 0, library.tree.rootIndex()))
+                self.assertEqual(parent.data(), 'Images')
+                library.tree.expand(QModelIndex(parent))
+                until(lambda: parent.isValid() and library.filter.rowCount(QModelIndex(parent)) == 1)
+                library.add_paths([library.filter.index(0, 0, QModelIndex(parent))])
+                until(lambda: not editor.imports)
+                self.assertIn(str(child/'sticker.png'), doc.data['media'])
+                self.assertEqual(hub.preferences['project_external_library'], str(folder))
+
+                editor.panes.setSizes([175, 800, 300])
+                app.processEvents()
+                self.assertLess(editor.asset_tabs.tabRect(3).right(), editor.asset_tabs.width())
+                for page in (1, 2):
+                    editor.asset_tabs.setCurrentIndex(page)
+                    app.processEvents()
+                    choices = editor.asset_pages.currentWidget().widget()
+                    self.assertTrue(all(button.geometry().right() < choices.width() for button in choices.buttons))
+                    self.assertGreater(choices.buttons[-1].y(), choices.buttons[0].y())
+
+                editor.inspector_tabs.setCurrentIndex(1)
+                panel = editor.subtitle_panel
+                self.assertTrue(panel.auto_button.isEnabled())
+                fake_result = {'cues': [{'start': .2, 'end': .9, 'text': '识别字幕'}], 'message': '已识别'}
+                with patch('ddcut_ranges_test.subtitle_panel.validate_runtime'), patch(
+                        'ddcut_ranges_test.subtitle_panel.transcribe_project', return_value=fake_result):
+                    panel.auto_button.click()
+                    self.assertIsNotNone(panel.recognition)
+                    until(lambda: panel.recognition is None)
+                self.assertEqual(panel.rows.topLevelItem(0).text(1), '识别字幕')
+                self.assertEqual(project.read_project(doc.path)['subtitles'][0]['text'], '识别字幕')
+                editor.history(False)
+                self.assertEqual(panel.rows.topLevelItemCount(), 0)
+            finally:
+                view.close()
+                hub.close()
+                host.close()
+                host.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_independent_tracks_migrate_save_and_export(self):
         from ddcut_ranges_test.subtitles import placed_cues, set_cue

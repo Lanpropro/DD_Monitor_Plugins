@@ -388,7 +388,7 @@ class ProjectPreview(QObject):
                 if self.clock.core.eof_reached and self.want_play:
                     self.stamp, self.want_play, self.ended = duration(self.project), False, True
                     self.clock.core.pause = True
-            self.draw(self.editor.stage.drag['draft'] if self.editor.stage.drag else None)
+            self.draw(self.editor.stage.drag['draft'] if self.editor.stage.drag else getattr(self.editor, 'inspector_draft', None))
             displayed = self.display is None or self.display.current_vo == 'null' or self.buffer is not None
             if self.preparing and self.clock and self.clock.ready and self.pending_seek is None and self.frame_ready and displayed:
                 self.preparing, self.ready = False, True
