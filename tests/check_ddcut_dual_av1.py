@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-dual-av1-') as temporary:
     recorder=recording.RecordingManager(settings)
     host=SimpleNamespace(recorder=recorder,capture_control=SimpleNamespace(),wall=SimpleNamespace(tiles=[tile]))
     service=RecordingService(SimpleNamespace(window=host,_active=True))
-    controls = LiveMarkerControls({}, enabled=True)
+    controls = LiveMarkerControls({}, enabled=True, notify=lambda *args, **kwargs: None)
     widget_context = TileControlContext(QWidget(), tile.room, lambda: None)
     mark = controls.make_control(widget_context)
     clip,dual=configured_backends(dict(directory=str(root/'clips'),segment_seconds=1,danmaku=False), controls)

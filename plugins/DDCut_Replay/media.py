@@ -145,6 +145,8 @@ def probe(job, ffmpeg, path, work, *, input_args=None):
 
 
 def scan_directory(job, directory):
+    from .live_markers import recover_recorded_markers
+
     root = Path(directory)
     if not directory or not root.is_dir():
         return []
@@ -177,6 +179,7 @@ def scan_directory(job, directory):
             try:
                 entry = json.loads(metadata.read_text(encoding='utf-8'))
                 if entry.get('recording') and Path(entry['path']).is_file():
+                    recover_recorded_markers(entry)
                     result.append(entry)
             except (OSError, ValueError, KeyError):
                 continue

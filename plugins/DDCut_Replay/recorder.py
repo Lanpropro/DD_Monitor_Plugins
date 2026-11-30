@@ -16,7 +16,7 @@ from ddm import images
 from ddm.room_artwork import room_platform
 from ddm.follow_folders import PLATFORM_NAMES
 from .hls import input_options, read_segments, write_playlist
-from .live_markers import align_markers
+from .live_markers import align_markers, write_marker_times
 from ddm.danmaku_content import content_runs
 
 
@@ -42,6 +42,7 @@ class ReplayRecordingSession(RecordingSession):
         self.danmaku_error = ''
         self._emoticon_loaders = {}
         self._live_marker_times = []
+        self._indexed_marker_count = 0
         if self.live_marker_controls is not None:
             self.live_marker_controls.sessions.add(self)
 
@@ -50,8 +51,10 @@ class ReplayRecordingSession(RecordingSession):
                 and self.process is not None and self.process.poll() is None)
 
     def add_live_marker(self, timestamp):
-        self._live_marker_times.append(timestamp)
-        return len(self._live_marker_times)
+        timestamps = [*self._live_marker_times, timestamp]
+        write_marker_times(self._archive, timestamps)
+        self._live_marker_times = timestamps
+        return len(timestamps)
 
     @property
     def wants_danmaku(self):
@@ -136,6 +139,7 @@ class ReplayRecordingSession(RecordingSession):
             self._info = None
             self._segments = []
             self._live_marker_times.clear()
+            self._indexed_marker_count = 0
             self._saved = False
         return self._archive
 
@@ -160,6 +164,8 @@ class ReplayRecordingSession(RecordingSession):
             stamp = (self.recording, tuple((p.stat().st_size, p.stat().st_mtime_ns)
                      if p.exists() else (0, 0) for p in self._lists))
             if stamp == self._stamp:
+                if self._info is not None and self._indexed_marker_count != len(self._live_marker_times):
+                    self._write_metadata(complete=False)
                 return
             segments = []
             for listing in self._lists:
@@ -182,7 +188,6 @@ class ReplayRecordingSession(RecordingSession):
                 'format': 'fmp4' if self.extension == 'mp4' else 'ts', 'video_codec': self.video_codec}
             self._write_metadata(complete=False)
             self._stamp = stamp
-            self.review_error = ''
         except (OSError, ValueError) as error:
             # Raw media survives a failed index write; host disk-space handling
             # is still responsible for stopping and reporting the recording.
@@ -191,14 +196,16 @@ class ReplayRecordingSession(RecordingSession):
     def _write_metadata(self, *, complete):
         path = self._archive / 'recording.json'
         temporary = path.with_suffix('.json.tmp')
+        if self._live_marker_times:
+            self._info['recorded_markers'] = align_markers(
+                self._live_marker_times, self._segments, self._archive_started, complete=complete)
         if complete:
-            if self._live_marker_times:
-                self._info['recorded_markers'] = align_markers(
-                    self._live_marker_times, self._segments, self._archive_started)
             self._info['ended_at'] = time.time()
         temporary.write_text(json.dumps({**self._info, 'recording': self.recording,
             'complete': complete, 'danmaku_error': self.danmaku_error}, ensure_ascii=False), encoding='utf-8')
         temporary.replace(path)
+        self._indexed_marker_count = len(self._live_marker_times)
+        self.review_error = ''
 
     def finished_parts(self):
         self.update_review()

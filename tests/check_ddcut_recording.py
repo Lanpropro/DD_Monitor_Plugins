@@ -162,6 +162,12 @@ class RecordingTests(unittest.TestCase):
                             self.assertEqual(bar.indexOf(group), bar.indexOf(live.recording_button) - 1)
                             self.assertIn(group, live.bottom.contrast_groups[1])
                             APP.setActiveWindow(live)
+                            with patch.object(plugin.live_marker_controls, 'notify') as notify, patch(
+                                    spec.name + '.recorder.write_marker_times', side_effect=OSError('offline fixture')):
+                                QTest.mouseClick(mark, Qt.LeftButton)
+                                notify.assert_called_once()
+                                self.assertEqual(notify.call_args.kwargs['kind'], 'warning')
+                                self.assertIsNone(mark.confirmation)
                             with patch.object(mark, 'show_feedback', wraps=mark.show_feedback) as feedback:
                                 QTest.mouseClick(mark, Qt.LeftButton)
                                 confirmation = mark.confirmation
@@ -185,6 +191,8 @@ class RecordingTests(unittest.TestCase):
                                 self.assertEqual(feedback.call_count, 2)
                                 QTest.keyClick(live, Qt.Key_K)
                                 self.assertEqual(feedback.call_count, 3)
+                            raw_marks = Path(first['path']).with_name('live-markers.json')
+                            self.assertEqual(len(json.loads(raw_marks.read_text(encoding='utf-8'))), 3)
                             panel.live_markers.setChecked(False)
                             self.assertTrue(mark.isHidden())
                             self.assertFalse(confirmation.isVisible())
@@ -218,6 +226,7 @@ class RecordingTests(unittest.TestCase):
                                 wait_for(lambda: (session.update_review() or session.review_info())['duration'] > first['duration'] + 1)
                                 view.refresh_live()
                                 self.assertGreater(view.timeline.duration, first['duration'])
+                                self.assertEqual(len(view.timeline.markers), 3)
                                 view.seek_live_edge()
                                 wait_for(lambda: view.preview.position() > first['duration'] - .5)
                                 self.assertIs(view.preview.core, original_core)
@@ -272,7 +281,16 @@ class RecordingTests(unittest.TestCase):
                             plugin.on_unload()
                             self.assertIs(host.recorder.session_factory, RecordingSession)
                             self.assertFalse(session.stopping)
-                            host.capture_control.toggle_recording(tile)
+                            if fmt == 'mp4':
+                                # Simulate FFmpeg waiting on blocked input and never consuming q.
+                                process = session.process
+                                with patch('ddm.recording.STOP_TIMEOUT_SECONDS', 0), patch.object(
+                                        host.recorder, '_end_process'):
+                                    host.capture_control.toggle_recording(tile)
+                                    host.recorder._poll()
+                                self.assertNotEqual(process.wait(timeout=5), 0)
+                            else:
+                                host.capture_control.toggle_recording(tile)
                             wait_for(lambda: tile not in host.recorder.sessions)
                             saved = json.loads(Path(first['path']).with_name('recording.json').read_text(encoding='utf-8'))
                             self.assertTrue(saved['complete'])
@@ -336,14 +354,32 @@ class RecordingTests(unittest.TestCase):
         segments = [{'wall_start': 100, 'duration': 3}, {'wall_start': 115, 'duration': 6}]
         recorded = markers.align_markers([99, 102.25, 110, 117, 126], segments, 100)
         self.assertEqual([mark['time'] for mark in recorded], [0, 2.25, 3, 5, 9])
+        partial = markers.align_markers([99, 102.25, 110, 117, 126], segments[:1], 100, complete=False)
+        self.assertEqual(partial, recorded[:2])
         manual = {'time': 1, 'title': '手动标记'}
-        entry = {'recorded_markers': recorded, 'markers': [manual]}
+        entry = {'recorded_markers': partial, 'markers': [manual]}
         self.assertTrue(markers.import_recorded_markers(entry))
         self.assertEqual(entry['markers'][1], manual)
         entry['markers'] = [manual]
         entry['recorded_markers'] = recorded
+        self.assertTrue(markers.import_recorded_markers(entry))
+        self.assertEqual(entry['markers'], [manual, *recorded[2:]])
+        entry['recorded_markers'] = recorded
         self.assertFalse(markers.import_recorded_markers(entry))
-        self.assertEqual(entry['markers'], [manual])
+
+    def test_scan_recovers_saved_click_when_archive_never_finished(self):
+        with tempfile.TemporaryDirectory(prefix='ddcut-interrupted-') as temp:
+            root = Path(temp)
+            archive = root / 'DDCut_Replay' / 'interrupted'
+            archive.mkdir(parents=True)
+            playlist = archive / 'archive.m3u8'
+            playlist.touch()
+            metadata = {'path': str(playlist), 'created_at': 100, 'recording': True, 'complete': False,
+                        'segments': [{'wall_start': 101, 'duration': 6}]}
+            (archive / 'recording.json').write_text(json.dumps(metadata), encoding='utf-8')
+            markers.write_marker_times(archive, [102.5, 113.0])
+            entry, = media.scan_directory(media.Job('scan', 'scan'), root)
+            self.assertEqual(entry['recorded_markers'], [{'time': 1.5, 'title': '直播标记 1'}])
 
     def test_av1_copy_keeps_codec_and_uses_compatible_container(self):
         settings = {'recording_format': 'ts', 'recording_codec': 'copy'}

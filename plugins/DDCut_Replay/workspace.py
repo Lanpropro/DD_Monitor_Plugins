@@ -35,7 +35,7 @@ from .highlights import HighlightReader, sc_weights
 from .review_highlight_cards import ReviewHighlightCards
 from .review_chat_settings import MATERIAL_CHAT_DEFAULTS, ReviewChatPopup
 from .selections import restore_ranges, enabled_ranges
-from .live_markers import import_recorded_markers
+from .live_markers import import_recorded_markers, recover_recorded_markers
 from .chat import ChatReader, trim_events, write_json, write_ass
 from .chat_render import ReplayChat
 from .replay_diagnostics import replay_trace
@@ -1962,6 +1962,7 @@ class Workspace(QWidget):
             if metadata.is_file():
                 import json
                 info = json.loads(metadata.read_text(encoding='utf-8'))
+                recover_recorded_markers(info)
             elif not next_archive:
                 return
             self.live_source = None
@@ -1970,17 +1971,24 @@ class Workspace(QWidget):
             self.review_assets.select('archive', self.current['path'])
             if next_archive:
                 self.report('本段录制已保存。可从录像库打开正在录制的新分段。')
-        if info is not None and info['path'] == self.current['path'] and (
-                info['duration'] > self.timeline.duration or info.get('ended_at')):
-            self.current.update(info)
-            if import_recorded_markers(self.current):
+        if info is not None and info['path'] == self.current['path']:
+            updated_range = info['duration'] > self.timeline.duration or bool(info.get('ended_at'))
+            if updated_range:
+                self.current.update(info)
+            elif 'recorded_markers' in info:
+                self.current['recorded_markers'] = info['recorded_markers']
+            new_markers = import_recorded_markers(self.current)
+            if info.get('recorded_markers'):
                 self.refresh_markers()
-            for spin in (self.inpoint, self.outpoint):
-                spin.setMaximum(info['duration'])
-            self.timeline.segments = info.get('segments', [])
-            self.timeline.set_duration(info['duration'])
-            self.hub.save()
-            self.refresh_library()
+                self.sync_home_review()
+            if updated_range:
+                for spin in (self.inpoint, self.outpoint):
+                    spin.setMaximum(info['duration'])
+                self.timeline.segments = info.get('segments', [])
+                self.timeline.set_duration(info['duration'])
+                self.refresh_library()
+            if updated_range or new_markers:
+                self.hub.save()
         if self.live_source is None and self.library_review.currentWidget() is self.review_panel:
             self.review_audio.start(self.current)
         core = self.preview.core

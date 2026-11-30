@@ -26,8 +26,9 @@ def room_key(room):
 
 
 class LiveMarkerControls:
-    def __init__(self, preferences, enabled=False):
+    def __init__(self, preferences, enabled=False, *, notify):
         self.preferences = preferences
+        self.notify = notify
         self.enabled = enabled
         self.controls = WeakSet()
         self.sessions = WeakSet()
@@ -58,7 +59,10 @@ class LiveMarkerControls:
         if len(sessions) != 1:
             self.sync()
             return
-        return sessions[0].add_live_marker(timestamp)
+        try:
+            return sessions[0].add_live_marker(timestamp)
+        except OSError as error:
+            self.notify(f'直播标记保存失败：{error}', kind='warning')
 
 
 class LiveMarkerButton(TileButton):
