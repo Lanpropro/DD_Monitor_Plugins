@@ -290,6 +290,99 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(tile.volume_button.muted, player.muted)
                 self.assertEqual(tile.volume_button.level, player.volume)
 
+    def test_custom_grid_snapshot_and_vacant_menu_target_actual_positions(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QContextMenuEvent
+        wall = self.window.wall
+        wall.set_layout('custom_grid9')
+        APP.processEvents()
+        grid = wall.snap_grid
+        cells = [(0, 0, 1, 2), (0, 2, 1, 1), None,
+                 (1, 0, 1, 1), (1, 1, 1, 1), (1, 2, 1, 1),
+                 (2, 0, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1)]
+        grid.set_cells(cells)
+        snapshot = self.plugin._placement_snapshot()
+        mapped = {cell.index: cell for cell in snapshot.cells}
+        self.assertAlmostEqual(mapped[0].rect.width(), 2 / 3)
+        self.assertAlmostEqual(mapped[1].rect.x(), 2 / 3)
+        self.assertNotIn(2, mapped)
+        point = grid.drag_units()[5].center()
+        event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(point), wall.mapToGlobal(point))
+        with patch.object(self.plugin, '_show_page') as picker:
+            APP.sendEvent(wall, event)
+            self.assertTrue(event.isAccepted())
+            menu = APP.activePopupWidget()
+            self.assertIsNotNone(menu)
+            try:
+                actions = {action.text(): action for action in menu.actions()}
+                self.assertIn('添加弹幕格', actions)
+                actions['添加稍后再看视频…'].trigger()
+                picker.assert_called_once_with(pick_tile=mapped[5].target)
+            finally:
+                menu.close()
+        tile = mapped[5].target
+        self.assertTrue(tile.isHidden())
+        self.tile = tile
+        binding = self.binding()
+        stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        with patch('ddm.app.TilePlayer', return_value=Mock()), patch.object(workers.DanmakuRequest, 'start'):
+            self.plugin._inject_playback(binding, stream, 0)
+        self.assertFalse(tile.isHidden())
+        self.assertIs(wall.pane_danmaku.cell_tiles()[5], tile)
+        self.plugin._release_binding(binding, restart=False)
+        self.assertTrue(tile.isHidden())
+
+    def test_custom_grid_drop_retains_vod_player_with_offline_and_live_rooms(self):
+        from PySide6.QtCore import QByteArray, QMimeData, QPointF
+        from PySide6.QtGui import QDragEnterEvent, QDropEvent
+        from ddm.sidebar_drag import GRID_GRAB_MIME, TILE_MIME
+        wall = self.window.wall
+        wall.set_layout('custom_grid9')
+        APP.processEvents()
+        video, room = wall.tiles[:2]
+        video.set_room({'room_id': self.item.bvid, 'watchlater_bvid': self.item.bvid})
+        self.window.players[video] = player = Mock()
+        for live in (False, True):
+            room.set_room({'room_id': '90002', 'uname': 'Fixture', 'live': live})
+            wall.snap_grid.sync_visibility()
+            if live:
+                self.window.players[room] = live_player = Mock()
+            for source, target in ((video, room), (room, video)):
+                tiles = list(wall.tiles)
+                expected = [tiles.index(target), tiles.index(source)]
+                index = wall.pane_danmaku.cell_for_tile(source)
+                mime = QMimeData()
+                mime.setData(TILE_MIME, QByteArray(source.room['room_id'].encode()))
+                mime.setData(GRID_GRAB_MIME, QByteArray(bytes((index, 0, 0))))
+                point = target.geometry().center()
+                enter = QDragEnterEvent(point, Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+                event = QDropEvent(QPointF(point), Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+                with patch.object(self.window, 'start_tile') as start, patch.object(self.window, '_stop_tile') as stop:
+                    APP.sendEvent(wall, enter)
+                    APP.sendEvent(wall, event)
+                    self.assertTrue(event.isAccepted())
+                    self.assertIs(wall.tiles[expected[0]], source)
+                    self.assertIs(wall.tiles[expected[1]], target)
+                    start.assert_not_called()
+                    stop.assert_not_called()
+                self.assertIs(self.window.players[video], player)
+                if live:
+                    self.assertIs(self.window.players[room], live_player)
+
+    def test_replacing_vod_restores_live_badge_before_next_tick(self):
+        binding = self.binding()
+        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid})
+        badge = self.tile.stream_badge
+        with patch.object(self.plugin, '_list_position_text', return_value='101/255'):
+            self.plugin._sync_order_pill(binding)
+            self.assertEqual(badge._text(), '101/255')
+            self.tile.set_room({'room_id': '90002', 'uname': 'Fixture', 'live': True, 'online': '123'})
+            self.plugin._sync_order_pill(binding)
+        self.assertEqual(badge._text(), 'LIVE')
+        self.assertEqual(badge.viewers, '123')
+        self.assertNotIn('paint_badge', badge.__dict__)
+
     def test_avatar_loader_uses_async_cover_lifecycle(self):
         avatars = importlib.import_module('ddm_plugin_bili_watchlater.avatars')
         pixmap = QPixmap(8, 8)
