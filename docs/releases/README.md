@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [B站稍后再看 1.1](RELEASE-bili-watchlater-v1.1.md) · 修复点播误触发直播追帧。
+
 - [IPTV Play 1.0](RELEASE-m3u-live-v1.0.md)，等待支持频道列表接口的宿主发布。
 
 ## 当前在线发布说明
