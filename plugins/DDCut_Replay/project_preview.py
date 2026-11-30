@@ -17,6 +17,19 @@ from .project_video import VideoFrames
 from .subtitle_render import SubtitleGraphics
 
 
+def main_source_keys(clips):
+    """A split inside one continuous source only needs one main decoder."""
+    keys = {}
+    previous = None
+    for clip in clips:
+        if (previous is None or previous['source'] != clip['source']
+                or abs(previous['end']-clip['start']) > .000001):
+            key = ('main', clip['id'])
+        keys[clip['id']] = key
+        previous = clip
+    return keys
+
+
 class PreviewCore:
     """Preserve native window/OSD input while exposing the project's audio clock."""
     def __init__(self, runtime, display):
@@ -85,6 +98,7 @@ class ProjectPreview(QObject):
         self.editor, self.widget = editor, editor.preview
         self.project, self.display, self.clock = None, None, None
         self.sources, self.images, self.scenes = {}, {}, {}
+        self.main_source_keys = {}
         self.audio_key = None
         self.ready, self.preparing, self.closed = False, True, False
         self.want_play, self.muted, self.ended = False, editor.muted.isChecked(), False
@@ -114,6 +128,7 @@ class ProjectPreview(QObject):
         previous_size = self.project['render'] if self.project else None
         self.stamp = min(self.position, max(0, duration(project)-.001))
         self.project = deepcopy(project)
+        self.main_source_keys = main_source_keys(self.project['clips'])
         self.error, self.ended = '', False
         self.generation += 1
         self.scenes.clear()
@@ -160,12 +175,15 @@ class ProjectPreview(QObject):
         self.editor.stage.attach()
 
     def seek(self, stamp):
-        self.stamp = max(0, min(duration(self.project), stamp))
+        # set_project() may still be waiting for a readable source. Keep the
+        # requested position so that a successful prepare starts at this point.
+        self.stamp = max(0, stamp) if self.project is None else max(0, min(duration(self.project), stamp))
         self.pending_seek, self.seek_changed = self.stamp, time.monotonic()
-        self.preparing, self.ready, self.ended = True, False, False
-        if self.clock:
+        if self.clock and not self.preparing:
             self.clock.core.pause = True
-        self.tick()
+        self.preparing, self.ready, self.ended = True, False, False
+        if not self.editor.timeline.scrubbing:
+            self.tick()
 
     def play(self, value):
         self.want_play = bool(value)
@@ -212,15 +230,15 @@ class ProjectPreview(QObject):
         main_image = None
         if main:
             clip, start, _ = main
-            key = ('main', clip['id'])
+            key = self.main_source_keys[clip['id']]
             active.add(key)
             main_image, valid = self.source_frame(key, self.project['media'][clip['source']],
                 clip['start']+(stamp-start)*clip['speed'], clip['speed'], width, height, contain=True, playing=playing)
             ready &= valid
             index = clips.index(main)+1
-            if index < len(clips):
+            if index < len(clips) and self.main_source_keys[clips[index][0]['id']] != key:
                 following = clips[index][0]
-                key = ('main', following['id'])
+                key = self.main_source_keys[following['id']]
                 active.add(key)
                 self.source_frame(key, self.project['media'][following['source']], following['start'], following['speed'], width, height, contain=True)
         visuals = []
@@ -296,6 +314,11 @@ class ProjectPreview(QObject):
         if self.closed or self.project is None or self.error:
             return
         try:
+            if self.editor.timeline.scrubbing:
+                # Coalesce mouse moves on the preview timer. Rebuild the mixed
+                # audio stream only after the ruler releases its final target.
+                self.draw()
+                return
             if self.pending_seek is not None and (self.want_play or time.monotonic()-self.seek_changed >= .08):
                 if self.clock:
                     self.clock.close()

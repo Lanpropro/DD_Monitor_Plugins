@@ -2,19 +2,21 @@
 from copy import deepcopy
 from array import array
 from contextlib import nullcontext
+from concurrent.futures import Future
 import importlib
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 from PySide6.QtTest import QTest
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
@@ -22,6 +24,8 @@ from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperContro
 project = importlib.import_module('ddcut_ranges_test.project')
 engine = importlib.import_module('ddcut_ranges_test.project_media')
 audio_preview = importlib.import_module('ddcut_ranges_test.project_audio')
+preview_module = importlib.import_module('ddcut_ranges_test.project_preview')
+timeline_module = importlib.import_module('ddcut_ranges_test.project_timeline')
 audio_preview.AudioClock.output_options = {'ao': 'null'}
 
 
@@ -66,6 +70,116 @@ class ProjectTests(unittest.TestCase):
         first = project.append_clip(value, str(self.red), 1, 5)
         second = project.append_clip(value, str(self.blue), 0, 2)
         return value, first, second
+
+    def test_preview_initial_seek_and_ruler_audio_commit(self):
+        data, _, _ = self.document()
+        editor = QMainWindow()
+        editor.preview = None
+        editor.muted = SimpleNamespace(isChecked=lambda: True)
+        editor.playback_rate = SimpleNamespace(rate=lambda: 1)
+        editor.workspace = SimpleNamespace(service=SimpleNamespace(options=lambda: {'ffmpeg': ffmpeg}))
+        editor.hub = SimpleNamespace(root=self.root)
+        editor.stage = SimpleNamespace(drag=None)
+        timeline = editor.timeline = timeline_module.ProjectTimeline()
+        editor.setCentralWidget(timeline)
+        timeline.set_project(data)
+        runtime = preview_module.ProjectPreview(editor)
+        timeline.seekRequested.connect(runtime.seek)
+
+        def clock(_ffmpeg, _data, begin, _work, _muted):
+            return SimpleNamespace(begin=begin, position=begin, ready=True, error=lambda: '',
+                                   core=SimpleNamespace(eof_reached=False, pause=True), close=Mock())
+
+        def send(kind, seconds):
+            point = QPointF(timeline.x(seconds), timeline.visible_window().top() + 12)
+            QCoreApplication.sendEvent(timeline, QMouseEvent(kind, point, timeline.mapToGlobal(point),
+                Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton,
+                Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton, Qt.NoModifier))
+
+        with patch.object(runtime, 'create_display'), patch.object(runtime, 'draw') as draw, \
+                patch.object(preview_module, 'AudioClock', side_effect=clock) as factory:
+            missing = deepcopy(data)
+            missing['media'][missing['clips'][0]['source']]['path'] = str(self.root/'missing.mp4')
+            with self.assertRaises(FileNotFoundError):
+                runtime.set_project(missing)
+            runtime.seek(1.25)
+            self.assertEqual(runtime.position, 1.25)
+            self.assertIsNone(runtime.project)
+            runtime.frame_ready = True
+            runtime.set_project(data)
+            self.assertAlmostEqual(runtime.clock.begin, 1.25)
+            runtime.timer.stop()
+            for playing in (False, True):
+                with self.subTest(playing=playing):
+                    runtime.play(playing)
+                    old = runtime.clock
+                    count = factory.call_count
+                    draw.reset_mock()
+                    send(QEvent.MouseButtonPress, 1.0)
+                    for value in (1.1, 1.2, 1.3):
+                        send(QEvent.MouseMove, value)
+                    self.assertTrue(timeline.scrubbing)
+                    draw.assert_not_called()
+                    runtime.seek_changed -= 1   # A slow UI must still keep the original clock.
+                    runtime.tick()
+                    draw.assert_called_once()
+                    self.assertEqual(factory.call_count, count)
+                    self.assertTrue(old.core.pause)
+                    old.close.assert_not_called()
+                    send(QEvent.MouseButtonRelease, 1.4)
+                    runtime.seek_changed -= 1
+                    runtime.tick()
+                    self.assertFalse(timeline.scrubbing)
+                    self.assertEqual(factory.call_count, count+1)
+                    old.close.assert_called_once()
+                    self.assertAlmostEqual(runtime.clock.begin, 1.4)
+                    self.assertEqual(runtime.want_play, playing)
+                    self.assertEqual(runtime.clock.core.pause, not playing)
+        runtime.close()
+
+    def test_source_frame_waits_for_async_seek_and_new_picture(self):
+        source = preview_module.VideoFrames.__new__(preview_module.VideoFrames)
+        source.core = Mock(spec_set=['command_async'])
+        commands = [Future(), Future()]
+        source.core.command_async.side_effect = commands
+        source.context = SimpleNamespace(update=lambda: False)
+        source.properties = {'time-pos': 0., 'seeking': False, 'container-fps': 30}
+        source.size, source.image, source.initialized = (320, 180), object(), True
+        source.started, source.has_frame = time.monotonic(), True
+        source.seek_command = source.target = None
+        source.restarts = source.seek_restart = 0
+        source.paused = True
+
+        def ready(target):
+            return source.frame(target, False, 1, 320, 180)[1]
+
+        self.assertFalse(ready(3))
+        self.assertFalse(ready(4))
+        self.assertEqual(source.core.command_async.call_count, 1)
+        commands[0].set_result(None)
+        self.assertFalse(ready(4))
+        source.core.command_async.assert_called_with('seek', 4, 'absolute+exact')
+        # A changed clock or an old frame alone must never mark the new target ready.
+        source.properties['time-pos'] = 4
+        commands[1].set_result(None)
+        self.assertFalse(ready(4))
+        source.restarts += 1
+        self.assertFalse(ready(4))
+        source.has_frame = True
+        self.assertTrue(ready(4))
+
+    def test_only_contiguous_main_splits_share_a_decoder(self):
+        clips = [dict(id='a', source='first', start=2, end=4),
+                 dict(id='b', source='first', start=4, end=7),
+                 dict(id='c', source='first', start=7, end=8),
+                 dict(id='jump', source='first', start=1, end=2),
+                 dict(id='other', source='second', start=2, end=5)]
+        keys = preview_module.main_source_keys(clips)
+        self.assertEqual(keys['a'], keys['b'])
+        self.assertEqual(keys['b'], keys['c'])
+        self.assertNotEqual(keys['c'], keys['jump'])
+        self.assertNotEqual(keys['jump'], keys['other'])
+        self.assertNotIn(('overlay', 'a'), keys.values())
 
     def test_document_split_anchors_trim_move_history_and_portability(self):
         value, first, second = self.document()

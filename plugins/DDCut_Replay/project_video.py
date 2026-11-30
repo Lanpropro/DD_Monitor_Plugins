@@ -14,7 +14,14 @@ class VideoFrames:
         self.core = mpv.MPV(**EMBEDDED_OPTIONS, vo='libmpv', audio=False, hwdec='auto-copy', pause=True,
                             keep_open=True, keepaspect=contain, **preview_options(path))
         self.context = None
+        self.properties = {}
+        self.restarts = self.seek_restart = 0
+        self.seek_command = None
+        self.paused, self.rate = True, 1.
         try:
+            for name in ('time-pos', 'seeking', 'container-fps'):
+                self.core.observe_property(name, self.properties.__setitem__)
+            self.core.register_event_callback(self.event)
             self.context = mpv.MpvRenderContext(self.core, 'sw')
             self.context.update_cb = lambda: None
             self.core.play(source_url(path))
@@ -26,11 +33,15 @@ class VideoFrames:
         self.has_frame = False
         self.initialized = False
 
+    def event(self, event):
+        if event.event_id.value == self.mpv.MpvEventID.PLAYBACK_RESTART:
+            self.restarts += 1
+
     def frame(self, stamp, playing, speed, width, height):
         core = self.core
         changed = self.context.update()
         size = (max(2, width), max(2, height))
-        if changed or (size != self.size and core.video_params):
+        if changed or (size != self.size and self.initialized):
             info = self.mpv.MpvRenderFrameInfo()
             parameter = self.mpv.MpvRenderParam('invalid')
             parameter.type_id, parameter.data = 11, ctypes.addressof(info)
@@ -43,26 +54,38 @@ class VideoFrames:
                 self.render_frame(size)
             if queued_frame:
                 self.has_frame = self.initialized = True
-        current = core.time_pos
+        # Synchronous property reads can wait for the demuxer during an exact
+        # seek. The event thread already supplies these values independently.
+        current = self.properties.get('time-pos')
         if current is None or not self.has_frame:
             if time.monotonic()-self.started > 15:
                 raise RuntimeError('视频帧读取超时，请检查来源文件')
             if current is None:
                 return None, False
-        if not core.seeking:
-            drift = stamp-float(current)
-            tolerance = max(.025, 1/(core.container_fps or 30))
-            if abs(drift) > (1 if playing else tolerance):
-                core.seek(max(0, stamp), 'absolute+exact')
-                self.target = stamp
-                self.has_frame = False
-                self.started = time.monotonic()
-            elif self.target is not None:
+        if self.seek_command is not None and self.seek_command.done():
+            self.seek_command.result()
+            self.seek_command = None
+        seeking = self.properties.get('seeking', True)
+        drift = stamp-float(current)
+        tolerance = 1 if playing else max(.025, 1/(self.properties.get('container-fps') or 30))
+        if self.seek_command is None:
+            if self.target is not None and self.has_frame and not seeking and self.restarts > self.seek_restart:
                 self.target = None
-        core.pause = not playing
+            reference = current if self.target is None else self.target
+            if abs(stamp-reference) > tolerance:
+                self.seek_restart = self.restarts
+                self.seek_command = core.command_async('seek', max(0, stamp), 'absolute+exact')
+                self.target, self.has_frame = stamp, False
+                self.started = time.monotonic()
+        if self.paused == playing:
+            self.paused = not playing
+            core.command_async('set', 'pause', 'yes' if self.paused else 'no')
         if playing:
-            core.speed = speed*max(.8, min(1.2, 1+(stamp-float(current))*.2))
-        ready = self.has_frame and not bool(core.seeking) and self.target is None
+            rate = speed*max(.8, min(1.2, 1+drift*.2))
+            if rate != self.rate:
+                self.rate = rate
+                core.command_async('set', 'speed', rate)
+        ready = self.has_frame and not seeking and self.target is None and abs(drift) <= tolerance
         return self.image, ready and self.image is not None
 
     def render_frame(self, size):

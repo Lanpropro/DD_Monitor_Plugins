@@ -348,6 +348,10 @@ class ProjectTimeline(QWidget):
         else:
             super().keyPressEvent(event)
 
+    def hideEvent(self, event):
+        self.scrubbing = False
+        super().hideEvent(event)
+
     def wheelEvent(self, event):
         pixel, angle = event.pixelDelta(), event.angleDelta()
         steps = (pixel.y() or pixel.x()) / 60 if not pixel.isNull() else (angle.y() or angle.x()) / 120
