@@ -12,9 +12,11 @@ from unittest.mock import patch
 
 def check(app, host, module):
     from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QTextCursor, QTextDocument
+    from PySide6.QtGui import QColor, QPalette, QTextCursor, QTextDocument
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
     from ddm import plugins
+    from ddm.continuous_corners import source_stylesheet
     sending = import_module(module.__package__ + '.sending')
     with tempfile.TemporaryDirectory() as directory, \
             patch.object(sending.SendingDanmakuPanel, '_ensure_emoticon', lambda *_args: None):
@@ -23,6 +25,25 @@ def check(app, host, module):
             plugins.PluginManager(window=host, plugins_dir=directory), 'ui_work'), {})
         panel = sending.SendingDanmakuPanel(host)
         try:
+            console = viewer.send_console
+            module.theme.apply('dark')
+            console.ensurePolished()
+            dark = sending.stylesheet()
+            assert source_stylesheet(console.styleSheet()) == dark and console.styleSheet() != dark
+            editor = QLineEdit(console)
+            palette = editor.palette()
+            palette.setColor(QPalette.PlaceholderText, QColor('#ff00ff'))
+            editor.setPalette(palette)
+            with patch.object(console, 'setStyleSheet', wraps=console.setStyleSheet) as apply_style:
+                viewer.add_room('2')
+                viewer.remove_room('2')
+                apply_style.assert_not_called()
+            assert editor.palette().color(QPalette.PlaceholderText).name() == sending.colors()['secondary']
+            module.theme.apply('light')
+            assert sending.stylesheet() != dark and source_stylesheet(console.styleSheet()) == sending.stylesheet()
+            module.theme.apply('dark')
+            assert source_stylesheet(console.styleSheet()) == dark
+            editor.deleteLater()
             panel.resize(600, 400)
             panel.show()
             for index in range(100):

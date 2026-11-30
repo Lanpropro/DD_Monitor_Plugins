@@ -22,6 +22,7 @@ from .send_composers import SendRow, BatchSend
 class SendConsole(SettingsPanel):
     def __init__(self, viewer):
         super().__init__(viewer, 'MatchSyncSendConsole')
+        self._design_stylesheet = None
         self.rows = {}
         self.statuses = {}
         self.status_timers = {}
@@ -245,7 +246,9 @@ class SendConsole(SettingsPanel):
 
     def refresh_design(self):
         style = stylesheet()
-        if self.styleSheet() != style:
+        # The host rewrites local QSS when it paints continuous corners.
+        if self._design_stylesheet != style:
+            self._design_stylesheet = style
             self.setStyleSheet(style)
         self.viewer.watch_room.refresh_design()
         c = colors()
