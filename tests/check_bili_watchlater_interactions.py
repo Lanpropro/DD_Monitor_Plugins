@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from check_bili_watchlater import APP, models, plugin_module
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QImage
 from ddm.pane_danmaku import PaneDanmaku
@@ -320,8 +320,11 @@ class PlaybackDestinationTests(unittest.TestCase):
     def pane_layout(self):
         tiles = [TileFixture({'room_id': str(i + 1)}) for i in range(3)]
         tiles += [TileFixture({}) for _ in range(3)]
-        wall = SimpleNamespace(tiles=tiles, layout_id='fixture', _danmaku_cell=None,
-                               _cell_order=lambda: list(range(6)))
+        wall = QObject()
+        wall.tiles = tiles
+        wall.layout_id = 'fixture'
+        wall._danmaku_cell = None
+        wall._cell_order = lambda: list(range(6))
         wall.pane_danmaku = PaneDanmaku(wall, {})
         wall.pane_danmaku.settings['fixture'] = {3: tiles[0], 4: tiles[1]}
         self.plugin.host.window = lambda: SimpleNamespace(wall=wall)
