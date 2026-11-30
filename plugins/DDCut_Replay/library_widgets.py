@@ -225,6 +225,23 @@ class MediaGrid(QListWidget):
             self.item(index).setSizeHint(size)
 
 
+class RecentMediaGrid(MediaGrid):
+    def reflow(self):
+        super().reflow()
+        # Icon mode derives its default wheel step from the height of a card.
+        self.verticalScrollBar().setSingleStep(self.fontMetrics().lineSpacing())
+
+    def wheelEvent(self, event):
+        pixels = event.pixelDelta()
+        if event.modifiers() or not pixels.y() or abs(pixels.x()) > abs(pixels.y()):
+            super().wheelEvent(event)
+            return
+        bar = self.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before - pixels.y())
+        event.setAccepted(bar.value() != before)
+
+
 def date_range(entry):
     start = entry.get('created_at') or 0
     if not start:

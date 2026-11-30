@@ -71,6 +71,12 @@ async def capture_preview_performance(pid: int, seconds: int = 8, drag: bool = F
 
 
 @server.tool()
+async def scroll_recent_materials(pid: int, delta: int, unit: Literal['notches','pixels'] = 'notches') -> dict:
+    """Send a vertical wheel event to the visible recent materials grid. Negative scrolls down; offsets are in pixels."""
+    return await request(pid, 'scroll_recent_materials', delta=delta, unit=unit)
+
+
+@server.tool()
 async def open_page(pid: int, page: Literal['home','library','projects','editor','settings','cover','inputs','tasks','close_tasks','dismiss']) -> dict:
     """Open a plugin workflow. Open home before using a closed workspace. Editor resumes or creates a project."""
     return await request(pid, 'page', page=page)

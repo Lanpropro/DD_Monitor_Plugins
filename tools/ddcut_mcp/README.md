@@ -36,6 +36,7 @@ $env:DDCUT_REPLAY_MCP = '1'
 | `inspect_controls(pid)` | 返回可检查控件的类名、Qt 样式名、标签、可用状态及相对窗口的位置和大小。配合截图检查自绘内容。 |
 | `inspector_tab(pid, index)` | 在素材预览或工程编辑器切换检查器页签。 |
 | `open_material(pid, index, "quick")` | 在总览的快捷回看面板载入已有素材。索引来自 `get_state(pid).materials`，载入后 `quick_ready` 为真。 |
+| `scroll_recent_materials(pid, delta, unit="notches")` | 在已打开总览的最近素材列表中滚动。负数向下，正数向上。`notches` 表示滚轮刻度，`pixels` 表示触控板逻辑像素。返回滚动前后的 `before`、`after`，上下限 `minimum`、`maximum`，以及 `single_step`、`page_step`、`row_height`，单位均为逻辑像素。 |
 | `press_control(pid, "chat_options")`、`press_control(pid, "cut_options")` | 在素材预览打开弹幕快捷设置或切片导出选项。可用 `inspect_controls` 和 `capture_page` 检查弹窗，再调用 `open_page(pid, "dismiss")` 收起。 |
 
 ## 实测预览和拖动时间尺

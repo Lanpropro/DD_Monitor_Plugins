@@ -1,7 +1,7 @@
 """Overview, recent recordings and quick playback for the recording workspace."""
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QModelIndex, Qt
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -12,7 +12,7 @@ from ddm.ui import SelectControl, ActionButton, ElidedLabel, HintLabel, TitleLab
 from ddm.ui.progress import SettingsProgressBar
 
 from .library_data import human_size
-from .library_widgets import MediaCard, MediaGrid, media_kind
+from .library_widgets import MediaCard, RecentMediaGrid, media_kind
 from .home_review import HomeReview
 from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance, overview_controls_style
 from .recording_home import RecordingPanel
@@ -182,7 +182,7 @@ class RecordingHome(QScrollArea):
             self.kind.addItem(label, key)
         filters.addWidget(self.kind)
         recent_box.addLayout(filters)
-        self.assets = MediaGrid(max_columns=2)
+        self.assets = RecentMediaGrid(max_columns=2)
         self.assets.setAccessibleName('最近素材，单击载入到快捷回看')
         self.assets.setMinimumWidth(0)
         self.assets.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -205,7 +205,7 @@ class RecordingHome(QScrollArea):
         self.watch.timeline.bind_seek_shortcuts(view.keyboard)
         self.lower.addWidget(self.watch, 7)
         self.assets_by_path = {}
-        self.signature = None
+        self.signature = []
         self.placement = None
         self.disk = None
         self.set_watch_visible(self.watch_visible)
@@ -255,6 +255,42 @@ class RecordingHome(QScrollArea):
         self.tiles[0].value.setText(f'{recordings} 项')
         self.tiles[1].value.setText(f'{len(records) - recordings} 项')
 
+    def update_recent_cards(self, recent, signature):
+        grid = self.assets
+        items = {row[0]: grid.item(i) for i, row in enumerate(self.signature)}
+        previous = {row[0]: row for row in self.signature}
+        paths = {row[0] for row in signature}
+        # Keep the same card at the same height when new recordings arrive above it.
+        anchor = None
+        if grid.verticalScrollBar().value():
+            for path, item in items.items():
+                if path in paths and not item.isHidden():
+                    rect = grid.visualItemRect(item)
+                    if rect.intersects(grid.viewport().rect()):
+                        anchor = item, rect.top()
+                        break
+        for path in items.keys() - paths:
+            grid.takeItem(grid.row(items[path]))
+        for index, (entry, row) in enumerate(zip(recent, signature)):
+            path = row[0]
+            item = items.get(path)
+            if item is None:
+                item = QListWidgetItem()
+                item.setData(Qt.UserRole, path)
+                grid.insertItem(index, item)
+            elif grid.row(item) != index:
+                grid.model().moveRow(QModelIndex(), grid.row(item), QModelIndex(), index)
+            if row != previous.get(path):
+                card = MediaCard(entry, None)
+                card.setAttribute(Qt.WA_TransparentForMouseEvents)
+                item.setToolTip(card.toolTip())
+                item.setData(Qt.AccessibleTextRole, card.accessibleName())
+                grid.setItemWidget(item, card)
+        self.signature = signature
+        if paths - items.keys():
+            grid.reflow()
+        return anchor
+
     def set_entries(self, entries, active_paths, last_review):
         sources = sorted((entry for entry in entries if entry['path'] not in active_paths and media_kind(entry) != 'clip'),
                          key=lambda entry: entry.get('created_at') or 0, reverse=True)
@@ -262,24 +298,15 @@ class RecordingHome(QScrollArea):
         self.archive.setText(f'全部录像 {len(sources)} 项')
         self.tiles[5].value.setText(f"{sum(media_kind(entry) == 'clip' for entry in entries)} 项")
         recent = sources[:24]
-        signature = [tuple(entry.get(key) for key in ('path', 'title', 'duration', 'created_at', 'cover_path',
-                                                      'avatar_path', 'room', 'kind', 'recording_origin', 'index_format'))
+        fields = ('title', 'duration', 'created_at', 'ended_at', 'cover_path', 'avatar_path',
+                  'kind', 'recording_origin', 'index_format')
+        signature = [(entry['path'], tuple(entry.get(key) for key in fields), dict(entry.get('room') or {}))
                      for entry in recent]
-        if signature != self.signature:
-            self.signature = signature
-            scroll = self.assets.verticalScrollBar().value()
-            self.assets.clear()
-            for entry in recent:
-                item = QListWidgetItem()
-                item.setData(Qt.UserRole, entry['path'])
-                self.assets.addItem(item)
-                card = MediaCard(entry, None)
-                card.setAttribute(Qt.WA_TransparentForMouseEvents)
-                item.setToolTip(card.toolTip())
-                item.setData(Qt.AccessibleTextRole, card.accessibleName())
-                self.assets.setItemWidget(item, card)
-            self.assets.reflow()
-            self.assets.verticalScrollBar().setValue(scroll)
+        changed = signature != self.signature
+        bar = self.assets.verticalScrollBar()
+        scroll = bar.value()
+        if changed:
+            anchor = self.update_recent_cards(recent, signature)
         self.assets.setVisible(bool(recent))
         self.empty.setVisible(not recent)
         selected = self.watch.entry
@@ -297,6 +324,12 @@ class RecordingHome(QScrollArea):
                 if candidate:
                     self.watch.set_candidate(candidate)
         self.filter_assets()
+        if changed and scroll:
+            self.assets.doItemsLayout()
+            if anchor and not anchor[0].isHidden():
+                item, top = anchor
+                scroll = bar.value() + self.assets.visualItemRect(item).top() - top
+            bar.setValue(scroll)
 
     def filter_assets(self, *_):
         query = self.search.text().strip()

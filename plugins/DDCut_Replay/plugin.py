@@ -415,7 +415,7 @@ class DDCutReplay(api.Plugin):
         if changed:
             self.hub.save()
             if self.workspace:
-                self.workspace.refresh_library()
+                self.workspace.refresh_library(after_job=True)
         if self.workspace and self.workspace.isVisible():
             self.workspace.refresh_tasks()
             if self._ticks % 8 == 0:

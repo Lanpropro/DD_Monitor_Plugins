@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from threading import Event
 import time
 
 from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QSize, Signal
@@ -80,7 +81,8 @@ class Preview(QWidget):
     clicked = Signal()
     positionChanged = Signal(float)
 
-    def __init__(self, source_url, interactive=False, *, separate_super_chat=False, trace_surface=''):
+    def __init__(self, source_url, interactive=False, *, separate_super_chat=False, trace_surface='',
+                 wait_for_playback=False):
         super().__init__()
         self.source_url = source_url
         self.interactive = interactive
@@ -92,6 +94,8 @@ class Preview(QWidget):
         self.setAutoFillBackground(True)
         self.setAttribute(Qt.WA_NativeWindow)
         self.core = None
+        self.wait_for_playback = wait_for_playback
+        self.playback_started = None
         self.start_paused = False
         self.super_chats = None
         if separate_super_chat:
@@ -112,7 +116,7 @@ class Preview(QWidget):
         super().mouseReleaseEvent(event)
 
     def tick_chat(self):
-        if self.core is not None and self.isVisible():
+        if self.core is not None and self.isVisible() and not self.starting_playback():
             trace = self.chat.trace
             position = None
             if trace:
@@ -163,11 +167,20 @@ class Preview(QWidget):
                                 'input_cursor': True, 'input_builtin_dragging': False} if self.interactive else {}))
         if not self.interactive:
             self.core.register_key_binding('MBTN_LEFT', 'cycle pause')
+        if self.wait_for_playback:
+            # The mpv event thread only signals this load. A replaced core cannot
+            # wake polling for its successor while the new decoder is starting.
+            started = self.playback_started = Event()
+            self.core.event_callback('playback-restart')(lambda _event: started.set())
         self.core.play(self.source_url(path))
         self.chat_timer.start()
 
+    def starting_playback(self):
+        return self.playback_started is not None and not self.playback_started.is_set()
+
     def stop(self):
         self.chat_timer.stop()
+        self.playback_started = None
         if self.super_chats is not None:
             self.super_chats.reset()
         if self.core is not None:
@@ -454,7 +467,8 @@ class Workspace(QWidget):
         # Hidden browse/review pages must not impose their size on the active view.
         self.library_review.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.library_review, 1)
-        home_preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True, trace_surface='home')
+        home_preview = Preview(self.owner.preview_server.source_url, separate_super_chat=True, trace_surface='home',
+                               wait_for_playback=True)
         home_preview.setMinimumSize(0, 0)
         self.home = RecordingHome(self, home_preview)
         self.library_review.addWidget(self.home)
@@ -1226,7 +1240,7 @@ class Workspace(QWidget):
                 or self.current['path'] in self.active_paths or self.resume_position is not None):
             return
         core = self.preview.core
-        if core is None or core.time_pos is None or core.seeking:
+        if core is None or self.preview.starting_playback() or core.time_pos is None or core.seeking:
             return
         position = 0 if core.eof_reached else round(self.preview.position(), 3)
         last = {'path': self.current['path'], 'position': position}
@@ -2043,12 +2057,14 @@ class Workspace(QWidget):
             self.hub.submit('扫描录制目录', 'scan', scan_recording_directories, directories)
         self.guard(submit)
 
-    def refresh_library(self, *_, if_changed=False):
+    def refresh_library(self, *_, if_changed=False, after_job=False):
         if not hasattr(self, 'library'):
             return
         page = self.library_review.currentWidget()
         if page is self.home:
             self.refresh_home()
+            if after_job:
+                return
         self.refresh_review_materials()
         if if_changed and page is not self.listing:
             return
@@ -2784,6 +2800,8 @@ class Workspace(QWidget):
             return
         if self.library_review.currentWidget() not in (self.review_panel, self.home):
             return
+        if self.preview.starting_playback():
+            return
         if self.library_review.currentWidget() is self.review_panel:
             self.review_audio.poll()
         self.refresh_highlights()
@@ -2799,7 +2817,8 @@ class Workspace(QWidget):
                 self.preview.core.pause = True
                 self.preview.seek(end)
                 self.selection_playing = False
-            self.follow_chat(position)
+            if self.preview is self.full_preview:
+                self.follow_chat(position)
             if self.preview.chat_error:
                 self.chat_count.setText('画面弹幕：' + self.preview.chat_error)
             if self.preview.core and self.preview is self.full_preview:

@@ -27,13 +27,30 @@ async def verify_sdk(pid):
         assert {tool.name for tool in tools.tools} == {
             'list_instances', 'get_state', 'inspect_controls', 'capture_page', 'open_page',
             'settings_section', 'open_material', 'import_material', 'inspector_tab', 'seek', 'select_clip',
-            'capture_preview_performance', 'press_control'}
+            'capture_preview_performance', 'press_control', 'scroll_recent_materials'}
+        scroll_args = {'pid': pid, 'delta': -1}
+        closed = await session.call_tool('scroll_recent_materials', scroll_args)
+        assert closed.isError and 'open-home-first' in closed.content[0].text, closed
+        state = await session.call_tool('get_state', {'pid': pid})
+        assert not state.isError and json.loads(state.content[0].text)['page'] == 'closed', state
+        opened = await session.call_tool('open_page', {'pid': pid, 'page': 'home'})
+        assert not opened.isError, opened
+        scrolled = await session.call_tool('scroll_recent_materials', scroll_args)
+        assert not scrolled.isError, scrolled
+        report = json.loads(scrolled.content[0].text)
+        assert report['before'] < report['after'] <= report['maximum'], report
+        fine = await session.call_tool('scroll_recent_materials', {'pid': pid, 'delta': 4, 'unit': 'pixels'})
+        assert not fine.isError, fine
+        pixel_report = json.loads(fine.content[0].text)
+        assert pixel_report['before'] == report['after'] and pixel_report['after'] == report['after'] - 4, pixel_report
         state = await session.call_tool('get_state', {'pid': pid})
         assert not state.isError and json.loads(state.content[0].text)['page'] == 'home', state
         picture = await session.call_tool('capture_page', {'pid': pid})
         assert not picture.isError and picture.content[0].mimeType == 'image/png', picture.isError
         valid = await session.call_tool('open_page', {'pid': pid, 'page': 'library'})
         assert not valid.isError, valid
+        unavailable = await session.call_tool('scroll_recent_materials', scroll_args)
+        assert unavailable.isError and 'action-unavailable-on-page' in unavailable.content[0].text, unavailable
         missing = await session.call_tool('capture_preview_performance', {'pid': pid, 'seconds': 2})
         assert missing.isError and 'preview-player-unavailable' in missing.content[0].text, missing
         with tempfile.TemporaryDirectory() as directory:
@@ -175,6 +192,42 @@ class WorkspaceMcpTests(unittest.TestCase):
         APP.processEvents()
         self.hub.close()
         self.directory.cleanup()
+
+    def populate_recent(self):
+        self.hub.entries[:] = [dict(path=str(Path(self.directory.name) / f'{i}.mp4'),
+                                    title=f'素材 {i}', duration=3, created_at=i) for i in range(20)]
+        self.view.refresh_home()
+
+    def test_scroll_recent_materials_sends_wheel_to_visible_grid(self):
+        dispatch = self.endpoint.dispatch
+        self.populate_recent()
+        self.host.show()
+        APP.processEvents()
+        grid = self.view.home.assets
+        scroll = {'op': 'scroll_recent_materials', 'unit': 'notches', 'delta': -1}
+        events = []
+        wheel = grid.wheelEvent
+        def record(event):
+            events.append((event.pixelDelta().y(), event.angleDelta().y()))
+            wheel(event)
+        with patch.object(grid, 'wheelEvent', side_effect=record):
+            moved = dispatch(scroll)
+            self.assertEqual(moved['before'], moved['minimum'])
+            self.assertGreater(moved['after'], moved['before'])
+            self.assertLessEqual(moved['after'], moved['maximum'])
+            self.assertEqual(moved['after'], grid.verticalScrollBar().value())
+            fine = dispatch({**scroll, 'unit': 'pixels', 'delta': 4})
+            self.assertEqual(fine['before'], moved['after'])
+            self.assertEqual(fine['after'], moved['after'] - 4)
+            self.assertEqual(fine['after'], grid.verticalScrollBar().value())
+            self.assertEqual(events, [(0, -120), (4, 0)])
+        for unit, value in [('notches', True), ('pixels', 1.5), ('lines', 1), ('notches', 2**31)]:
+            with self.assertRaisesRegex(ValueError, 'invalid-scroll-delta'):
+                dispatch({**scroll, 'unit': unit, 'delta': value})
+        grid.hide()
+        with self.assertRaisesRegex(ValueError, 'control-unavailable'):
+            dispatch(scroll)
+        self.assertIs(self.view.library_review.currentWidget(), self.view.home)
 
     def test_closed_page_and_command_whitelist(self):
         dispatch = self.endpoint.dispatch
@@ -335,7 +388,7 @@ class WorkspaceMcpTests(unittest.TestCase):
 
     @unittest.skipUnless(args.sdk_python and os.name == 'nt', 'requires Windows and --sdk-python')
     def test_real_stdio_tools(self):
-        self.host.show()
+        self.populate_recent()
         with subprocess.Popen([str(args.sdk_python), __file__, '--sdk-client', str(os.getpid())],
                               creationflags=subprocess.CREATE_NO_WINDOW) as client:
             end = time.monotonic() + 35

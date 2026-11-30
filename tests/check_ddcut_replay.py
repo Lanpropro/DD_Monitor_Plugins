@@ -13,7 +13,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, PropertyMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -55,6 +55,48 @@ def wait_job(job):
 
 
 class RecordingOverviewStatusTests(unittest.TestCase):
+    def test_recent_media_scrolls_by_lines_and_honors_pixel_deltas(self):
+        widgets = sys.modules['ddcut_test_plugin.library_widgets']
+        grid = widgets.RecentMediaGrid(max_columns=2)
+        self.addCleanup(grid.close)
+        self.addCleanup(APP.setWheelScrollLines, APP.wheelScrollLines())
+        APP.setWheelScrollLines(3)
+        grid.setAttribute(Qt.WA_DontShowOnScreen)
+        grid.addItems([str(i) for i in range(24)])
+        grid.resize(510, 473)
+        grid.show()
+        grid.reflow()
+        grid.doItemsLayout()
+        bar = grid.verticalScrollBar()
+
+        def wheel(pixels=0, angle=0):
+            point = grid.viewport().rect().center()
+            event = QWheelEvent(point, grid.viewport().mapToGlobal(point), QPoint(0, pixels), QPoint(0, angle),
+                                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate if pixels else Qt.NoScrollPhase, False)
+            APP.sendEvent(grid.viewport(), event)
+            return event.isAccepted()
+
+        for width in (510, 840):
+            grid.resize(width, 473)
+            APP.processEvents()
+            bar.setValue(0)
+            self.assertTrue(wheel(angle=-120))
+            step = bar.value()
+            self.assertEqual(step, 3 * grid.fontMetrics().lineSpacing())
+            self.assertLess(step, grid.gridSize().height())
+            for _ in range(4):
+                wheel(angle=-30)
+            self.assertAlmostEqual(bar.value(), 2 * step, delta=1)
+            at = bar.value()
+            self.assertTrue(wheel(pixels=-11, angle=-120))
+            self.assertEqual(bar.value(), at + 11)
+            self.assertTrue(wheel(pixels=7))
+            self.assertEqual(bar.value(), at + 4)
+            bar.setValue(bar.maximum() - 3)
+            self.assertTrue(wheel(pixels=-10))
+            self.assertEqual(bar.value(), bar.maximum())
+            self.assertFalse(wheel(pixels=-10))
+
     def test_home_and_details_share_three_status_badges(self):
         recording_row = sys.modules['ddcut_test_plugin.recording_home'].RecordingRow
         self.addCleanup(ui.theme.apply, ui.theme.mode())
@@ -327,6 +369,59 @@ class DDCutReplayTests(unittest.TestCase):
             view.close()
             host.close()
 
+    def test_home_preview_waits_for_its_own_first_frame(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': FFMPEG}),
+            preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        watch = view.home.watch
+        preview = watch.preview
+        first, second = Mock(), Mock(pause=True, seeking=False, eof_reached=False)
+        clock = PropertyMock(return_value=1.25)
+        type(second).time_pos = clock
+        try:
+            with patch.dict(sys.modules, mpv=SimpleNamespace(MPV=Mock(side_effect=[first, second]))):
+                view.review(self.entry, home=True, paused=True)
+                first.event_callback.assert_called_once_with('playback-restart')
+                old_restart = first.event_callback.return_value.call_args.args[0]
+                preview.load(self.entry['path'])
+            first.terminate.assert_called_once()
+            second.event_callback.assert_called_once_with('playback-restart')
+            restart = second.event_callback.return_value.call_args.args[0]
+            old_restart(None)
+            view.save_last_review()
+            view.resume_position = (2., True)
+            preview.tick_chat()
+            view.tick_preview()
+            clock.assert_not_called()
+            second.seek.assert_not_called()
+
+            restart(None)
+            positions = []
+            preview.positionChanged.connect(positions.append)
+            preview.tick_chat()
+            view.tick_preview()
+            self.assertEqual(positions, [1.25])
+            second.seek.assert_called_once_with(2., 'absolute+exact')
+            self.assertIsNone(view.resume_position)
+            self.assertEqual(watch.position, 1.25)
+
+            view.stop_home_review()
+            restart(None)
+            preview.tick_chat()
+            self.assertFalse(preview.chat_timer.isActive())
+            self.assertIsNone(preview.core)
+            second.terminate.assert_called_once()
+            self.assertEqual(positions, [1.25])
+        finally:
+            view.close()
+            host.close()
+
     def test_home_probe_keeps_progress_inside_watch(self):
         host = QMainWindow()
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
@@ -543,6 +638,75 @@ class DDCutReplayTests(unittest.TestCase):
             host.close()
             host.deleteLater()
             APP.processEvents()
+
+    def test_recent_refresh_reuses_cards_and_preserves_the_visible_recording(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {}), preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1280, 800)
+        host.show()
+        home = view.home
+        grid = home.assets
+        entries = [dict(path=str(self.root / f'{n}.mp4'), title=f'录像 {n}', created_at=100 - n)
+                   for n in range(24)]
+        entries[0]['path'] = str(self.source)
+        try:
+            home.set_entries(entries, set(), {})
+            APP.processEvents()
+            anchor = grid.item(7)
+            card = grid.itemWidget(anchor)
+            grid.scrollToItem(anchor, grid.ScrollHint.PositionAtTop)
+            bar = grid.verticalScrollBar()
+            bar.setValue(bar.value() + 17)
+            offset = bar.value()
+            top = grid.visualItemRect(anchor).top()
+            self.assertGreater(offset, 0)
+            self.assertIs(grid.currentItem(), grid.item(0))
+            with patch.object(sys.modules['ddcut_test_plugin.home_dashboard'], 'MediaCard', wraps=ui.MediaCard) as create:
+                home.set_entries(entries, set(), {})
+                create.assert_not_called()
+                entries[0]['duration'] = 12
+                home.set_entries(entries, set(), {})
+                self.assertEqual(create.call_count, 1)
+                self.assertEqual(grid.itemWidget(grid.item(0)).image.duration, '00:00:12')
+                self.assertIs(grid.itemWidget(anchor), card)
+                self.assertEqual(bar.value(), offset)
+                entries.append(dict(path=str(self.root / 'new.mp4'), title='新录像', created_at=110))
+                home.set_entries(entries, set(), {})
+                self.assertEqual(create.call_count, 2)
+                self.assertEqual(grid.count(), 24)
+                self.assertEqual(grid.currentItem().data(Qt.UserRole), str(self.source))
+                self.assertEqual(grid.visualItemRect(anchor).top(), top)
+                entries[12]['created_at'] = 111
+                home.set_entries(entries, set(), {})
+                self.assertEqual(grid.item(0).data(Qt.UserRole), entries[12]['path'])
+                self.assertIs(grid.itemWidget(anchor), card)
+                self.assertEqual(grid.visualItemRect(anchor).top(), top)
+        finally:
+            view.close()
+            host.close()
+
+    def test_completed_scan_updates_home_before_building_the_library_cards(self):
+        host = QMainWindow()
+        plugin = module.DDCutReplay()
+        plugin.context = SimpleNamespace(window=host)
+        plugin.hub = self.hub
+        plugin.service = SimpleNamespace(sources=lambda: [], options=lambda: {})
+        plugin.preview_server = SimpleNamespace(source_url=str)
+        view = plugin.workspace = ui.Workspace(plugin)
+        try:
+            wait_job(self.hub.submit('扫描录像', 'scan', lambda job: [self.entry]))
+            plugin.poll()
+            self.assertEqual(view.home.assets.count(), 1)
+            self.assertEqual(view.library.count(), 0)
+            view.browse_library('archive')
+            self.assertEqual(view.library.item(0).data(Qt.UserRole), self.entry['path'])
+        finally:
+            view.close()
+            host.close()
 
     def test_home_recent_cards_overview_navigation_and_resume_fallback(self):
         host = QMainWindow()

@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QObject, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QPainter, QPixmap, QTransform
+from PySide6.QtGui import QPainter, QPixmap, QTransform, QWheelEvent
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSlider, QAbstractSpinBox,
                                QApplication, QComboBox, QDialog, QKeySequenceEdit, QLabel, QLineEdit, QMenu,
@@ -166,6 +166,7 @@ class WorkspaceMcp(QObject):
 
     def dispatch(self, request):
         fields = {'state': (), 'controls': (), 'snapshot': (), 'page': ('page',),
+                  'scroll_recent_materials': ('delta', 'unit'),
                   'performance_start': ('seconds', 'drag'), 'performance_result': ('capture_id',),
                   'settings_section': ('category', 'section'), 'tab': ('index',),
                   'material': ('index',), 'quick_material': ('index',), 'import': ('path',), 'seek': ('seconds',), 'clip': ('index',), 'press': ('button',)}
@@ -252,6 +253,28 @@ class WorkspaceMcp(QObject):
             dialog.subnavigation.setCurrentRow(section)
         elif dialog:
             raise ValueError('close-settings-first')
+        elif op == 'scroll_recent_materials' and page == 'home':
+            delta, unit = request['delta'], request['unit']
+            if type(delta) is not int or unit not in ('notches', 'pixels'):
+                raise ValueError('invalid-scroll-delta')
+            amount = delta * 120 if unit == 'notches' else delta
+            if not -(2**31) <= amount < 2**31:
+                raise ValueError('invalid-scroll-delta')
+            grid = view.home.assets
+            viewport = grid.viewport()
+            visible_rect = clipped_rect(viewport, view)
+            if not viewport.isVisible() or not viewport.isEnabled() or visible_rect.isEmpty() or view.window().isMinimized():
+                raise ValueError('control-unavailable')
+            point = visible_rect.center()
+            pixels = QPoint(0, amount) if unit == 'pixels' else QPoint()
+            angle = QPoint(0, amount) if unit == 'notches' else QPoint()
+            event = QWheelEvent(viewport.mapFromGlobal(point), point, pixels, angle, Qt.NoButton,
+                                Qt.NoModifier, Qt.NoScrollPhase, False)
+            bar = grid.verticalScrollBar()
+            before = bar.value()
+            QApplication.sendEvent(viewport, event)
+            return dict(before=before, after=bar.value(), minimum=bar.minimum(), maximum=bar.maximum(),
+                        single_step=bar.singleStep(), page_step=bar.pageStep(), row_height=grid.gridSize().height())
         elif op == 'performance_start':
             return self.performance.start(view, page, request['seconds'], request['drag'])
         elif op == 'import' and page in ('home', 'library'):
