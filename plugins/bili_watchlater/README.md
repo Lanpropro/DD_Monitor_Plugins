@@ -1,6 +1,6 @@
 # B站稍后再看（bili_watchlater）
 
-DD监控室CE 插件 · 版本 **1.1**
+DD监控室CE 插件 · 候选版本 **1.2**
 
 维护者已确认1.0功能及实时弹幕来源修复验收通过。要求DD监控室CE 0.8热修复1或具备相同接口的更新版本；原始v0.8与v0.7.3缺少完整接口。清单的数字最低版本为0.8，插件另行检查共享拖影及实时弹幕来源能力，旧本体会收到明确的升级提示。
 
@@ -24,7 +24,7 @@ DD监控室CE 插件 · 版本 **1.1**
 
 ## 安装
 
-1. 从 [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) 下载 `bili_watchlater-1.1.zip`。
+1. 验收本次改动使用 `bili_watchlater-1.2.zip` 候选包。公开版本见 [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)。
 2. 在本体“设置 → 插件”导入 ZIP，勾选「B站稍后再看」，保存并重启。
 3. 源码版从本体根 `run.cmd` 启动，按 [验收步骤](ACCEPTANCE.md) 测试。
 
