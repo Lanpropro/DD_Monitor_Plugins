@@ -301,6 +301,8 @@ class ContributionGuideTests(unittest.TestCase):
                     self.assertRegex(source, r'https://github\.com/Lanpropro/DD_Monitor_Plugins/(?:releases/tag|tree)/')
                 if plugin_id == 'bili_watchlater':
                     self.assertIn('## 已发布 v1.0', source)
+                    self.assertIn('## 已发布 v1.1', source)
+                    self.assertIn('/releases/tag/bili-watchlater-v1.1', source)
                     self.assertIn('验收通过', source)
                     self.assertIn('/releases/tag/bili-watchlater-v1.0', source)
         self.assertIn('(docs/changes/README.md)', (ROOT / 'README.md').read_text(encoding='utf-8'))
