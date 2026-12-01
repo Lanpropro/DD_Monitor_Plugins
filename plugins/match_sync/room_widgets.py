@@ -130,6 +130,7 @@ class RoomRow(QFrame):
         self.picture_wait_since = None
         self.match_confirmed = False
         self.match_failures = 0
+        self.mismatch_streak = None
         self.alignment_started = time.monotonic()
         self.recheck_alignment = False
         self.rematch_locally = False

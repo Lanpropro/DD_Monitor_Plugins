@@ -45,6 +45,7 @@ class Match:
     candidates: tuple[float, ...] = ()
     evidence_end: float | None = None
     regions: tuple = ()
+    mismatch_end: float | None = None
 
 
 def feature_distances(a, b):
@@ -252,14 +253,22 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
     # Both ordered halves must agree; keep the same one-to-one support guards.
     first = valid & (np.cumsum(valid, axis=1) <= counts[:, None] // 2)
     second = valid & ~first
-    halves = np.maximum((errors * first).sum(axis=1) / np.maximum(1, first.sum(axis=1)),
-                        (errors * second).sum(axis=1) / np.maximum(1, second.sum(axis=1)))
-    admitted = (counts >= max(12 if focused else 30, len(a) * .8)) & (halves <= .20)
+    first_error = (errors * first).sum(axis=1) / np.maximum(1, first.sum(axis=1))
+    second_error = (errors * second).sum(axis=1) / np.maximum(1, second.sum(axis=1))
+    halves = np.maximum(first_error, second_error)
+    covered = counts >= max(12 if focused else 30, len(a) * .8)
+    admitted = covered & (halves <= .20)
     scores = np.where(admitted, scores, np.inf)
     ranked_scores = scores + np.array([hint_penalty(value, hint) for value in candidates]) if hint else scores
     best = int(np.argmin(ranked_scores))
     score = float(scores[best])
     if not np.isfinite(score):
+        # A cut in one half, ambiguous timing, or missing paired frames is
+        # insufficient to contradict an established offset.
+        centre = len(candidates) // 2
+        if covered[centre] and np.all(np.minimum(first_error, second_error)[covered] > .20):
+            paired_end = float(a_times[valid[centre]][-1])
+            return Match(None, 0, "两路动态画面持续不符", mismatch_end=paired_end)
         return Match(None, 0, "精校正尚未确认，保持已确认偏移")
     rivals = ranked_scores[np.abs(candidates - candidates[best]) >= .2]
     if score > .15 or (len(rivals) and float(rivals.min()) <= ranked_scores[best] + .025):
