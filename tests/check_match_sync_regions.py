@@ -50,6 +50,12 @@ def check(module):
     began = time.perf_counter()
     located = regions.locate_regions(a, b)
     assert located is not None, 'Find corresponding gameplay despite a shifted, scaled wrapper'
+    # The reference has already cut to a new shot that the delayed peer has yet to show.
+    new_shot = rng.integers(0, 256, background.shape, dtype=np.uint8)
+    image = QImage(new_shot.data, 320, 180, new_shot.strides[0], QImage.Format_Grayscale8).copy()
+    ahead = a + [(124 + i / 10, image.scaled(160, 90), image if i % 10 == 0 else None)
+                 for i in range(60)]
+    assert regions.locate_regions(ahead, b) is not None, 'Earlier shared scenes can locate the game'
     result = regions.match_regions(a, b, located)
     assert result.refined and result.lag is not None and abs(result.lag - 1.4) < .11, result
     assert result.confidence >= .65 and result.regions
@@ -57,6 +63,16 @@ def check(module):
     assert cached.lag is not None and abs(cached.lag - result.lag) < .11
     assert regions.match_regions(sequence(static=True), sequence(wrapped=True, static=True)).lag is None
     assert regions.match_regions(a, sequence(wrapped=True, unrelated=True), located).lag is None, 'The same game background is not enough to establish time'
+    corners = ([], [])
+    unrelated_bgs = [rng.integers(0, 256, background.shape, dtype=np.uint8) for _ in corners]
+    for i in range(60):
+        badge = rng.integers(0, 256, (30, 48), dtype=np.uint8)
+        for clip, bg in zip(corners, unrelated_bgs):
+            pixels = np.roll(bg, i, axis=1)
+            pixels[:30, :48] = badge
+            large = QImage(pixels.data, 320, 180, pixels.strides[0], QImage.Format_Grayscale8).copy()
+            clip.append((i / 10, large.scaled(160, 90), large if i % 10 == 0 else None))
+    assert regions.locate_regions(*corners) is None, 'A shared animated corner cannot locate the game'
     media = import_module(module.__package__ + '.media')
     from ddm import recording
     with tempfile.TemporaryDirectory() as directory:
