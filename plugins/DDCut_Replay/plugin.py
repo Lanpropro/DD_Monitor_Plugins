@@ -277,6 +277,7 @@ class DDCutReplay(api.Plugin):
             self.workspace = Workspace(self)
             self.workspace.closed.connect(self._workspace_closed)
         workspace = self.workspace
+        entering_embedded = not independent and (not workspace.isVisible() or workspace.isWindow())
         if workspace.isWindow() and not independent:
             # Reuse the host's title bar flags on the next detach.
             self._independent_flags = workspace.windowFlags()
@@ -299,6 +300,9 @@ class DDCutReplay(api.Plugin):
             workspace.activateWindow()
         if independent or show_embedded(workspace):
             self.action.setChecked(True)
+            collapse_follow = getattr(self.context, 'collapse_workspace_follow', None)
+            if entering_embedded and collapse_follow and self.hub.preferences.get('auto_collapse_follow', True):
+                collapse_follow()
             if not first_open:
                 workspace.refresh_sources()
             workspace.scan()

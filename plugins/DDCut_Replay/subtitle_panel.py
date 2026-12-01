@@ -1,19 +1,36 @@
 """Manual caption inspector; project document owns all editable caption state."""
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import QSignalBlocker, QTimer, Qt
+from PySide6.QtCore import QRectF, QSignalBlocker, QTimer, Qt
+from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QHeaderView, QSizePolicy, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from ddm.settings_layout import SettingsSection
-from ddm.ui import ActionButton, FontSelectControl, SelectControl
+from ddm.ui import ActionButton, FontSelectControl, SelectControl, SettingsSurface
 from .home_review import HomeReview
+from .project_tools import ProjectToolButton
 from .review_layout import inspector_page
 from .timeline import timecode
 from .project_audio import audio_signature
 from .project_transcription import RecognitionSetup, apply_transcript, transcribe_project, validate_runtime
 from .subtitles import anchor_cues, default_style, placed_cues, set_cue
 from .subtitle_srt import parse_srt, srt_text
+
+
+class EmptyCaptionMark(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(38, 38)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color = self.palette().color(QPalette.Highlight)
+        fill = self.palette().color(QPalette.Button)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fill)
+        painter.drawRoundedRect(self.rect(), 8, 8)
+        ProjectToolButton.draw_icon(painter, 'captions', color, QRectF(8, 8, 22, 22))
 
 
 class SubtitlePanel(QWidget):
@@ -28,22 +45,27 @@ class SubtitlePanel(QWidget):
         self.recognition_page = QWidget()
         recognition = QVBoxLayout(self.recognition_page)
         recognition.setContentsMargins(0, 2, 0, 0)
-        card = SettingsSection('自动识别')
-        card.layout().setContentsMargins(10, 9, 10, 10)
-        card.layout().setSpacing(8)
+        card = SettingsSurface()
+        card.setObjectName('SettingsSection')
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         recognition.addWidget(card)
-        form = QVBoxLayout()
-        card.grid.addLayout(form, 0, 0, 1, 2)
-        note = QLabel('从工程音频生成可编辑字幕。语音语言由模型自动检测。',
+        form = QVBoxLayout(card)
+        form.setContentsMargins(10, 9, 10, 10)
+        form.setSpacing(8)
+        form.addWidget(QLabel('自动识别', objectName='SettingsSectionTitle'))
+        note = QLabel('从工程音频识别对白，在时间轴生成可编辑字幕。',
                       objectName='SettingsHint', wordWrap=True)
         form.addWidget(note)
         self.source = SelectControl()
         self.source.setAccessibleName('字幕音频来源')
+        self.source.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         form.addWidget(QLabel('音频来源'))
         form.addWidget(self.source)
         self.source.currentIndexChanged.connect(self.update_recognition_actions)
+        form.addWidget(QLabel('语音语言 · 自动检测', objectName='SettingsHint'))
         self.auto_button = ActionButton('识别字幕')
         self.auto_button.setObjectName('PrimaryButton')
+        self.auto_button.setProperty('projectPrimary', True)
         self.auto_button.setAccessibleName('自动识别字幕')
         self.auto_button.clicked.connect(self.start_transcription)
         form.addWidget(self.auto_button)
@@ -64,9 +86,8 @@ class SubtitlePanel(QWidget):
         self.tabs.addTab('内容')
         self.tabs.addTab('样式')
         self.tabs.setDrawBase(False)
-        self.tabs.setStyleSheet('QTabBar::tab { background: transparent; padding: 4px 12px; '
-                                'border: 0; border-bottom: 2px solid transparent; } '
-                                'QTabBar::tab:selected { color: palette(highlight); border-color: palette(highlight); }')
+        self.tabs.setExpanding(False)
+        self.tabs.setUsesScrollButtons(False)
         box.addWidget(self.tabs)
         pages = QStackedWidget()
         pages.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -82,17 +103,28 @@ class SubtitlePanel(QWidget):
         row.addWidget(self.hint, 1)
         self.add_button = HomeReview.add_button(row, '在播放头添加字幕', 'plus', self.add)
         body.addLayout(row)
-        self.empty = QLabel('这里还没有字幕\n可从左侧识别，或从更多菜单导入 SRT。',
-                            objectName='SettingsHint', wordWrap=True, alignment=Qt.AlignCenter)
-        self.empty.setMinimumHeight(120)
+        self.empty = QWidget()
+        empty_box = QVBoxLayout(self.empty)
+        empty_box.setContentsMargins(8, 16, 8, 18)
+        empty_box.setSpacing(6)
+        empty_box.addStretch()
+        empty_box.addWidget(EmptyCaptionMark(), 0, Qt.AlignHCenter)
+        empty_box.addWidget(QLabel('这里还没有字幕', objectName='SectionLabel', alignment=Qt.AlignCenter))
+        help_text = QLabel('从左侧识别字幕，或通过更多菜单导入 SRT。',
+                           objectName='SettingsHint', alignment=Qt.AlignCenter, wordWrap=True)
+        empty_box.addWidget(help_text)
+        empty_box.addStretch()
+        self.empty.setMinimumHeight(125)
         body.addWidget(self.empty, 1)
-        self.rows = QTreeWidget()
+        self.rows = QTreeWidget(objectName='projectCaptionList')
         self.rows.setHeaderLabels(['入点', '字幕'])
+        self.rows.setHeaderHidden(True)
         self.rows.setRootIsDecorated(False)
+        self.rows.setIndentation(0)
         self.rows.setUniformRowHeights(True)
-        self.rows.setMinimumHeight(82)
-        self.rows.setMaximumHeight(160)
-        self.rows.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.rows.setMinimumHeight(78)
+        self.rows.setMaximumHeight(154)
+        self.rows.header().setSectionResizeMode(0, QHeaderView.Fixed)
         self.rows.header().setSectionResizeMode(1, QHeaderView.Stretch)
         self.rows.setAccessibleName('工程字幕列表')
         self.rows.itemActivated.connect(self.pick)
@@ -142,17 +174,25 @@ class SubtitlePanel(QWidget):
         form = QFormLayout(style_page)
         form.setContentsMargins(0, 5, 2, 2)
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        styles = SelectControl()
-        styles.setAccessibleName('字幕样式预设')
-        for label, preset in [('字幕样式预设', None), ('白字暗底', ('#ffffff', True)),
-                              ('白字描边', ('#ffffff', False)), ('暖黄暗底', ('#ffe281', True))]:
-            styles.addItem(label, preset)
-        styles.activated.connect(lambda index: self.apply_preset(styles, index))
-        form.addRow(styles)
+        form.addRow(QLabel('字幕样式', objectName='SectionLabel'))
+        presets = QGridLayout()
+        presets.setSpacing(6)
+        self.presets = {}
+        for index, (label, preset) in enumerate((
+                ('白字暗底', ('#ffffff', True)), ('白字描边', ('#ffffff', False)),
+                ('暖黄暗底', ('#ffe281', True)))):
+            control = ActionButton(label)
+            control.setObjectName('projectCaptionPreset')
+            control.setProperty('captionPresetGold', index == 2)
+            control.setCheckable(True)
+            control.setMinimumHeight(37)
+            control.clicked.connect(lambda _, preset=preset: self.apply_preset(preset))
+            presets.addWidget(control, index // 2, index % 2)
+            self.presets[preset] = control
+        form.addRow(presets)
         self.fields = {}
         self.font = FontSelectControl()
         self.font.setAccessibleName('字幕字体')
-        form.addRow('字体', self.font)
         for key, label, low, high in [('size', '字号(1080p)', 8, 200), ('outline', '描边(1080p)', 0, 12), ('margin', '边距 %', 0, 40)]:
             field = QDoubleSpinBox()
             field.setRange(low, high)
@@ -160,6 +200,8 @@ class SubtitlePanel(QWidget):
             field.setKeyboardTracking(False)
             self.fields[key] = field
             form.addRow(label, field)
+            if key == 'size':
+                form.addRow('字体', self.font)
         for key, label in [('color', '文字颜色'), ('outline_color', '描边颜色')]:
             self.fields[key] = field = QLineEdit()
             form.addRow(label, field)
@@ -279,12 +321,15 @@ class SubtitlePanel(QWidget):
             self.source.setCurrentIndex(max(0, self.source.findData(track)))
         self.update_recognition_actions()
         self.rows.clear()
+        self.rows.setColumnWidth(0, self.rows.fontMetrics().horizontalAdvance('00:00:00') + 18)
         cues = placed_cues(data)
         self.add_button.setEnabled(bool(data['clips'] or data['layers']))
         self.import_button.setEnabled(self.add_button.isEnabled())
         self.export_button.setEnabled(bool(cues))
         for cue, start, _ in cues:
-            item = QTreeWidgetItem([timecode(start, milliseconds=True), cue['text']])
+            stamp = timecode(start)
+            item = QTreeWidgetItem([stamp[3:] if start < 3600 else stamp, cue['text']])
+            item.setToolTip(0, timecode(start, milliseconds=True))
             item.setData(0, Qt.UserRole, cue['id'])
             item.setToolTip(1, cue['text'])
             self.rows.addTopLevelItem(item)
@@ -293,9 +338,6 @@ class SubtitlePanel(QWidget):
         self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
         self.rows.setVisible(bool(cues))
         self.empty.setVisible(not cues)
-        self.tabs.setTabEnabled(1, bool(cues))
-        if not cues:
-            self.tabs.setCurrentIndex(0)
         self.load_style(data)
 
     def load_style(self, data):
@@ -313,6 +355,9 @@ class SubtitlePanel(QWidget):
             else:
                 field.setValue(style[key])
         self.position.setCurrentIndex(self.position.findData(style['position']))
+        selected = (style['color'].lower(), style['background']) if style['bold'] else None
+        for preset, button in self.presets.items():
+            button.setChecked(selected == preset)
         del blockers
 
     def select(self, identity):
@@ -385,12 +430,11 @@ class SubtitlePanel(QWidget):
         identity = self.editor.selected_id
         self.editor.change(lambda data: data.update(subtitles=[row for row in data.get('subtitles', []) if row['id'] != identity]))
 
-    def apply_preset(self, control, index):
-        if preset := control.itemData(index):
-            self.editor.change(lambda data: data.update(subtitle_style={
-                **default_style(), **data.get('subtitle_style', {}), 'color': preset[0], 'background': preset[1],
-                'outline_color': '#000000', 'outline': 2, 'bold': True}))
-        control.setCurrentIndex(0)
+    def apply_preset(self, preset):
+        self.editor.change(lambda data: data.update(subtitle_style={
+            **default_style(), **data.get('subtitle_style', {}), 'color': preset[0], 'background': preset[1],
+            'outline_color': '#000000', 'outline': 2, 'bold': True}))
+        self.load_style(self.editor.document.data)
 
     def apply_style(self, *_):
         if not self.editor.document:

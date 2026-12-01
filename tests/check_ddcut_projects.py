@@ -403,6 +403,22 @@ class ProjectTests(unittest.TestCase):
                     self.assertFalse(editor.append_button.isEnabled())
                     self.assertFalse(editor.subtitle_panel.add_button.isEnabled())
                     self.assertFalse(editor.subtitle_panel.export_button.isEnabled())
+                    panel = editor.subtitle_panel
+                    self.assertTrue(panel.tabs.isTabEnabled(1))
+                    QTest.mouseClick(panel.tabs, Qt.LeftButton, pos=panel.tabs.tabRect(1).center())
+                    self.assertEqual(panel.tabs.currentIndex(), 1)
+                    self.assertTrue(panel.presets[('#ffe281', True)].isVisible())
+                    panel.presets[('#ffe281', True)].click()
+                    self.assertEqual(project.read_project(editor.document.path)['subtitle_style']['color'], '#ffe281')
+                    self.assertTrue(panel.presets[('#ffe281', True)].isChecked())
+                    self.assertEqual(panel.tabs.currentIndex(), 1)
+                    self.assertFalse(editor.document.data.get('subtitles'))
+                    if args.screenshots:
+                        app.processEvents()
+                        host.grab().save(str(args.screenshots/'caption-style-without-cues.png'))
+                    editor.history(False)
+                    self.assertFalse(panel.presets[('#ffe281', True)].isChecked())
+                    QTest.mouseClick(panel.tabs, Qt.LeftButton, pos=panel.tabs.tabRect(0).center())
                 self.assertIsInstance(editor.subtitle_panel.font, FontSelectControl)
                 self.assertIsInstance(editor.chat, ToggleSwitch)
                 self.assertTrue(all(isinstance(field.parentWidget(), StepperControl)
@@ -671,12 +687,20 @@ class ProjectTests(unittest.TestCase):
                     else:
                         self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
                         card = editor.bin.itemWidget(editor.bin.item(0))
+                        self.assertFalse(editor._panes_user_sized)
+                        self.assertGreaterEqual(editor.materials.width(), editor.materials.minimumWidth())
+                        self.assertGreaterEqual(editor.inspector.width(), editor.inspector.minimumWidth())
                         for shift in (30, -30):
                             editor.panes.moveSplitter(editor.panes.sizes()[0] + shift, 1)
                             app.processEvents()
                             self.assertEqual(card.geometry(), editor.bin.visualItemRect(editor.bin.item(0)))
                             self.assertLess(card.kind.mapTo(editor.bin.viewport(), card.kind.rect().bottomRight()).x(),
                                             editor.bin.viewport().width())
+                        self.assertTrue(editor._panes_user_sized)
+                        width = editor.materials.width()
+                        host.resize(1510, 900)
+                        app.processEvents()
+                        self.assertAlmostEqual(editor.materials.width(), width, delta=2)
                 if args.screenshots:
                     until(lambda: editor.runtime.ready and not editor.preview_hint.text())
                     host.grab().save(str(args.screenshots/'project-editor-ui.png'))
@@ -819,8 +843,8 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 editor = view.project_editor
                 until(lambda: not editor.preview_dirty and str(self.red) in editor.timeline.waveforms)
                 self.assertTrue(editor.timeline.waveforms[str(self.red)])
-                self.assertGreaterEqual(editor.materials.width(), 224)
-                self.assertGreaterEqual(editor.inspector.width(), 280)
+                self.assertGreaterEqual(editor.materials.width(), 270)
+                self.assertGreaterEqual(editor.inspector.width(), 312)
                 self.assertGreater(editor.screen.width(), editor.inspector.width())
                 self.assertEqual(editor.asset_tabs.font().pixelSize(), theme.FONT_BODY)
                 self.assertEqual(editor.fields['w'].font().pixelSize(), theme.FONT_BODY)
@@ -997,6 +1021,8 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                     recognized_layers = recognize.call_args.args[2]['layers']
                     self.assertTrue(any(row['kind'] == 'audio' and row['track'] == 1 and row['volume']
                                         for row in recognized_layers))
+                self.assertEqual(panel.rows.topLevelItem(0).text(0), '00:00')
+                self.assertGreater(panel.rows.columnWidth(0), panel.rows.fontMetrics().horizontalAdvance('00:00:00'))
                 self.assertEqual(panel.rows.topLevelItem(0).text(1), '识别字幕')
                 self.assertEqual(project.read_project(doc.path)['subtitles'][0]['text'], '识别字幕')
                 panel.pick(panel.rows.topLevelItem(0))

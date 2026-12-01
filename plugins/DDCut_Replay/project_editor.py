@@ -96,6 +96,7 @@ class ProjectEditor(QWidget):
         self.project_menu.addAction('工程设置', self.show_project_settings)
         self.export_button = button('导出视频', self.export, row)
         self.export_button.setObjectName('PrimaryButton')
+        self.export_button.setProperty('projectPrimary', True)
         box.addWidget(header)
         self.vertical = QSplitter(Qt.Vertical, objectName='replayReviewLayout')
         top = self.panes = QSplitter(Qt.Horizontal, objectName='replayReviewPanes')
@@ -106,7 +107,7 @@ class ProjectEditor(QWidget):
         self.vertical.addWidget(top)
         left = self.materials = QFrame(objectName='replayLibrarySidebar')
         left.setProperty('projectSidebar', True)
-        left.setMinimumWidth(224)
+        left.setMinimumWidth(270)
         left_box = QHBoxLayout(left)
         left_box.setContentsMargins(4, 5, 7, 6)
         left_box.setSpacing(7)
@@ -114,7 +115,8 @@ class ProjectEditor(QWidget):
         self.asset_tabs.setAccessibleName('工程素材分类')
         rail_scroll = inspector_page(self.asset_tabs)
         rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        rail_scroll.setFixedWidth(48)
+        rail_scroll.setObjectName('projectAssetRail')
+        rail_scroll.setFixedWidth(52)
         left_box.addWidget(rail_scroll)
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
@@ -233,7 +235,7 @@ class ProjectEditor(QWidget):
         top.addWidget(center)
         self.inspector = QFrame(objectName='replayInspector')
         self.inspector.setProperty('projectSidebar', True)
-        self.inspector.setMinimumWidth(280)
+        self.inspector.setMinimumWidth(312)
         inspector = QVBoxLayout(self.inspector)
         inspector.setContentsMargins(10, 8, 10, 8)
         inspector.setSpacing(6)
@@ -381,7 +383,8 @@ class ProjectEditor(QWidget):
         self.expanded_panes = {self.materials, self.inspector}
         self.compact_pane = None
         self._pane_visibility = None
-        top.setSizes([300, 650, 360])
+        self._panes_user_sized = False
+        top.splitterMoved.connect(self.remember_pane_widths)
         top.setStretchFactor(1, 1)
         bottom = QFrame(objectName='replayTimelinePanel')
         timeline_box = QVBoxLayout(bottom)
@@ -591,14 +594,22 @@ class ProjectEditor(QWidget):
             panes = (pane is self.materials, pane is self.inspector)
         else:
             panes = (self.materials in self.expanded_panes, self.inspector in self.expanded_panes)
-        if self._pane_visibility == panes:
-            return
-        self._pane_visibility = panes
-        self.materials.setVisible(panes[0])
-        self.inspector.setVisible(panes[1])
-        self.materials_restore.setVisible(not panes[0])
-        self.inspector_restore.setVisible(not panes[1])
-        self.playback.alignment_timer.start()
+        if self._pane_visibility != panes:
+            self._pane_visibility = panes
+            self.materials.setVisible(panes[0])
+            self.inspector.setVisible(panes[1])
+            self.materials_restore.setVisible(not panes[0])
+            self.inspector_restore.setVisible(not panes[1])
+            self.playback.alignment_timer.start()
+        if all(panes) and not self._panes_user_sized:
+            width = self.width() - 2 * self.panes.handleWidth()
+            left = max(self.materials.minimumWidth(), min(440, round(width * .18)))
+            right = max(self.inspector.minimumWidth(), min(490, round(width * .205)))
+            self.panes.setSizes([left, width-left-right, right])
+
+    def remember_pane_widths(self, *_):
+        if self._pane_visibility == (True, True):
+            self._panes_user_sized = True
 
     def update_material_selection(self, current, previous):
         for item, active in ((previous, False), (current, True)):

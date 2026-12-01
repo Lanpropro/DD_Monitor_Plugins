@@ -52,12 +52,20 @@ class HomeSettings(SettingsWindow):
         self.independent_window = settings_toggle('启用独立窗口', view.owner.independent_window_enabled())
         self.independent_window.toggled.connect(self.set_independent_window)
         settings_row(window_rows, '启用独立窗口', '在独立窗口使用插件，主窗口继续显示画面墙。', self.independent_window)
-        backdrop, appearance = self.make_page('外观', section='插件背景')
+        backdrop = SettingsGroups('外观')
+        _, appearance = backdrop.group('插件背景', '')
         material, opacity, placement = overview_appearance(view.hub.preferences)
         self.material = settings_choice(MATERIALS, material)
         settings_row(appearance, '背景材质', '应用于总览的各块卡片和插件设置窗口。', self.material)
         self.opacity_row, self.opacity = self.slider(opacity)
         settings_row(appearance, '毛玻璃不透明度', '调低时会透出更多背景。选择毛玻璃后可调。', self.opacity_row)
+        _, workspace_layout = backdrop.group('工作区', '')
+        title = '打开插件时收起关注栏'
+        self.collapse_follow = settings_toggle(title, view.hub.preferences.get('auto_collapse_follow', True))
+        self.collapse_follow.toggled.connect(self.set_collapse_follow)
+        settings_row(workspace_layout, title, '在主窗口打开插件时，将关注栏收起为头像栏。', self.collapse_follow)
+        backdrop.body.addStretch(1)
+        self.settings_pages.addWidget(backdrop)
 
         quick_review = SettingsGroups('快捷回看')
         _, playback = quick_review.group('显示与布局', '')
@@ -402,6 +410,14 @@ class HomeSettings(SettingsWindow):
         except OSError as error:
             with QSignalBlocker(self.independent_window):
                 self.independent_window.setChecked(self.view.owner.independent_window_enabled())
+            QMessageBox.warning(self, '保存失败', str(error))
+
+    def set_collapse_follow(self, enabled):
+        try:
+            self.view.owner.save_presentation_preference('auto_collapse_follow', enabled)
+        except OSError as error:
+            with QSignalBlocker(self.collapse_follow):
+                self.collapse_follow.setChecked(self.view.hub.preferences.get('auto_collapse_follow', True))
             QMessageBox.warning(self, '保存失败', str(error))
 
     def flush_volume(self):

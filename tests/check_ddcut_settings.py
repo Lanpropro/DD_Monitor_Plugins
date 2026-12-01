@@ -595,6 +595,56 @@ class SettingsTests(unittest.TestCase):
         finally:
             view.close()
 
+    def test_auto_collapse_follow_only_on_enabled_embedded_open(self):
+        from unittest.mock import Mock
+        from ddm.plugins import PluginContext, PluginManager
+        container = QWidget()
+        QVBoxLayout(container)
+        self.host.setCentralWidget(container)
+        self.host._content = container
+        self.host.sidebar = SimpleNamespace(set_collapsed=Mock())
+        self.host.show()
+        manager = PluginManager(window=self.host, plugins_dir=str(Path(self.temp.name)/'plugins'), enabled=[])
+        self.owner.context = PluginContext(manager, 'ddcut_replay')
+        self.owner.action = QAction(self.host, checkable=True)
+        collapse = self.host.sidebar.set_collapsed
+
+        with patch.object(module.Workspace, 'scan'):
+            self.owner.open()
+            view = self.owner.workspace
+            try:
+                collapse.assert_called_once_with(True, animate=False)
+                self.owner.open()
+                self.assertEqual(collapse.call_count, 1)
+                view.home.plugin_settings.click()
+                dialogue = view.findChild(QDialog, 'replayPluginSettings')
+                self.assertTrue(dialogue.collapse_follow.isChecked())
+                dialogue.collapse_follow.click()
+                self.assertFalse(self.owner.hub.preferences['auto_collapse_follow'])
+                saved = json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']
+                self.assertFalse(saved['auto_collapse_follow'])
+                dialogue.close()
+                view.close()
+                self.owner.open()
+                self.assertEqual(collapse.call_count, 1)
+                view.home.plugin_settings.click()
+                dialogue = next(item for item in view.findChildren(QDialog, 'replayPluginSettings') if item.isVisible())
+                self.assertFalse(dialogue.collapse_follow.isChecked())
+                dialogue.collapse_follow.click()
+                dialogue.close()
+                view.close()
+                self.owner.hub.preferences['independent_window'] = True
+                self.owner.open()
+                self.assertTrue(view.isWindow())
+                self.assertEqual(collapse.call_count, 1)
+                view.close()
+                self.owner.hub.preferences['independent_window'] = False
+                self.owner.open()
+                self.assertEqual(collapse.call_count, 2)
+            finally:
+                view.close()
+                view.deleteLater()
+
     def test_independent_window_switch_restores_wall_and_keeps_a_single_workspace(self):
         container = QWidget()
         wall = QWidget()

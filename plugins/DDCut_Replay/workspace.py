@@ -351,6 +351,47 @@ class Workspace(QWidget):
                 border: 1px solid {panel}; border-radius: 5px;
             }}
             #replayInspector QTabBar::tab:selected {{color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};}}
+            #projectAssetRail {{
+                background: {theme.BG};
+                border: 1px solid {theme.BORDER};
+                border-radius: 7px;
+            }}
+            #projectAssetRail QWidget {{background: transparent;}}
+            #replayInspector #projectCaptionTabs::tab {{
+                margin: 0 14px 0 0; padding: 5px 8px;
+                background: transparent; color: {theme.TEXT2};
+                border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+            }}
+            #replayInspector #projectCaptionTabs::tab:selected {{
+                border-bottom-color: {theme.ACCENT}; color: {theme.ACCENT}; background: transparent;
+            }}
+            #replayWorkspace QTreeWidget#projectCaptionList {{
+                background: {theme.BG}; border: 1px solid {theme.BORDER}; border-radius: 7px;
+            }}
+            #replayWorkspace QTreeWidget#projectCaptionList::item {{
+                height: 30px; padding: 0 5px; color: {theme.TEXT2}; border-bottom: 1px solid {theme.BORDER};
+            }}
+            #replayWorkspace QTreeWidget#projectCaptionList::item:selected {{
+                background: {theme.ACCENT_SOFT}; color: {theme.TEXT1};
+            }}
+            #replayWorkspace QPushButton#PrimaryButton[projectPrimary="true"] {{
+                border-radius: 7px;
+            }}
+            #projectCaptionPreset {{
+                background: {theme.CONTENT}; color: {theme.TEXT1};
+                border: 1px solid {theme.BORDER_STRONG}; border-radius: 7px; padding: 5px;
+            }}
+            #projectCaptionPreset:hover, #projectCaptionPreset:checked {{
+                background: {theme.ACCENT_SOFT}; border-color: {theme.ACCENT};
+            }}
+            #projectCaptionPreset:focus {{border-color: {theme.ACCENT};}}
+            #projectCaptionPreset[captionPresetGold="true"] {{
+                color: #ffe281; background: #40392a;
+            }}
+            #projectCaptionPreset[captionPresetGold="true"]:hover,
+            #projectCaptionPreset[captionPresetGold="true"]:checked {{
+                background: #514530; border-color: {theme.ACCENT};
+            }}
             #replayWorkspace QFrame[projectSidebar="true"] QTabBar,
             #replayWorkspace QFrame[projectSidebar="true"] QPushButton,
             #replayWorkspace QFrame[projectSidebar="true"] QComboBox,
