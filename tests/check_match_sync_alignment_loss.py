@@ -40,17 +40,21 @@ def check(viewer, sample_type, app):
     seen = []
     viewer.results.matched.connect(lambda epoch, results: seen.append(results['2']))
 
-    def scan(mode='common', count=101, *, repeat=False, region=None):
+    def scan(mode='common', count=101, *, repeat=False, region=None, buffered_ahead=.1):
         nonlocal now, end
         now += 10.
         if not repeat:
             end += 10.
             for index, history in enumerate(histories):
-                rng = random.Random(int(end) + (index if mode == 'different' else 0))
-                pixels = random.Random(int(end) + (index if region == 'different' else 0))
+                rng = random.Random(int(end) + (index if mode in ('different', 'returning') else 0))
+                pixels = random.Random(int(end) + (index if region in ('different', 'returning') else 0))
                 samples = []
                 frames = []
                 for i in range(count):
+                    if mode == 'returning' and i == 101:
+                        rng.seed(int(end) + 7)
+                    if region == 'returning' and i == 101:
+                        pixels.seed(int(end) + 7)
                     if mode == 'periodic' and i % 10 == 0:
                         rng.seed(int(end))
                     elif mode == 'cut' and index and i == 70:
@@ -64,7 +68,7 @@ def check(viewer, sample_type, app):
                         frames.append((stamp, image.copy(), None))
                 history.details = samples
                 (main, secondary)[index].decoder.region_frames = frames
-        viewer.canvas.frame_key = end - .1
+        viewer.canvas.frame_key = end - buffered_ahead
         calls = len(seen)
         viewer.analyse()
         deadline = time.perf_counter() + 5.
@@ -104,6 +108,10 @@ def check(viewer, sample_type, app):
         assert not admitted and not secondary.match_confirmed and secondary.mix_gain == 0, (
             'Persistent fresh dynamic mismatch still mixes the secondary', secondary.match_text,
             secondary.sync_state, secondary.match_confirmed, secondary.mix_gain)
+        # The last ten seconds have matching pictures. The audience is
+        # watching the earlier, different pictures at the playback position.
+        for _ in range(3):
+            assert not scan('returning', 301, buffered_ahead=10.1), 'Future pictures readmitted a mismatched track'
         for _ in range(5):
             admitted = scan()
         assert seen[-1].refined and secondary.match_confirmed and admitted
@@ -117,6 +125,8 @@ def check(viewer, sample_type, app):
         for _ in range(3):
             admitted = scan('different', region='different')
         assert not admitted and not secondary.match_confirmed
+        for _ in range(3):
+            assert not scan('different', 301, region='returning', buffered_ahead=10.1), 'Future region readmitted audio'
         viewer.toggle_independent('2')
         for _ in range(4):
             assert scan('different') and '2' in viewer.independent_playback

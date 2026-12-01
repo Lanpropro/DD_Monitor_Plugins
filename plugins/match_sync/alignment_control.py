@@ -549,6 +549,11 @@ def analyse(viewer):
     has_picture = viewer.canvas.frame_key is not None and not viewer.replay.active
     if has_picture:
         positions[reference_id] = viewer.canvas.frame_key
+    # A previously admitted, isolated room may have matching pictures ahead
+    # in the decoder while the audience is still watching different content.
+    playback_checks = set(tracking_rooms) if has_picture else set()
+    playback_checks.update(key for key in others if viewer.rows[key].user_confirmed
+                           and key in viewer.independent_shifts and key in viewer.rematch_admit)
     preview_rooms = set()
     for key in viewer.comparison_panel.shown_rooms if viewer.compare.isChecked() and not viewer.replay.active else ():
         canvas = viewer.comparison_panel.cards[key][2]
@@ -573,7 +578,7 @@ def analyse(viewer):
             hint_options = {'hint': hints[key]} if key in hints else {}
             reference_details = details.get(reference_id, [])
             other_details = details.get(key, [])
-            if key in tracking_rooms and has_picture:
+            if key in playback_checks:
                 reference_details = [sample for sample in reference_details if sample.time <= positions[reference_id]]
             if reference_details and other_details:
                 candidate = (refine_match(Match(known[key], .9, "跟踪已确认偏移"), reference_details, other_details)
@@ -600,7 +605,7 @@ def analyse(viewer):
                 if candidate.lag is not None and peers:
                     peer = peers[0]
                     peer_details = details[peer]
-                    if key in tracking_rooms and has_picture:
+                    if key in playback_checks:
                         peer_details = [sample for sample in peer_details if sample.time <= positions[peer]]
                     check = refine_match(Match(candidate.lag - known[peer], .9, "三路一致性检查"), peer_details, other_details)
                     if check.lag is None and key not in known:
@@ -613,7 +618,7 @@ def analyse(viewer):
                 candidate = Match(None, 0, "恢复精校正需要连续至少 4 秒比赛画面，继续收集")
             if candidate.lag is None and region_frames.get(reference_id) and region_frames.get(key):
                 reference_regions = region_frames[reference_id]
-                if key in tracking_rooms and has_picture:
+                if key in playback_checks:
                     reference_regions = [frame for frame in reference_regions if frame[0] <= positions[reference_id]]
                 regional = match_regions(reference_regions, region_frames[key],
                                          cached_regions.get(key, ()), known.get(key), **hint_options)
