@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QFileDialog, QLineEdit, QMainWindow
 from PySide6.QtTest import QTest
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
 from ddcut_ranges_test.project_assets import RecordingPicker, STICKER_MIME, TEXT_PRESETS, media_paths
-from ddcut_ranges_test.project_transcription import REQUIRED, apply_transcript, transcribe_project
+from ddcut_ranges_test.project_transcription import RecognitionSetup, REQUIRED, apply_transcript, transcribe_project
 
 project = importlib.import_module('ddcut_ranges_test.project')
 engine = importlib.import_module('ddcut_ranges_test.project_media')
@@ -38,6 +38,67 @@ def load_headless_preview(view, path):
     view.stop()
     view.core = mpv.MPV(**EMBEDDED_OPTIONS, vo='null', ao='null', pause=True, keep_open=True)
     view.core.play(str(path))
+
+
+class RecognitionSetupTests(unittest.TestCase):
+    def test_browse_keeps_setup_responsive_and_updates_only_the_chosen_field(self):
+        with tempfile.TemporaryDirectory() as directory:
+            initial = Path(directory)
+            model = initial / '本机模型'
+            model.mkdir()
+            for name in REQUIRED:
+                (model / name).parent.mkdir(parents=True, exist_ok=True)
+                (model / name).touch()
+            python = initial / 'python.exe'
+            python.touch()
+            host = QMainWindow()
+            host.setAttribute(Qt.WA_DontShowOnScreen)
+            dialog = RecognitionSetup(host, str(initial), str(python))
+            dialog.show()
+            try:
+                buttons = {button.accessibleName(): button for button in dialog.findChildren(ActionButton)}
+                model_button = buttons['浏览 Qwen3-ASR 模型目录']
+                model_button.click()
+                picker = dialog.findChild(QFileDialog)
+                self.assertIs(app.activeModalWidget(), picker)
+                self.assertTrue(picker.testOption(QFileDialog.DontUseNativeDialog))
+                self.assertEqual(picker.fileMode(), QFileDialog.Directory)
+                self.assertEqual(Path(picker.directory().absolutePath()), initial)
+                heartbeat = []
+                QTimer.singleShot(0, lambda: heartbeat.append(True))
+                until(lambda: heartbeat)
+                model_button.click()
+                self.assertEqual(dialog.findChildren(QFileDialog), [picker])
+                picker.selectFile(str(model))
+                picker.reject()
+                self.assertEqual(dialog.paths(), (str(initial), str(python)))
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                self.assertFalse(dialog.findChildren(QFileDialog))
+
+                model_button.click()
+                picker = dialog.findChild(QFileDialog)
+                picker.selectFile(str(model))
+                picker.accept()
+                self.assertEqual(Path(dialog.model.text()), model)
+                self.assertEqual(dialog.python.text(), str(python))
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                buttons['浏览 Python 运行环境'].click()
+                picker = dialog.findChild(QFileDialog)
+                self.assertTrue(picker.testOption(QFileDialog.DontUseNativeDialog))
+                self.assertEqual(picker.fileMode(), QFileDialog.ExistingFile)
+                self.assertIn('python.exe', picker.nameFilters()[0])
+                alternate = initial / 'pythonw.exe'
+                alternate.touch()
+                picker.selectFile(str(alternate))
+                picker.accept()
+                self.assertEqual(Path(dialog.python.text()), alternate)
+                self.assertEqual(Path(dialog.model.text()), model)
+                dialog.save()
+                self.assertEqual(dialog.result(), RecognitionSetup.DialogCode.Accepted)
+            finally:
+                host.close()
+                host.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 class ProjectTests(unittest.TestCase):

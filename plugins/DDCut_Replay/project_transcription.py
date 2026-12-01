@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 from ddm.ui import ActionButton, HintLabel
 
@@ -63,11 +64,10 @@ class RecognitionSetup(QDialog):
         hint = HintLabel('可使用实时翻译准备的 Qwen3-ASR 模型和 Python。识别使用工程混音，在本机运行。')
         hint.setWordWrap(True)
         box.addWidget(hint)
-        self.model = self.path_row(box, 'Qwen3-ASR 模型目录', model,
-            lambda start: QFileDialog.getExistingDirectory(self, '选择 Qwen3-ASR 模型目录', start))
+        self.picker = None
+        self.model = self.path_row(box, 'Qwen3-ASR 模型目录', model, directory=True)
         default_python = sys.executable if not getattr(sys, 'frozen', False) else ''
-        self.python = self.path_row(box, 'Python 运行环境', python or default_python,
-            lambda start: QFileDialog.getOpenFileName(self, '选择实时翻译准备的 Python', start, 'Python (python.exe pythonw.exe)')[0])
+        self.python = self.path_row(box, 'Python 运行环境', python or default_python)
         self.error = HintLabel('')
         self.error.setWordWrap(True)
         box.addWidget(self.error)
@@ -82,22 +82,47 @@ class RecognitionSetup(QDialog):
         row.addWidget(save)
         box.addLayout(row)
 
-    @staticmethod
-    def path_row(box, label, value, choose):
+    def path_row(self, box, label, value, *, directory=False):
         field = QLineEdit(value)
         field.setAccessibleName(label)
         field.setPlaceholderText(label)
         browse = ActionButton('浏览…')
-        def select():
-            if value := choose(field.text()):
-                field.setText(value)
-        browse.clicked.connect(select)
+        browse.setAccessibleName('浏览 ' + label)
+        browse.clicked.connect(lambda: self.choose_path(field, directory))
         row = QHBoxLayout()
         row.addWidget(field, 1)
         row.addWidget(browse)
         box.addWidget(HintLabel(label))
         box.addLayout(row)
         return field
+
+    def choose_path(self, field, directory):
+        if self.picker is not None:
+            self.picker.raise_()
+            return
+        picker = QFileDialog(self)
+        picker.setOption(QFileDialog.DontUseNativeDialog)
+        current = field.text().strip()
+        if directory:
+            picker.setWindowTitle('选择 Qwen3-ASR 模型目录')
+            picker.setOption(QFileDialog.ShowDirsOnly)
+            picker.setFileMode(QFileDialog.Directory)
+            if current:
+                picker.setDirectory(current)
+        else:
+            picker.setWindowTitle('选择实时翻译准备的 Python')
+            picker.setFileMode(QFileDialog.ExistingFile)
+            picker.setNameFilter('Python (python.exe pythonw.exe)')
+            if current:
+                picker.selectFile(current)
+        picker.setAttribute(Qt.WA_DeleteOnClose)
+        picker.fileSelected.connect(field.setText)
+        picker.finished.connect(self.picker_finished)
+        self.picker = picker
+        picker.open()
+
+    def picker_finished(self):
+        self.picker = None
 
     def paths(self):
         return self.model.text().strip(), self.python.text().strip()
