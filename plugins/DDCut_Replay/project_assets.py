@@ -1,14 +1,15 @@
 """Project media sources and built-in graphic choices."""
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QFileInfo, QMimeData, QRectF, QSortFilterProxyModel, Qt, QUrl, Signal
-from PySide6.QtGui import QDrag, QFont, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtCore import QDir, QFileInfo, QMimeData, QRectF, QSortFilterProxyModel, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDrag, QFont, QIcon, QImage, QPainter, QPixmap, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFileSystemModel, QGridLayout,
                                QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QTreeView, QVBoxLayout, QWidget)
 from ddm.ui import ActionButton, HintLabel, SelectControl, TitleLabel
 from .emoji_stickers import EMOJI
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 from .graphic_text import draw_text
+from .project_tools import ProjectToolButton
 
 MEDIA_SUFFIXES = frozenset('.mp4 .mkv .mov .ts .flv .webm .m3u8 .mp3 .wav .flac .m4a .aac .ogg .opus .png .jpg .jpeg .webp .gif'.split())
 STICKER_MIME = 'application/x-ddcut-emoji-sticker'
@@ -139,22 +140,49 @@ def text_preset_values(preset):
 
 
 class AssetTabs(QTabBar):
+    ICONS = {'素材': 'film', '音频': 'music', '文字': 'text', '贴纸': 'smile',
+             '字幕': 'captions', '素材库': 'folder'}
+
     def __init__(self):
         super().__init__()
-        self.setExpanding(True)
+        self.setShape(QTabBar.Shape.RoundedWest)
+        self.setExpanding(False)
         self.setUsesScrollButtons(False)
-        self.setElideMode(Qt.ElideRight)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.setStyleSheet('QTabBar::tab { padding: 5px 0; }')
+        self.setDrawBase(False)
+        self.setFixedWidth(48)
 
     def tabSizeHint(self, index):
-        size = super().tabSizeHint(index)
-        width, remainder = divmod(self.width(), max(1, self.count()))
-        size.setWidth(max(1, width + (index < remainder)))
-        return size
+        return QSize(48, 43)
 
     def minimumTabSizeHint(self, index):
         return self.tabSizeHint(index)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        palette = self.palette()
+        font = self.font()
+        font.setPixelSize(12)
+        painter.setFont(font)
+        for index in range(self.count()):
+            rect = QRectF(self.tabRect(index)).adjusted(2, 1, -2, -1)
+            selected = index == self.currentIndex()
+            color = palette.color(QPalette.Highlight if selected else QPalette.WindowText)
+            if selected:
+                fill = palette.color(QPalette.Highlight)
+                fill.setAlpha(46)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(fill)
+                painter.drawRoundedRect(rect, 6, 6)
+            ProjectToolButton.draw_icon(painter, self.ICONS[self.tabText(index)], color,
+                                        QRectF(rect.center().x()-9, rect.top()+4, 18, 18))
+            painter.setPen(color)
+            painter.drawText(rect.adjusted(0, 22, 0, -2), Qt.AlignCenter, self.tabText(index))
+        if self.hasFocus():
+            rect = QRectF(self.tabRect(self.currentIndex())).adjusted(2, 2, -2, -2)
+            painter.setPen(palette.color(QPalette.Highlight))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(rect, 6, 6)
 
 
 class StickerButton(ActionButton):

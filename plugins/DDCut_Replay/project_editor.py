@@ -29,7 +29,7 @@ from .timeline import timecode
 from .workspace import Preview, button
 from .home_review import HomeReview, ReviewToolButton
 from .project_tools import ProjectToolButton
-from .review_layout import (WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs,
+from .review_layout import (WIDE_REVIEW, PlaybackRateSlider,
                             ReviewPlaybackBar, ReviewScreen, inspector_page)
 from .review_library import ReviewMaterialCard
 
@@ -75,11 +75,27 @@ class ProjectEditor(QWidget):
         row.setSpacing(5)
         back = button('工程列表', self.leave, row)
         back.setProperty('breadcrumb', True)
+        self.title = QLineEdit()
+        self.title.setAccessibleName('剪辑工程标题')
+        self.title.setPlaceholderText('工程名称')
+        self.title.editingFinished.connect(self.rename)
+        self.title.setMinimumWidth(100)
+        self.title.setMaximumWidth(440)
+        row.addWidget(self.title, 1)
         row.addStretch()
         self.task_button = button('后台任务', self.workspace.toggle_tasks, row)
         self.task_button.setCheckable(True)
         HomeReview.add_button(row, '封面制作', 'pip', self.workspace.open_cover)
         HomeReview.add_button(row, '插件设置', 'settings', self.workspace.open_plugin_settings)
+        self.undo_button = ProjectToolButton.add(row, '撤销', 'undo', lambda: self.history(False))
+        self.redo_button = ProjectToolButton.add(row, '重做', 'redo', lambda: self.history(True))
+        self.save_button = HomeReview.add_button(row, '保存工程', 'save_range', self.save)
+        self.project_more = HomeReview.add_button(row, '工程更多操作', 'more', self.show_project_menu)
+        self.project_menu = AnimatedMenu(self.project_more)
+        self.save_as_action = self.project_menu.addAction('另存为…', self.save_as)
+        self.project_menu.addAction('工程设置', self.show_project_settings)
+        self.export_button = button('导出视频', self.export, row)
+        self.export_button.setObjectName('PrimaryButton')
         box.addWidget(header)
         self.vertical = QSplitter(Qt.Vertical, objectName='replayReviewLayout')
         top = self.panes = QSplitter(Qt.Horizontal, objectName='replayReviewPanes')
@@ -91,14 +107,26 @@ class ProjectEditor(QWidget):
         left = self.materials = QFrame(objectName='replayLibrarySidebar')
         left.setProperty('projectSidebar', True)
         left.setMinimumWidth(224)
-        files = QVBoxLayout(left)
-        files.setContentsMargins(8, 6, 8, 8)
+        left_box = QHBoxLayout(left)
+        left_box.setContentsMargins(4, 5, 7, 6)
+        left_box.setSpacing(7)
+        self.asset_tabs = AssetTabs()
+        self.asset_tabs.setAccessibleName('工程素材分类')
+        rail_scroll = inspector_page(self.asset_tabs)
+        rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rail_scroll.setFixedWidth(48)
+        left_box.addWidget(rail_scroll)
+        column = QVBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(5)
+        left_box.addLayout(column, 1)
         row = QHBoxLayout()
-        row.addWidget(TitleLabel('工程素材'), 1)
+        self.asset_title = TitleLabel('工程素材')
+        row.addWidget(self.asset_title, 1)
         self.import_button = HomeReview.add_button(row, '导入文件', 'import', self.choose_files)
         self.materials_minimize = HomeReview.add_button(row, '收起工程素材', 'collapse',
                                                        lambda: self.show_pane(self.materials, False))
-        files.addLayout(row)
+        column.addLayout(row)
         self.bin = ProjectMaterialList()
         self.bin.setObjectName('replayMaterialList')
         self.bin.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -108,18 +136,17 @@ class ProjectEditor(QWidget):
         self.bin.setAccessibleName('工程引用的外部文件')
         self.bin.filesDropped.connect(self.import_files)
         self.bin.itemDoubleClicked.connect(lambda *_: self.append_button.click())
-        self.asset_tabs = AssetTabs()
-        self.asset_tabs.setObjectName('replayInspectorTabs')
-        self.asset_tabs.setAccessibleName('工程素材分类')
-        files.addWidget(self.asset_tabs)
         self.asset_pages = QStackedWidget()
-        files.addWidget(self.asset_pages, 1)
+        self.asset_pages.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        column.addWidget(self.asset_pages, 1)
         local = QWidget()
         local_box = QVBoxLayout(local)
         local_box.setContentsMargins(0, 0, 0, 0)
         local_box.addWidget(self.bin, 1)
-        self.append_button = button('添加到轨道', self.append_selected, local_box)
-        media_actions = ActionButton('素材操作')
+        actions = QHBoxLayout()
+        actions.setSpacing(4)
+        self.append_button = HomeReview.add_button(actions, '添加到轨道', 'plus', self.append_selected)
+        media_actions = ReviewToolButton('素材操作', 'more')
         menu = AnimatedMenu(media_actions)
         self.overlay_actions = {
             'video': menu.addAction('添加到视频轨 2', lambda: self.add_media_layer('video')),
@@ -130,7 +157,7 @@ class ProjectEditor(QWidget):
         self.waveform_action = menu.addAction('分析波形', self.analyze_waveform)
         self.relocate_action = menu.addAction('重新定位文件', self.relocate)
         media_actions.setMenu(menu)
-        sources = ActionButton('添加素材')
+        sources = ReviewToolButton('添加素材', 'open_folder')
         self.source_menu = AnimatedMenu(sources)
         self.source_menu.addAction('导入文件…', self.choose_files)
         self.source_menu.addAction('从录像库选择…', self.choose_recordings)
@@ -139,18 +166,26 @@ class ProjectEditor(QWidget):
         sources.setMenu(self.source_menu)
         sources.setToolTip('也可从资源管理器或 Billfish 拖入原文件')
         self.bin.setToolTip('可从资源管理器或 Billfish 拖入原文件')
-        actions = QHBoxLayout()
-        actions.setSpacing(4)
-        actions.addWidget(sources, 1)
-        actions.addWidget(media_actions, 1)
+        actions.addWidget(sources)
+        actions.addWidget(media_actions)
+        actions.addStretch()
         local_box.addLayout(actions)
         self.external_library = ExternalMaterialLibrary(self)
-        for label, page in (('素材', local), ('贴纸', inspector_page(GraphicChoices(self, stickers=True))),
-                            ('文字', inspector_page(GraphicChoices(self, stickers=False))),
-                            ('素材库', self.external_library)):
+        self.subtitle_panel = SubtitlePanel(self)
+        self.asset_sections = {
+            '素材': local,
+            '音频': local,
+            '文字': inspector_page(GraphicChoices(self, stickers=False)),
+            '贴纸': inspector_page(GraphicChoices(self, stickers=True)),
+            '字幕': self.subtitle_panel.recognition_page,
+            '素材库': self.external_library,
+        }
+        for label, page in self.asset_sections.items():
             self.asset_tabs.addTab(label)
-            self.asset_pages.addWidget(page)
-        self.asset_tabs.currentChanged.connect(self.asset_pages.setCurrentIndex)
+            if self.asset_pages.indexOf(page) < 0:
+                self.asset_pages.addWidget(page)
+        self.asset_tabs.setMinimumHeight(43 * self.asset_tabs.count())
+        self.asset_tabs.currentChanged.connect(self.show_asset_page)
         top.addWidget(left)
         center = QFrame(objectName='replayReviewPlayer')
         center.setMinimumWidth(150)
@@ -161,13 +196,8 @@ class ProjectEditor(QWidget):
         self.materials_restore = HomeReview.add_button(row, '展开工程素材', 'filter_all',
                                                       lambda: self.show_pane(self.materials, True))
         self.materials_restore.hide()
-        self.title = QLineEdit()
-        self.title.setAccessibleName('剪辑工程标题')
-        self.title.setPlaceholderText('工程名称')
-        self.title.editingFinished.connect(self.rename)
-        self.title.setMinimumWidth(0)
-        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        row.addWidget(self.title, 1)
+        row.addWidget(TitleLabel('预览'))
+        row.addStretch(1)
         self.preview_hint = ElidedLabel()
         self.preview_hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.preview_hint.setObjectName('SettingsHint')
@@ -208,14 +238,14 @@ class ProjectEditor(QWidget):
         inspector.setContentsMargins(10, 8, 10, 8)
         inspector.setSpacing(6)
         row = QHBoxLayout()
-        row.addWidget(TitleLabel('工程检查器'), 1)
+        self.inspector_title = TitleLabel('字幕检查器')
+        row.addWidget(self.inspector_title, 1)
+        self.caption_more = HomeReview.add_button(row, '字幕更多操作', 'more', self.show_caption_menu)
+        self.caption_menu = AnimatedMenu(self.caption_more)
+        self.subtitle_panel.add_menu_actions(self.caption_menu)
         self.inspector_minimize = HomeReview.add_button(row, '收起工程检查器', 'collapse',
                                                        lambda: self.show_pane(self.inspector, False))
         inspector.addLayout(row)
-        self.inspector_tabs = ReviewInspectorTabs()
-        self.inspector_tabs.setObjectName('replayInspectorTabs')
-        self.inspector_tabs.setAccessibleName('工程检查器分类')
-        inspector.addWidget(self.inspector_tabs)
         self.right_tabs = QStackedWidget()
         self.right_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         inspector.addWidget(self.right_tabs, 1)
@@ -335,13 +365,8 @@ class ProjectEditor(QWidget):
         props.addWidget(encoding_card)
         props.addStretch()
         self.inspector_scroll = inspector_page(properties)
-        self.subtitle_panel = SubtitlePanel(self)
-        for title, page in (('属性', self.inspector_scroll), ('字幕', self.subtitle_panel),
-                            ('工程', inspector_page(project_settings))):
-            self.inspector_tabs.addTab(title)
+        for page in (self.inspector_scroll, self.subtitle_panel, inspector_page(project_settings)):
             self.right_tabs.addWidget(page)
-        self.inspector_tabs.currentChanged.connect(self.right_tabs.setCurrentIndex)
-        self.right_tabs.currentChanged.connect(self.inspector_tabs.setCurrentIndex)
         self.property_actions = QWidget()
         actions = QHBoxLayout(self.property_actions)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -349,17 +374,9 @@ class ProjectEditor(QWidget):
         actions.addWidget(self.geometry_hint, 1)
         self.apply_button = button('应用属性', self.apply_fields, actions)
         inspector.addWidget(self.property_actions)
-        self.right_tabs.currentChanged.connect(self.update_property_actions)
-        self.inspector_tabs.setCurrentIndex(1)
+        self.right_tabs.currentChanged.connect(self.update_inspector_page)
+        self.right_tabs.setCurrentIndex(1)
         self.update_property_actions()
-        footer = QHBoxLayout()
-        footer.setSpacing(5)
-        self.save_button = button('保存工程', self.save, footer)
-        self.save_as_button = button('另存为', self.save_as, footer)
-        self.export_button = button('导出视频', self.export, footer)
-        self.export_button.setObjectName('PrimaryButton')
-        footer.setStretch(2, 1)
-        inspector.addLayout(footer)
         top.addWidget(self.inspector)
         self.expanded_panes = {self.materials, self.inspector}
         self.compact_pane = None
@@ -371,7 +388,7 @@ class ProjectEditor(QWidget):
         timeline_box.setContentsMargins(8, 6, 8, 6)
         timeline_box.setSpacing(3)
         self.playback = controls = ReviewPlaybackBar(self.screen)
-        timeline_box.addWidget(controls)
+        stage.addWidget(controls)
         self.clock = ElidedLabel('00:00 / 00:00')
         self.clock.setMinimumWidth(0)
         self.clock.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -406,41 +423,35 @@ class ProjectEditor(QWidget):
         for control in (self.muted, self.volume, self.volume_label):
             controls.audio_tools.addWidget(control)
         controls.rate_tools.addWidget(self.playback_rate)
-        tracks = QHBoxLayout()
-        tracks.setSpacing(5)
-        rail = QWidget()
-        rail.setAccessibleName('剪辑工具')
-        row = QVBoxLayout(rail)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(3)
+        self.tool_rail = QWidget()
+        self.tool_rail.setAccessibleName('剪辑工具')
+        row = QHBoxLayout(self.tool_rail)
+        row.setContentsMargins(2, 0, 2, 0)
+        row.setSpacing(4)
+        row.addWidget(TitleLabel('时间轴'))
+        self.select_button = ProjectToolButton.add(row, '选择工具', 'pointer', self.activate_selection)
+        self.select_button.setCheckable(True)
+        self.select_button.setChecked(True)
+        self.split_button = ProjectToolButton.add(row, '剃刀工具，点击轨道片段分割', 'split')
+        self.split_button.setCheckable(True)
+        self.snap = ProjectToolButton.add(row, '吸附', 'snap')
+        self.snap.setCheckable(True)
+        self.snap.setChecked(True)
         self.add_track_button = HomeReview.add_button(row, '添加轨道', 'plus', self.show_track_menu)
         self.track_menu = AnimatedMenu(self.add_track_button)
         self.track_menu.addAction('添加视频轨', lambda: self.add_track('visual'))
         self.track_menu.addAction('添加音频轨', lambda: self.add_track('audio'))
-        self.undo_button = ProjectToolButton.add(row, '撤销', 'undo', lambda: self.history(False))
-        self.redo_button = ProjectToolButton.add(row, '重做', 'redo', lambda: self.history(True))
-        self.split_button = ProjectToolButton.add(row, '剃刀工具，点击轨道片段分割', 'split')
-        self.split_button.setCheckable(True)
         self.duplicate_button = ProjectToolButton.add(row, '复制片段', 'duplicate', self.duplicate)
         self.remove_button = HomeReview.add_button(row, '删除片段', 'clear', self.remove)
-        self.snap = ProjectToolButton.add(row, '吸附', 'snap')
-        self.snap.setCheckable(True)
-        self.snap.setChecked(True)
-        for index in range(row.count()):
-            row.itemAt(index).widget().setFixedSize(36, 32)
-        row.addStretch()
-        self.tool_rail = inspector_page(rail)
-        self.tool_rail.setFixedWidth(48)
-        self.tool_rail.setFocusPolicy(Qt.NoFocus)
-        tracks.addWidget(self.tool_rail)
-        zoom = controls.zoom_tools
-        self.zoom_out = HomeReview.add_button(zoom, '缩小时间轴', 'zoom_out', lambda: self.zoom(.8))
+        row.addStretch(1)
+        self.zoom_out = HomeReview.add_button(row, '缩小时间轴', 'zoom_out', lambda: self.zoom(.8))
         self.zoom_label = QLabel('1×', alignment=Qt.AlignCenter)
         self.zoom_label.setFixedWidth(44)
-        zoom.addWidget(self.zoom_label)
-        self.zoom_in = HomeReview.add_button(zoom, '放大时间轴', 'zoom_in', lambda: self.zoom(1.25))
-        self.zoom_fit = HomeReview.add_button(zoom, '显示完整工程（1×）', 'zoom_fit',
+        row.addWidget(self.zoom_label)
+        self.zoom_in = HomeReview.add_button(row, '放大时间轴', 'zoom_in', lambda: self.zoom(1.25))
+        self.zoom_fit = HomeReview.add_button(row, '显示完整工程（1×）', 'zoom_fit',
                                              lambda: self.zoom(1, fit=True))
+        timeline_box.addWidget(self.tool_rail)
         self.timeline = ProjectTimeline(self.hub.preferences)
         self.timeline.setObjectName('projectTimeline')
         self.timeline.panRequested.connect(self.pan)
@@ -455,6 +466,7 @@ class ProjectEditor(QWidget):
         self.timeline.trackRequested.connect(self.add_track)
         self.split_button.toggled.connect(self.timeline.set_cut_mode)
         self.timeline.cutModeChanged.connect(self.split_button.setChecked)
+        self.timeline.cutModeChanged.connect(lambda active: self.select_button.setChecked(not active))
         self.timeline.cutRequested.connect(self.split_at)
         self.timeline_scroll = QScrollArea()
         self.timeline_scroll.setFrameShape(QFrame.NoFrame)
@@ -464,8 +476,7 @@ class ProjectEditor(QWidget):
         self.timeline_scroll.viewport().installEventFilter(self.timeline)
         for bar in (self.timeline_scroll.horizontalScrollBar(), self.timeline_scroll.verticalScrollBar()):
             bar.valueChanged.connect(lambda _: self.timeline.update())
-        tracks.addWidget(self.timeline_scroll, 1)
-        timeline_box.addLayout(tracks, 1)
+        timeline_box.addWidget(self.timeline_scroll, 1)
         self.vertical.addWidget(bottom)
         self.vertical.setSizes([405, 336])
         self.vertical.setStretchFactor(0, 1)
@@ -482,7 +493,7 @@ class ProjectEditor(QWidget):
             ('project_back', back.click, back), ('project_forward', forward.click, forward),
             ('project_split', self.split, None),
             ('project_knife', self.split_button.click, self.split_button),
-            ('project_select', lambda: self.timeline.set_cut_mode(False), None),
+            ('project_select', self.select_button.click, self.select_button),
             ('project_remove', self.remove_button.click, self.remove_button),
             ('project_duplicate', self.duplicate_button.click, self.duplicate_button),
             ('project_undo', self.undo_button.click, self.undo_button),
@@ -512,6 +523,50 @@ class ProjectEditor(QWidget):
                 self.remove_button.click()
             return True
         return super().eventFilter(watched, event)
+
+    def show_asset_page(self, index):
+        label = self.asset_tabs.tabText(index)
+        self.asset_pages.setCurrentWidget(self.asset_sections[label])
+        self.asset_title.setText('工程素材' if label == '素材' else label)
+        self.import_button.setVisible(label in ('素材', '音频'))
+        self.filter_project_materials(label == '音频')
+        self.timeline.show_caption_track = label == '字幕'
+        self.timeline.reflow()
+        if label == '字幕':
+            self.right_tabs.setCurrentIndex(1)
+            if self.width() >= WIDE_REVIEW:
+                self.show_pane(self.inspector, True)
+            self.subtitle_panel.tabs.setCurrentIndex(0)
+
+    def filter_project_materials(self, audio_only):
+        media = self.document.data['media'] if self.document else {}
+        for index in range(self.bin.count()):
+            item = self.bin.item(index)
+            item.setHidden(audio_only and media.get(item.data(Qt.UserRole), {}).get('type') != 'audio')
+        current = self.bin.currentItem()
+        if current is not None and current.isHidden():
+            self.bin.setCurrentItem(None)
+
+    def show_project_menu(self):
+        button = self.project_more
+        self.project_menu.popup(button.mapToGlobal(QPoint(0, button.height())))
+
+    def show_caption_menu(self):
+        button = self.caption_more
+        self.caption_menu.popup(button.mapToGlobal(QPoint(0, button.height())))
+
+    def activate_selection(self):
+        self.timeline.set_cut_mode(False)
+        self.select_button.setChecked(True)
+
+    def show_project_settings(self):
+        self.right_tabs.setCurrentIndex(2)
+        self.show_pane(self.inspector, True)
+
+    def update_inspector_page(self, index):
+        self.inspector_title.setText(('片段属性', '字幕检查器', '工程设置')[index])
+        self.caption_more.setVisible(index == 1)
+        self.update_property_actions()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -581,16 +636,18 @@ class ProjectEditor(QWidget):
             return None
 
     def open_document(self, document):
+        self.subtitle_panel.flush_text()
         self.shutdown_preview()
         self.document = document
         self.timeline.set_cut_mode(False)
         use_free_tracks(document.data)
-        self.asset_tabs.setCurrentIndex(0)
+        section = '字幕' if placed_cues(document.data) else '素材'
+        self.asset_tabs.setCurrentIndex(tuple(self.asset_sections).index(section))
         self.position = 0
         self.timeline.selection.clear()
         self.timeline.position = 0
         self.zoom(1, fit=True)
-        self.inspector_tabs.setCurrentIndex(1)
+        self.right_tabs.setCurrentIndex(1)
         self.more_button.setChecked(False)
         self.show_status('')
         self.timeline_scroll.horizontalScrollBar().setValue(0)
@@ -622,6 +679,7 @@ class ProjectEditor(QWidget):
             self.bin.setItemWidget(item, card)
             if key == path:
                 self.bin.setCurrentItem(item)
+        self.filter_project_materials(self.asset_tabs.tabText(self.asset_tabs.currentIndex()) == '音频')
         self.timeline.waveforms = {path: value for path, (fingerprint, value) in self.wave_sources.items()
                                    if path in data['media'] and self.wave_fingerprint(data['media'][path]) == fingerprint}
         self.timeline.set_project(data, self.timeline.selection)
@@ -684,6 +742,8 @@ class ProjectEditor(QWidget):
         self.select_items({item_id} if item_id else set(), reveal=reveal)
 
     def select_items(self, ids, *, reveal=True):
+        if reveal:
+            self.subtitle_panel.flush_text()
         self.inspector_draft = None
         self._loading_fields = True
         self.timeline.selection = ids
@@ -736,6 +796,9 @@ class ProjectEditor(QWidget):
         self.subtitle_panel.select(item_id)
         if reveal:
             self.right_tabs.setCurrentWidget(self.inspector_scroll if len(ids) > 1 or selected and not caption else self.subtitle_panel)
+            if caption:
+                self.subtitle_panel.tabs.setCurrentIndex(0)
+                self.show_pane(self.inspector, True)
         self.update_property_actions()
         self.remove_button.setEnabled(bool(ids))
         self.split_button.setEnabled(bool(self.timeline.blocks))
@@ -866,7 +929,7 @@ class ProjectEditor(QWidget):
             self.import_files(entries, entries=entries)
 
     def connect_library(self):
-        self.asset_tabs.setCurrentIndex(self.asset_pages.indexOf(self.external_library))
+        self.asset_tabs.setCurrentIndex(tuple(self.asset_sections).index('素材库'))
         self.external_library.choose()
 
     def choose_material_folder(self):
@@ -885,7 +948,7 @@ class ProjectEditor(QWidget):
             if paths is not None:
                 self.show_status('没有找到支持的媒体文件。')
             return
-        if not append:
+        if not append and self.asset_tabs.tabText(self.asset_tabs.currentIndex()) != '音频':
             self.asset_tabs.setCurrentIndex(0)
         ffmpeg = self.workspace.service.options()['ffmpeg']
         work = self.hub.root / 'work'
@@ -1139,6 +1202,7 @@ class ProjectEditor(QWidget):
 
     def history(self, redo):
         if self.document:
+            self.subtitle_panel.flush_text()
             self.guard(self.document.redo if redo else self.document.undo)
             self.refresh()
             self.request_preview()
@@ -1177,6 +1241,7 @@ class ProjectEditor(QWidget):
 
     def save(self):
         if self.document:
+            self.subtitle_panel.flush_text()
             def save():
                 self.document.save()
                 self.show_status('工程已保存')
@@ -1185,6 +1250,7 @@ class ProjectEditor(QWidget):
     def save_as(self):
         if not self.document:
             return
+        self.subtitle_panel.flush_text()
         path, _ = QFileDialog.getSaveFileName(self, '另存剪辑工程', self.document.data['title']+'.ddcut.json', '剪辑工程 (*.ddcut.json)')
         if path:
             if not path.lower().endswith('.ddcut.json'):
@@ -1202,18 +1268,33 @@ class ProjectEditor(QWidget):
     def export(self):
         if not self.document:
             return
-        path, _ = QFileDialog.getSaveFileName(self, '导出剪辑工程', self.document.data['title']+'.mp4',
-                                             '视频 (*.mp4)', options=QFileDialog.Option.DontUseNativeDialog)
-        if path:
-            self.guard(lambda: self.export_to(path))
+        self.subtitle_panel.flush_text()
+        data = self.document.data
+        dialog = QFileDialog(self, '导出剪辑工程')
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter('视频 (*.mp4)')
+        dialog.setDefaultSuffix('mp4')
+        dialog.selectFile(data['title']+'.mp4')
+        burn = QCheckBox('将字幕压入视频', dialog)
+        burn.setChecked(data.get('burn_subtitles', True))
+        burn.setVisible(bool(placed_cues(data)))
+        grid = dialog.layout()
+        grid.addWidget(burn, grid.rowCount(), 1)
+        if dialog.exec() and dialog.selectedFiles():
+            self.guard(lambda: self.export_to(dialog.selectedFiles()[0], burn_subtitles=burn.isChecked()))
 
-    def export_to(self, path):
+    def export_to(self, path, *, burn_subtitles=None):
+        self.subtitle_panel.flush_text()
         if not self.document or not project_has_content(self.document.data):
             raise ValueError('请先添加时间轴内容')
         if Path(path).suffix.lower() != '.mp4':
             path = str(path) + '.mp4'
-        job = self.hub.submit('导出工程：'+self.document.data['title'], 'export', render_project,
-            self.workspace.service.options()['ffmpeg'], deepcopy(self.document.data), path, self.hub.root/'work',
+        data = deepcopy(self.document.data)
+        if burn_subtitles is not None:
+            data['burn_subtitles'] = burn_subtitles
+        job = self.hub.submit('导出工程：'+data['title'], 'export', render_project,
+            self.workspace.service.options()['ffmpeg'], data, path, self.hub.root/'work',
             project_path=str(self.document.path))
         self.workspace.toggle_tasks(True)
         return job
@@ -1409,6 +1490,7 @@ class ProjectEditor(QWidget):
         self.preview_hint.setText('')
 
     def leave(self):
+        self.subtitle_panel.flush_text()
         self.shutdown_preview()
         self.backRequested.emit()
 

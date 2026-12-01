@@ -1,11 +1,15 @@
 """Manual caption inspector; project document owns all editable caption state."""
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QHeaderView, QSizePolicy, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ddm.settings_layout import SettingsSection
 from ddm.ui import ActionButton, FontSelectControl, SelectControl
+from .home_review import HomeReview
+from .review_layout import inspector_page
+from .timeline import timecode
 from .project_audio import audio_signature
 from .project_transcription import RecognitionSetup, apply_transcript, transcribe_project, validate_runtime
 from .subtitles import anchor_cues, default_style, placed_cues, set_cue
@@ -17,68 +21,134 @@ class SubtitlePanel(QWidget):
         super().__init__()
         self.editor = editor
         self.recognition = None
-        box = QVBoxLayout(self)
-        box.setContentsMargins(2, 2, 2, 2)
-        row = QHBoxLayout()
-        self.auto_button = self.action('自动识别字幕', self.start_transcription, row)
+        self.pending_text = None
+        self.text_timer = QTimer(self, interval=260, singleShot=True)
+        self.text_timer.timeout.connect(self.flush_text)
+
+        self.recognition_page = QWidget()
+        recognition = QVBoxLayout(self.recognition_page)
+        recognition.setContentsMargins(0, 2, 0, 0)
+        card = SettingsSection('自动识别')
+        card.layout().setContentsMargins(10, 9, 10, 10)
+        card.layout().setSpacing(8)
+        recognition.addWidget(card)
+        form = QVBoxLayout()
+        card.grid.addLayout(form, 0, 0, 1, 2)
+        note = QLabel('从工程音频生成可编辑字幕。语音语言由模型自动检测。',
+                      objectName='SettingsHint', wordWrap=True)
+        form.addWidget(note)
+        self.source = SelectControl()
+        self.source.setAccessibleName('字幕音频来源')
+        form.addWidget(QLabel('音频来源'))
+        form.addWidget(self.source)
+        self.source.currentIndexChanged.connect(self.update_recognition_actions)
+        self.auto_button = ActionButton('识别字幕')
         self.auto_button.setObjectName('PrimaryButton')
         self.auto_button.setAccessibleName('自动识别字幕')
-        self.recognition_settings = self.action('设置', self.setup_transcription, row)
-        self.recognition_settings.setAccessibleName('自动字幕设置')
-        self.cancel_button = self.action('取消', lambda: self.cancel_transcription(), row)
+        self.auto_button.clicked.connect(self.start_transcription)
+        form.addWidget(self.auto_button)
+        self.cancel_button = ActionButton('取消识别')
+        self.cancel_button.clicked.connect(lambda: self.cancel_transcription())
         self.cancel_button.hide()
-        box.addLayout(row)
+        form.addWidget(self.cancel_button)
         self.recognition_status = QLabel(objectName='SettingsHint', wordWrap=True)
         self.recognition_status.hide()
-        box.addWidget(self.recognition_status)
-        row = QHBoxLayout()
-        self.add_button = self.action('添加字幕', self.add, row)
-        self.import_button = self.action('导入SRT', self.import_srt, row)
-        self.export_button = self.action('导出SRT', self.export_srt, row)
-        box.addLayout(row)
-        self.rows = QTreeWidget()
-        self.rows.setHeaderLabels(['时间', '字幕'])
-        self.rows.setRootIsDecorated(False)
-        self.rows.setMinimumHeight(100)
-        self.rows.setMaximumHeight(220)
-        self.rows.setAccessibleName('工程字幕列表')
-        self.rows.itemClicked.connect(lambda item: self.pick(item, False))
-        self.rows.itemDoubleClicked.connect(lambda item: self.pick(item, True))
-        box.addWidget(self.rows)
-        self.hint = QLabel()
-        self.hint.setWordWrap(True)
-        self.hint.setObjectName('SettingsHint')
-        box.addWidget(self.hint)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        box.addWidget(scroll, 1)
+        form.addWidget(self.recognition_status)
+        recognition.addStretch()
+
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(5)
+        self.tabs = QTabBar(objectName='projectCaptionTabs')
+        self.tabs.setAccessibleName('字幕检查器分类')
+        self.tabs.addTab('内容')
+        self.tabs.addTab('样式')
+        self.tabs.setDrawBase(False)
+        self.tabs.setStyleSheet('QTabBar::tab { background: transparent; padding: 4px 12px; '
+                                'border: 0; border-bottom: 2px solid transparent; } '
+                                'QTabBar::tab:selected { color: palette(highlight); border-color: palette(highlight); }')
+        box.addWidget(self.tabs)
+        pages = QStackedWidget()
+        pages.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        box.addWidget(pages, 1)
+        self.tabs.currentChanged.connect(pages.setCurrentIndex)
+
         content = QWidget()
-        form = QFormLayout(content)
-        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        body = QVBoxLayout(content)
+        body.setContentsMargins(0, 0, 2, 2)
+        body.setSpacing(5)
+        row = QHBoxLayout()
+        self.hint = QLabel('字幕列表', objectName='SettingsHint')
+        row.addWidget(self.hint, 1)
+        self.add_button = HomeReview.add_button(row, '在播放头添加字幕', 'plus', self.add)
+        body.addLayout(row)
+        self.empty = QLabel('这里还没有字幕\n可从左侧识别，或从更多菜单导入 SRT。',
+                            objectName='SettingsHint', wordWrap=True, alignment=Qt.AlignCenter)
+        self.empty.setMinimumHeight(120)
+        body.addWidget(self.empty, 1)
+        self.rows = QTreeWidget()
+        self.rows.setHeaderLabels(['入点', '字幕'])
+        self.rows.setRootIsDecorated(False)
+        self.rows.setUniformRowHeights(True)
+        self.rows.setMinimumHeight(82)
+        self.rows.setMaximumHeight(160)
+        self.rows.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.rows.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.rows.setAccessibleName('工程字幕列表')
+        self.rows.itemActivated.connect(self.pick)
+        self.rows.itemClicked.connect(self.pick)
+        body.addWidget(self.rows, 1)
+
+        self.detail = QWidget()
+        detail = QVBoxLayout(self.detail)
+        detail.setContentsMargins(0, 0, 0, 0)
+        detail.setSpacing(4)
+        row = QHBoxLayout()
+        row.addWidget(QLabel('字幕文字', objectName='SettingsHint'), 1)
+        remove = HomeReview.add_button(row, '删除当前字幕', 'clear', self.remove)
+        detail.addLayout(row)
+        self.text = QPlainTextEdit()
+        self.text.setFixedHeight(62)
+        self.text.setAccessibleName('字幕文本')
+        self.text.textChanged.connect(self.queue_text)
+        detail.addWidget(self.text)
+        row = QHBoxLayout()
         self.start, self.end = QDoubleSpinBox(), QDoubleSpinBox()
-        for field, title in [(self.start, '字幕入点'), (self.end, '字幕出点')]:
+        for field, title, icon in [(self.start, '入点', 'in_point'), (self.end, '出点', 'out_point')]:
+            group = QVBoxLayout()
+            group.setSpacing(2)
+            group.addWidget(QLabel(title, objectName='SettingsHint'))
+            time_row = QHBoxLayout()
+            time_row.setSpacing(1)
             field.setRange(0, 864000)
             field.setDecimals(3)
+            field.setSuffix(' s')
+            field.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             field.setKeyboardTracking(False)
-            field.setAccessibleName(title)
-            form.addRow(title+' 秒', field)
-        row = QHBoxLayout()
-        mark_start = self.action('当前时间作入点', lambda: self.mark_time(self.start), row)
-        mark_end = self.action('当前时间作出点', lambda: self.mark_time(self.end), row)
-        form.addRow(row)
-        self.text = QPlainTextEdit()
-        self.text.setMaximumHeight(90)
-        self.text.setAccessibleName('字幕文本')
-        form.addRow(self.text)
-        row = QHBoxLayout()
-        apply = self.action('应用字幕', self.apply, row)
-        remove = self.action('删除字幕', self.remove, row)
-        self.cue_controls = (self.start, self.end, mark_start, mark_end, self.text, apply, remove)
-        form.addRow(row)
-        self.burn = QCheckBox('将字幕压入视频')
-        self.burn.toggled.connect(self.apply_style)
-        form.addRow(self.burn)
+            field.setAccessibleName('字幕'+title)
+            field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            field.valueChanged.connect(self.apply)
+            time_row.addWidget(field, 1)
+            HomeReview.add_button(time_row, '以播放头设置'+title, icon,
+                                  lambda field=field: field.setValue(self.editor.position))
+            group.addLayout(time_row)
+            row.addLayout(group, 1)
+        detail.addLayout(row)
+        body.addWidget(self.detail)
+        body.addStretch()
+        pages.addWidget(inspector_page(content))
+
+        style_page = QWidget()
+        form = QFormLayout(style_page)
+        form.setContentsMargins(0, 5, 2, 2)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        styles = SelectControl()
+        styles.setAccessibleName('字幕样式预设')
+        for label, preset in [('字幕样式预设', None), ('白字暗底', ('#ffffff', True)),
+                              ('白字描边', ('#ffffff', False)), ('暖黄暗底', ('#ffe281', True))]:
+            styles.addItem(label, preset)
+        styles.activated.connect(lambda index: self.apply_preset(styles, index))
+        form.addRow(styles)
         self.fields = {}
         self.font = FontSelectControl()
         self.font.setAccessibleName('字幕字体')
@@ -87,11 +157,11 @@ class SubtitlePanel(QWidget):
             field = QDoubleSpinBox()
             field.setRange(low, high)
             field.setDecimals(1)
+            field.setKeyboardTracking(False)
             self.fields[key] = field
             form.addRow(label, field)
         for key, label in [('color', '文字颜色'), ('outline_color', '描边颜色')]:
-            field = QLineEdit()
-            self.fields[key] = field
+            self.fields[key] = field = QLineEdit()
             form.addRow(label, field)
         self.position = SelectControl()
         self.position.setAccessibleName('字幕位置')
@@ -99,22 +169,37 @@ class SubtitlePanel(QWidget):
             self.position.addItem(title, value)
         form.addRow('字幕位置', self.position)
         for key, label in [('bold', '加粗'), ('italic', '斜体'), ('background', '半透明背景')]:
-            field = QCheckBox(label)
-            self.fields[key] = field
+            self.fields[key] = field = QCheckBox(label)
             form.addRow(field)
-        self.action('应用样式', self.apply_style, form)
-        scroll.setWidget(content)
+        pages.addWidget(inspector_page(style_page))
+        self.font.currentFontChanged.connect(self.apply_style)
+        self.position.currentIndexChanged.connect(self.apply_style)
+        for field in self.fields.values():
+            signal = field.toggled if isinstance(field, QCheckBox) else field.editingFinished
+            signal.connect(self.apply_style)
+        self.cue_controls = (self.start, self.end, self.text, remove)
+
+    def add_menu_actions(self, menu):
+        self.import_button = menu.addAction('导入 SRT…', self.import_srt)
+        self.export_button = menu.addAction('导出 SRT…', self.export_srt)
+        self.recognition_settings = menu.addAction('识别设置…', self.setup_transcription)
+        return self.import_button, self.export_button, self.recognition_settings
+
+    def audio_on_track(self, item):
+        track = self.source.currentData()
+        return item['kind'] == 'audio' and (track is None or item['track'] == track)
 
     def update_recognition_actions(self):
         document = self.editor.document
         has_voice = bool(document and any(
-            item['kind'] == 'audio' and item['volume'] > 0
+            self.audio_on_track(item) and item['volume'] > 0
             and document.data['media'][item['source']].get('has_audio')
             for item in document.data['layers']))
         self.auto_button.setEnabled(has_voice and self.recognition is None)
-        self.auto_button.setToolTip('识别工程混音并生成可编辑的字幕' if has_voice else '请先在工程中添加带声音的音频片段。')
+        self.auto_button.setToolTip('生成可编辑的字幕' if has_voice else '请选择包含声音的音轨。')
         self.cancel_button.setVisible(self.recognition is not None)
         self.recognition_settings.setEnabled(self.recognition is None)
+        self.source.setEnabled(self.recognition is None)
 
     def recognition_paths(self):
         settings = self.editor.hub.preferences.get('project_transcription', {})
@@ -139,10 +224,15 @@ class SubtitlePanel(QWidget):
                 return
         editor, document = self.editor, self.editor.document
         audio = deepcopy(document.data)
+        signature = audio_signature(audio)
+        if self.source.currentData() is not None:
+            for item in audio['layers']:
+                if item['kind'] in ('audio', 'video') and not self.audio_on_track(item):
+                    item['volume'] = 0
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
                                 *self.recognition_paths())
-        self.recognition = job, document, audio_signature(audio)
+        self.recognition = job, document, signature
         self.recognition_status.setText('正在准备工程音轨…')
         self.recognition_status.show()
         self.update_recognition_actions()
@@ -172,35 +262,48 @@ class SubtitlePanel(QWidget):
             self.recognition_status.setText('未识别到可生成字幕的语音。')
         else:
             count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
-            self.recognition_status.setText(f'已生成 {count} 条字幕，可在下方校对。' if count is not None else '无法写入字幕。')
-
-    def action(self, title, callback, layout):
-        button = ActionButton(title)
-        button.clicked.connect(callback)
-        if isinstance(layout, QFormLayout):
-            layout.addRow(button)
-        else:
-            layout.addWidget(button)
-        return button
+            self.recognition_status.setText(f'已生成 {count} 条字幕，可在右侧校对。' if count is not None else '无法写入字幕。')
+            if count and self.recognition_page.isVisible():
+                self.tabs.setCurrentIndex(0)
+                editor.select_item('')
+                editor.show_pane(editor.inspector, True)
 
     def refresh(self):
         data = self.editor.document.data
+        track = self.source.currentData()
+        with QSignalBlocker(self.source):
+            self.source.clear()
+            self.source.addItem('工程混音', None)
+            for number in sorted({item['track'] for item in data['layers'] if item['kind'] == 'audio'}):
+                self.source.addItem(f'音频 {number}', number)
+            self.source.setCurrentIndex(max(0, self.source.findData(track)))
         self.update_recognition_actions()
         self.rows.clear()
         cues = placed_cues(data)
         self.add_button.setEnabled(bool(data['clips'] or data['layers']))
-        self.import_button.setEnabled(bool(data['clips'] or data['layers']))
+        self.import_button.setEnabled(self.add_button.isEnabled())
         self.export_button.setEnabled(bool(cues))
-        for cue, start, end in cues:
-            item = QTreeWidgetItem([f'{start:.3f} → {end:.3f}', cue['text']])
+        for cue, start, _ in cues:
+            item = QTreeWidgetItem([timecode(start, milliseconds=True), cue['text']])
             item.setData(0, Qt.UserRole, cue['id'])
             item.setToolTip(1, cue['text'])
             self.rows.addTopLevelItem(item)
         hidden = len(data.get('subtitles', []))-len(cues)
-        self.hint.setText(f'{len(cues)}条字幕，{hidden}条在裁剪范围外。双击字幕定位；时间轴可拖动打轴。')
+        self.hint.setText(f'字幕列表 · {len(cues)}')
+        self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
+        self.rows.setVisible(bool(cues))
+        self.empty.setVisible(not cues)
+        self.tabs.setTabEnabled(1, bool(cues))
+        if not cues:
+            self.tabs.setCurrentIndex(0)
+        self.load_style(data)
+
+    def load_style(self, data):
         style = {**default_style(), **data.get('subtitle_style', {})}
         from PySide6.QtGui import QFont
         from ddm import theme
+        controls = (self.font, self.position, *self.fields.values())
+        blockers = [QSignalBlocker(field) for field in controls]
         self.font.setCurrentFont(QFont(style['font'] or theme.danmaku_font_family()))
         for key, field in self.fields.items():
             if isinstance(field, QLineEdit):
@@ -210,60 +313,96 @@ class SubtitlePanel(QWidget):
             else:
                 field.setValue(style[key])
         self.position.setCurrentIndex(self.position.findData(style['position']))
-        self.burn.blockSignals(True)
-        self.burn.setChecked(data.get('burn_subtitles', True))
-        self.burn.blockSignals(False)
+        del blockers
 
     def select(self, identity):
-        cues = placed_cues(self.editor.document.data)
+        document = self.editor.document
+        cues = placed_cues(document.data)
         index = next((i for i, row in enumerate(cues) if row[0]['id'] == identity), None)
         row = cues[index] if index is not None else None
         self.rows.setCurrentItem(self.rows.topLevelItem(index) if row else None)
+        self.detail.setVisible(row is not None)
         for control in self.cue_controls:
             control.setEnabled(row is not None)
-        self.start.setValue(row[1] if row else self.editor.position)
-        self.end.setValue(row[2] if row else self.editor.position+2)
-        self.text.setPlainText(row[0]['text'] if row else '')
+        with QSignalBlocker(self.start), QSignalBlocker(self.end), QSignalBlocker(self.text):
+            self.start.setValue(row[1] if row else self.editor.position)
+            self.end.setValue(row[2] if row else self.editor.position+2)
+            text = row[0]['text'] if row else ''
+            if self.pending_text and self.pending_text[:2] == (document, identity):
+                text = self.pending_text[2]
+            if self.text.toPlainText() != text:
+                self.text.setPlainText(text)
 
-    def pick(self, item, seek):
+    def pick(self, item, *_):
         identity = item.data(0, Qt.UserRole)
         self.editor.select_item(identity)
-        if seek:
-            self.editor.seek(self.start.value())
+        self.editor.seek(self.start.value())
+
+    def queue_text(self):
+        editor = self.editor
+        self.pending_text = editor.document, editor.selected_id, self.text.toPlainText()
+        self.text_timer.start()
+
+    def flush_text(self):
+        self.text_timer.stop()
+        pending, self.pending_text = self.pending_text, None
+        if not pending or pending[0] is not self.editor.document:
+            return
+        _, identity, text = pending
+        row = next((entry for entry in placed_cues(self.editor.document.data) if entry[0]['id'] == identity), None)
+        if row and row[0]['text'] != text:
+            self.editor.change(lambda data: set_cue(data, identity, row[1], row[2], text))
 
     def add(self):
+        self.flush_text()
         from .project import duration, placed_clips
         data = self.editor.document.data
         end = duration(data) if data.get('free_tracks') else next(
             (stop for _, start, stop in placed_clips(data) if start <= self.editor.position < stop), self.editor.position)
         identity = self.editor.change(lambda data: set_cue(data, '', self.editor.position, min(end, self.editor.position+2), '字幕'))
         if identity:
+            self.tabs.setCurrentIndex(0)
             self.editor.select_item(identity)
             self.text.setFocus(Qt.OtherFocusReason)
             self.text.selectAll()
 
-    def mark_time(self, field):
-        field.setValue(self.editor.position)
-        self.apply()
-
-    def apply(self):
+    def apply(self, *_):
         identity = self.editor.selected_id
         if not any(cue['id'] == identity for cue in self.editor.document.data.get('subtitles', [])):
-            self.editor.show_status('请先选择一条字幕')
             return
-        self.editor.change(lambda data: set_cue(data, identity, self.start.value(), self.end.value(), self.text.toPlainText()))
+        start, end = self.start.value(), self.end.value()
+        if end <= start:
+            self.editor.show_status('字幕出点必须晚于入点')
+            self.select(identity)
+            return
+        self.text_timer.stop()
+        self.pending_text = None
+        self.editor.change(lambda data: set_cue(data, identity, start, end, self.text.toPlainText()))
+        self.select(identity)
 
     def remove(self):
+        self.flush_text()
         identity = self.editor.selected_id
         self.editor.change(lambda data: data.update(subtitles=[row for row in data.get('subtitles', []) if row['id'] != identity]))
 
+    def apply_preset(self, control, index):
+        if preset := control.itemData(index):
+            self.editor.change(lambda data: data.update(subtitle_style={
+                **default_style(), **data.get('subtitle_style', {}), 'color': preset[0], 'background': preset[1],
+                'outline_color': '#000000', 'outline': 2, 'bold': True}))
+        control.setCurrentIndex(0)
+
     def apply_style(self, *_):
+        if not self.editor.document:
+            return
         style = dict(font=self.font.currentFont().family(), position=self.position.currentData())
         for key, field in self.fields.items():
             style[key] = field.text() if isinstance(field, QLineEdit) else field.isChecked() if isinstance(field, QCheckBox) else field.value()
-        self.editor.change(lambda data: data.update(subtitle_style=style, burn_subtitles=self.burn.isChecked()))
+        self.editor.change(lambda data: data.update(subtitle_style=style))
+        self.load_style(self.editor.document.data)
 
     def import_srt(self):
+        self.flush_text()
         path, _ = QFileDialog.getOpenFileName(self, '导入工程时间轴字幕', '', '字幕 (*.srt)')
         if not path:
             return
@@ -283,6 +422,7 @@ class SubtitlePanel(QWidget):
         self.editor.guard(load)
 
     def export_srt(self):
+        self.flush_text()
         path, _ = QFileDialog.getSaveFileName(self, '导出字幕', self.editor.document.data['title']+'.srt', '字幕 (*.srt)')
         if path:
             def save():

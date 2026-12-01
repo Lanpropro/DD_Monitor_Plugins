@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 from check_ddcut_ranges_chat import args, remainder, app, ffmpeg, media, run, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QModelIndex, QPersistentModelIndex, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QWheelEvent
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QMainWindow
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QLineEdit, QMainWindow
 from PySide6.QtTest import QTest
 from ddm import theme
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
@@ -394,16 +394,16 @@ class ProjectTests(unittest.TestCase):
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertFalse(editor.isWindow())
                 self.assertTrue(view.header_title.isHidden() and view.header_actions.isHidden())
-                self.assertIs(editor.title.parentWidget(), editor.screen.parentWidget())
-                self.assertTrue(all(widget.parentWidget() is editor.inspector
-                                    for widget in (editor.save_button, editor.save_as_button, editor.export_button)))
+                self.assertIs(editor.title.parentWidget(), editor.export_button.parentWidget())
+                self.assertIs(editor.save_button.parentWidget(), editor.export_button.parentWidget())
+                self.assertIs(editor.undo_button.parentWidget(), editor.export_button.parentWidget())
+                self.assertIs(editor.playback.parentWidget(), editor.screen.parentWidget())
                 with self.subTest(state='empty project'):
                     self.assertFalse(editor.export_button.isEnabled())
                     self.assertFalse(editor.append_button.isEnabled())
                     self.assertFalse(editor.subtitle_panel.add_button.isEnabled())
                     self.assertFalse(editor.subtitle_panel.export_button.isEnabled())
                 self.assertIsInstance(editor.subtitle_panel.font, FontSelectControl)
-                self.assertIsInstance(editor.subtitle_panel.add_button, ActionButton)
                 self.assertIsInstance(editor.chat, ToggleSwitch)
                 self.assertTrue(all(isinstance(field.parentWidget(), StepperControl)
                                     for field in [*editor.fields.values(), editor.frame_rate, editor.encoding.bitrate]))
@@ -417,7 +417,7 @@ class ProjectTests(unittest.TestCase):
                 with self.subTest(state='cancelled import'):
                     self.assertTrue(editor.status.isHidden())
                 self.assertEqual(editor.timeline.rows, [('visual', 2), ('visual', 1), ('audio', 1), ('audio', 2)])
-                self.assertEqual(editor.split_button.size().width(), 36)
+                self.assertGreaterEqual(editor.split_button.size().width(), 32)
                 editor.add_track_button.click()
                 self.assertTrue(editor.track_menu.isVisible())
                 editor.track_menu.actions()[0].trigger()
@@ -441,10 +441,8 @@ class ProjectTests(unittest.TestCase):
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertEqual(editor.document.path, path)
                 self.assertEqual(project.read_project(path)['extra_tracks'], {'visual': [visual], 'audio': [audio]})
-                self.assertEqual([editor.inspector_tabs.tabText(i) for i in range(editor.inspector_tabs.count())],
-                                 ['属性', '字幕', '工程'])
                 self.assertEqual(editor.right_tabs.currentIndex(), 1)
-                editor.inspector_tabs.setCurrentIndex(1)
+                editor.right_tabs.setCurrentIndex(1)
                 self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
                 editor.materials_minimize.click()
                 editor.inspector_minimize.click()
@@ -480,7 +478,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(editor.bin.count(), 4)
                 self.assertTrue({str(self.red), str(self.blue), str(self.audio), str(self.image)} <= set(media_paths([self.root])))
                 self.assertEqual(editor.document.data['media'][str(self.red)]['title'], '录像库红色')
-                editor.asset_tabs.setCurrentIndex(1)
+                editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('贴纸'))
                 app.processEvents()
                 emoji = next(widget for widget in editor.asset_pages.currentWidget().findChildren(ActionButton)
                              if widget.accessibleName() == '添加 😀')
@@ -491,7 +489,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertGreater(sum(raster.pixelColor(x, y).alpha() > 0 for x in range(0, raster.width(), 4)
                                        for y in range(0, raster.height(), 4)), 80)
                 editor.history(False)
-                editor.asset_tabs.setCurrentIndex(2)
+                editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('文字'))
                 preset_name, preset = TEXT_PRESETS[1]
                 style = next(widget for widget in editor.asset_pages.currentWidget().findChildren(ActionButton)
                              if widget.accessibleName() == '添加 ' + preset_name)
@@ -512,12 +510,12 @@ class ProjectTests(unittest.TestCase):
                 editor.append_button.click()
                 first = editor.selected_id
                 self.assertTrue(editor.export_button.isEnabled())
-                editor.inspector_tabs.setCurrentIndex(2)
+                editor.right_tabs.setCurrentIndex(2)
                 editor.chat.click()
                 with self.subTest(state='change project settings with clip selected'):
                     self.assertEqual(editor.right_tabs.currentIndex(), 2)
                 editor.chat.click()
-                editor.inspector_tabs.setCurrentIndex(1)
+                editor.right_tabs.setCurrentIndex(1)
                 panel = editor.subtitle_panel
                 self.assertTrue(panel.add_button.isEnabled())
                 self.assertFalse(panel.text.isEnabled())
@@ -659,11 +657,10 @@ class ProjectTests(unittest.TestCase):
                     screen_x = editor.screen.mapToGlobal(editor.screen.rect().center()).x()
                     play_x = editor.play_button.mapToGlobal(editor.play_button.rect().center()).x()
                     self.assertAlmostEqual(screen_x, play_x, delta=2)
-                    self.assertLess(editor.tool_rail.geometry().right(), editor.timeline_scroll.geometry().left())
+                    self.assertLess(editor.tool_rail.geometry().bottom(), editor.timeline_scroll.geometry().top())
                     self.assertTrue(editor.tool_rail.isAncestorOf(editor.split_button))
-                    self.assertGreater(editor.export_button.y(), editor.right_tabs.geometry().bottom())
-                    widths = [editor.inspector_tabs.tabRect(i).width() for i in range(3)]
-                    self.assertLessEqual(max(widths) - min(widths), 1)
+                    widths = [editor.subtitle_panel.tabs.tabRect(i).width() for i in range(2)]
+                    self.assertTrue(all(width > 0 for width in widths))
                     if size[0] < 990:
                         self.assertTrue(editor.materials.isHidden())
                         self.assertGreater(editor.screen.width(), editor.width() // 2)
@@ -699,26 +696,23 @@ class ProjectTests(unittest.TestCase):
                 host.resize(1440, 900)
                 app.processEvents()
                 output = self.root/'ui-project.mp4'
-                get_save_name = QFileDialog.getSaveFileName
+                run_dialog = QFileDialog.exec
                 shown = []
 
-                def pick_output(*dialog_args, **options):
-                    self.assertTrue(options['options'] & QFileDialog.Option.DontUseNativeDialog)
+                def pick_output(dialog):
+                    shown.append(dialog.testOption(QFileDialog.Option.DontUseNativeDialog))
 
                     def respond():
-                        dialog = app.activeModalWidget()
-                        shown.append(isinstance(dialog, QFileDialog) and
-                                     dialog.testOption(QFileDialog.Option.DontUseNativeDialog))
-                        if isinstance(dialog, QFileDialog) and len(shown) == 2:
+                        if len(shown) == 2:
                             dialog.selectFile(str(output))
                             dialog.accept()
-                        elif dialog is not None:
+                        else:
                             dialog.reject()
 
                     QTimer.singleShot(0, respond)
-                    return get_save_name(*dialog_args, **options)
+                    return run_dialog(dialog)
 
-                with patch.object(QFileDialog, 'getSaveFileName', side_effect=pick_output):
+                with patch.object(QFileDialog, 'exec', pick_output):
                     count = len(hub.jobs)
                     editor.export_button.click()
                     self.assertEqual(len(hub.jobs), count)
@@ -945,15 +939,17 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
 
                 editor.panes.setSizes([175, 800, 300])
                 app.processEvents()
-                self.assertLess(editor.asset_tabs.tabRect(3).right(), editor.asset_tabs.width())
-                for page in (1, 2):
-                    editor.asset_tabs.setCurrentIndex(page)
+                self.assertEqual([editor.asset_tabs.tabText(i) for i in range(editor.asset_tabs.count())],
+                                 ['素材', '音频', '文字', '贴纸', '字幕', '素材库'])
+                self.assertGreater(editor.asset_tabs.tabRect(5).top(), editor.asset_tabs.tabRect(0).top())
+                for page in ('贴纸', '文字'):
+                    editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index(page))
                     app.processEvents()
                     choices = editor.asset_pages.currentWidget().widget()
                     self.assertTrue(all(button.geometry().right() < choices.width() for button in choices.buttons))
                     self.assertGreater(choices.buttons[-1].y(), choices.buttons[0].y())
 
-                editor.asset_tabs.setCurrentIndex(1)
+                editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('贴纸'))
                 stickers = editor.asset_pages.currentWidget().widget()
                 stickers.mode.setCurrentIndex(1)
                 self.assertTrue(stickers.mode.currentData())
@@ -982,17 +978,56 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 editor.history(True)
                 self.assertTrue(any(row.get('sticker_motion') == 'bounce' for row in project.read_project(doc.path)['layers']))
 
-                editor.inspector_tabs.setCurrentIndex(1)
+                editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('字幕'))
                 panel = editor.subtitle_panel
-                self.assertTrue(panel.auto_button.isEnabled())
+                self.assertIs(editor.asset_pages.currentWidget(), panel.recognition_page)
+                self.assertIs(editor.right_tabs.currentWidget(), panel)
+                self.assertTrue(panel.auto_button.isVisible() and panel.auto_button.isEnabled())
+                self.assertIs(panel.auto_button.parentWidget().parentWidget(), panel.recognition_page)
+                self.assertTrue(panel.source.findData(1) >= 0)
+                self.assertEqual(editor.timeline.rows[0], ('subtitle', 0))
+                self.assertTrue(editor.caption_menu.actions()[0].isEnabled())
                 fake_result = {'cues': [{'start': .2, 'end': .9, 'text': '识别字幕'}], 'message': '已识别'}
                 with patch('ddcut_ranges_test.subtitle_panel.validate_runtime'), patch(
-                        'ddcut_ranges_test.subtitle_panel.transcribe_project', return_value=fake_result):
+                        'ddcut_ranges_test.subtitle_panel.transcribe_project', return_value=fake_result) as recognize:
+                    panel.source.setCurrentIndex(panel.source.findData(1))
                     panel.auto_button.click()
                     self.assertIsNotNone(panel.recognition)
                     until(lambda: panel.recognition is None)
+                    recognized_layers = recognize.call_args.args[2]['layers']
+                    self.assertTrue(any(row['kind'] == 'audio' and row['track'] == 1 and row['volume']
+                                        for row in recognized_layers))
                 self.assertEqual(panel.rows.topLevelItem(0).text(1), '识别字幕')
                 self.assertEqual(project.read_project(doc.path)['subtitles'][0]['text'], '识别字幕')
+                panel.pick(panel.rows.topLevelItem(0))
+                self.assertAlmostEqual(editor.position, .2, delta=.1)
+                if args.screenshots:
+                    app.processEvents()
+                    host.grab().save(str(args.screenshots/'project-caption-editor.png'))
+                panel.text.setPlainText('已校对')
+                until(lambda: panel.rows.topLevelItem(0).text(1) == '已校对')
+                self.assertEqual(project.read_project(doc.path)['subtitles'][0]['text'], '已校对')
+                editor.history(False)
+                self.assertEqual(panel.rows.topLevelItem(0).text(1), '识别字幕')
+                panel.text.setPlainText('准备撤销')
+                editor.history(False)
+                self.assertEqual(panel.text.toPlainText(), '识别字幕')
+                panel.tabs.setCurrentIndex(1)
+                panel.fields['background'].setChecked(True)
+                self.assertTrue(doc.data['subtitle_style']['background'])
+                self.assertEqual(panel.tabs.currentIndex(), 1)
+                def choose_srt_only(dialog):
+                    burn = next(box for box in dialog.findChildren(QCheckBox) if box.text() == '将字幕压入视频')
+                    self.assertTrue(burn.isChecked())
+                    burn.setChecked(False)
+                    return QFileDialog.Accepted
+                with patch.object(QFileDialog, 'exec', choose_srt_only), patch.object(
+                        QFileDialog, 'selectedFiles', return_value=[str(self.root/'caption-choice.mp4')]), patch.object(
+                        editor, 'export_to') as export:
+                    editor.export()
+                export.assert_called_once_with(str(self.root/'caption-choice.mp4'), burn_subtitles=False)
+                self.assertTrue(doc.data.get('burn_subtitles', True))
+                editor.history(False)
                 editor.history(False)
                 self.assertEqual(panel.rows.topLevelItemCount(), 0)
             finally:

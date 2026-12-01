@@ -348,8 +348,8 @@ class ProjectPreview(QObject):
                                 source_time = item['in'] + (stamp-start)*item['speed']
                                 painter.drawImage(bounds, self.scenes[key].frame_at(source_time-info.get('danmaku_offset', 0)))
                         painter.restore()
-            if self.project.get('burn_subtitles',True):
-                painter.drawImage(0,0,SubtitleGraphics(self.project,width,height).frame_at(stamp))
+            if self.project.get('subtitles'):
+                painter.drawImage(0, 0, SubtitleGraphics(self.project, width, height).frame_at(stamp))
         finally:
             painter.end()
         self.last_frame, self.frame_signature = image, signature

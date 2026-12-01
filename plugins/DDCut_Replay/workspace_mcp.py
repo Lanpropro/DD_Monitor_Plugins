@@ -229,7 +229,7 @@ class WorkspaceMcp(QObject):
                               points=list(view.range_inputs()), ready=bool(view.preview.core), player_position=view.preview.position())
             if page == 'editor' and editor.document:
                 result.update(clips=sum(item['kind'] == 'video' for item in editor.document.data['layers']), position=editor.position,
-                              tab=editor.inspector_tabs.currentIndex())
+                              tab=editor.right_tabs.currentIndex())
             return result
         if op == 'controls':
             return controls(visible)
@@ -296,7 +296,7 @@ class WorkspaceMcp(QObject):
             entry = entries[index_of(request['index'], len(entries))]
             view.load_entry(entry, paused=True)
         elif op == 'tab' and page in ('review', 'editor'):
-            tabs = view.tools if page == 'review' else editor.inspector_tabs
+            tabs = view.tools if page == 'review' else editor.right_tabs
             tabs.setCurrentIndex(index_of(request['index'], tabs.count()))
         elif op == 'clip' and page == 'editor':
             clips = sorted((item for item in editor.document.data['layers'] if item['kind'] == 'video'),

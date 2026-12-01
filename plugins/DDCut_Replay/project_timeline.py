@@ -37,6 +37,7 @@ class ProjectTimeline(QWidget):
         super().__init__()
         self.preferences = preferences if preferences is not None else {}
         self.project = None
+        self.show_caption_track = False
         self.length = 0
         self.scale = 1
         self.position = 0
@@ -83,7 +84,7 @@ class ProjectTimeline(QWidget):
         audio = sorted(project_track_numbers(self.project, 'audio'))
         next_visual = next_project_track(self.project, 'visual')
         next_audio = next_project_track(self.project, 'audio')
-        self.rows = ([('subtitle', 0)] if captions else [])
+        self.rows = ([('subtitle', 0)] if captions or self.show_caption_track else [])
         if next_visual <= 999 and not self.project.get('free_tracks'):
             self.rows.append(('visual_new', next_visual))
         self.rows.extend(('visual', track) for track in visual)
