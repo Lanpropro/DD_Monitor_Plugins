@@ -202,7 +202,7 @@ class Session(QObject):
             return
         original_only = self._options is not None and self._options.translation_mode == 'original'
         value = self._caption_progress.accept(result, original_only=original_only)
-        if result.get('event') == 'translation_partial':
+        if result.get('event') in ('translation_partial', 'audio_gap'):
             if value:
                 self.caption.emit(*value)
             return

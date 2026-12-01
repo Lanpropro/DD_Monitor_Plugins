@@ -14,11 +14,19 @@ class CaptionProgress:
         self.translation_done = False
         self.draft_visible = False
 
+    def _discard_draft(self):
+        if self.draft_visible:
+            self.draft_visible = False
+            return self.final_text, self.translated
+        return ()
+
     def accept(self, result, *, original_only=False):
+        event = result.get('event')
+        if event == 'audio_gap':
+            return self._discard_draft()
         phase = result.get('phase', 'final')
         segment = result.get('segment_id', 0)
         sequence = (segment, result.get('revision', 0))
-        event = result.get('event')
         if event in ('translation_partial', 'translation'):
             if sequence != self.visible_final or self.translation_done or self.draft_visible:
                 return None
@@ -40,10 +48,7 @@ class CaptionProgress:
             return result['text'] + ' …', ''
         self.final_segment = segment
         if event == 'quality_review':
-            if self.draft_visible:
-                self.draft_visible = False
-                return self.final_text, self.translated
-            return ()
+            return self._discard_draft()
         self.draft_visible = False
         self.visible_final = sequence
         self.final_text = result['text']

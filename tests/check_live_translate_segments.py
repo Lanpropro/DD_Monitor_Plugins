@@ -175,6 +175,21 @@ class CaptionProgressTests(unittest.TestCase):
         state.reset()
         self.assertIsNone(state.accept(done))
 
+    def test_audio_gap_discards_only_unfinished_recognition(self):
+        state = CaptionProgress()
+        gap = dict(event='audio_gap')
+        draft = dict(phase='draft', segment_id=1, revision=1, text='今は')
+        state.accept(draft)
+        self.assertEqual(state.accept(gap), ('', ''))
+        final = dict(event='caption', segment_id=2, revision=2, text='行かないよ。')
+        state.accept(final)
+        state.accept(dict(final, event='translation_partial', translated='我'))
+        self.assertEqual(state.accept(gap), ())
+        done = dict(final, event='translation', translated='我不去。')
+        self.assertEqual(state.accept(done), (final['text'], done['translated']))
+        state.accept(dict(draft, segment_id=3))
+        self.assertEqual(state.accept(gap), (final['text'], done['translated']))
+
 
 if __name__ == '__main__':
     unittest.main()

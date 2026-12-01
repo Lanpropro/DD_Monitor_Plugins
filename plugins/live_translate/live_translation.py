@@ -21,8 +21,11 @@ class LiveTranslation:
     def reset(self):
         self.generation += 1
         self.pending.clear()
-        self.context.clear()
+        self.clear_context()
         self.active = None
+
+    def clear_context(self):
+        self.context.clear()
 
     def close(self):
         self.reset()

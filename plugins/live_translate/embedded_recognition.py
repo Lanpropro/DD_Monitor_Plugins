@@ -232,11 +232,16 @@ class EmbeddedRecognition(QObject):
                     if not self._current_source(epoch):
                         continue
                     if self._consume_reset(reset) or epoch != active_epoch:
-                        translator.reset()
+                        if epoch != active_epoch or (detector is not None and detector.active):
+                            translator.reset()
+                            self.original.emit(self, epoch, '')
+                        else:
+                            # Completed speech still belongs to this room across a gap in the PCM.
+                            translator.clear_context()
+                            self.caption.emit(self, epoch, dict(event='audio_gap'))
                         pipeline.reset(self.options)
                         if detector is not None:
                             detector.reset()
-                        self.original.emit(self, epoch, '')
                     active_epoch = epoch
                     waveform = np.frombuffer(audio, dtype='<i2').astype(np.float32) / 32768
                     changed = detector.feed(waveform) if detector is not None else None

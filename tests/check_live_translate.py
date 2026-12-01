@@ -149,6 +149,18 @@ class LiveQueueTests(unittest.TestCase):
         old_preview('旧源')
         self.assertEqual(self.slot.poll()['translated'], '新源')
 
+    def test_audio_gap_keeps_committed_queue_and_clears_context_for_next_sentence(self):
+        self.enqueue(1)
+        self.enqueue(2)
+        self.slot.clear_context()
+        self.enqueue(3)
+        for segment, expected_context in ((1, ()), (2, ('1',)), (3, ())):
+            operation, future = self.requests[segment - 1]
+            self.assertEqual(operation.keywords['context'], expected_context)
+            self.assertTrue(operation.keywords['current']())
+            future.set_result(('译文', '', {}, 0.1))
+            self.assertEqual(self.slot.poll()['segment_id'], segment)
+
 
 class ProcessGroupingTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows process naming only')
@@ -814,7 +826,42 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(vad.accept_waveform.call_count, 1)
         worker.deleteLater()
 
-    def test_second_final_arrives_while_first_translation_is_blocked(self):
+    def test_source_change_and_gap_during_music_still_clear_old_captions(self):
+        import numpy as np
+        for switch_source in (True, False):
+            with self.subTest(switch_source=switch_source):
+                worker = EmbeddedRecognition(Options(music_detection=True))
+                detector = Mock(active=not switch_source)
+                detector.feed.return_value = None
+                translator = Mock()
+                translator.poll.return_value = None
+                pipeline = Mock()
+                pipeline.feed.return_value = pipeline.poll.return_value = []
+                def frames():
+                    if switch_source:
+                        worker.reset_source()
+                    yield b'\0\0' * 1600, True, worker.source_epoch
+                    worker._stop.set()
+                    yield None
+                worker._next_frame = frames().__next__
+                texts, events, errors = [], [], []
+                worker.original.connect(lambda _w, _e, text: texts.append(text))
+                worker.caption.connect(lambda _w, _e, event: events.append(event))
+                worker.failed.connect(lambda _w, error: errors.append(error))
+                with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
+                        patch('check_translate_plugin.recognition.create_recognizer'), \
+                        patch('check_translate_plugin.recognition.create_vad'), \
+                        patch('check_translate_plugin.embedded_recognition.MusicDetector', return_value=detector), \
+                        patch('check_translate_plugin.embedded_recognition.SpeechPipeline', return_value=pipeline), \
+                        patch('check_translate_plugin.embedded_recognition.LiveTranslation', return_value=translator):
+                    worker._run()
+                self.assertEqual((texts, events, errors), ([''], [], []))
+                translator.reset.assert_called_once()
+                translator.clear_context.assert_not_called()
+                detector.reset.assert_called_once()
+                worker.deleteLater()
+
+    def test_second_final_arrives_across_audio_gap_while_first_translation_is_blocked(self):
         import numpy as np
         worker = EmbeddedRecognition(Options(translation_mode='api', endpoint='http://localhost/v1', timeout=5))
         started, release = threading.Event(), threading.Event()
@@ -829,9 +876,9 @@ class LifecycleTests(unittest.TestCase):
             if len(finals) == 1:
                 self.assertTrue(started.wait(2))
             if len(finals) < 2:
-                return b'\0\0' * 1600, False, 0
+                return b'\0\0' * 1600, len(finals) == 1, 0
             release.set()
-            if len(events) >= 4:
+            if len([event for event in events if event['event'] == 'translation']) == 2:
                 worker._stop.set()
             elif time.monotonic() > deadline:
                 self.fail('Both matching translations should arrive')
@@ -855,8 +902,10 @@ class LifecycleTests(unittest.TestCase):
                     patch('check_translate_plugin.recognition.recognize', side_effect=('こんにちは。', 'ありがとう。')):
                 worker._run()
             self.assertEqual(errors, [])
-            self.assertEqual([item['event'] for item in events], ['caption', 'caption', 'translation', 'translation'])
-            for original, update in zip(events[:2], events[2:]):
+            self.assertEqual([item['event'] for item in events],
+                             ['caption', 'audio_gap', 'caption', 'translation', 'translation'])
+            vad.reset.assert_called_once()
+            for original, update in zip((events[0], events[2]), events[3:]):
                 self.assertEqual(original['translated'], '')
                 self.assertEqual(update['segment_id'], original['segment_id'])
                 self.assertEqual(update['translated'], '译文' + original['text'])
