@@ -11,12 +11,12 @@ from ddm.avatar_widgets import Avatar
 from ddm.ui.labels import ElidedLabel
 
 from .panels import ConsoleIconButton
-from .send_design import colors
+from .send_design import INPUT_HEIGHT, colors
 from .watch_profile import avatar_pixmap, display_name
 
 WAITING = "#d39648"
 LOCKED = "#42c685"
-INTRO = "大家先把同一主播设为主画面。房内成员可见你当前平台的公开头像、昵称和 ID。"
+ENTRY_STACK_WIDTH = 360
 PLATFORMS = {
     "bilibili": "B 站", "douyu": "斗鱼", "douyin": "抖音", "huya": "虎牙",
     "youtube": "YouTube", "twitch": "Twitch", "chzzk": "CHZZK",
@@ -58,25 +58,39 @@ class WatchPartyPanel(QWidget):
         layout.setSpacing(7)
 
         self.entry = QWidget()
+        self.entry.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         entry = QVBoxLayout(self.entry)
         entry.setContentsMargins(0, 0, 0, 0)
-        entry.setSpacing(5)
-        intro = text_label(INTRO, "WatchSecondary")
-        intro.setWordWrap(True)
-        entry.addWidget(intro)
+        entry.setSpacing(12)
+        entry.setAlignment(Qt.AlignTop)
+        summary = QHBoxLayout()
+        summary.setContentsMargins(0, 2, 0, 0)
+        summary.setSpacing(7)
+        entry_dot = text_label(object_name="WatchEntryDot")
+        entry_dot.setFixedSize(7, 7)
+        summary.addWidget(entry_dot, 0, Qt.AlignTop)
+        introduction = QVBoxLayout()
+        introduction.setSpacing(1)
+        for text, style in (
+            ("先把同一位主播设为主画面", "WatchStatusTitle"),
+            ("房内成员可见你当前平台的公开头像、昵称和 ID。", "WatchSecondary"),
+        ):
+            label = text_label(text, style)
+            label.setWordWrap(True)
+            introduction.addWidget(label)
+        summary.addLayout(introduction, 1)
+        entry.addLayout(summary)
+
         self.mode = QComboBox()
         self.mode.setAccessibleName("建房方式")
         self.mode.addItem("本机建房", "local")
         self.mode.addItem("云端建房", "cloud")
-        self.create = QPushButton("创建房间")
-        self.create.setObjectName("WatchCreate")
-        entry.addLayout(self.action_row(self.mode, self.create))
         mode_hint = text_label(object_name="WatchSecondary")
-        mode_hint.setWordWrap(True)
-        entry.addWidget(mode_hint)
+
         def update_mode_hint():
             mode_hint.setText("本机建房时，房主需要保持在线。" if self.mode.currentData() == "local"
                               else "云端服务协调房间和画面对齐。")
+
         self.mode.currentIndexChanged.connect(update_mode_hint)
         update_mode_hint()
         self.code = QLineEdit()
@@ -85,9 +99,33 @@ class WatchPartyPanel(QWidget):
         self.code.setMaxLength(6)
         self.code.setMinimumWidth(0)
         self.code.setValidator(QRegularExpressionValidator(QRegularExpression("[0-9]{0,6}"), self.code))
-        self.join = QPushButton("加入房间")
-        entry.addLayout(self.action_row(self.code, self.join))
+        self.code_error = text_label(object_name="WatchEntryError")
+        self.code_error.hide()
+        self.entry_fields = QGridLayout()
+        self.entry_fields.setSpacing(9)
+        self.entry_fields.setColumnStretch(0, 1)
+        self.entry_fields.addWidget(self.entry_field("建房方式", self.mode, mode_hint), 0, 0, Qt.AlignTop)
+        self.code_field = self.entry_field("好友的房间码", self.code, self.code_error)
+        self.entry_fields.addWidget(self.code_field, 1, 0, Qt.AlignTop)
+        self.entry_stacked = True
+        entry.addLayout(self.entry_fields)
         layout.addWidget(self.entry)
+
+        self.entry_actions = QWidget()
+        self.entry_actions.setObjectName("WatchEntryActions")
+        entry_actions = QHBoxLayout(self.entry_actions)
+        entry_actions.setContentsMargins(0, 8, 0, 0)
+        entry_actions.setSpacing(9)
+        self.create = QPushButton("创建房间")
+        self.create.setObjectName("WatchCreate")
+        self.join = QPushButton("加入房间")
+        self.join.setObjectName("WatchJoin")
+        for button in (self.create, self.join):
+            entry_actions.addWidget(button, 1)
+        panel_layout.addWidget(self.entry_actions)
+        QWidget.setTabOrder(self.mode, self.code)
+        QWidget.setTabOrder(self.code, self.create)
+        QWidget.setTabOrder(self.create, self.join)
 
         self.room_header = QWidget()
         header = QHBoxLayout(self.room_header)
@@ -181,27 +219,55 @@ class WatchPartyPanel(QWidget):
         self.set_phase("")
 
     @staticmethod
-    def action_row(field, button):
-        row = QHBoxLayout()
-        row.setSpacing(6)
+    def entry_field(caption, field, note):
+        group = QWidget()
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        label = text_label(caption, "WatchSecondary")
+        label.setBuddy(field)
         field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        row.addWidget(field, 1)
-        row.addWidget(button)
-        return row
+        field.setMinimumHeight(INPUT_HEIGHT)
+        note.setWordWrap(True)
+        for widget in (label, field, note):
+            layout.addWidget(widget)
+        return group
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        margins = self.layout().contentsMargins()
+        width = event.size().width() - margins.left() - margins.right()
+        stacked = width < ENTRY_STACK_WIDTH
+        if self.entry_stacked != stacked:
+            self.entry_stacked = stacked
+            self.entry_fields.removeWidget(self.code_field)
+            self.entry_fields.setColumnStretch(1, 0 if stacked else 1)
+            self.entry_fields.addWidget(self.code_field, 1 if stacked else 0, 0 if stacked else 1, Qt.AlignTop)
+
+    def set_code_error(self, error=""):
+        self.code_error.setText(error)
+        self.code_error.setVisible(bool(error))
+        self.code.setAccessibleDescription(error)
 
     def refresh_design(self):
         c = colors()
         style = f"""
             #WatchPartyPanel {{background: transparent;}}
             #WatchPartyPanel QLabel#WatchSecondary {{color: {c['secondary']};}}
+            #WatchPartyPanel QLabel#WatchEntryDot {{background: {c['secondary']}; border-radius: 3px;}}
+            #WatchPartyPanel QLabel#WatchEntryError {{color: {theme.ERROR};}}
+            #WatchPartyPanel QWidget#WatchEntryActions {{border-top: 1px solid {theme.BORDER_STRONG};}}
             #WatchPartyPanel QLabel#WatchCode {{font-size: 17px; font-weight: 600;}}
             #WatchPartyPanel QLabel#WatchStatusTitle, #WatchPartyPanel QLabel#WatchMemberName {{font-weight: 600;}}
             #WatchPartyPanel QScrollArea, #WatchPartyPanel QScrollArea > QWidget,
             #WatchPartyPanel QScrollArea > QWidget > QWidget {{background: transparent;}}
             #WatchPartyPanel QPushButton#WatchCreate:enabled {{color: {c['accent']};
-                background: {theme.ACCENT_SOFT}; border-color: {c['accent']};}}
-            #WatchPartyPanel QPushButton#WatchLeave {{background: transparent;}}
-            #WatchPartyPanel QPushButton:focus, #WatchPartyPanel QToolButton:focus {{
+                background: {theme.mix(c['raised'], c['accent'], .18)};
+                border: 1px solid {theme.mix(c['accent'], c['raised'], .45)};
+                border-radius: {theme.RADIUS_MD}px;}}
+            #WatchPartyPanel QPushButton#WatchJoin, #WatchPartyPanel QPushButton#WatchLeave {{background: transparent;}}
+            #WatchPartyPanel QPushButton#WatchCreate:focus, #WatchPartyPanel QPushButton:focus,
+            #WatchPartyPanel QToolButton:focus {{
                 border: 1px solid {c['accent']};}}
             #WatchPartyPanel QToolButton#WatchDetailsToggle {{background: transparent;
                 color: {c['secondary']}; padding: 2px; border: 1px solid transparent;}}
@@ -238,6 +304,7 @@ class WatchPartyPanel(QWidget):
 
     def set_room(self, active, code, mode, count, *, reconnecting=False):
         self.entry.setVisible(not active)
+        self.entry_actions.setVisible(not active)
         self.room_header.setVisible(bool(code))
         self.room_actions.setVisible(active)
         self.room_number.setText(code or "")
