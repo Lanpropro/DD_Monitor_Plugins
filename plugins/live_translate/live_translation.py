@@ -16,6 +16,7 @@ class LiveTranslation:
         self.generation = 0
         self.future = None
         self.active = None
+        self.next_preview_at = 0.0
 
     def reset(self):
         self.generation += 1
@@ -52,8 +53,9 @@ class LiveTranslation:
     def poll(self):
         update = None
         if self.active is not None:
-            caption, started, timeout, current = self.active
-            if self.future.done() or monotonic() - started >= timeout:
+            caption, started, timeout, current, previews = self.active
+            now = monotonic()
+            if self.future.done() or now - started >= timeout:
                 translated, warning, details, elapsed = '', '', {}, timeout
                 if self.future.done():
                     try:
@@ -70,6 +72,10 @@ class LiveTranslation:
                                   translation_attempts=details.get('attempts', 0),
                                   quality_reasons=details.get('reasons', []))
                 self.active = None
+            elif previews and now >= self.next_preview_at and current():
+                self.next_preview_at = now + 0.1
+                update = dict(event='translation_partial', segment_id=caption['segment_id'],
+                              revision=caption['revision'], text=caption['text'], translated=previews.pop())
         self._start_next()
         return update
 
@@ -79,6 +85,10 @@ class LiveTranslation:
         while self.pending:
             caption, operation, timeout, current = self.pending.popleft()
             if current():
-                self.active = caption, monotonic(), timeout, current
+                # Reset or timeout detaches this request's mailbox even if its network read finishes later.
+                previews = deque(maxlen=1)
+                operation = partial(operation, on_partial=previews.append)
+                self.next_preview_at = 0.0
+                self.active = caption, monotonic(), timeout, current, previews
                 self.future = self.pool.submit(self._request, operation)
                 return

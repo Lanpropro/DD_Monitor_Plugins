@@ -202,6 +202,10 @@ class Session(QObject):
             return
         original_only = self._options is not None and self._options.translation_mode == 'original'
         value = self._caption_progress.accept(result, original_only=original_only)
+        if result.get('event') == 'translation_partial':
+            if value:
+                self.caption.emit(*value)
+            return
         if value is not None or result.get('event') == 'translation':
             self._record({key: val for key, val in result.items()
                           if key not in ('text', 'translated', 'warning')})

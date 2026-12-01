@@ -98,15 +98,56 @@ class LiveQueueTests(unittest.TestCase):
         with patch('check_translate_plugin.live_translation.monotonic', return_value=0):
             self.enqueue(1)
             self.enqueue(2)
+            preview = self.requests[0][0].keywords['on_partial']
+            preview('中间')
+            self.assertEqual(self.slot.poll()['translated'], '中间')
         with patch('check_translate_plugin.live_translation.monotonic', return_value=6):
             update = self.slot.poll()
             self.assertEqual(update['translated'], '')
             self.assertIn('超过', update['warning'])
+            preview('已经失效')
             self.assertIsNone(self.slot.poll())
             self.assertEqual(len(self.requests), 1)
             self.requests[0][1].set_result(('过期译文', '', {}, 6))
             self.assertIsNone(self.slot.poll())
             self.assertEqual(self.requests[1][0].args[0], '2')
+
+    def test_coalesces_preview_withdraws_and_prefers_finished_result(self):
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=0) as clock:
+            self.enqueue(1)
+            operation, future = self.requests[0]
+            preview = operation.keywords['on_partial']
+            preview('今')
+            preview('今天')
+            self.assertEqual(self.slot.poll(), dict(event='translation_partial', segment_id=1,
+                                                     revision=2, text='1', translated='今天'))
+            preview('今天去')
+            clock.return_value = 0.04
+            self.assertIsNone(self.slot.poll())
+            preview('')
+            clock.return_value = 0.15
+            self.assertEqual(self.slot.poll()['translated'], '')
+            preview('待复核')
+            future.set_result(('今天不去', '', {'attempts': 2}, 0.16))
+            final = self.slot.poll()
+            self.assertEqual((final['event'], final['translated'], final['translation_attempts']),
+                             ('translation', '今天不去', 2))
+            self.assertIsNone(self.slot.poll())
+
+    def test_reset_discards_buffer_and_detaches_late_callback_even_for_reused_id(self):
+        self.enqueue(1)
+        operation, future = self.requests[0]
+        old_preview = operation.keywords['on_partial']
+        old_preview('重置前')
+        self.slot.reset()
+        self.assertIsNone(self.enqueue(1))
+        old_preview('重置后')
+        future.set_result(('旧翻译', '', {}, 0.1))
+        self.assertIsNone(self.slot.poll())
+        new_operation, _ = self.requests[1]
+        new_operation.keywords['on_partial']('新源')
+        old_preview('旧源')
+        self.assertEqual(self.slot.poll()['translated'], '新源')
 
 
 class ProcessGroupingTests(unittest.TestCase):
@@ -833,18 +874,34 @@ class LifecycleTests(unittest.TestCase):
                         segment_id=segment, revision=revision, text=text, translated=translated)
         session._recognition_caption(worker, 2, event('final', 1, 1, '第一句', '译文一'))
         session._recognition_caption(worker, 2, event('draft', 2, 1, '第二句草稿'))
-        self.assertEqual(values[-1], ('第一句', '译文一'))
+        self.assertEqual(values[-1], ('第二句草稿 …', ''))
         session._recognition_caption(worker, 2, event('final', 2, 2, '第二句', '译文二'))
         session._recognition_caption(worker, 2, event('draft', 2, 3, '迟到草稿'))
         session._recognition_caption(worker, 1, event('draft', 3, 1, '旧来源'))
         self.assertEqual(values[-1], ('第二句', '译文二'))
-        self.assertEqual(len(values), 2)
+        self.assertEqual(len(values), 3)
         empty = event('final', 3, 1, '')
         empty.update(event='quality_review', warning='识别未返回正文')
         session._recognition_caption(worker, 2, empty)
         session._recognition_caption(worker, 2, event('draft', 3, 2, '空结果后的迟到草稿'))
-        self.assertEqual(len(values), 2)
+        self.assertEqual(len(values), 3)
         self.assertEqual(session.samples[-1]['event'], 'quality_review')
+        session.worker = None
+
+    def test_translation_previews_reach_the_tile_without_recording_extra_sentences(self):
+        session = self.plugin.session
+        worker = session.worker = SimpleNamespace(source_epoch=3)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        first = dict(event='caption', segment_id=2, revision=2, text='今日は行かない。', translated='')
+        partial = dict(first, event='translation_partial', translated='今天')
+        session._recognition_caption(worker, 3, first)
+        session._recognition_caption(worker, 3, partial)
+        session._recognition_caption(worker, 2, dict(partial, translated='旧来源'))
+        session._recognition_caption(worker, 3, dict(partial, event='translation', translated=''))
+        session._recognition_caption(worker, 3, partial)
+        self.assertEqual(values, [(first['text'], ''), (first['text'], '今天 …'), (first['text'], '')])
+        self.assertEqual([item['event'] for item in session.samples], ['caption', 'translation'])
         session.worker = None
 
     def test_local_translation_is_owned_and_late_ready_cannot_restart_stopped_session(self):

@@ -9,27 +9,44 @@ class CaptionProgress:
         self.sequence = (0, 0)
         self.final_segment = 0
         self.visible_final = None
+        self.final_text = ''
         self.translated = ''
+        self.translation_done = False
+        self.draft_visible = False
 
     def accept(self, result, *, original_only=False):
         phase = result.get('phase', 'final')
         segment = result.get('segment_id', 0)
         sequence = (segment, result.get('revision', 0))
-        if result.get('event') == 'translation':
-            if sequence != self.visible_final:
+        event = result.get('event')
+        if event in ('translation_partial', 'translation'):
+            if sequence != self.visible_final or self.translation_done or self.draft_visible:
                 return None
-            self.translated = result['translated']
-            return (result['text'], self.translated) if self.translated else ()
+            self.translation_done = event == 'translation'
+            translated = result['translated']
+            if translated and not self.translation_done:
+                translated += ' …'
+            if translated == self.translated:
+                return ()
+            self.translated = translated
+            return self.final_text, translated
         if segment and (sequence <= self.sequence or phase == 'draft' and segment <= self.final_segment):
             return None
         self.sequence = sequence
         if phase == 'draft':
-            if self.visible_final is not None and not original_only:
+            if self.visible_final is not None and not (original_only or self.translation_done):
                 return ()
+            self.draft_visible = True
             return result['text'] + ' …', ''
         self.final_segment = segment
-        if result.get('event') == 'quality_review':
+        if event == 'quality_review':
+            if self.draft_visible:
+                self.draft_visible = False
+                return self.final_text, self.translated
             return ()
+        self.draft_visible = False
         self.visible_final = sequence
+        self.final_text = result['text']
         self.translated = result.get('translated', '')
-        return result['text'], self.translated
+        self.translation_done = bool(self.translated) or original_only
+        return self.final_text, self.translated

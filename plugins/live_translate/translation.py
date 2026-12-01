@@ -1,7 +1,7 @@
 """Text-only translation through a local or online compatible endpoint."""
 import json
-import re
 import time
+from http.client import HTTPException
 from collections import deque
 from functools import partial
 import urllib.error
@@ -11,10 +11,12 @@ try:
     from .text_policy import clean_translation, repeats_context, translation_matches
     from .prompt_policy import local_context, translation_prompt, translation_terms
     from .quality_policy import repetitive
+    from .translation_response import InvalidCompletion, display_text, read_completion
 except ImportError:
     from text_policy import clean_translation, repeats_context, translation_matches
     from prompt_policy import local_context, translation_prompt, translation_terms
     from quality_policy import repetitive
+    from translation_response import InvalidCompletion, display_text, read_completion
 
 
 class TranslationSlot:
@@ -58,7 +60,8 @@ class TranslationSlot:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
 
-def translate(text, options, api_key='', opener=None, context=(), *, current=None, diagnostics=None):
+def translate(text, options, api_key='', opener=None, context=(), *, current=None, diagnostics=None,
+              on_partial=None):
     review = diagnostics if diagnostics is not None else {}
     review.update(attempts=0, reasons=[])
     if not options.endpoint:
@@ -73,10 +76,12 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
         ],
         'temperature': 0,
         'max_tokens': 256,
-        'stream': False,
+        'stream': on_partial is not None,
     }
     retry_instruction = f'必须改写为{options.target_language}，不得返回原文或说明文字。只输出译文。'
     retry_rule = retry_instruction + '只翻译当前句一次，不重复前文或续写。'
+    instructions = (prompt, prompt.removesuffix('/no_think'), retry_instruction, retry_rule,
+                    '只翻译当前句一次，不重复前文或续写。')
     headers = {'Content-Type': 'application/json'}
     if options.translation_mode == 'local':
         body['chat_template_kwargs'] = {'enable_thinking': False}
@@ -85,41 +90,70 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     if opener is None:
         opener = (urllib.request.build_opener(urllib.request.ProxyHandler({})).open
                   if options.translation_mode == 'local' else urllib.request.urlopen)
+    deadline = time.monotonic() + options.timeout
+    previewed = ''
+
+    def active():
+        return time.monotonic() < deadline and (current is None or current())
+
+    def rejection(content):
+        if not content:
+            return 'empty_translation'
+        if content in instructions:
+            return 'instruction_echo'
+        if options.translation_mode == 'local' and repeats_context(content, text, local_context(context)):
+            return 'context_echo'
+        if not translation_matches(content, text, options.target_language, terms):
+            return 'wrong_language'
+        if repetitive(content) and not repetitive(text):
+            return 'repeated_translation'
+        return ''
+
+    def preview(content):
+        nonlocal previewed
+        content = clean_translation(content, text)
+        if rejection(content) or any(rule.startswith(content) for rule in instructions):
+            content = ''
+        if content != previewed:
+            previewed = content
+            on_partial(content)
+
     try:
-        deadline = time.monotonic() + options.timeout
-        for _ in range(2):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or current is not None and not current():
-                break
+        while active() and len(review['reasons']) < 2:
             request = urllib.request.Request(
                 options.endpoint.rstrip('/') + '/chat/completions',
                 data=json.dumps(body, ensure_ascii=False).encode('utf-8'), headers=headers)
             review['attempts'] += 1
-            with opener(request, timeout=remaining) as response:
-                raw = response.read(65537)
-            if len(raw) > 65536:
-                return '', '翻译响应过大，已保留原文'
-            content = json.loads(raw)['choices'][0]['message']['content']
-            content = re.sub(r'<think>.*?</think>', '', content, flags=re.DOTALL).strip()
-            if '<think>' in content or len(content) > 2000:
-                return '', '翻译未返回有效正文，已保留原文'
-            content = clean_translation(content, text)
-            instruction_echo = content in (prompt, prompt.removesuffix('/no_think'), retry_instruction, retry_rule,
-                                           '只翻译当前句一次，不重复前文或续写。')
-            context_echo = (options.translation_mode == 'local'
-                            and repeats_context(content, text, local_context(context)))
-            reason = ('empty_translation' if not content else
-                      'instruction_echo' if instruction_echo else
-                      'context_echo' if context_echo else
-                      'wrong_language' if not translation_matches(content, text, options.target_language, terms) else
-                      'repeated_translation' if repetitive(content) and not repetitive(text) else '')
+            try:
+                with opener(request, timeout=max(0.001, deadline - time.monotonic())) as response:
+                    raw = read_completion(response, preview if body['stream'] else None, active)
+            except urllib.error.HTTPError as error:
+                # Retry without streaming only if the service rejects this parameter.
+                with error:
+                    if (body['stream'] and error.code in (400, 415, 422, 501)
+                            and b'stream' in error.read(4096).lower()):
+                        body['stream'] = False
+                        continue
+                raise
+            if not active():
+                break
+            content = clean_translation(display_text(raw), text)
+            reason = rejection(content)
             if not reason:
+                previewed = ''  # The caller replaces the preview with this reviewed final.
                 return content, ''
+            if previewed:
+                preview('')
             review['reasons'].append(reason)
             body['messages'][0]['content'] += '\n' + retry_rule
         return '', '译文未满足目标语言或正文要求，当前句仅显示原文'
     except urllib.error.HTTPError as error:
         return '', f'翻译接口 HTTP {error.code}，已保留原文'
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
+    except InvalidCompletion as error:
+        return '', str(error)
+    except (HTTPException, OSError, ValueError, KeyError, IndexError, TypeError):
         # URLs, response bodies and credentials are deliberately not logged.
         return '', '翻译超时或响应无效，已保留原文'
+    finally:
+        if previewed:
+            on_partial('')
