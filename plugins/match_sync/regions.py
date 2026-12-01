@@ -99,6 +99,8 @@ def match_regions(reference, other, regions=(), expected=None, *, hint=None):
         a, b = region_samples(reference, crops[0]), region_samples(other, crops[1])
         candidate = (refine_match(Match(expected, .9, '复核共同区域'), a, b, focused=True)
                      if expected is not None else missing)
+        if regions and attempt == 0 and candidate.mismatch_end is not None:
+            missing = replace(missing, mismatch_end=candidate.mismatch_end)
         if candidate.lag is None:
             candidate = match_scenes(a[::5], b[::5], focused=True, hint=hint)
             candidate = refine_match(candidate, a, b, focused=True, hint=hint)
