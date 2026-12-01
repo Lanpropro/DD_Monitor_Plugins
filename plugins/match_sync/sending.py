@@ -389,7 +389,7 @@ class SendConsole(SettingsPanel):
                     timer.deleteLater()
         for key, room in available.items():
             if key not in self.rows:
-                self.rows[key] = SendRow(self.viewer, room)
+                self.rows[key] = SendRow(self.viewer, room, self.stack)
                 self.stack.addWidget(self.rows[key])
                 room.alias.textChanged.connect(lambda _text: self.sync_rooms())
                 editor = self.rows[key].tile._plugin_controls._repeat_editor()

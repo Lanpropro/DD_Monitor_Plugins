@@ -86,7 +86,15 @@ def check(app, host, module):
                     patch.object(sending, 'align_composer', wraps=sending.align_composer) as align:
                 for _ in range(10):
                     console.sync_rooms()
-                viewer.add_room('2')
+                attach_tile = manager.attach_tile
+
+                def attach_new_composer(tile):
+                    assert tile.parentWidget().parentWidget() is console.stack, 'Build the composer under its final stack'
+                    return attach_tile(tile)
+
+                with patch.object(manager, 'attach_tile', side_effect=attach_new_composer) as attach:
+                    viewer.add_room('2')
+                    assert attach.call_count == 1
                 new_composer = console.rows['2'].tile._plugin_controls.applicable()[0].control.widget
                 assert [call.args[0] for call in align.call_args_list] == [new_composer]
                 assert new_composer.property('sendRowAligned')
