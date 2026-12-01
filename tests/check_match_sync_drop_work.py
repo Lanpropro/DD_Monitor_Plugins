@@ -13,8 +13,10 @@ def check(app, host, module):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QPushButton
     from ddm import plugins
+    from ddm.continuous_corners import source_stylesheet
     from ddm.plugin_controls import TileControl
     cache = import_module(module.__package__ + '.replay_cache')
+    sending = import_module(module.__package__ + '.sending')
     with patch.object(cache.tempfile, 'TemporaryFile', side_effect=AssertionError('No disk setup on GUI construction')):
         ring = cache.DiskAudioRing(.1)
         assert ring.read(0, 8) == bytes(32)
@@ -79,10 +81,15 @@ def check(app, host, module):
             editor = composer.tile._plugin_controls._repeat_editor()
             editor.setText('preserved draft')
             with patch.object(console.rooms, 'clear', side_effect=AssertionError('Do not rebuild recipients')), \
-                    patch.object(console, 'setStyleSheet', wraps=console.setStyleSheet) as style:
+                    patch.object(console, 'setStyleSheet', wraps=console.setStyleSheet) as style, \
+                    patch.object(viewer.watch_room, 'refresh_design', wraps=viewer.watch_room.refresh_design) as watch_style, \
+                    patch.object(sending, 'align_composer', wraps=sending.align_composer) as align:
                 for _ in range(10):
                     console.sync_rooms()
                 viewer.add_room('2')
+                new_composer = console.rows['2'].tile._plugin_controls.applicable()[0].control.widget
+                assert [call.args[0] for call in align.call_args_list] == [new_composer]
+                assert new_composer.property('sendRowAligned')
                 assert console.rooms.item(0) is item and console.rows['1'] is composer
                 assert style.call_count == 0, 'Unchanged console style must not repolish its entire subtree'
                 second = console.rooms.item(1)
@@ -96,6 +103,20 @@ def check(app, host, module):
                 assert console.rows['1'] is composer and editor.text() == 'preserved draft'
                 viewer.remove_room('2')
                 assert console.rooms.count() == 1 and console.rooms.item(0) is item
+                assert align.call_count == 1
+                watch_style.assert_not_called()
+                manager.register_tile_control('late_fixture', 'send', Composer)
+                console.sync_rooms()
+                late = composer.tile._plugin_controls.applicable()[-1].control.widget
+                assert align.call_count == 2 and align.call_args.args[0] is late
+                assert late.property('sendRowAligned')
+            module.theme.apply('dark')
+            old_style = source_stylesheet(editor.styleSheet())
+            module.theme.apply('light')
+            assert source_stylesheet(editor.styleSheet()) != old_style
+            assert source_stylesheet(late.findChild(QLineEdit).styleSheet()) == source_stylesheet(editor.styleSheet())
+            assert editor.text() == 'preserved draft' and console.checked_rooms() == ['1']
+            module.theme.apply('dark')
             with patch.object(cache.tempfile, 'TemporaryFile', side_effect=AssertionError('GUI drop created disk cache')), \
                     patch.object(module.Decoder, 'start'), patch.object(module.Chat, 'start'), \
                     patch.object(module.AudioPump, 'start'):
