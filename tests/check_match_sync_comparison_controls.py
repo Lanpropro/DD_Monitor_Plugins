@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 
 def check(app, host, module, output=None):
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QEvent, QObject, Qt
     from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QFrame, QScrollArea
@@ -28,19 +28,37 @@ def check(app, host, module, output=None):
                 widget.hide()
             viewer.resize(1800, 950)
             viewer.show()
-            sound = viewer.sound_calibration
-            assert viewer.console_toolbar.isAncestorOf(sound.message) and viewer.console_toolbar.isAncestorOf(sound.undo)
             assert viewer.settings_panel.layout().count() == 2
             for row in viewer.rows.values():
                 audio = row.channel.parentWidget()
                 icon = row.calibrate_sound
+                assert row.isAncestorOf(row.sound_offset_info) and audio.isAncestorOf(row.undo_sound_calibration)
                 assert row.isAncestorOf(icon) and icon.isVisible()
                 assert isinstance(icon, panels.ConsoleIconButton) and icon.kind == 'sound_calibration'
                 assert audio.layout().itemAt(audio.layout().count() - 1).widget() is icon
                 assert icon.focusPolicy() == Qt.StrongFocus and '一键校准比赛声' in icon.accessibleName()
                 assert icon.text() == '' and not icon.isEnabled()
-            viewer.compare.setChecked(True)
-            QTest.qWait(30)
+            picture_heights = []
+
+            class PictureResizes(QObject):
+                def eventFilter(self, watched, event):
+                    if event.type() == QEvent.Resize:
+                        picture_heights.append(event.size().height())
+                    return False
+
+            resizes = PictureResizes(viewer)
+            viewer.picture.installEventFilter(resizes)
+
+            def check_toggle(click):
+                QTest.qWait(30)
+                settings_height = viewer.settings_panel.height()
+                picture_heights.clear()
+                click()
+                QTest.qWait(30)
+                assert picture_heights == [viewer.picture.height()], picture_heights
+                assert viewer.settings_panel.height() == settings_height
+
+            check_toggle(viewer.compare.click)
             panel = viewer.comparison_panel
             assert isinstance(panel, panels.SettingsPanel)
             assert not hasattr(panel, 'clock_button'), 'Timer entry belongs beside each alignment assist'
@@ -91,7 +109,7 @@ def check(app, host, module, output=None):
             with patch.object(panel, 'open_clock') as opened:
                 viewer.rows['2'].clock_button.click()
                 opened.assert_called_once()
-            panel.close_button.click()
+            check_toggle(panel.close_button.click)
             assert panel.isHidden() and not viewer.compare.isChecked()
             viewer.resize(760, 700)
             QTest.qWait(30)
@@ -106,6 +124,7 @@ def check(app, host, module, output=None):
             return dict(passed=True, shared_console_material=True, timer_header_removed=True,
                         row_timer_retained=True, native_controls=True, dark_light=True,
                         zoom_and_source_selection=True, close_preserves_session=True,
+                        single_picture_resize_per_toggle=True,
                         calibration_on_playback_console=True, media_playback=False, real_network_requests=0)
         finally:
             viewer.close()
