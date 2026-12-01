@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
@@ -104,6 +105,13 @@ def decode_command(executable: str, url: str, headers: dict, port: int, quality:
         if hls_retry:
             inputs = inputs[:-2] + ["-http_persistent", "0", "-http_multiple", "1",
                                    "-seg_max_retry", "3"] + inputs[-2:]
+        if (platform_kind == "chzzk" and url.lower().startswith("https://")
+                and urlsplit(url).path.lower().endswith(".m3u8")):
+            # CHZZK names fragmented MP4 segments .m4v. Restrict the demuxers
+            # and network protocols while accepting the mismatched extension.
+            inputs[-2:-2] = ["-f", "hls", "-extension_picky", "0",
+                             "-protocol_whitelist", "http,https,tcp,tls,crypto",
+                             "-format_whitelist", "hls,mov,mpegts"]
     # Only local fixtures/files need pacing. Throttling real live inputs loses
     # packets when the server delivers a burst (especially Douyu's FLV).
     pacing = [] if url.lower().startswith(("http://", "https://", "rtmp://", "rtmps://")) else ["-readrate", "1"]

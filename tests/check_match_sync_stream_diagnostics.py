@@ -206,6 +206,23 @@ def check(app, host, diagnostic, media, video):
     assert failed['ffmpeg_exit_code'] == 1 and 'invalid_data' in failed['error_codes']
     assert failed_process.stdout.closed and failed_process.stderr.closed
 
+    # A CHZZK HLS playlist can label fragmented MP4 segments .m4v.
+    playlist = 'https://cdn.invalid/live.M3U8?quality=high'
+    headers = {'Referer': 'https://chzzk.naver.com/'}
+    command = media.decode_command('ffmpeg', playlist, headers, 0, platform_kind='chzzk')
+    before_input = command[:command.index('-i')]
+    for option, value in (('-f', 'hls'), ('-extension_picky', '0'),
+                          ('-protocol_whitelist', 'http,https,tcp,tls,crypto'),
+                          ('-format_whitelist', 'hls,mov,mpegts')):
+        assert option in before_input and before_input[before_input.index(option) + 1] == value, option
+    assert command[command.index('-i') + 1] == playlist
+    assert before_input[before_input.index('-headers') + 1] == 'Referer: https://chzzk.naver.com/\r\n'
+    for kind, url in (('huya', playlist), ('chzzk', 'http://cdn.invalid/live.m3u8'),
+                      ('chzzk', 'https://cdn.invalid/live.ts?name=fake.m3u8'),
+                      ('chzzk', 'file:///sample.m3u8')):
+        ordinary = media.decode_command('ffmpeg', url, headers, 0, platform_kind=kind)
+        assert '-extension_picky' not in ordinary
+
     # A provider-owned Matroska relay is not HLS. Keep its owner alive through
     # FFmpeg startup and release it even when creating the process fails.
     for platform_kind, is_retained in (('youtube', True), ('youtube', False), ('twitch', False)):
