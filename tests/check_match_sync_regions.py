@@ -109,6 +109,14 @@ def check(module):
         try:
             with patch.object(media, 'decode_command', side_effect=unpaced):
                 decoder._capture(executable, str(path), {})
+            assert decoder.region_frames is None
+            assert decoder.history.details and decoder.history.snapshots() and decoder.history.sequence
+        finally:
+            decoder.stop()
+        decoder = media.Decoder('offline-regions', {'decorated_alignment': True})
+        try:
+            with patch.object(media, 'decode_command', side_effect=unpaced):
+                decoder._capture(executable, str(path), {})
             assert len(decoder.region_frames) >= 80
             assert all(image.width() == 160 and image.height() == 90 for _stamp, image, _large in decoder.region_frames)
             assert sum(large is not None for _stamp, _image, large in decoder.region_frames) >= 10
@@ -121,7 +129,10 @@ def check(module):
         host = QWidget()
         host.settings, host.rooms = {}, []
         manager = plugins.PluginManager(window=host, plugins_dir=directory)
-        viewer = module.Viewer(plugins.PluginContext(manager, 'regions_check'), {})
+        context = plugins.PluginContext(manager, 'regions_check')
+        context.set_setting('decorated_alignment', True)
+        viewer = module.Viewer(context, {})
+        assert viewer.decorated_alignment
         try:
             for key, frames in (('1', a), ('2', b)):
                 viewer.add_room(key)
