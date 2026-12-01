@@ -355,7 +355,8 @@ class TrackTests(unittest.TestCase):
             QTest.mouseClick(editor.preview, Qt.LeftButton, pos=editor.preview.rect().center())
             self.assertEqual(timeline.selection, {sticker}, (editor.position, editor.stage.frame(),
                 editor.stage.picture_point(editor.preview.rect().toRectF().center()), editor.stage.layers()))
-            self.assertTrue(editor.preview.hasFocus())
+            # The native regression window runs in the background. Check its local focus target.
+            self.assertIs(host.focusWidget(), editor.preview)
             QTest.keyClick(editor.preview, Qt.Key_K, Qt.ControlModifier)
             self.assertEqual({row[0]['id'] for row in timeline.blocks}, wanted)
             editor.history(False)
