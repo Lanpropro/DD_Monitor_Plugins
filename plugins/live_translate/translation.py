@@ -9,12 +9,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 try:
     from .text_policy import clean_translation, repeats_context, translation_matches
-    from .prompt_policy import local_context, translation_prompt, translation_terms
+    from .prompt_policy import local_context, translation_prompt, translation_source, translation_terms
     from .quality_policy import repetitive
     from .translation_response import InvalidCompletion, display_text, read_completion
 except ImportError:
     from text_policy import clean_translation, repeats_context, translation_matches
-    from prompt_policy import local_context, translation_prompt, translation_terms
+    from prompt_policy import local_context, translation_prompt, translation_source, translation_terms
     from quality_policy import repetitive
     from translation_response import InvalidCompletion, display_text, read_completion
 
@@ -61,18 +61,19 @@ class TranslationSlot:
 
 
 def translate(text, options, api_key='', opener=None, context=(), *, current=None, diagnostics=None,
-              on_partial=None):
+              on_partial=None, question_evidence=()):
     review = diagnostics if diagnostics is not None else {}
     review.update(attempts=0, reasons=[])
     if not options.endpoint:
         return '', '未配置翻译接口，仅显示原文'
     terms = translation_terms(options, text)
     prompt = translation_prompt(options, context, terms)
+    source = translation_source(options, text, question_evidence)
     body = {
         'model': options.model,
         'messages': [
             {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': text},
+            {'role': 'user', 'content': source},
         ],
         'temperature': 0,
         'max_tokens': 256,

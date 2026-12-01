@@ -3,9 +3,11 @@ import time
 from collections import deque
 
 try:
+    from .japanese_intonation import restore_negative_question
     from .speech_segments import SpeechSegments
     from .quality_policy import recognition_issues
 except ImportError:
+    from japanese_intonation import restore_negative_question
     from speech_segments import SpeechSegments
     from quality_policy import recognition_issues
 
@@ -104,6 +106,8 @@ class SpeechPipeline:
             if not current():
                 return None
             if text:
+                if job.reason != 'max_wait':
+                    text = restore_negative_question(text, job.samples, self.np, self.options.source_language)
                 self.previous.append(text)
         if not text and not job.final:
             return None

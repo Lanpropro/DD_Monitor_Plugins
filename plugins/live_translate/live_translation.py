@@ -12,7 +12,8 @@ class LiveTranslation:
         self.api_key = api_key
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='live-translation')
         self.pending = deque()
-        self.context = deque(maxlen=2)
+        self.recent = deque(maxlen=2)
+        self.context_epoch = 0
         self.generation = 0
         self.future = None
         self.active = None
@@ -21,11 +22,13 @@ class LiveTranslation:
     def reset(self):
         self.generation += 1
         self.pending.clear()
-        self.clear_context()
+        self.recent.clear()
         self.active = None
 
     def clear_context(self):
-        self.context.clear()
+        # A gap ends the prompt context. Recent same-room words may still
+        # corroborate a question locally, without being sent to the endpoint.
+        self.context_epoch += 1
 
     def close(self):
         self.reset()
@@ -36,9 +39,13 @@ class LiveTranslation:
         if not options.endpoint or options.translation_mode == 'original':
             return
         generation = self.generation
-        operation = partial(translate, caption['text'], options, self.api_key, context=tuple(self.context),
+        now = monotonic()
+        context = tuple(text[:128] for epoch, _, text in self.recent if epoch == self.context_epoch)
+        question_evidence = tuple(text for _, when, text in self.recent if now - when <= 30)
+        operation = partial(translate, caption['text'], options, self.api_key, context=context,
+                            question_evidence=question_evidence,
                             current=lambda: generation == self.generation and current())
-        self.context.append(caption['text'][:128])
+        self.recent.append((self.context_epoch, now, caption['text']))
         dropped = self.pending.popleft()[0] if len(self.pending) == 2 else None
         self.pending.append((caption, operation, options.timeout, current))
         self._start_next()

@@ -1,4 +1,6 @@
 """Editable translation templates; output language validation remains separate."""
+import re
+
 try:
     from .glossary import matched_terms
 except ImportError:
@@ -9,6 +11,37 @@ API_PROMPT = ('把用户提供的{source_language}原文准确翻译成{target_l
               '只输出{target_language}译文，不要解释、前缀、说话者标签或直播状态提示。'
               '保留原意、否定、疑问和语气，不添加原文没有的内容。'
               '普通词句必须翻译；只有人名、游戏名等专有名词可以保留原文，必要时用引号括起。/no_think')
+
+# In conversation, a negative adjective question may ask the listener to agree
+# with a positive evaluation. Require both its scope and that prior evaluation.
+_BOTH_QUESTION = re.compile(r'(?:どっちも|どちらも|両方とも)([一-龯々]{1,3}[ぁ-ゖ]{0,3})くない[？?]$')
+_QUOTE = re.compile(r'[「」『』“”"（）()]')
+_NEGATIVE_CUE = re.compile(r'全然|全く|まったく|少しも|ちっとも|決して|一切|あまり|あんまり|さほど|別に|大して')
+_DISAGREEMENT = re.compile(r'いや[、。]|そう(?:は)?思わない|そう(?:じゃ|では)ない|それは(?:違う|ちがう)')
+
+
+def translation_source(options, text, evidence):
+    """Keep a request for agreement interrogative for the default local MT."""
+    if (not evidence or options.translation_mode != 'local' or options.local_prompt.strip()
+            or options.source_language != '日语' or options.target_language not in ('简体中文', '繁体中文', '中文')):
+        return text
+    match = _BOTH_QUESTION.search(text)
+    if not match or _QUOTE.search(text) or _NEGATIVE_CUE.search(text) or _DISAGREEMENT.search(text):
+        return text
+    stem = match[1]
+    if stem.endswith(('な', 'た')):  # できなくない, 買いたくない
+        return text
+    positive_end = re.compile(re.escape(stem) + r'い(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
+    for previous in reversed(evidence[-2:]):
+        for sentence in reversed(re.findall(r'[^。！？!?]+[。！？!?]*', previous)):
+            if _DISAGREEMENT.search(sentence):
+                return text
+            if stem not in sentence:
+                continue
+            if not (_QUOTE.search(previous) or _NEGATIVE_CUE.search(sentence)) and positive_end.search(sentence):
+                return text[:match.start()] + '両方とも' + stem + 'いよね？'
+            return text  # Do not skip a newer question or rejection to find older agreement.
+    return text
 
 
 def local_context(context):

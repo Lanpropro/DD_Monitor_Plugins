@@ -4,6 +4,12 @@
 
 插件 ID：`live_translate`。首个公开候选版本为 `0.1` 开发预览。
 
+## 2026-12-02 日语否定反问的识别与翻译
+
+参考[译声的日语口语翻译规则](https://github.com/kayson-39/YishengTranslator-White/blob/4d82bfa160638b16cbf77e212737bc9768ba3d2c/jpsub/core/translate.py#L52-L63)及[同传字幕对肯否颠倒的复核](https://github.com/KorenKrita/simul-subtitle/blob/f96a7a6101ad7e0c0e7dcc9e443552ecf83ca3cb/core/src/main/java/io/github/korenkrita/simulsub/Translation.kt#L280-L299)。现有基频检测仅在日语否定词尾、真实句界及明确上扬同时出现时补问号。默认本地日译中只有在双数范围与近期同一形容词的肯定评价均可核实时才使用征同问法。继续使用双 1.7B 和流式送显。
+
+同一段 45 秒直播录音在上一候选及这次候选均得到 6 条日文定稿和 5 条完整中文。目标句从「都不可爱」恢复为「都可爱吧？」，句首名词仍有误识。12 个固定音频切片中只有这句的末尾标点发生变化。另用一位独立朗读者的三条真实语音检查，1 条否定陈述保留句号，2 条疑问中恢复了 1 条的问号。验收与包说明沿用 [PR #123](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/123)。
+
 ## 2026-12-02 日文定稿后的中文逐步显示
 
 开发候选沿用双 1.7B、已有断句和整句复核。本地及兼容 API 的流式响应按房间、来源、句子和修订号回填。断流或复核失败会清除临时中文，成功后显示完整译文。只支持完整响应的接口仍可使用。开发与人工验收沿用 [PR #123](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/123)。

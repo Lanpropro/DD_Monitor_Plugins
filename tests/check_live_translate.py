@@ -161,6 +161,24 @@ class LiveQueueTests(unittest.TestCase):
             future.set_result(('译文', '', {}, 0.1))
             self.assertEqual(self.slot.poll()['segment_id'], segment)
 
+    def test_question_evidence_is_local_to_recent_finals_and_the_same_source(self):
+        def finish_sentence(segment, when):
+            with patch('check_translate_plugin.live_translation.monotonic', return_value=when):
+                self.enqueue(segment)
+                operation, future = self.requests[-1]
+                future.set_result(('译文', '', {}, 0.01))
+                self.slot.poll()
+            return operation.keywords
+
+        finish_sentence(1, 0)
+        finish_sentence(2, 28)
+        self.slot.clear_context()
+        after_gap = finish_sentence(3, 32)
+        self.assertEqual(after_gap['context'], ())
+        self.assertEqual(after_gap['question_evidence'], ('2',))
+        self.slot.reset()
+        self.assertEqual(finish_sentence(4, 33)['question_evidence'], ())
+
 
 class ProcessGroupingTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows process naming only')

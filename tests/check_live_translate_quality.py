@@ -44,6 +44,22 @@ class RecognitionReviewTests(unittest.TestCase):
         self.assertIn('long_audio_short_text', result['quality_reasons'])
         pipeline.translator.run.assert_called_once_with('今日はみんなと遊びます。')
 
+    def test_only_a_final_phrase_boundary_can_change_translation_punctuation(self):
+        from dataclasses import replace
+        pipeline = self.pipeline()
+        job = self.job(pipeline)
+        statement, question = '高くない。', '高くない？'
+        with patch('recognition.recognize', return_value=statement), \
+                patch('speech_pipeline.restore_negative_question', return_value=question) as restore:
+            draft = pipeline.process(replace(job, final=False), lambda: True)
+            forced = pipeline.process(replace(job, reason='max_wait'), lambda: True)
+            self.assertEqual((draft['text'], forced['text']), (statement, statement))
+            restore.assert_not_called()
+            final = pipeline.process(job, lambda: True)
+            restore.assert_called_once_with(statement, job.samples, np, '日语')
+        self.assertEqual((final['text'], pipeline.previous[-1]), (question, question))
+        pipeline.translator.run.assert_called_with(question)
+
     def test_backlog_and_busy_shared_model_skip_review(self):
         for backlog in (True, False):
             pipeline = self.pipeline()
