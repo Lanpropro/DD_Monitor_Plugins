@@ -89,7 +89,8 @@ class ProjectEditor(QWidget):
         box.addWidget(self.vertical, 1)
         self.vertical.addWidget(top)
         left = self.materials = QFrame(objectName='replayLibrarySidebar')
-        left.setMinimumWidth(184)
+        left.setProperty('projectSidebar', True)
+        left.setMinimumWidth(224)
         files = QVBoxLayout(left)
         files.setContentsMargins(8, 6, 8, 8)
         row = QHBoxLayout()
@@ -201,7 +202,8 @@ class ProjectEditor(QWidget):
         stage.addWidget(self.screen, 1)
         top.addWidget(center)
         self.inspector = QFrame(objectName='replayInspector')
-        self.inspector.setMinimumWidth(244)
+        self.inspector.setProperty('projectSidebar', True)
+        self.inspector.setMinimumWidth(280)
         inspector = QVBoxLayout(self.inspector)
         inspector.setContentsMargins(10, 8, 10, 8)
         inspector.setSpacing(6)
@@ -362,7 +364,7 @@ class ProjectEditor(QWidget):
         self.expanded_panes = {self.materials, self.inspector}
         self.compact_pane = None
         self._pane_visibility = None
-        top.setSizes([230, 650, 300])
+        top.setSizes([300, 650, 360])
         top.setStretchFactor(1, 1)
         bottom = QFrame(objectName='replayTimelinePanel')
         timeline_box = QVBoxLayout(bottom)
@@ -614,7 +616,8 @@ class ProjectEditor(QWidget):
             length = info.get('duration', 0)
             card = ReviewMaterialCard(info['title'], '', label, timecode(length) if length else '',
                                       info, {}, '缺失' if missing else '', live=False)
-            item.setSizeHint(QSize(0, 56))
+            card.thumbnail.setFixedSize(88, 50)
+            item.setSizeHint(QSize(0, max(64, card.sizeHint().height())))
             self.bin.addItem(item)
             self.bin.setItemWidget(item, card)
             if key == path:

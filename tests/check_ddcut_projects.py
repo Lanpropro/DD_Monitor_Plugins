@@ -20,6 +20,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QModelIndex, QPe
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QLineEdit, QMainWindow
 from PySide6.QtTest import QTest
+from ddm import theme
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, StepperControl, ToggleSwitch
 from ddcut_ranges_test.project_assets import RecordingPicker, STICKER_MIME, TEXT_PRESETS, media_paths
 from ddcut_ranges_test.project_transcription import RecognitionSetup, REQUIRED, apply_transcript, transcribe_project
@@ -505,7 +506,7 @@ class ProjectTests(unittest.TestCase):
                     editor.bin.setCurrentItem(item)
                     card = editor.bin.itemWidget(item)
                     self.assertTrue(card.property('active'))
-                    self.assertEqual((card.thumbnail.width(), card.thumbnail.height()), (72, 41))
+                    self.assertEqual((card.thumbnail.width(), card.thumbnail.height()), (88, 50))
                 select_file(self.red)
                 self.assertTrue(editor.append_button.isEnabled())
                 editor.append_button.click()
@@ -824,6 +825,14 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 editor = view.project_editor
                 until(lambda: not editor.preview_dirty and str(self.red) in editor.timeline.waveforms)
                 self.assertTrue(editor.timeline.waveforms[str(self.red)])
+                self.assertGreaterEqual(editor.materials.width(), 224)
+                self.assertGreaterEqual(editor.inspector.width(), 280)
+                self.assertGreater(editor.screen.width(), editor.inspector.width())
+                self.assertEqual(editor.asset_tabs.font().pixelSize(), theme.FONT_BODY)
+                self.assertEqual(editor.fields['w'].font().pixelSize(), theme.FONT_BODY)
+                card = editor.bin.itemWidget(editor.bin.item(0))
+                self.assertGreaterEqual(card.thumbnail.width(), 88)
+                self.assertGreaterEqual(editor.bin.visualItemRect(editor.bin.item(0)).height(), card.sizeHint().height())
                 self.assertGreater(timeline_module.ROW_HEIGHT, 46)
                 self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
                 editor.select_item(audio)
@@ -953,9 +962,9 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 frame = editor.stage.frame()
                 native_size = editor.preview.core.osd_dimensions or {}
                 drop_point = QPoint(round((frame.left()+frame.width()*.68)*editor.preview.width()
-                                          /native_size.get('w', editor.preview.width())),
+                                          /(native_size.get('w') or editor.preview.width())),
                                     round((frame.top()+frame.height()*.40)*editor.preview.height()
-                                          /native_size.get('h', editor.preview.height())))
+                                          /(native_size.get('h') or editor.preview.height())))
                 mime = QMimeData()
                 mime.setData(STICKER_MIME, '1:😀'.encode())
                 enter = QDragEnterEvent(drop_point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)

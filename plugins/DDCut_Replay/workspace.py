@@ -351,6 +351,20 @@ class Workspace(QWidget):
                 border: 1px solid {panel}; border-radius: 5px;
             }}
             #replayInspector QTabBar::tab:selected {{color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};}}
+            #replayWorkspace QFrame[projectSidebar="true"] QTabBar,
+            #replayWorkspace QFrame[projectSidebar="true"] QPushButton,
+            #replayWorkspace QFrame[projectSidebar="true"] QComboBox,
+            #replayWorkspace QFrame[projectSidebar="true"] QAbstractSpinBox,
+            #replayWorkspace QFrame[projectSidebar="true"] QLineEdit,
+            #replayWorkspace QFrame[projectSidebar="true"] QPlainTextEdit,
+            #replayWorkspace QFrame[projectSidebar="true"] QCheckBox,
+            #replayWorkspace QFrame[projectSidebar="true"] QTreeView,
+            #replayWorkspace QFrame[projectSidebar="true"] QLabel[objectName=""] {{
+                font-size: {theme.FONT_BODY}px;
+            }}
+            #replayWorkspace QFrame[projectSidebar="true"] #SettingsHint {{
+                font-size: {theme.FONT_CONTROL}px;
+            }}
             #replayReview QListWidget#FollowList, #replayReview QListView#FollowList {{border-radius: 8px;}}
             #replayHighlightCards {{background: transparent; border: 0; outline: none;}}
             #replayHighlightCards::item, #replayHighlightCards::item:selected {{background: transparent;}}

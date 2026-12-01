@@ -215,8 +215,8 @@ class GraphicChoices(QWidget):
             button.setToolTip(f'点击添加 {title}，或拖到画面' if stickers else f'添加 {title}')
             if stickers:
                 image = emoji_image(title)
-                button.setMinimumHeight(36)
-                button.setIconSize(image.size().scaled(25, 25, Qt.KeepAspectRatio))
+                button.setMinimumHeight(42)
+                button.setIconSize(image.size().scaled(32, 32, Qt.KeepAspectRatio))
                 button.clicked.connect(lambda _=False, text=title: editor.add_emoji(text, dynamic=self.mode.currentData()))
             else:
                 image = QImage(144, 50, QImage.Format_ARGB32_Premultiplied)
