@@ -14,6 +14,8 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import urllib.error
+import urllib.request
 import zipfile
 
 parser = argparse.ArgumentParser()
@@ -155,7 +157,7 @@ class SetupChecks(unittest.TestCase):
             result = io.BytesIO(body); result.headers = {'Content-Length': str(len(body))}
             return result
         progress = []
-        with patch.object(prepare.urllib.request, 'urlopen', side_effect=lambda *a, **k: response()):
+        with patch.object(urllib.request, 'urlopen', side_effect=lambda *a, **k: response()):
             prepare.download('https://example.invalid', destination, hashlib.sha256(body).hexdigest(),
                              progress=lambda done, total: progress.append((done, total)))
             self.assertEqual(destination.read_bytes(), body)
@@ -192,11 +194,16 @@ class SetupChecks(unittest.TestCase):
         self.assertIn('/Qwen/Qwen3-1.7B-GGUF/resolve/', fetches[model])
         self.assertIn('/sherpa-onnx-qwen3-asr-1.7B-int8/resolve/', fetches[asr / 'decoder.int8.onnx'])
         Options(model_dir=str(asr), **translation).validate()
-        (asr / 'encoder.int8.onnx').unlink()
+        (asr / 'encoder.int8.onnx').write_bytes(b'damaged')
+        model.write_bytes(b'GGUFpartial')
         fetches.clear()
-        prepare.prepare_recognition(self.root, fetch=fetch)
-        prepare.prepare_translation(self.root, fetch=fetch)
-        self.assertEqual(set(fetches), {asr / 'encoder.int8.onnx'})
+        fixture = hashlib.sha256(b'fixture').hexdigest()
+        with patch.object(prepare, 'RECOGNITION_FILES', dict.fromkeys(prepare.RECOGNITION_FILES, fixture)), \
+                patch.object(prepare, 'VAD_SHA256', fixture), \
+                patch.object(prepare, 'TRANSLATION_SHA256', hashlib.sha256(b'GGUFfixture').hexdigest()):
+            prepare.prepare_recognition(self.root, fetch=fetch)
+            prepare.prepare_translation(self.root, fetch=fetch)
+        self.assertEqual(set(fetches), {asr / 'encoder.int8.onnx', model})
 
     def test_ranged_weights_are_assembled_and_verified_before_installing(self):
         body = b'GGUF012345'
@@ -227,7 +234,7 @@ class SetupChecks(unittest.TestCase):
 
         with patch.object(prepare, 'LARGE_FILES', {digest: len(body)}), \
                 patch.object(prepare, 'RANGE_SIZE', 4), \
-                patch.object(prepare.urllib.request, 'urlopen', side_effect=response):
+                patch.object(urllib.request, 'urlopen', side_effect=response):
             progress = []
             prepare.download('https://example.invalid/model', destination, digest,
                              progress=lambda done, total: progress.append((done, total)))
@@ -239,6 +246,94 @@ class SetupChecks(unittest.TestCase):
                 prepare.download('https://example.invalid/model', destination, digest)
             self.assertEqual(destination.read_bytes(), body)
             self.assertFalse(destination.with_suffix('.gguf.part').exists())
+
+    def test_network_failure_prefers_verified_mirror_only_for_this_install(self):
+        body = b'verified wheel'
+        digest = hashlib.sha256(body).hexdigest()
+        hosts = []
+        def open_url(request, timeout):
+            hosts.append(request.host)
+            if request.host == 'files.pythonhosted.org':
+                raise urllib.error.URLError('network unavailable')
+            response = io.BytesIO(body)
+            response.headers = {'Content-Length': str(len(body))}
+            return response
+        url = 'https://files.pythonhosted.org/packages/12/34/test.whl'
+        with patch.object(urllib.request, 'urlopen', side_effect=open_url):
+            preferred = {}
+            for cache in (preferred, preferred, {}):
+                prepare.download(url, self.root/'test.whl', digest, preferred_hosts=cache)
+        mirrors = ['files.pythonhosted.org', 'pypi.tuna.tsinghua.edu.cn']
+        self.assertEqual(hosts, mirrors + mirrors[1:] + mirrors)
+        self.assertEqual((self.root/'test.whl').read_bytes(), body)
+
+    def test_storage_denial_never_retries_another_path_or_source(self):
+        with patch.object(Path, 'touch', side_effect=PermissionError) as create, \
+                patch.object(urllib.request, 'urlopen') as network, self.assertRaises(PermissionError):
+            prepare.download(prepare.TRANSLATION_URL, self.root/'weight.gguf', prepare.TRANSLATION_SHA256)
+        create.assert_called_once()
+        network.assert_not_called()
+
+    def test_verified_saved_server_archive_installs_without_network(self):
+        directory = self.root / 'translation'
+        directory.mkdir()
+        server_zip = directory / (prepare.LLAMA_TAG + '.zip')
+        with zipfile.ZipFile(server_zip, 'w') as archive:
+            archive.writestr('llama-server.exe', b'MZ fixture')
+        model = directory / prepare.DEFAULT_TRANSLATION_FILE
+        model.write_bytes(b'GGUF fixture')
+        with patch.object(prepare, 'LLAMA_SHA256', hashlib.sha256(server_zip.read_bytes()).hexdigest()), \
+                patch.object(prepare, 'TRANSLATION_SHA256', hashlib.sha256(model.read_bytes()).hexdigest()):
+            settings = prepare.prepare_translation(self.root, fetch=Mock(side_effect=AssertionError('must reuse')))
+        self.assertEqual(Path(settings['local_server']).read_bytes(), b'MZ fixture')
+
+    def test_github_release_api_fallback_uses_binary_accept_and_rejects_bad_digest(self):
+        requests = []
+        target = self.root/'silero_vad.onnx'
+        target.write_bytes(b'previous')
+        def fetch(request, timeout):
+            requests.append(request)
+            if request.host == 'github.com':
+                raise urllib.error.URLError('connection reset')
+            response = io.BytesIO(b'invalid model')
+            response.headers = {}
+            return response
+        with patch.object(urllib.request, 'urlopen', side_effect=fetch):
+            with self.assertRaisesRegex(ValueError, 'checksum') as raised:
+                prepare.download(prepare.VAD_URL, target, prepare.VAD_SHA256)
+        self.assertEqual(raised.exception.download_host, 'api.github.com')
+        self.assertEqual(requests[-1].get_header('Accept'), 'application/octet-stream')
+        self.assertEqual(target.read_bytes(), b'previous')
+
+    def test_large_model_resumes_and_handles_server_ignoring_range(self):
+        body = b'0123456789'
+        digest = hashlib.sha256(body).hexdigest()
+        for ignore_range in (True, False):
+            with self.subTest(ignore_range=ignore_range):
+                destination = self.root / 'asr.onnx'
+                cancel = threading.Event()
+                starts = []
+                def fetch(request, timeout):
+                    start, end = map(int, request.get_header('Range')[6:].split('-'))
+                    starts.append(start)
+                    if start and ignore_range:
+                        result = io.BytesIO(body)
+                        result.status, result.headers = 200, {'Content-Length': str(len(body))}
+                    else:
+                        result = io.BytesIO(body[start:end+1])
+                        result.status, result.headers = 206, {'Content-Range': f'bytes {start}-{end}/{len(body)}'}
+                    return result
+                with patch.object(prepare, 'LARGE_FILES', {digest: len(body)}), \
+                        patch.object(prepare, 'RANGE_SIZE', 4), patch.object(urllib.request, 'urlopen', side_effect=fetch):
+                    with self.assertRaises(InterruptedError):
+                        prepare.download('https://example.invalid/model', destination, digest, cancel=cancel,
+                                         progress=lambda *_: cancel.set())
+                    self.assertEqual(starts, [0])
+                    cancel.clear()
+                    prepare.download('https://example.invalid/model', destination, digest, cancel=cancel)
+                    self.assertEqual(starts, [0, 4] if ignore_range else [0, 4, 8])
+                    self.assertEqual(destination.read_bytes(), body)
+                    self.assertFalse(list(self.root.glob('*.resume')))
 
     def test_upgrade_preserves_existing_model_paths_even_with_1_7b_available(self):
         models = self.root / 'vendor/models'

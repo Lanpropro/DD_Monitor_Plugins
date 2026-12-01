@@ -3,8 +3,10 @@ import hashlib
 from pathlib import Path
 import struct
 import sys
+from urllib.parse import urlsplit
 import zipfile
 from . import prepare_runtime as prepare
+from .setup_errors import DownloadFailure, failure_hint
 
 # Official PyPI files, matching the already tested local runtime; no pip or
 # separate Python installation is required by the packaged host.
@@ -19,6 +21,15 @@ WHEELS = (
      '24/af/33e9dcaa527bbc0c2526959713626607a46da2d7b19871b7773d8607d356',
      '566e49ad3fb2aa8ceb723a52f9809aa6c2ee0a5eb3b0946c3fd2374af807a5c6'),
 )
+
+DOWNLOAD_SOURCES = {
+    'files.pythonhosted.org': 'PyPI',
+    'pypi.tuna.tsinghua.edu.cn': '清华 PyPI 镜像',
+    'huggingface.co': 'Hugging Face',
+    'hf-mirror.com': 'Hugging Face 镜像',
+    'github.com': 'GitHub Releases',
+    'api.github.com': 'GitHub Releases API',
+}
 
 
 def check_cancel(cancel):
@@ -59,25 +70,40 @@ def install_models(directory, progress, cancel):
         raise ValueError('Model setup requires the Windows x64 CPython 3.12 host')
     root = Path(directory).resolve()
     stage = ''
+    preferred_hosts = {}
+
     def fetch(url, destination, digest):
         check_cancel(cancel)
-        prepare.download(url, destination, digest, cancel=cancel,
-                         progress=lambda done, total: progress(stage, done, total))
+        source = urlsplit(url).hostname
+        asset = destination.name
+        label = f'{stage} · {asset}'
+        progress(label, 0, 0)
+        try:
+            prepare.download(url, destination, digest, cancel=cancel, preferred_hosts=preferred_hosts,
+                             progress=lambda done, total: progress(label, done, total))
+        except InterruptedError:
+            raise
+        except Exception as error:
+            host = getattr(error, 'download_host', None) or source
+            if host not in DOWNLOAD_SOURCES:
+                host = source
+            origin = f'{DOWNLOAD_SOURCES[host]} · {host}' if host in DOWNLOAD_SOURCES else '下载源'
+            raise DownloadFailure(f'{label}\n{origin}\n{failure_hint(error)}') from error
     stage = '准备识别运行库'
     progress(stage, 0, 0)
     runtime = prepare_libraries(root, fetch, cancel)
     check_cancel(cancel)
     stage = '准备 Qwen3-ASR 识别模型'
     progress(stage, 0, 0)
-    recognition = prepare.prepare_recognition(root, fetch=fetch)
+    recognition = prepare.prepare_recognition(root, fetch=fetch, cancel=cancel)
     check_cancel(cancel)
     stage = '准备音乐检测模型'
     progress(stage, 0, 0)
-    music = prepare.prepare_music(root, fetch=fetch)
+    music = prepare.prepare_music(root, fetch=fetch, cancel=cancel)
     check_cancel(cancel)
     stage = '准备 Qwen3 本地翻译模型'
     progress(stage, 0, 0)
-    translation = prepare.prepare_translation(root, fetch=fetch)
+    translation = prepare.prepare_translation(root, fetch=fetch, cancel=cancel)
     check_cancel(cancel)
     return dict(translation, engine='qwen3_asr', python=str(runtime), model_dir=str(recognition),
                 music_detection=True, music_model_dir=str(music))

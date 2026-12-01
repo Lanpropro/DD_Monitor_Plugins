@@ -279,11 +279,8 @@ class RecognitionSetupTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
-        spec = importlib.util.spec_from_file_location(
-            'check_translate_prepare', ROOT / 'plugins/live_translate/prepare_runtime.py')
-        self.prepare = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, {'options': sys.modules['check_translate_plugin.options']}):
-            spec.loader.exec_module(self.prepare)
+        from check_translate_plugin import prepare_runtime
+        self.prepare = prepare_runtime
         self.names = [*QWEN_FILES.values(), *(f'tokenizer/{name}' for name in TOKENIZER_FILES)]
 
     def tearDown(self):
@@ -295,7 +292,9 @@ class RecognitionSetupTests(unittest.TestCase):
             path = model / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'fixture')
-        with patch.object(self.prepare, 'download') as download:
+        digest = hashlib.sha256(b'fixture').hexdigest()
+        with patch.object(self.prepare, 'RECOGNITION_FILES', dict.fromkeys(self.names, digest)), \
+                patch.object(self.prepare, 'VAD_SHA256', digest), patch.object(self.prepare, 'download') as download:
             self.assertEqual(self.prepare.prepare_recognition(self.root), model)
             download.assert_not_called()
 
@@ -307,10 +306,13 @@ class RecognitionSetupTests(unittest.TestCase):
                 item = tarfile.TarInfo(prefix + name)
                 item.size = 4
                 package.addfile(item, io.BytesIO(b'test'))
-        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'), patch.object(self.prepare, 'download') as fetch:
             self.prepare.prepare_music(self.root)
+        fetch.assert_called_once()
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        with patch.object(self.prepare, 'MUSIC_SHA256', digest), patch.object(self.prepare, 'download') as download:
+        files = dict.fromkeys(self.prepare.MUSIC_FILES, hashlib.sha256(b'test').hexdigest())
+        with patch.object(self.prepare, 'MUSIC_SHA256', digest), patch.object(self.prepare, 'MUSIC_FILES', files), \
+                patch.object(self.prepare, 'download') as download:
             directory = self.prepare.prepare_music(self.root)
             self.assertEqual({path.name for path in directory.iterdir()},
                              {'model.int8.onnx', 'class_labels_indices.csv'})
