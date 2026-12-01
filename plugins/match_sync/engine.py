@@ -187,12 +187,14 @@ def assisted_match(lag: float, reference: list[Sample], other: list[Sample], *, 
                         reference, other, focused=focused)
 
 
-def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, focused=False, hint=None) -> Match:
+def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, focused=False, hint=None,
+                 verify_edges=False) -> Match:
     """Refine a coarse candidate using recent ordered, normalized grayscale scenes."""
     if np is None:
         return Match(None, 0, "缺少精校正组件 NumPy，请更新 requirements.txt 中的依赖")
     if match.candidates:
-        results = [refine_match(Match(candidate, .9, "粗匹配候选"), reference, other, focused=focused, hint=hint)
+        results = [refine_match(Match(candidate, .9, "粗匹配候选"), reference, other,
+                                focused=focused, hint=hint, verify_edges=verify_edges)
                    for candidate in match.candidates]
         results = sorted((result for result in results if result.lag is not None),
                          key=lambda result: result.confidence - hint_penalty(result.lag, hint), reverse=True)
@@ -288,7 +290,14 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
             return Match(None, 0, "共同比赛区域不足；请框选比赛画面，避开局部动画")
     precise = float(np.median(b_times[indices[best, good]] - a_times[good]))
     confidence = min(1.0, int(counts[best]) / (30 if focused else 60)) * max(0, 1 - score)
-    return Match(precise, confidence, "已精校正共同比赛画面", refined=True, evidence_end=float(a_times[-1]))
+    result = Match(precise, confidence, "已精校正共同比赛画面", refined=True, evidence_end=float(a_times[-1]))
+    # Near a ±1 s scan edge, a rival 0.2 s farther out may be invisible.
+    if verify_edges and abs(precise - lag) >= .8:
+        centered = refine_match(result, reference, other, focused=focused, hint=hint)
+        if centered.lag is None or abs(centered.lag - precise) > .15:
+            return Match(None, 0, "精校正时间差不明确，保持已确认偏移")
+        return centered
+    return result
 
 
 class AudioRing:
