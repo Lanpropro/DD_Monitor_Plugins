@@ -277,9 +277,13 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
         return Match(None, 0, "精校正时间差不明确，保持已确认偏移")
     # The sample timestamps refine the grid centre without inventing sub-frame time.
     good = valid[best] & (errors[best] <= .20)
-    if length == 256 and not focused:
-        grid = np.arange(256).reshape(16, 16)
-        regions = [grid[y:y + 8, x:x + 8].ravel() for y in (0, 8) for x in (0, 8)]
+    # Whole frames and automatically located gameplay both need distributed motion.
+    # An explicitly selected timer may change in just one part of its crop.
+    if (length == 256 and not focused) or (length == 1536 and focused):
+        half_h, half_w = (8, 8) if length == 256 else (12, 32)
+        grid = np.arange(length).reshape(2 * half_h, 2 * half_w)
+        regions = [grid[y:y + half_h, x:x + half_w].ravel()
+                   for y in (0, half_h) for x in (0, half_w)]
         supported = 0
         for region in regions:
             area = region[active[region]]
