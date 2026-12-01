@@ -187,6 +187,17 @@ def assisted_match(lag: float, reference: list[Sample], other: list[Sample], *, 
                         reference, other, focused=focused)
 
 
+def _active_quadrants(active):
+    half_h, half_w = (8, 8) if len(active) == 256 else (12, 32)
+    grid = np.arange(len(active)).reshape(2 * half_h, 2 * half_w)
+    for y in (0, half_h):
+        for x in (0, half_w):
+            region = grid[y:y + half_h, x:x + half_w].ravel()
+            area = region[active[region]]
+            if len(area) >= 8:
+                yield area
+
+
 def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, focused=False, hint=None,
                  verify_edges=False) -> Match:
     """Refine a coarse candidate using recent ordered, normalized grayscale scenes."""
@@ -269,6 +280,21 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
         # insufficient to contradict an established offset.
         centre = len(candidates) // 2
         if covered[centre] and np.all(np.minimum(first_error, second_error)[covered] > .20):
+            if length == 1536 and focused:
+                # One animated overlay can dominate both halves of a quiet game.
+                # Each contradicting quadrant must disagree across the same lag search.
+                masks = (first[covered], second[covered])
+                paired = indices[covered]
+                contradictions = 0
+                for area in _active_quadrants(active):
+                    local = feature_distances(a_features[:, area], b_features[:, area])
+                    local = local[np.arange(len(a)), paired]
+                    if all(np.all((local * mask).sum(axis=1) > .20 * mask.sum(axis=1)) for mask in masks):
+                        contradictions += 1
+                        if contradictions >= 2:
+                            break
+                if contradictions < 2:
+                    return Match(None, 0, "共同比赛区域的持续失配证据不足，保持已确认偏移")
             paired_end = float(a_times[valid[centre]][-1])
             return Match(None, 0, "两路动态画面持续不符", mismatch_end=paired_end)
         return Match(None, 0, "精校正尚未确认，保持已确认偏移")
@@ -280,16 +306,10 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
     # Whole frames and automatically located gameplay both need distributed motion.
     # An explicitly selected timer may change in just one part of its crop.
     if (length == 256 and not focused) or (length == 1536 and focused):
-        half_h, half_w = (8, 8) if length == 256 else (12, 32)
-        grid = np.arange(length).reshape(2 * half_h, 2 * half_w)
-        regions = [grid[y:y + half_h, x:x + half_w].ravel()
-                   for y in (0, half_h) for x in (0, half_w)]
         supported = 0
-        for region in regions:
-            area = region[active[region]]
-            if len(area) >= 8:
-                error = np.abs(a_features[good][:, area] - b_features[indices[best, good]][:, area]).mean() / 128
-                supported += error <= .20
+        for area in _active_quadrants(active):
+            error = np.abs(a_features[good][:, area] - b_features[indices[best, good]][:, area]).mean() / 128
+            supported += error <= .20
         if supported < 2:
             return Match(None, 0, "共同比赛区域不足；请框选比赛画面，避开局部动画")
     precise = float(np.median(b_times[indices[best, good]] - a_times[good]))
