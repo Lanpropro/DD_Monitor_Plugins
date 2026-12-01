@@ -1,22 +1,30 @@
 # B站稍后再看增量记录
 
-> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.1 ｜ 更新：2026-11-30 ｜ 读者：维护者
+> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.2 ｜ 更新：2026-11-30 ｜ 读者：维护者
 
-插件 ID：`bili_watchlater`。当前公开基线为 [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)。
+插件 ID：`bili_watchlater`。当前公开基线为 [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2)。
+
+## 已发布 v1.2（2026-11-30）
+
+- 自定义布局按实际格位选片，空白格右键可添加稍后再看视频。与直播格或未开播格换位时保留播放会话，直播接管格子后恢复原状态徽章。
+- 网格逐行补载，列表和网格跟随本体滚轮灵敏度。隔离 Windows 窗口使用 255 条公开条目进行 MCP 对照，网格构建峰值从 163.4 ms 降至 17.9 ms，滚动事件间隔 P95 从 31.6 ms 降至 22.3 ms。
+- 本体解码回退重载后，插件重新挂载 DASH 独立音轨。隔离 libmpv 测试确认音频输出恢复。报告中的关闭邻格引发解码异常尚未复现。
+- 观看顺序侧栏支持从 B 站稍后再看删除视频，或仅从本机播放列表移除。后者按账号记住，自动连播会跳过该条。
+- 标签源码 `8079bb2e0f116cbb98e5d98d6b0f7a0fcddecf0c`，公开 ZIP 313299 字节，SHA-256 `af35a4d0bea72fe3eac0fe9918140db24297464f979bedd104f3a9214c97a30d`。公开附件已重新下载并与标签源码逐文件核对。 [下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.2/bili_watchlater-1.2.zip)
+- [Issue #121](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/121) · [develop #124](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/124) · [main #125](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/125) · [发布工作流](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/46454342691)
 
 ## 已发布 v1.1（2026-11-30）
 
 - 修复本体直播追帧误用于点播而导致的倍速播放。MCP 使用公开样片和真实 libmpv 验证切画质、刷新重连、暂停后继续均保持 1.00×。真实 B 站账号与 CDN 链路待验收。
-- [Issue #115](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/115) · [develop #116](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/116) · [main #117](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/117) · [正式发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1)
-- 标签源码 `86b846c1da0fdac766c254414c539eb10966f1d8`，正式 ZIP 310357 字节，SHA-256 `29d4bcd9ad7577df2928ddfa63018d3884df5cd6f41513026fc630ed1774a189`。 [下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.1/bili_watchlater-1.1.zip)
+- [Issue #115](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/115) · [develop #116](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/116) · [main #117](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/117)
+- 标签源码 `86b846c1da0fdac766c254414c539eb10966f1d8`，正式 ZIP 310357 字节，SHA-256 `29d4bcd9ad7577df2928ddfa63018d3884df5cd6f41513026fc630ed1774a189`。 [归档说明](../releases/RELEASE-bili-watchlater-v1.1.md) · [源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.1)
 
 ## 已发布 v1.0（2026-11-19）
 
-- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.0/bili_watchlater-1.0.zip)
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [归档说明](../releases/RELEASE-bili-watchlater-v1.0.md) · [源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.0)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 310165 字节，SHA-256 `e5cd0732adb0bddee0287107cd48e63ce7b6e882755da3332b0b37c5a34f7505`。
 
 ## 待发布
-
 
 ### 2026-11-19｜1.0正式发布准备
 

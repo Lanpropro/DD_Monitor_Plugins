@@ -302,7 +302,8 @@ class ContributionGuideTests(unittest.TestCase):
                 if plugin_id == 'bili_watchlater':
                     self.assertIn('## 已发布 v1.0', source)
                     self.assertIn('## 已发布 v1.1', source)
-                    self.assertIn('/releases/tag/bili-watchlater-v1.1', source)
+                    self.assertIn('/tree/bili-watchlater-v1.1', source)
+                    self.assertIn('/releases/tag/bili-watchlater-v1.2', source)
         self.assertIn('(docs/changes/README.md)', (ROOT / 'README.md').read_text(encoding='utf-8'))
         self.assertIn('(docs/changes/README.md)', (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8'))
 

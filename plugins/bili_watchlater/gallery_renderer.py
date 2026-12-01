@@ -28,9 +28,8 @@ GRID_MIN_COLUMNS = 2
 GRID_MAX_COLUMNS = 6
 GRID_TARGET_CELL_WIDTH = 300
 # v1.0 需求 1：首屏只物化可视区能装下的卡片（980×660 默认窗口约 2~3 行，
-# 每行 4 列 ≈ 8~12 张），从 32 降到 16，滚动接近底部再按 GRID_GROW_CARDS 补。
+# 每行 4 列 ≈ 8~12 张），首屏先建 16 张，滚动接近底部再逐行补齐。
 GRID_INITIAL_CARDS = 16
-GRID_GROW_CARDS = 16
 GRID_PREFETCH_PX = 640
 GRID_KEEP_ROWS = 4
 GRID_BUILD_BATCH = 4
@@ -477,7 +476,7 @@ class GalleryRenderer(QObject):
         allow_yield = (
             self.page._visible
             and not self.page.list_controller.closing
-            and len(visible_items) >= GRID_BUILD_YIELD_MIN
+            and len(wanted - existing.keys()) >= GRID_BUILD_YIELD_MIN
             and QApplication.instance() is not None
         )
         created = 0
@@ -745,8 +744,7 @@ class GalleryRenderer(QObject):
         已经在排队就直接返回，让它到期后追加一批；持续滚动时每
         GROW_SETTLE_MS 追加一批，用户不必停手。
 
-        成本可控的前提是 `_rebuild_cards` 已经按 GRID_BUILD_BATCH（4 张）分批
-        让出事件循环，一批 16 张是 4 段 ~5ms，不会出现 20ms 的整块冻结。
+        网格一次补一行，避免滚动时连续构建多行并嵌套处理绘制事件。
         """
         if (
             self.page.list_controller.closing
@@ -786,7 +784,10 @@ class GalleryRenderer(QObject):
             return
         self._grow_busy = True
         try:
-            grow = GRID_GROW_CARDS if self.page._view_mode == "grid" else PAGE_GROW_ROWS
+            if self.page._view_mode == "grid":
+                grow = self._grid_columns - self._render_limit % self._grid_columns
+            else:
+                grow = PAGE_GROW_ROWS
             self._render_limit = min(self._render_total, self._render_limit + grow)
             # keep_position=True：追加是"往下接一段"，不该顺手把隐藏视图里的
             # 卡片全部 prune 一遍（那是给删除一条准备的路径）。滚动中每 60ms

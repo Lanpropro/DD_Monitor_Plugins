@@ -31,8 +31,11 @@ class HostPlaybackAdapter:
         if panes is None:
             return tiles
         chat_cells = panes.bindings()
+        from .custom_grid import video_cells
+        cells = video_cells(wall)
         return [tile for cell, tile in panes.cell_tiles().items()
-                if cell not in chat_cells and tile in tiles]
+                if cell not in chat_cells and tile in tiles
+                and (cells is None or cells[cell] is not None)]
 
     def player(self, tile):
         window = self.window()

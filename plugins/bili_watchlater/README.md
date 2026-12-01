@@ -1,6 +1,6 @@
 # B站稍后再看（bili_watchlater）
 
-DD监控室CE 插件 · 版本 **1.1**
+DD监控室CE 插件 · 版本 **1.2**
 
 维护者已确认1.0功能及实时弹幕来源修复验收通过。要求DD监控室CE 0.8热修复1或具备相同接口的更新版本；原始v0.8与v0.7.3缺少完整接口。清单的数字最低版本为0.8，插件另行检查共享拖影及实时弹幕来源能力，旧本体会收到明确的升级提示。
 
@@ -24,7 +24,7 @@ DD监控室CE 插件 · 版本 **1.1**
 
 ## 安装
 
-1. 从 [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) 下载 `bili_watchlater-1.1.zip`。
+1. 从 [GitHub Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases) 获取 `bili_watchlater-1.2.zip`，或使用维护者提供的同版本验收包。
 2. 在本体“设置 → 插件”导入 ZIP，勾选「B站稍后再看」，保存并重启。
 3. 源码版从本体根 `run.cmd` 启动，按 [验收步骤](ACCEPTANCE.md) 测试。
 
@@ -34,7 +34,7 @@ DD监控室CE 插件 · 版本 **1.1**
 公开本体 **v0.7.3缺少观看顺序侧栏与共享拖影接口**，完整功能需配套开发源码，入口会检查这些接口。
 清单的最低本体版本为 0.8，同时需要 0.8 热修复 1 提供的宿主接口。
 当前检查使用配套开发源码及PySide6 6.11.2，插件只使用宿主自带依赖，不依赖其他插件。
-版本依赖和更新内容见 [1.1 发布说明](../../docs/releases/RELEASE-bili-watchlater-v1.1.md)，实现边界见[兼容对照](PARITY.md)。
+版本更新内容见 [GitHub Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases)，实现边界见[兼容对照](PARITY.md)。
 
 ## 完整操作流程
 

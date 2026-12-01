@@ -231,8 +231,19 @@ class TilePresentation:
         self._overlay_keys: dict[int, tuple] = {}
         self._quality_connected: dict[int, tuple] = {}
         self._geometry_pending: set[int] = set()
+        self._grid_events = None
+
+    def watch_custom_grid(self, window):
+        wall = getattr(window, 'wall', None)
+        if getattr(wall, 'snap_grid', None) is not None:
+            from .custom_grid import CustomGridEvents
+            self._grid_events = CustomGridEvents(self.owner, wall)
 
     def disconnect_tiles(self):
+        if self._grid_events is not None:
+            self._grid_events.parent().removeEventFilter(self._grid_events)
+            self._grid_events.deleteLater()
+            self._grid_events = None
         for tile, slot in self._quality_connected.values():
             try:
                 tile.qualityChanged.disconnect(slot)
@@ -293,6 +304,10 @@ class TilePresentation:
                 plugin._register_tile(widget, tile)
 
             def set_room(self, room):
+                binding = plugin._binding_for_tile(tile)
+                if (binding is not None and binding.tile is tile
+                        and room.get('watchlater_bvid') != binding.bvid):
+                    plugin._restore_order_pill(binding, None)
                 self.widget.set_room(room)
                 if plugin.wall is not None:
                     plugin.wall.set_session_state(
@@ -622,30 +637,36 @@ class TilePresentation:
         if target not in self.owner._host_tiles():
             return False
         source = self.drag_source_tile(event)
-        if source is None or not (self.owner._binding_for_tile(source)
-                                  or self.owner._binding_for_tile(target)):
+        if source is None or not (source.room.get('watchlater_bvid')
+                                  or target.room.get('watchlater_bvid')):
             return False
         if event.type() == QEvent.Type.Drop:
             try:
                 target.setProperty("dropActive", False)
                 target.style().unpolish(target)
                 target.style().polish(target)
-                if source is not target:
-                    from .tile_swap import swap_tiles_preserving_players
-                    if not swap_tiles_preserving_players(self.owner._host_window(), source, target):
-                        self.owner._notify_warning("当前布局暂不能无中断换格，请退出全屏后再试。")
-                self.owner.input.vod_press.clear()
-                for t in (source, target):
-                    timer = self.owner.input.click_timers.pop(id(t), None)
-                    if timer is not None:
-                        timer.stop()
-                        timer.deleteLater()
-                    self.sync_tile_widgets(t)
+                self.swap_video_tiles(source, target)
             except Exception as error:
                 self.owner._log("VOD tile swap failed type=" + type(error).__name__)
                 # 不再转交宿主的销毁/重建回退，避免异常后发生二次交换。
                 self.owner._notify_warning("换格未完成，播放保持原位。")
         event.acceptProposedAction()
+        return True
+
+    def swap_video_tiles(self, source, target) -> bool:
+        if not (source.room.get('watchlater_bvid') or target.room.get('watchlater_bvid')):
+            return False
+        if source is not target:
+            from .tile_swap import swap_tiles_preserving_players
+            if not swap_tiles_preserving_players(self.owner._host_window(), source, target):
+                self.owner._notify_warning("当前布局暂不能无中断换格，播放保持原位。")
+        self.owner.input.vod_press.clear()
+        for tile in (source, target):
+            timer = self.owner.input.click_timers.pop(id(tile), None)
+            if timer is not None:
+                timer.stop()
+                timer.deleteLater()
+            self.queue_tile_sync(tile)
         return True
 
     def sync_tile_widgets(self, tile) -> None:
@@ -1177,7 +1198,8 @@ class TilePresentation:
         badge = getattr(tile, "stream_badge", None)
         if badge is None or not hasattr(badge, "_rebuild"):
             return
-        active = binding.state in ("playing", "paused")
+        active = (binding.state in ("playing", "paused")
+                  and tile.room.get("watchlater_bvid") == binding.bvid)
         # v1.0 性能：N/总数 是 O(列表长度) 的线性扫描，每拍都算很贵。
         # 位置极少变，这里最多 2 秒刷新一次；列表变动后由节拍自然收敛。
         text = ""
@@ -1189,15 +1211,18 @@ class TilePresentation:
                 binding._pos_refreshed = now
             text = getattr(binding, "_pos_text", "")
         if self.tile_in_pip(tile) or not text:
-            self.restore_order_pill(binding, badge, hide=True)
+            self.restore_order_pill(binding, badge, hide=tile.room.get("watchlater_bvid") == binding.bvid)
             return
         state = binding.order_pill
+        if state is not None and state["badge"] is not badge:
+            self.restore_order_pill(binding, None)
+            state = None
         if state is None:
             saved = {}
             for name in ("_text", "paint_badge", "live", "viewers", "offline"):
                 if name in getattr(badge, "__dict__", {}):
                     saved[name] = badge.__dict__[name]
-            state = {"saved": saved, "label": [""], "installed": False}
+            state = {"badge": badge, "saved": saved, "label": [""], "installed": False}
             binding.order_pill = state
         if not state["installed"]:
             holder = state["label"]
@@ -1244,24 +1269,19 @@ class TilePresentation:
     @staticmethod
     def restore_order_pill(binding, badge, hide: bool = False) -> None:
         """还原宿主药丸（卸载/切房/PiP 时用），绝不留下插件的绘制钩子。"""
-        if badge is None:
-            try:
-                binding.order_pill = None
-            except Exception:
-                pass
-            return
         state = getattr(binding, "order_pill", None)
         if state is not None and state.get("installed"):
+            owned = state["badge"]
             for name in ("_text", "paint_badge"):
-                badge.__dict__.pop(name, None)
-            for name, value in state.get("saved", {}).items():
-                badge.__dict__[name] = value
+                owned.__dict__.pop(name, None)
+            owned.__dict__.update(state["saved"])
             try:
-                badge._rebuild()
+                owned._rebuild()
+                owned.update()
             except Exception:
                 pass
             binding.order_pill = None
-        if hide:
+        if hide and badge is not None:
             try:
                 badge.hide()
             except RuntimeError:
