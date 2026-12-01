@@ -88,6 +88,10 @@ def install_models(directory, progress, cancel):
             if host not in DOWNLOAD_SOURCES:
                 host = source
             origin = f'{DOWNLOAD_SOURCES[host]} · {host}' if host in DOWNLOAD_SOURCES else '下载源'
+            route = {'direct': '直连', 'system': '系统手动代理', 'environment': '进程代理'}.get(
+                getattr(error, 'download_route', None))
+            if route:
+                origin += f'（{route}）'
             raise DownloadFailure(f'{label}\n{origin}\n{failure_hint(error)}') from error
     stage = '准备识别运行库'
     progress(stage, 0, 0)

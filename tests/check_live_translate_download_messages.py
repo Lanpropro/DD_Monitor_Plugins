@@ -44,11 +44,14 @@ class DownloadMessageTests(unittest.TestCase):
             (IncompleteRead(b'private-test-token'), '中断'),
             (URLError(private), '无法连接'),
             (HTTPError(private, 407, private, {}, None), 'HTTP 407'),
+            (URLError(OSError('Tunnel connection failed: 407 ' + private)), '代理要求身份验证'),
+            (URLError(OSError('Tunnel connection failed: 403 ' + private)), '代理拒绝建立'),
             (HTTPError(private, 403, private, {}, None), 'HTTP 403'),
             (HTTPError(private, 503, private, {}, None), 'HTTP 503'),
             (PermissionError(private), '保存位置'),
             (OSError(errno.ENOSPC, private), '空间不足'),
             (ValueError('Unexpected model download range ' + private), '分段'),
+            (ValueError('Unexpected model download size'), '大小'),
             (ValueError('checksum ' + private), '校验'),
             (RuntimeError(private), '反馈给维护者'),
         ):
@@ -61,6 +64,7 @@ class DownloadMessageTests(unittest.TestCase):
         private_url = 'https://private.invalid/redirect?token=private-test-token'
         failure = HTTPError(private_url, 403, 'private-test-token', {}, None)
         failure.download_host = 'pypi.tuna.tsinghua.edu.cn'
+        failure.download_route = 'system'
         with tempfile.TemporaryDirectory() as folder:
             dialog = setup_dialog.SetupDialog(folder)
             try:
@@ -80,7 +84,7 @@ class DownloadMessageTests(unittest.TestCase):
                         self.assertTrue(dialog.existing.isEnabled())
                         message = dialog.status.text()
                         self.assertGreaterEqual(dialog.status.height(), dialog.status.heightForWidth(dialog.status.width()))
-                        for value in ('准备识别运行库', runtime_setup.WHEELS[0][0], host, 'HTTP 403'):
+                        for value in ('准备识别运行库', runtime_setup.WHEELS[0][0], host, '系统手动代理', 'HTTP 403'):
                             self.assertIn(value, message)
                         for value in ('private-test-token', private_url, folder):
                             self.assertNotIn(value, message)

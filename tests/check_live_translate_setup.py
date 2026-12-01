@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import asdict
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
@@ -32,7 +33,7 @@ module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 from setup_translate_check.options import Options, QWEN_FILES, TOKENIZER_FILES, with_bundled_defaults
-from setup_translate_check import prepare_runtime as prepare, runtime_setup, setup_dialog
+from setup_translate_check import download_proxy, download_transfer, prepare_runtime as prepare, runtime_setup, setup_dialog
 from setup_translate_check.session_settings import panel_settings, save_options
 APP = QApplication.instance() or QApplication([])
 
@@ -157,7 +158,7 @@ class SetupChecks(unittest.TestCase):
             result = io.BytesIO(body); result.headers = {'Content-Length': str(len(body))}
             return result
         progress = []
-        with patch.object(urllib.request, 'urlopen', side_effect=lambda *a, **k: response()):
+        with patch.object(download_transfer, 'open_download', side_effect=lambda *a, **k: response()):
             prepare.download('https://example.invalid', destination, hashlib.sha256(body).hexdigest(),
                              progress=lambda done, total: progress.append((done, total)))
             self.assertEqual(destination.read_bytes(), body)
@@ -234,7 +235,7 @@ class SetupChecks(unittest.TestCase):
 
         with patch.object(prepare, 'LARGE_FILES', {digest: len(body)}), \
                 patch.object(prepare, 'RANGE_SIZE', 4), \
-                patch.object(urllib.request, 'urlopen', side_effect=response):
+                patch.object(download_transfer, 'open_download', side_effect=response):
             progress = []
             prepare.download('https://example.invalid/model', destination, digest,
                              progress=lambda done, total: progress.append((done, total)))
@@ -259,7 +260,7 @@ class SetupChecks(unittest.TestCase):
             response.headers = {'Content-Length': str(len(body))}
             return response
         url = 'https://files.pythonhosted.org/packages/12/34/test.whl'
-        with patch.object(urllib.request, 'urlopen', side_effect=open_url):
+        with patch.object(download_transfer, 'open_download', side_effect=open_url):
             preferred = {}
             for cache in (preferred, preferred, {}):
                 prepare.download(url, self.root/'test.whl', digest, preferred_hosts=cache)
@@ -267,9 +268,86 @@ class SetupChecks(unittest.TestCase):
         self.assertEqual(hosts, mirrors + mirrors[1:] + mirrors)
         self.assertEqual((self.root/'test.whl').read_bytes(), body)
 
+    def test_proxy_selection_fills_missing_schemes_and_prefers_explicit_routes(self):
+        system = dict(http='http://system.invalid:1', https='http://system.invalid:2')
+        explicit = 'http://environment.invalid:3'
+        cases = [
+            ({'no': 'localhost'}, system),
+            ({'http': explicit}, dict(http=explicit, https=system['https'])),
+            ({'all': explicit}, dict(http=explicit, https=explicit)),
+            ({'https': explicit, 'all': system['http']}, dict(http=system['http'], https=explicit)),
+        ]
+        for environment, expected in cases:
+            with self.subTest(keys=list(environment)), \
+                    patch.object(urllib.request, 'getproxies_registry', return_value=system, create=True), \
+                    patch.object(urllib.request, 'getproxies_environment', return_value=environment):
+                handler = download_proxy.DownloadProxyHandler()
+                self.assertEqual(handler.proxies, expected)
+
+    def test_system_proxy_and_redirect_exclusions_use_each_destination(self):
+        trace = []
+        class Destination(BaseHTTPRequestHandler):
+            def do_GET(self):
+                trace.append(('destination', self.path, self.headers.get('Proxy-Authorization') is not None))
+                self.send_error(404)
+            def log_message(self, *_):
+                pass
+        destination = ThreadingHTTPServer(('127.0.0.1', 0), Destination)
+        class Proxy(BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                trace.append(('connect', self.path))
+                self.send_error(403)
+            def do_GET(self):
+                trace.append(('proxy', self.path, self.headers.get('Proxy-Authorization') is not None))
+                if self.path.endswith('/denied'):
+                    self.send_error(403)
+                    return
+                self.send_response(302)
+                self.send_header('Location', f'http://127.0.0.1:{destination.server_port}/after')
+                self.end_headers()
+            def log_message(self, *_):
+                pass
+        proxy = ThreadingHTTPServer(('127.0.0.1', 0), Proxy)
+        for server in (proxy, destination):
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        address = f'http://dummy:dummy@127.0.0.1:{proxy.server_port}'
+        for excluded_by in ('environment', 'system'):
+            environment = {'no': '127.0.0.1' if excluded_by == 'environment' else 'unused.invalid'}
+            def system_excludes(host):
+                return excluded_by == 'system' and host.startswith('127.0.0.1:')
+            with self.subTest(excluded_by=excluded_by), \
+                    patch.object(urllib.request, 'getproxies_environment', return_value=environment), \
+                    patch.object(urllib.request, 'getproxies_registry', return_value={'http': address}, create=True), \
+                    patch.object(urllib.request, 'proxy_bypass_registry', side_effect=system_excludes, create=True):
+                trace.clear()
+                first = urllib.request.Request('http://download-test.invalid/start')
+                with self.assertRaises(urllib.error.HTTPError) as failed, download_proxy.open_download(first, 2):
+                    self.fail('expected destination failure')
+                self.assertEqual(failed.exception.download_route, 'direct')
+                failed.exception.close()
+                self.assertEqual(trace, [('proxy', first.full_url, True), ('destination', '/after', False)])
+                denied = urllib.request.Request('http://download-test.invalid/denied')
+                with self.assertRaises(urllib.error.HTTPError) as failed, download_proxy.open_download(denied, 2):
+                    self.fail('expected proxy failure')
+                self.assertEqual(failed.exception.download_route, 'system')
+                failed.exception.close()
+        for environment, route in (({'no': 'localhost'}, 'system'), ({'https': address}, 'environment')):
+            with patch.object(urllib.request, 'getproxies_environment', return_value=environment), \
+                    patch.object(urllib.request, 'getproxies_registry', return_value={'https': address}, create=True), \
+                    patch.object(urllib.request, 'proxy_bypass_registry', return_value=False, create=True):
+                trace.clear()
+                request = urllib.request.Request('https://download-test.invalid/model')
+                with self.assertRaises(urllib.error.URLError) as failed, download_proxy.open_download(request, 2):
+                    self.fail('expected proxy to reject tunnel')
+                self.assertEqual(trace, [('connect', 'download-test.invalid:443')])
+                self.assertEqual(failed.exception.download_route, route)
+
     def test_storage_denial_never_retries_another_path_or_source(self):
         with patch.object(Path, 'touch', side_effect=PermissionError) as create, \
-                patch.object(urllib.request, 'urlopen') as network, self.assertRaises(PermissionError):
+                patch.object(download_transfer, 'open_download') as network, self.assertRaises(PermissionError):
             prepare.download(prepare.TRANSLATION_URL, self.root/'weight.gguf', prepare.TRANSLATION_SHA256)
         create.assert_called_once()
         network.assert_not_called()
@@ -298,7 +376,7 @@ class SetupChecks(unittest.TestCase):
             response = io.BytesIO(b'invalid model')
             response.headers = {}
             return response
-        with patch.object(urllib.request, 'urlopen', side_effect=fetch):
+        with patch.object(download_transfer, 'open_download', side_effect=fetch):
             with self.assertRaisesRegex(ValueError, 'checksum') as raised:
                 prepare.download(prepare.VAD_URL, target, prepare.VAD_SHA256)
         self.assertEqual(raised.exception.download_host, 'api.github.com')
@@ -324,7 +402,7 @@ class SetupChecks(unittest.TestCase):
                         result.status, result.headers = 206, {'Content-Range': f'bytes {start}-{end}/{len(body)}'}
                     return result
                 with patch.object(prepare, 'LARGE_FILES', {digest: len(body)}), \
-                        patch.object(prepare, 'RANGE_SIZE', 4), patch.object(urllib.request, 'urlopen', side_effect=fetch):
+                        patch.object(prepare, 'RANGE_SIZE', 4), patch.object(download_transfer, 'open_download', side_effect=fetch):
                     with self.assertRaises(InterruptedError):
                         prepare.download('https://example.invalid/model', destination, digest, cancel=cancel,
                                          progress=lambda *_: cancel.set())

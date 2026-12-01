@@ -43,6 +43,8 @@
 
 运行库下载失败会尝试清华 PyPI 镜像，Hugging Face 模型会尝试 hf-mirror.com 上的同一修订，GitHub 发布附件可通过官方 API 重试。下载内容按原版 SHA-256 校验。取消或网络中断后，请在同一目录再次点击下载。编码器、解码器和翻译权重可从已保存的位置续传；服务端仅支持整文件下载时，该文件会从头获取。可用的完整模型会复用。
 
+下载优先使用当前进程的对应协议代理或 `ALL_PROXY`。Windows 上缺少对应代理时，下载器读取系统手动代理设置。只有 `NO_PROXY` 排除列表的环境也可使用系统手动代理。重定向到文件服务器时会按新地址重新判断。
+
 如果重试仍失败，选中并复制窗口中的错误提示，反馈当前阶段、文件名、来源和错误类别。写入被拒绝时换可写目录；代理认证、域名解析或证书错误按窗口提示处理。另一台 Windows x64 机器也可先完成准备，再将完整准备目录复制到本机。选择复制后的目录并再次点击下载即可检查缓存并填入本机路径。
 
 图形准备流程直接为 Windows x64／CPython 3.12 宿主安装固定版本的 NumPy 2.5.4、sherpa-onnx 1.13.8 和 sherpa-onnx-core 1.13.8 运行库，不要求用户另外安装 Python。PyPI wheel、模型及运行程序均检查固定 SHA-256；运行库放在所选目录的 `runtime/Lib/site-packages`，不会修改系统 Python。已有模型可选择“使用已有模型”，在模型页设置其路径。关闭或卸载插件会请求取消准备，后台任务退出前保留其所有者，不在主线程等待网络。
@@ -206,6 +208,7 @@ git diff --check
 | `worker.py` | 兼容/诊断用独立推理入口；正常插件不启动 |
 | `prepare_runtime.py` | 显式准备识别环境、识别和翻译模型、CPU 推理程序；不在插件装载时下载 |
 | `download_transfer.py` | 固定文件的主备来源、续传及写入前的完整性校验 |
+| `download_proxy.py` | 准备模型时按目标选择进程代理、Windows 手动代理或直连 |
 | `setup_errors.py` | 将下载和本地准备失败转换为可复制的提示 |
 
 主要方案参考 [译声](https://github.com/kayson-39/YishengTranslator-White) 与 [同传字幕](https://github.com/KorenKrita/simul-subtitle/blob/main/docs/asr.md)。当前实现独立编写；第三方运行库与模型的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。仍待完成的职责是单次取流复用、音视频延后播放、源 PTS 对齐以及真实直播对比。

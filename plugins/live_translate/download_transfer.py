@@ -10,6 +10,11 @@ import urllib.parse
 import urllib.request
 import uuid
 
+if __package__:
+    from .download_proxy import open_download
+else:
+    from download_proxy import open_download
+
 
 MIRRORS = {
     'https://files.pythonhosted.org/packages/': 'https://pypi.tuna.tsinghua.edu.cn/packages/',
@@ -64,7 +69,7 @@ def _receive(url, file, total, range_size, progress, cancel):
             headers['Range'] = f'bytes={offset}-{end}'
             request_url += ('&' if '?' in url else '?') + f'download=true&ddm_range={offset}'
         request = urllib.request.Request(request_url, headers=headers)
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with open_download(request, timeout=15) as response:
             content_range = response.headers.get('Content-Range')
             status = getattr(response, 'status', None)
             if content_range is not None or status == 206:
