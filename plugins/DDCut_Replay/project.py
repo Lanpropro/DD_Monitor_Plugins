@@ -223,9 +223,13 @@ def split_clip(project, clip_id, position):
 
 
 def remove_item(project, item_id):
-    project['clips'] = [row for row in project['clips'] if row['id'] != item_id]
-    project['layers'] = [row for row in project['layers'] if row['id'] != item_id and row.get('anchor') != item_id]
-    project['subtitles'] = [row for row in project.get('subtitles', []) if row['id'] != item_id and row.get('anchor') != item_id]
+    remove_items(project, {item_id})
+
+
+def remove_items(project, ids):
+    project['clips'] = [row for row in project['clips'] if row['id'] not in ids]
+    for key in ('layers', 'subtitles'):
+        project[key] = [row for row in project.get(key, []) if row['id'] not in ids and row.get('anchor') not in ids]
 
 
 def duplicate_item(project, item_id):

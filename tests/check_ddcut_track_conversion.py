@@ -9,7 +9,7 @@ from unittest.mock import patch
 import check_ddcut_projects as fixtures
 from check_ddcut_projects import app, args, remainder, engine, media, project, run, ffmpeg, ui, until
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QImage, QWheelEvent
+from PySide6.QtGui import QImage, QKeySequence, QShortcut, QWheelEvent
 from PySide6.QtWidgets import QMainWindow, QScrollArea
 from PySide6.QtTest import QTest
 
@@ -251,6 +251,122 @@ class TrackTests(unittest.TestCase):
             QTest.keyClick(timeline, Qt.Key_Escape)
             QTest.mouseRelease(timeline, Qt.LeftButton, pos=over_head)
             self.assertEqual(green(), 0)
+        finally:
+            view.close()
+            hub.close()
+            host.close()
+            host.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_marquee_selection_delete_focus_and_single_undo(self):
+        if not args.native:
+            preview = patch.object(ui.Preview, 'load', fixtures.load_headless_preview)
+            preview.start()
+            self.addCleanup(preview.stop)
+        hub = media.TaskHub(self.root/'selection-ui')
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
+        if args.native:
+            host.move(-30000, -30000)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        data = project.new_project(free_tracks=True)
+        data['media'] = deepcopy(self.media_info)
+        video = project.place_media(data, str(self.red), 1, length=2)
+        audio = data['layers'][-1]['id']
+        cue = captions.set_cue(data, '', 1.1, 2.1, '字幕')
+        sticker = project.place_media(data, str(self.image), 5, track=2)
+        doc = project.ProjectDocument(hub.root/'projects/selection.ddcut.json', data)
+        doc.save()
+        view.open_project_document(doc)
+        editor, timeline = view.project_editor, view.project_editor.timeline
+        try:
+            editor.vertical.setSizes([440, 360])
+            app.processEvents()
+            def center(identity):
+                return next(row[3].center().toPoint() for row in timeline.blocks if row[0]['id'] == identity)
+
+            start = QPoint(round(timeline.x(.4)), center(cue).y())
+            end = QPoint(round(timeline.x(3.5)), center(audio).y())
+            wanted = {video, audio, cue}
+            for origin, target in ((start, end), (end, start)):
+                editor.select_item('')
+                QTest.mousePress(timeline, Qt.LeftButton, pos=origin)
+                QTest.mouseMove(timeline, target)
+                self.assertEqual(timeline.box_selection(), wanted)
+                self.assertEqual(editor.position, 0)
+                QTest.mouseRelease(timeline, Qt.LeftButton, pos=target)
+                self.assertEqual(timeline.selection, wanted)
+                self.assertTrue(editor.remove_button.isEnabled())
+                self.assertFalse(editor.duplicate_button.isEnabled())
+            QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, center(sticker))
+            self.assertEqual(timeline.selection, wanted | {sticker})
+            QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, center(sticker))
+            self.assertEqual(timeline.selection, wanted)
+            editor.select_item(sticker)
+            QTest.mousePress(timeline, Qt.LeftButton, Qt.ControlModifier, start)
+            QTest.mouseMove(timeline, end)
+            QTest.mouseRelease(timeline, Qt.LeftButton, Qt.ControlModifier, end)
+            self.assertEqual(timeline.selection, wanted | {sticker})
+            QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, center(sticker))
+            QTest.mousePress(timeline, Qt.LeftButton, pos=end)
+            QTest.mouseMove(timeline, center(sticker))
+            QTest.keyClick(timeline, Qt.Key_Escape)
+            QTest.mouseRelease(timeline, Qt.LeftButton, pos=center(sticker))
+            self.assertEqual(timeline.selection, wanted)
+
+            global_delete = QShortcut(QKeySequence('Delete'), host)
+            global_calls = []
+            global_delete.activated.connect(lambda: global_calls.append(True))
+            QTest.keyClick(timeline, Qt.Key_Delete)
+            self.assertFalse(global_calls)
+            self.assertEqual(len(doc.undo_stack), 1)
+            self.assertEqual([row['id'] for row in doc.data['layers']], [sticker])
+            self.assertFalse(doc.data['subtitles'])
+            self.assertEqual(project.read_project(doc.path)['layers'], doc.data['layers'])
+            self.assertEqual(doc.data['media'], data['media'])
+            QTest.keyClick(timeline, Qt.Key_Delete)
+            self.assertEqual(len(doc.undo_stack), 1)
+            editor.history(False)
+            self.assertEqual({row[0]['id'] for row in timeline.blocks}, wanted | {sticker})
+            global_delete.setEnabled(False)
+            editor.select_item(sticker)
+            editor.title.setFocus()
+            editor.title.setText('AB')
+            editor.title.setCursorPosition(0)
+            QTest.keyClick(editor.title, Qt.Key_Delete)
+            self.assertEqual(editor.title.text(), 'B')
+            editor.bin.setFocus()
+            QTest.keyClick(editor.bin, Qt.Key_Delete)
+            self.assertEqual(timeline.selection, {sticker})
+            view.keyboard.set_sequence('project_remove', QKeySequence('Ctrl+K'))
+            timeline.setFocus()
+            QTest.keyClick(timeline, Qt.Key_Delete)
+            self.assertEqual(timeline.selection, {sticker})
+            editor.select_item('')
+            until(lambda: not editor.preview_dirty)
+            editor.seek(5.5)
+            until(lambda: not editor.preview_dirty)
+            QTest.mouseClick(editor.preview, Qt.LeftButton, pos=editor.preview.rect().center())
+            self.assertEqual(timeline.selection, {sticker}, (editor.position, editor.stage.frame(),
+                editor.stage.picture_point(editor.preview.rect().toRectF().center()), editor.stage.layers()))
+            self.assertTrue(editor.preview.hasFocus())
+            QTest.keyClick(editor.preview, Qt.Key_K, Qt.ControlModifier)
+            self.assertEqual({row[0]['id'] for row in timeline.blocks}, wanted)
+            editor.history(False)
+            editor.select_item(sticker)
+            until(lambda: not editor.preview_dirty and 'Ctrl+k' in editor.stage.native_keys)
+            self.assertNotIn('DEL', editor.stage.native_keys)
+            editor.preview.core.command('keypress', 'Ctrl+k')
+            until(lambda: {row[0]['id'] for row in timeline.blocks} == wanted)
+            QTest.mouseClick(timeline, Qt.LeftButton, pos=start)
+            self.assertFalse(timeline.selection)
+            self.assertAlmostEqual(editor.position, .4, delta=.06)
         finally:
             view.close()
             hub.close()

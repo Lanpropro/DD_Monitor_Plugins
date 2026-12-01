@@ -3,7 +3,7 @@ from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from ddm import theme
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
 from .project_assets import accept_file_reference
@@ -21,6 +21,7 @@ TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800,
 
 class ProjectTimeline(QWidget):
     selected = Signal(str)
+    selectionChanged = Signal(object)
     seekRequested = Signal(float)
     zoomRequested = Signal(float, float)
     panRequested = Signal(float)
@@ -39,7 +40,10 @@ class ProjectTimeline(QWidget):
         self.length = 0
         self.scale = 1
         self.position = 0
-        self.selection = ''
+        self.selection = set()
+        self.box_origin = None
+        self.selection_box = None
+        self.extend_box = False
         self.zoom = 1
         self.snap = True
         self.rows = []
@@ -57,11 +61,13 @@ class ProjectTimeline(QWidget):
         self.setToolTip('拖动时间尺定位。缩放和横移手势可在插件快捷键中调整。')
         theme.signals().changed.connect(self.update)
 
-    def set_project(self, project, selected=''):
-        if self.drag and project is not self.project:
+    def set_project(self, project, selected=()):
+        if project is not self.project:
             self.cancel_drag()
-        self.project, self.selection = project, selected
+        self.project = project
         self.reflow()
+        ids = {selected} if isinstance(selected, str) else set(selected)
+        self.selection = ids.intersection(row[0]['id'] for row in self.blocks)
 
     def reflow(self, width=None):
         if self.project is None:
@@ -154,12 +160,19 @@ class ProjectTimeline(QWidget):
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(lanes.right(), y + ROW_HEIGHT))
         painter.setClipRect(canvas)
+        selection = self.box_selection() if self.selection_box is not None else self.selection
         for item, start, end, rect, main in self.blocks:
             draft = self.drag_rect(rect) if self.drag and self.drag['id'] == item['id'] else None
             if draft is not None:
                 rect = draft
             if rect.intersects(canvas):
-                self.paint_block(painter, item, rect, main, canvas, draft is not None)
+                self.paint_block(painter, item, rect, main, canvas, draft is not None, item['id'] in selection)
+        if self.selection_box is not None:
+            accent = theme.qcolor(theme.ACCENT)
+            painter.setPen(QPen(accent, 1))
+            accent.setAlpha(42)
+            painter.setBrush(accent)
+            painter.drawRect(self.selection_box)
         if self.cut_hover:
             _, stamp, rect = self.cut_hover
             line_x = self.x(stamp)
@@ -229,11 +242,10 @@ class ProjectTimeline(QWidget):
         painter.setPen(theme.qcolor(theme.BORDER))
         painter.drawLine(QPointF(visible.left(), bottom), QPointF(visible.right(), bottom))
 
-    def paint_block(self, painter, item, rect, main, canvas, dragging):
+    def paint_block(self, painter, item, rect, main, canvas, dragging, selected):
         info = self.project['media'].get(item.get('source'), {})
         kind = 'main' if main else item['kind']
         color = theme.ACCENT if kind in ('main', 'video') else theme.SUCCESS if kind == 'audio' else '#936cd5'
-        selected = item['id'] == self.selection
         painter.setBrush(theme.qcolor(theme.mix(theme.CONTENT, color, .34 if selected else .21)))
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG), 2 if selected else 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
@@ -313,12 +325,29 @@ class ProjectTimeline(QWidget):
         self.update()
 
     def cancel_drag(self):
+        if self.box_origin is not None:
+            self.box_origin = self.selection_box = None
+            self.update()
         if self.drag is None:
             return
         move, self.drag = self.drag, None
         if move['kind'] == 'image':
             self.stickerPreviewChanged.emit(None)
         self.update()
+
+    def update_box(self, point):
+        if self.selection_box is None and (point - self.box_origin).manhattanLength() < QApplication.startDragDistance():
+            return
+        canvas = self.visible_window().adjusted(HEADER_WIDTH, RULER_HEIGHT, 0, 0)
+        area = QRectF(self.box_origin, point).normalized()
+        area.setWidth(max(1, area.width()))
+        area.setHeight(max(1, area.height()))
+        self.selection_box = area.intersected(canvas)
+        self.update()
+
+    def box_selection(self):
+        hits = {item['id'] for item, _, _, rect, _ in self.blocks if self.selection_box.intersects(rect)}
+        return self.selection | hits if self.extend_box else hits
 
     def cut_target(self, point):
         visible = self.visible_window()
@@ -362,11 +391,17 @@ class ProjectTimeline(QWidget):
             return
         hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
         if hit is None:
-            self.selected.emit('')
-            self.scrub(event)
+            self.box_origin = point
+            self.selection_box = None
+            self.extend_box = bool(event.modifiers() & Qt.ControlModifier)
             return
         item, start, end, rect, main = hit
-        self.selection = item['id']
+        if event.modifiers() & Qt.ControlModifier:
+            self.selection ^= {item['id']}
+            self.selectionChanged.emit(self.selection)
+            self.update()
+            return
+        self.selection = {item['id']}
         self.selected.emit(item['id'])
         edge = 'left' if abs(point.x() - rect.left()) < 7 else 'right' if abs(point.x() - rect.right()) < 7 else 'move'
         self.drag = {'id': item['id'], 'kind': item.get('kind'), 'edge': edge, 'main': main, 'start': start, 'end': end,
@@ -384,7 +419,9 @@ class ProjectTimeline(QWidget):
             move['target_kind'], move['track'] = self.rows[move['row']]
 
     def mouseMoveEvent(self, event):
-        if self.scrubbing:
+        if self.box_origin is not None:
+            self.update_box(event.position())
+        elif self.scrubbing:
             self.scrub(event)
         elif self.drag:
             self.update_drag(event.position())
@@ -400,7 +437,18 @@ class ProjectTimeline(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:
             return super().mouseReleaseEvent(event)
-        if self.scrubbing:
+        if self.box_origin is not None:
+            self.update_box(event.position())
+            if self.selection_box is not None:
+                self.selection = self.box_selection()
+                self.selectionChanged.emit(self.selection)
+            elif not self.extend_box:
+                self.selection.clear()
+                self.selected.emit('')
+                self.scrub(event)
+            self.box_origin = self.selection_box = None
+            self.update()
+        elif self.scrubbing:
             self.scrubbing = False
             self.scrub(event)
         elif self.drag:
@@ -416,7 +464,7 @@ class ProjectTimeline(QWidget):
         if event.key() == Qt.Key_Escape and self.cut_mode:
             self.set_cut_mode(False)
             event.accept()
-        elif event.key() == Qt.Key_Escape and (self.drag or self.scrubbing):
+        elif event.key() == Qt.Key_Escape and (self.drag or self.scrubbing or self.box_origin is not None):
             self.cancel_drag()
             self.scrubbing = False
             event.accept()
@@ -430,14 +478,13 @@ class ProjectTimeline(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event):
-        if self.drag:
-            self.cancel_drag()
+        self.cancel_drag()
         self.set_cut_mode(False)
         self.scrubbing = False
         super().hideEvent(event)
 
     def event(self, event):
-        if event.type() in (QEvent.UngrabMouse, QEvent.FocusOut) and self.drag:
+        if event.type() in (QEvent.UngrabMouse, QEvent.FocusOut) and (self.drag or self.box_origin is not None):
             self.cancel_drag()
         return super().event(event)
 

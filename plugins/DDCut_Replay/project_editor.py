@@ -2,7 +2,8 @@
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal, QSize
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal, QSize
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QPlainTextEdit, QScrollArea,
     QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
@@ -11,7 +12,7 @@ from ddm.ui import (ActionButton, AnimatedMenu, ElidedLabel, SelectControl, Sett
                     StepperControl, TitleLabel, ToggleSwitch)
 from .settings_groups import settings_row
 from .project import (add_layer, add_project_track, append_clip, duplicate_item, duration, identity,
-                      next_project_track, place_media, placed_layers, project_has_content, remove_item,
+                      next_project_track, place_media, placed_layers, project_has_content, remove_items,
                       use_free_tracks, write_project)
 from .project_assets import (AssetTabs, ExternalMaterialLibrary, GraphicChoices, ProjectMaterialList, RecordingPicker,
                              choose_folder, emoji_image, media_paths, text_preset_values)
@@ -56,7 +57,6 @@ class ProjectEditor(QWidget):
         super().__init__()
         self.workspace, self.hub = workspace, workspace.hub
         self.document = None
-        self.selected_id = ''
         self.runtime = None
         self.position, self.playing = 0, False
         self.imports, self.waves = [], []
@@ -444,6 +444,7 @@ class ProjectEditor(QWidget):
         self.timeline.panRequested.connect(self.pan)
         self.snap.toggled.connect(lambda value: setattr(self.timeline, 'snap', value))
         self.timeline.selected.connect(self.select_item)
+        self.timeline.selectionChanged.connect(self.select_items)
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.zoomRequested.connect(self.zoom)
         self.timeline.editRequested.connect(self.timeline_edit)
@@ -493,7 +494,22 @@ class ProjectEditor(QWidget):
         )
         self.shortcut_actions = {key: callback for key, callback, _ in shortcuts}
         for key, callback, hint in shortcuts:
-            workspace.keyboard.bind(key, self, callback, repeat=False, hint=hint)
+            if key == 'project_remove':
+                for target in (self.timeline, self.preview):
+                    target.installEventFilter(self)
+                workspace.keyboard.bind(key, self.timeline, callback, context=Qt.WidgetShortcut, repeat=False, hint=hint)
+            else:
+                workspace.keyboard.bind(key, self, callback, repeat=False, hint=hint)
+
+    def eventFilter(self, watched, event):
+        if (event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress)
+                and QKeySequence(event.keyCombination()) == self.workspace.keyboard.sequence('project_remove')):
+            # Claim the focused editing surface before a window-level Delete shortcut can also match.
+            event.accept()
+            if event.type() == QEvent.KeyPress and not event.isAutoRepeat():
+                self.remove_button.click()
+            return True
+        return super().eventFilter(watched, event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -568,7 +584,8 @@ class ProjectEditor(QWidget):
         self.timeline.set_cut_mode(False)
         use_free_tracks(document.data)
         self.asset_tabs.setCurrentIndex(0)
-        self.position, self.selected_id = 0, ''
+        self.position = 0
+        self.timeline.selection.clear()
         self.timeline.position = 0
         self.zoom(1, fit=True)
         self.inspector_tabs.setCurrentIndex(1)
@@ -604,7 +621,7 @@ class ProjectEditor(QWidget):
                 self.bin.setCurrentItem(item)
         self.timeline.waveforms = {path: value for path, (fingerprint, value) in self.wave_sources.items()
                                    if path in data['media'] and self.wave_fingerprint(data['media'][path]) == fingerprint}
-        self.timeline.set_project(data, self.selected_id)
+        self.timeline.set_project(data, self.timeline.selection)
         self.wave_queue_pending = True
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
@@ -621,7 +638,7 @@ class ProjectEditor(QWidget):
         self._loading_canvas = False
         self.encoding.set_value(data.get('encoding'))
         self.subtitle_panel.refresh()
-        self.select_item(self.selected_id, reveal=False)
+        self.select_items(self.timeline.selection, reveal=False)
         self.update_material_actions()
         self.clock.setText(timecode(self.position) + ' / ' + timecode(duration(data)))
         content = project_has_content(data)
@@ -650,16 +667,24 @@ class ProjectEditor(QWidget):
             return result
         return self.guard(apply)
 
+    @property
+    def selected_id(self):
+        ids = self.timeline.selection
+        return next(iter(ids)) if len(ids) == 1 else ''
+
     def selected(self):
         if not self.document:
             return None
         return next((row for row in placed_layers(self.document.data) if row[0]['id'] == self.selected_id), None)
 
     def select_item(self, item_id, *, reveal=True):
+        self.select_items({item_id} if item_id else set(), reveal=reveal)
+
+    def select_items(self, ids, *, reveal=True):
         self.inspector_draft = None
         self._loading_fields = True
-        self.selected_id = item_id
-        self.timeline.selection = item_id
+        self.timeline.selection = ids
+        item_id = self.selected_id
         self.timeline.update()
         block = next((row for row in self.timeline.blocks if row[0]['id'] == item_id), None)
         visible_tracks = self.timeline.visible_window().adjusted(HEADER_WIDTH, RULER_HEIGHT, 0, 0)
@@ -668,7 +693,7 @@ class ProjectEditor(QWidget):
         selected = self.selected()
         kind = selected[0]['kind'] if selected else ''
         labels = {'text': '文字', 'image': '贴纸', 'video': '视频', 'audio': '音频'}
-        label = '选择时间轴上的片段'
+        label = f'已选择 {len(ids)} 个片段' if len(ids) > 1 else '选择时间轴上的片段'
         if selected:
             item = selected[0]
             info = self.document.data['media'].get(item.get('source'), {})
@@ -707,9 +732,9 @@ class ProjectEditor(QWidget):
         caption = any(cue['id'] == item_id for cue in self.document.data.get('subtitles', []))
         self.subtitle_panel.select(item_id)
         if reveal:
-            self.right_tabs.setCurrentWidget(self.inspector_scroll if selected and not caption else self.subtitle_panel)
+            self.right_tabs.setCurrentWidget(self.inspector_scroll if len(ids) > 1 or selected and not caption else self.subtitle_panel)
         self.update_property_actions()
-        self.remove_button.setEnabled(bool(selected or caption))
+        self.remove_button.setEnabled(bool(ids))
         self.split_button.setEnabled(bool(self.timeline.blocks))
         if not self.timeline.blocks:
             self.timeline.set_cut_mode(False)
@@ -1044,7 +1069,9 @@ class ProjectEditor(QWidget):
             self.select_item(item_id)
 
     def remove(self):
-        self.change(lambda data: remove_item(data, self.selected_id))
+        if self.timeline.selection and self.timeline.drag is None and self.timeline.box_origin is None and not self.stage.drag:
+            ids = self.timeline.selection.copy()
+            self.change(lambda data: remove_items(data, ids))
 
     def duplicate(self):
         identity = self.change(lambda data: duplicate_item(data, self.selected_id))

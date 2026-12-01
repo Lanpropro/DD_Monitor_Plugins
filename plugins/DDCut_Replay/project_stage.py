@@ -61,10 +61,12 @@ class ProjectStage(QObject):
         self.native_keys.clear()
         for action in self.editor.shortcut_actions:
             portable = keyboard.sequence(action).toString(QKeySequence.PortableText)
-            if not re.fullmatch(r'(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:Space|Del|[A-Z0-9=-])', portable):
+            if not re.fullmatch(r'(?:(?:Ctrl|Shift|Alt|Meta)\+)*(?:Space|Del|Backspace|F(?:[1-9]|1\d|2[0-4])|[A-Z0-9=-])', portable):
                 continue
             parts = portable.split('+')
-            parts[-1] = {'Space': 'SPACE', 'Del': 'DEL'}.get(parts[-1], parts[-1].lower())
+            key_name = parts[-1]
+            if not (key_name.startswith('F') and key_name[1:].isdigit()):
+                parts[-1] = {'Space': 'SPACE', 'Del': 'DEL', 'Backspace': 'BS'}.get(key_name, key_name.lower())
             key = '+'.join(parts)
             core = self.core
             def pressed(state, *_, action=action, core=core):
@@ -121,7 +123,7 @@ class ProjectStage(QObject):
 
     def picture_point(self, point):
         dimensions = self.preview.core.osd_dimensions if self.preview.core else None
-        if not dimensions:
+        if not dimensions or not dimensions.get('w') or not dimensions.get('h'):
             return point
         return QPointF(point.x()*dimensions.get('w', self.preview.width())/max(1, self.preview.width()),
                        point.y()*dimensions.get('h', self.preview.height())/max(1, self.preview.height()))
