@@ -56,6 +56,22 @@ class ContributionGuideTests(unittest.TestCase):
         match_row = next(line for line in change_index.splitlines() if '](match_sync.md)' in line)
         self.assertIn('/releases/tag/match-sync-v2.1', match_row)
 
+    def test_m3u_live_1_0_archive_preserves_source_and_replacement(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        releases = {entry['tag']: entry for entry in entries}
+        old = releases['m3u-live-v1.0']
+        new = releases['m3u-live-v1.1']
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], new['tag'])
+        self.assertEqual(new['status'], 'online')
+        self.assertEqual([asset['name'] for asset in old['assets']], ['m3u_live-1.0.zip'])
+        index = (directory / 'README.md').read_text(encoding='utf-8')
+        archive = index.split('## 替代版本的核验归档', 1)[1]
+        row, = [line for line in archive.splitlines() if '/tree/m3u-live-v1.0)' in line]
+        self.assertIn(f']({old["file"]})', row)
+        self.assertIn(f']({new["file"]})', row)
+
     def test_youtube_1_0_archive_preserves_source_and_replacement(self):
         entries = json.loads((ROOT / 'docs/releases/sources.json').read_text(encoding='utf-8'))['entries']
         old = next(entry for entry in entries if entry['tag'] == 'youtube-live-v1.0')

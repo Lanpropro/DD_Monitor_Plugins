@@ -21,7 +21,7 @@
 
 ## 已发布 v1.0
 
-- 与 [0.8 Hotfix 2](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套。 [正式发布说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.0/m3u_live-1.0.zip)
+- 与 [0.8 Hotfix 2](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套。 [正式发布说明](../releases/RELEASE-m3u-live-v1.0.md)
 - 正式包已按标签逐文件核验，离线 11 项通过。实际发布便携包能装载插件，公开商店条目通过下载、摘要和图标核验。
 
 ### 2026-11-20｜1.0 与通用宿主接口
