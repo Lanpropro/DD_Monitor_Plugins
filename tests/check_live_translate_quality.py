@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/live_trans
 from options import Options
 from quality_policy import recognition_issues
 from speech_pipeline import SpeechPipeline
+from speech_segments import SpeechJob
 from translation import translate
 from caption_progress import CaptionProgress
 
@@ -43,6 +44,58 @@ class RecognitionReviewTests(unittest.TestCase):
         self.assertEqual(result['asr_review_attempts'], 1)
         self.assertIn('long_audio_short_text', result['quality_reasons'])
         pipeline.translator.run.assert_called_once_with('今日はみんなと遊びます。')
+
+    def test_irregular_japanese_adjective_requires_a_second_heard_excess_expression(self):
+        original = '嬉しい過ぎる。'
+        audio = np.arange(24000, dtype=np.float32)
+        job = SpeechJob(2, 1, True, 0, audio, 'pause', onset_samples=3200)
+        for answer, expected in (('嬉しすぎる。', '嬉しすぎる。'), ('嬉しい。', original),
+                                 ('すぎる。', original), ('', original), (original, original)):
+            with self.subTest(answer=answer), patch('recognition.recognize', side_effect=[original, answer]) as decode:
+                result = self.pipeline().process(job, lambda: True)
+                self.assertEqual(result['text'], expected)
+                np.testing.assert_array_equal(decode.call_args_list[1].args[1], audio[3200:])
+                self.assertIn('irregular_japanese_inflection', result['quality_reasons'])
+
+    def test_normal_excess_verbs_adjectives_and_negatives_are_not_reviewed(self):
+        for text in ('言いすぎる。', '買いすぎる。', '悲しすぎる。', 'かわいすぎる。', 'あまり欲しくない。',
+                     'そんなに高くない？', '嬉しいすぎるって言った。'):
+            with self.subTest(text=text):
+                self.assertEqual(recognition_issues(text, 1.5, language='日语'), [])
+        self.assertEqual(recognition_issues('嬉しいすぎる。', 1.5, language='英语'), [])
+
+    def test_short_inflection_review_requires_room_in_both_latency_budgets(self):
+        audio = np.ones(24000, dtype=np.float32)
+        job = SpeechJob(2, 1, True, 0, audio, 'pause', onset_samples=6400)
+        for queued, first_cost, reason in ((.51, .46, ''), (.7, .46, 'backlog'), (.1, .8, 'deadline')):
+            with self.subTest(queued=queued, first_cost=first_cost):
+                pipeline = self.pipeline()
+                pipeline.pending_seconds = lambda: queued
+                clock = [0.]
+                def decode(_recognizer, samples, _language):
+                    clock[0] += first_cost if len(samples) == len(audio) else .3
+                    return '嬉しいすぎる。' if len(samples) == len(audio) else '嬉しすぎる。'
+                with patch('speech_pipeline.time.monotonic', side_effect=lambda: clock[0]), \
+                        patch('recognition.recognize', side_effect=decode):
+                    result = pipeline.process(job, lambda: True, can_review=lambda: False)
+                self.assertEqual(result['asr_review_skipped'], reason)
+                self.assertEqual(result['text'], '嬉しいすぎる。' if reason else '嬉しすぎる。')
+
+    def test_only_a_final_phrase_boundary_can_change_translation_punctuation(self):
+        from dataclasses import replace
+        pipeline = self.pipeline()
+        job = self.job(pipeline)
+        statement, question = '高くない。', '高くない？'
+        with patch('recognition.recognize', return_value=statement), \
+                patch('speech_pipeline.restore_negative_question', return_value=question) as restore:
+            draft = pipeline.process(replace(job, final=False), lambda: True)
+            forced = pipeline.process(replace(job, reason='max_wait'), lambda: True)
+            self.assertEqual((draft['text'], forced['text']), (statement, statement))
+            restore.assert_not_called()
+            final = pipeline.process(job, lambda: True)
+            restore.assert_called_once_with(statement, job.samples, np, '日语')
+        self.assertEqual((final['text'], pipeline.previous[-1]), (question, question))
+        pipeline.translator.run.assert_called_with(question)
 
     def test_backlog_and_busy_shared_model_skip_review(self):
         for backlog in (True, False):

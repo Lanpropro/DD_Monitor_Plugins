@@ -78,6 +78,9 @@ def main():
                 assert manifest["name"] == display_names[plugin_id]
                 assert manifest["version"] == versions[plugin_id]
                 if plugin_id == 'live_translate':
+                    readme = archive.read('live_translate/README.md').decode('utf-8').splitlines()
+                    assert readme[0] == f"# 实时翻译 v{manifest['version']}"
+                    assert any(path.name in line for line in readme)
                     assert manifest['icon'] == 'store-icon.png'
                     assert 'live_translate/prepare_runtime.py' in names
                     assert not any('/vendor/' in name or name.endswith(('.onnx', '.gguf', '.exe'))
@@ -151,6 +154,9 @@ def main():
         installed = selected - getattr(manager, '_replaced_plugins', set())
         assert {plugin.context.name for plugin in manager.plugins} == installed and not manager.skipped
         assert all(plugin.version == versions[plugin.context.name] for plugin in manager.plugins)
+        for plugin in manager.plugins:
+            if plugin.context.name == 'live_translate':
+                assert type(plugin).version == versions['live_translate']
         if not args.plugin:
             assert set(manager.platforms) == {"huya", "douyu", "douyin", "twitch", "youtube", "chzzk", "m3u", "qie", "tencent_video"}
             assert manager.platforms['douyin'].room_input_hint == '抖音直播间链接'

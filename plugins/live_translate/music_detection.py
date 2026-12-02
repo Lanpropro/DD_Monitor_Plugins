@@ -264,10 +264,10 @@ class ExtensionVeto:
         return not self.blocked
 
 
-def pitch_trace(waveform, np):
-    # 50 ms analysis, 25 ms hop, 80–600 Hz. Remove the DC component
+def pitch_trace(waveform, np, *, hop=400):
+    # 50 ms analysis, default 25 ms hop, 80–600 Hz. Remove the DC component
     # and average adjacent samples before decimating to 8 kHz.
-    frames = np.lib.stride_tricks.sliding_window_view(waveform, 800)[::400]
+    frames = np.lib.stride_tricks.sliding_window_view(waveform, 800)[::hop]
     frames = frames.reshape(-1, 400, 2).mean(axis=2)
     frames -= frames.mean(axis=1, keepdims=True)
     fft = np.fft.rfft(frames, n=1024, axis=1)

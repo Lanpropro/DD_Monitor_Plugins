@@ -1,5 +1,6 @@
 """Offline protocol, local HTTP, Qt ownership and process lifecycle regression."""
 import argparse
+from concurrent.futures import Future
 import hashlib
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -43,6 +44,7 @@ from check_translate_plugin.protocol import AudioGate, HEADER, MAX_FRAME, MAX_PE
 from check_translate_plugin.session import Session
 from check_translate_plugin.translation import TranslationSlot, translate
 from check_translate_plugin.local_translation import LocalTranslation, server_arguments
+from check_translate_plugin.live_translation import LiveTranslation
 from check_translate_plugin.audio_diagnostics import AudioDiagnostics, failure_message
 from check_translate_plugin.embedded_recognition import EmbeddedRecognition
 from check_translate_plugin.host_process import HostProcess
@@ -51,7 +53,219 @@ from check_translate_plugin.secret_store import available as secret_available, p
 APP = QApplication.instance() or QApplication([])
 
 
+class LiveQueueTests(unittest.TestCase):
+    def setUp(self):
+        self.slot = LiveTranslation('')
+        self.addCleanup(self.slot.close)
+        self.requests = []
+        self.skipped = []
+        def submit(run, operation):
+            future = Future()
+            self.requests.append((operation, future))
+            return future
+        self.slot.pool.submit = submit
+        self.options = Options(endpoint='http://localhost/v1', timeout=5)
+
+    def enqueue(self, segment):
+        event = self.slot.enqueue(dict(text=str(segment), segment_id=segment, revision=2, asr_ms=5),
+                                  self.options, lambda: True)
+        if event:
+            self.skipped.append(event)
+        return self.slot.poll()
+
+    def test_bounded_backlog_and_context_then_music_or_source_reset(self):
+        for segment in range(1, 6):
+            self.assertIsNone(self.enqueue(segment))
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual([event['segment_id'] for event in self.skipped], [2, 3])
+        self.assertTrue(all(event['reason'] == 'backlog' and 'text' not in event for event in self.skipped))
+        first, future = self.requests[0]
+        future.set_result(('一', '', {}, .1))
+        self.assertEqual(self.slot.poll()['segment_id'], 1)
+        fourth, future = self.requests[1]
+        self.assertEqual(fourth.args[0], '4')
+        self.assertEqual(fourth.keywords['context'], ('2', '3'))
+        self.slot.reset()
+        self.assertFalse(fourth.keywords['current']())
+        self.enqueue(6)
+        self.assertEqual(len(self.requests), 2)
+        future.set_result(('旧源', '', {}, .1))
+        self.assertIsNone(self.slot.poll())
+        sixth, _ = self.requests[2]
+        self.assertEqual((sixth.args[0], sixth.keywords['context']), ('6', ()))
+
+    def test_timed_out_operation_does_not_queue_another_network_call(self):
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=0):
+            self.enqueue(1)
+            self.enqueue(2)
+            preview = self.requests[0][0].keywords['on_partial']
+            preview('中间')
+            self.assertEqual(self.slot.poll()['translated'], '中间')
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=6):
+            update = self.slot.poll()
+            self.assertEqual(update['translated'], '')
+            self.assertIn('超过', update['warning'])
+            preview('已经失效')
+            self.assertIsNone(self.slot.poll())
+            self.assertEqual(len(self.requests), 1)
+            self.requests[0][1].set_result(('过期译文', '', {}, 6))
+            self.assertIsNone(self.slot.poll())
+            self.assertEqual(self.requests[1][0].args[0], '2')
+
+    def test_coalesces_preview_withdraws_and_prefers_finished_result(self):
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=0) as clock:
+            self.enqueue(1)
+            operation, future = self.requests[0]
+            preview = operation.keywords['on_partial']
+            preview('今')
+            preview('今天')
+            self.assertEqual(self.slot.poll(), dict(event='translation_partial', segment_id=1,
+                                                     revision=2, text='1', translated='今天'))
+            preview('今天去')
+            clock.return_value = 0.04
+            self.assertIsNone(self.slot.poll())
+            preview('')
+            clock.return_value = 0.15
+            self.assertEqual(self.slot.poll()['translated'], '')
+            preview('待复核')
+            future.set_result(('今天不去', '', {'attempts': 2}, 0.16))
+            final = self.slot.poll()
+            self.assertEqual((final['event'], final['translated'], final['translation_attempts']),
+                             ('translation', '今天不去', 2))
+            self.assertIsNone(self.slot.poll())
+
+    def test_reset_discards_buffer_and_detaches_late_callback_even_for_reused_id(self):
+        self.enqueue(1)
+        operation, future = self.requests[0]
+        old_preview = operation.keywords['on_partial']
+        old_preview('重置前')
+        self.slot.reset()
+        self.assertIsNone(self.enqueue(1))
+        old_preview('重置后')
+        future.set_result(('旧翻译', '', {}, 0.1))
+        self.assertIsNone(self.slot.poll())
+        new_operation, _ = self.requests[1]
+        new_operation.keywords['on_partial']('新源')
+        old_preview('旧源')
+        self.assertEqual(self.slot.poll()['translated'], '新源')
+
+    def test_audio_gap_keeps_committed_queue_and_clears_context_for_next_sentence(self):
+        self.enqueue(1)
+        self.enqueue(2)
+        self.slot.clear_context()
+        self.enqueue(3)
+        for segment, expected_context in ((1, ()), (2, ('1',)), (3, ())):
+            operation, future = self.requests[segment - 1]
+            self.assertEqual(operation.keywords['context'], expected_context)
+            self.assertTrue(operation.keywords['current']())
+            future.set_result(('译文', '', {}, 0.1))
+            self.assertEqual(self.slot.poll()['segment_id'], segment)
+
+    def test_question_evidence_is_local_to_recent_finals_and_the_same_source(self):
+        def finish_sentence(segment, when):
+            with patch('check_translate_plugin.live_translation.monotonic', return_value=when):
+                self.enqueue(segment)
+                operation, future = self.requests[-1]
+                future.set_result(('译文', '', {}, 0.01))
+                self.slot.poll()
+            return operation.keywords
+
+        finish_sentence(1, 0)
+        finish_sentence(2, 28)
+        self.slot.clear_context()
+        after_gap = finish_sentence(3, 32)
+        self.assertEqual(after_gap['context'], ())
+        self.assertEqual(after_gap['question_evidence'], ('2',))
+        finish_sentence(4, 33)
+        finish_sentence(5, 34)
+        recent = finish_sentence(6, 35)
+        self.assertEqual(recent['context'], ('4', '5'))
+        self.assertEqual(recent['question_evidence'], ('3', '4', '5'))
+        self.assertEqual(finish_sentence(7, 64)['question_evidence'], ('5', '6'))
+        self.slot.reset()
+        self.assertEqual(finish_sentence(8, 65)['question_evidence'], ())
+
+
+class TranslationDeliveryTests(unittest.TestCase):
+    def test_reset_and_stop_detach_in_flight_translation_callbacks(self):
+        release, started, delivered = threading.Event(), threading.Event(), threading.Event()
+        received = []
+        def display(epoch, update):
+            received.append((epoch, update['translated']))
+            delivered.set()
+        def operation(text, *args, on_partial, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(2))
+            on_partial(text)
+            return text, ''
+        opts = Options(endpoint='http://localhost/v1', timeout=5)
+        caption = dict(text='旧', segment_id=1, revision=1, asr_ms=0)
+        with patch('check_translate_plugin.live_translation.translate', side_effect=operation):
+            slot = LiveTranslation('', display)
+            try:
+                slot.enqueue(caption, opts, lambda: True, epoch=7)
+                self.assertTrue(started.wait(2))
+                slot.reset()  # A music reset may keep the same room epoch and sentence ID.
+                slot.enqueue(dict(caption, text='新'), opts, lambda: True, epoch=7)
+                release.set()
+                self.assertTrue(delivered.wait(2))
+                self.assertTrue(all(row == (7, '新') for row in received))
+                slot.reset()
+                release.clear()
+                started.clear()
+                slot.enqueue(dict(caption, text='停止后'), opts, lambda: True, epoch=8)
+                self.assertTrue(started.wait(2))
+                slot.close()
+                count = len(received)
+                release.set()
+                slot.future.result(timeout=2)
+                self.assertEqual(len(received), count)
+            finally:
+                release.set()
+                slot.close()
+
+    def test_timeout_arrives_while_no_asr_frames_are_consumed(self):
+        release, delivered = threading.Event(), threading.Event()
+        received = []
+        def display(epoch, update):
+            received.append((epoch, update))
+            delivered.set()
+        def operation(*args, on_partial, **kwargs):
+            release.wait(2)
+            on_partial('过时')
+            return '过时', ''
+        with patch('check_translate_plugin.live_translation.translate', side_effect=operation):
+            slot = LiveTranslation('', display)
+            try:
+                slot.enqueue(dict(text='原文', segment_id=3, revision=1, asr_ms=0),
+                             Options(endpoint='http://localhost/v1', timeout=.12), lambda: True, epoch=2)
+                self.assertTrue(delivered.wait(2))
+                release.set()
+                slot.future.result(timeout=2)
+                self.assertEqual(len(received), 1)
+                epoch, update = received[0]
+                self.assertEqual((epoch, update['event'], update['translated']), (2, 'translation', ''))
+                self.assertIn('等待上限', update['warning'])
+            finally:
+                release.set()
+                slot.close()
+
+
 class ProcessGroupingTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows process naming only')
+    def test_read_only_helper_directory_falls_back_after_one_denied_write(self):
+        target = self.root / 'helper.exe'
+        target.write_bytes(b'MZ fixture')
+        group = HostProcess(target, name='fixture.exe')
+        try:
+            with patch.object(Path, 'mkdir', side_effect=PermissionError) as denied:
+                executable = group.prepare()
+            denied.assert_called_once()
+            self.assertNotEqual(group.directory.parent, self.root)
+            self.assertEqual(executable.read_bytes(), b'MZ fixture')
+        finally:
+            group.cleanup()
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
@@ -207,11 +421,8 @@ class RecognitionSetupTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
-        spec = importlib.util.spec_from_file_location(
-            'check_translate_prepare', ROOT / 'plugins/live_translate/prepare_runtime.py')
-        self.prepare = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, {'options': sys.modules['check_translate_plugin.options']}):
-            spec.loader.exec_module(self.prepare)
+        from check_translate_plugin import prepare_runtime
+        self.prepare = prepare_runtime
         self.names = [*QWEN_FILES.values(), *(f'tokenizer/{name}' for name in TOKENIZER_FILES)]
 
     def tearDown(self):
@@ -223,7 +434,9 @@ class RecognitionSetupTests(unittest.TestCase):
             path = model / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'fixture')
-        with patch.object(self.prepare, 'download') as download:
+        digest = hashlib.sha256(b'fixture').hexdigest()
+        with patch.object(self.prepare, 'RECOGNITION_FILES', dict.fromkeys(self.names, digest)), \
+                patch.object(self.prepare, 'VAD_SHA256', digest), patch.object(self.prepare, 'download') as download:
             self.assertEqual(self.prepare.prepare_recognition(self.root), model)
             download.assert_not_called()
 
@@ -235,10 +448,13 @@ class RecognitionSetupTests(unittest.TestCase):
                 item = tarfile.TarInfo(prefix + name)
                 item.size = 4
                 package.addfile(item, io.BytesIO(b'test'))
-        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+        with self.assertRaisesRegex(ValueError, 'checksum mismatch'), patch.object(self.prepare, 'download') as fetch:
             self.prepare.prepare_music(self.root)
+        fetch.assert_called_once()
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        with patch.object(self.prepare, 'MUSIC_SHA256', digest), patch.object(self.prepare, 'download') as download:
+        files = dict.fromkeys(self.prepare.MUSIC_FILES, hashlib.sha256(b'test').hexdigest())
+        with patch.object(self.prepare, 'MUSIC_SHA256', digest), patch.object(self.prepare, 'MUSIC_FILES', files), \
+                patch.object(self.prepare, 'download') as download:
             directory = self.prepare.prepare_music(self.root)
             self.assertEqual({path.name for path in directory.iterdir()},
                              {'model.int8.onnx', 'class_labels_indices.csv'})
@@ -680,56 +896,157 @@ class LifecycleTests(unittest.TestCase):
         original, captions = [], []
         worker.original.connect(lambda _worker, _epoch, text: original.append(text))
         worker.caption.connect(lambda _worker, _epoch, result: captions.append(result))
-        translator = SimpleNamespace(reset=Mock(), run=Mock(return_value=('你好', '')), close=Mock())
+        translator = SimpleNamespace(reset=Mock(), poll=Mock(return_value=None),
+                                     enqueue=Mock(return_value=None), close=Mock())
         with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
                 patch('check_translate_plugin.embedded_recognition.MusicDetector', return_value=detector), \
-                patch('check_translate_plugin.embedded_recognition.TranslationSlot', return_value=translator), \
+                patch('check_translate_plugin.embedded_recognition.LiveTranslation', return_value=translator), \
                 patch('check_translate_plugin.recognition.create_recognizer'), \
                 patch('check_translate_plugin.recognition.create_vad', return_value=vad), \
                 patch('check_translate_plugin.recognition.recognize', return_value='こんにちは') as recognize:
             worker._run()
         self.assertEqual(original, [MUSIC_MARKER, ''])
         self.assertEqual(len(captions), 1)
-        self.assertEqual((captions[0]['text'], captions[0]['translated']), ('こんにちは', '你好'))
+        self.assertEqual((captions[0]['text'], captions[0]['translated']), ('こんにちは', ''))
         recognize.assert_called_once()
-        translator.run.assert_called_once_with('こんにちは')
-        self.assertEqual(vad.accept_waveform.call_count, 1)
+        translator.enqueue.assert_called_once()
+        self.assertEqual(translator.enqueue.call_args.args[0], captions[0])
+        self.assertEqual(translator.reset.call_count, 2)
+        self.assertEqual([len(call.args[0]) for call in vad.accept_waveform.call_args_list], [512] * 3)
         worker.deleteLater()
 
-    def test_translation_wait_keeps_previous_pair_until_current_result_is_ready(self):
+    def test_source_change_and_gap_during_music_still_clear_old_captions(self):
         import numpy as np
-        for translated, warning in (('你好', ''), ('', '翻译超过等待上限，当前句保留原文')):
-            with self.subTest(translated=translated):
-                worker = EmbeddedRecognition(Options())
-                frames = iter([(b'\0\0' * 1600, False, 0)])
-                def next_frame():
-                    item = next(frames, None)
-                    if item is None:
-                        worker._stop.set()
-                    return item
-                worker._next_frame = next_frame
-                vad = SimpleNamespace(accept_waveform=Mock(), pop=Mock(),
-                    empty=Mock(side_effect=(False, True)),
-                    is_speech_detected=Mock(return_value=False),
-                    front=SimpleNamespace(samples=np.zeros(24000), start=0))
-                events = []
-                worker.original.connect(lambda *_args: events.append('original'))
-                worker.caption.connect(lambda _w, _e, result: events.append(result))
-                def translate_current(_text):
-                    self.assertEqual(events, [], 'No partial caption may clear the previous translation')
-                    return translated, warning
-                translator = SimpleNamespace(run=translate_current, close=Mock())
+        for switch_source in (True, False):
+            with self.subTest(switch_source=switch_source):
+                worker = EmbeddedRecognition(Options(music_detection=True))
+                detector = Mock(active=not switch_source)
+                detector.feed.return_value = None
+                translator = Mock()
+                translator.poll.return_value = None
+                pipeline = Mock()
+                pipeline.feed.return_value = pipeline.poll.return_value = []
+                def frames():
+                    if switch_source:
+                        worker.reset_source()
+                    yield b'\0\0' * 1600, True, worker.source_epoch
+                    worker._stop.set()
+                    yield None
+                worker._next_frame = frames().__next__
+                texts, events, errors = [], [], []
+                worker.original.connect(lambda _w, _e, text: texts.append(text))
+                worker.caption.connect(lambda _w, _e, event: events.append(event))
+                worker.failed.connect(lambda _w, error: errors.append(error))
                 with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
-                        patch('check_translate_plugin.embedded_recognition.TranslationSlot', return_value=translator), \
                         patch('check_translate_plugin.recognition.create_recognizer'), \
-                        patch('check_translate_plugin.recognition.create_vad', return_value=vad), \
-                        patch('check_translate_plugin.recognition.recognize', return_value='こんにちは'):
+                        patch('check_translate_plugin.recognition.create_vad'), \
+                        patch('check_translate_plugin.embedded_recognition.MusicDetector', return_value=detector), \
+                        patch('check_translate_plugin.embedded_recognition.SpeechPipeline', return_value=pipeline), \
+                        patch('check_translate_plugin.embedded_recognition.LiveTranslation', return_value=translator):
                     worker._run()
-                self.assertEqual(len(events), 1)
-                self.assertEqual((events[0]['text'], events[0]['translated']), ('こんにちは', translated))
-                self.assertEqual(events[0]['has_translation'], bool(translated))
-                self.assertEqual(events[0]['warning'], warning)
+                self.assertEqual((texts, events, errors), ([''], [], []))
+                translator.reset.assert_called_once()
+                translator.clear_context.assert_not_called()
+                detector.reset.assert_called_once()
                 worker.deleteLater()
+
+    def test_second_final_arrives_across_audio_gap_while_first_translation_is_blocked(self):
+        import numpy as np
+        worker = EmbeddedRecognition(Options(translation_mode='api', endpoint='http://localhost/v1', timeout=5))
+        started, release = threading.Event(), threading.Event()
+        events = []
+        def translate_text(text, *args, **kwargs):
+            started.set()
+            if not release.wait(3):
+                raise AssertionError('recognition blocked by translation')
+            return '译文' + text, ''
+        def frame():
+            finals = [item for item in events if item['event'] == 'caption']
+            if len(finals) == 1:
+                self.assertTrue(started.wait(2))
+            if len(finals) < 2:
+                return b'\0\0' * 1600, len(finals) == 1, 0
+            release.set()
+            if len([event for event in events if event['event'] == 'translation']) == 2:
+                worker._stop.set()
+            elif time.monotonic() > deadline:
+                self.fail('Both matching translations should arrive')
+            time.sleep(.005)
+            return None
+        vad = Mock()
+        vad.empty.side_effect = (False, True, False, True)
+        vad.is_speech_detected.return_value = False
+        type(vad).front = unittest.mock.PropertyMock(side_effect=[
+            SimpleNamespace(samples=np.zeros(24000), start=n) for n in (0, 24000)])
+        worker._next_frame = frame
+        # This test runs the ASR loop synchronously without a GUI event loop.
+        worker.caption.connect(lambda _w, _e, result: events.append(result), Qt.ConnectionType.DirectConnection)
+        errors = []
+        worker.failed.connect(lambda _w, message: errors.append(message))
+        deadline = time.monotonic() + 6
+        try:
+            with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
+                    patch('check_translate_plugin.live_translation.translate', side_effect=translate_text), \
+                    patch('check_translate_plugin.recognition.create_recognizer'), \
+                    patch('check_translate_plugin.recognition.create_vad', return_value=vad), \
+                    patch('check_translate_plugin.recognition.recognize', side_effect=('こんにちは。', 'ありがとう。')):
+                worker._run()
+            self.assertEqual(errors, [])
+            self.assertEqual([item['event'] for item in events],
+                             ['caption', 'audio_gap', 'caption', 'translation', 'translation'])
+            vad.reset.assert_called_once()
+            for original, update in zip((events[0], events[2]), events[3:]):
+                self.assertEqual(original['translated'], '')
+                self.assertEqual(update['segment_id'], original['segment_id'])
+                self.assertEqual(update['translated'], '译文' + original['text'])
+        finally:
+            release.set()
+            worker.deleteLater()
+
+    def test_translation_stream_and_final_arrive_while_next_asr_decode_is_running(self):
+        import numpy as np
+        worker = EmbeddedRecognition(Options(endpoint='http://localhost/v1', translation_mode='api', timeout=5))
+        decoding, preview, completed = threading.Event(), threading.Event(), threading.Event()
+        received = []
+        def observe(_worker, epoch, update):
+            received.append((epoch, update['event'], update['segment_id']))
+            if update['event'] == 'translation_partial':
+                preview.set()
+            if update['event'] == 'translation':
+                completed.set()
+        def request(text, *args, on_partial, **kwargs):
+            if text == '第一句':
+                self.assertTrue(decoding.wait(2))
+                on_partial('流式')
+                self.assertTrue(preview.wait(2))
+            return '完整', ''
+        def decode(job, *args, **kwargs):
+            if job == 2:
+                decoding.set()
+                self.assertTrue(completed.wait(2), 'Translation waited for the next ASR decode')
+            return dict(event='caption', text='第一句' if job == 1 else '第二句', asr_ms=1, revision=1, segment_id=job)
+        def frames():
+            for _ in range(2):
+                yield bytes(1024), False, 0
+            worker._stop.set()
+            yield None
+        worker._next_frame = frames().__next__
+        worker.caption.connect(observe, Qt.ConnectionType.DirectConnection)
+        pipeline = Mock()
+        pipeline.feed.side_effect = [[1], [2]]
+        pipeline.process.side_effect = decode
+        pipeline.poll.return_value = []
+        try:
+            with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
+                    patch('check_translate_plugin.live_translation.translate', side_effect=request), \
+                    patch('check_translate_plugin.embedded_recognition.SpeechPipeline', return_value=pipeline), \
+                    patch('check_translate_plugin.recognition.create_recognizer'), \
+                    patch('check_translate_plugin.recognition.create_vad'):
+                worker._run()
+            self.assertEqual(received[:4], [(0, 'caption', 1), (0, 'translation_partial', 1),
+                                            (0, 'translation', 1), (0, 'caption', 2)])
+        finally:
+            worker.deleteLater()
 
     def test_draft_final_session_order_retains_translation_and_rejects_old_source(self):
         session = self.plugin.session
@@ -741,7 +1058,7 @@ class LifecycleTests(unittest.TestCase):
                         segment_id=segment, revision=revision, text=text, translated=translated)
         session._recognition_caption(worker, 2, event('final', 1, 1, '第一句', '译文一'))
         session._recognition_caption(worker, 2, event('draft', 2, 1, '第二句草稿'))
-        self.assertEqual(values[-1], ('第二句草稿 …', '译文一'))
+        self.assertEqual(values[-1], ('第二句草稿 …', ''))
         session._recognition_caption(worker, 2, event('final', 2, 2, '第二句', '译文二'))
         session._recognition_caption(worker, 2, event('draft', 2, 3, '迟到草稿'))
         session._recognition_caption(worker, 1, event('draft', 3, 1, '旧来源'))
@@ -753,6 +1070,22 @@ class LifecycleTests(unittest.TestCase):
         session._recognition_caption(worker, 2, event('draft', 3, 2, '空结果后的迟到草稿'))
         self.assertEqual(len(values), 3)
         self.assertEqual(session.samples[-1]['event'], 'quality_review')
+        session.worker = None
+
+    def test_translation_previews_reach_the_tile_without_recording_extra_sentences(self):
+        session = self.plugin.session
+        worker = session.worker = SimpleNamespace(source_epoch=3)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        first = dict(event='caption', segment_id=2, revision=2, text='今日は行かない。', translated='')
+        partial = dict(first, event='translation_partial', translated='今天')
+        session._recognition_caption(worker, 3, first)
+        session._recognition_caption(worker, 3, partial)
+        session._recognition_caption(worker, 2, dict(partial, translated='旧来源'))
+        session._recognition_caption(worker, 3, dict(partial, event='translation', translated=''))
+        session._recognition_caption(worker, 3, partial)
+        self.assertEqual(values, [(first['text'], ''), (first['text'], '今天 …'), (first['text'], '')])
+        self.assertEqual([item['event'] for item in session.samples], ['caption', 'translation'])
         session.worker = None
 
     def test_local_translation_is_owned_and_late_ready_cannot_restart_stopped_session(self):
