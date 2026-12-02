@@ -48,6 +48,19 @@ class LocalJapaneseTranslationTests(unittest.TestCase):
         self.assertEqual(result, ('明天再见。', ''))
         self.assertEqual(review['reasons'], ['instruction_echo'])
 
+    def test_third_recent_bare_assessment_with_two_descriptions_in_between(self):
+        question = 'この二冊どっちも面白くない？'
+        recent = ('おもしろいんだよな。', '表紙を見て。', 'もう一冊も出した。')
+        self.assertEqual(translation_source(self.options, question, recent), 'この二冊両方とも面白いよね？')
+        for changed in (
+                ('昨日のドラマがおもしろいんだよな。', *recent[1:]),
+                (*recent[:2], 'そうは思わないよ。'), (*recent[:2], 'そんなことはないよ。'),
+                (*recent[:2], 'おもしろくないよ。'), (*recent[:2], 'ところで別の本だけど。'),
+                (*recent[:2], '次は映画を見よう。'), (*recent[:2], '難しいね。'),
+                ('面白い。', '本棚を見て。', 'もう一冊ある。', '新刊も来た。')):
+            with self.subTest(changed=changed):
+                self.assertEqual(translation_source(self.options, question, changed), question)
+
     def test_a_single_source_noun_can_appear_inside_chinese(self):
         source = 'アリサが傘を忘れた。'
         self.assertTrue(translation_matches('アリサ忘了带伞。', source, '中文', allow_source_noun=True))

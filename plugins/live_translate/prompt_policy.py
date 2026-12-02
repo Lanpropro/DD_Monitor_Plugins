@@ -24,6 +24,9 @@ _BOTH_QUESTION = re.compile(r'(?:どっちも|どちらも|両方とも)([一-�
 _QUOTE = re.compile(r'[「」『』“”"（）()]')
 _NEGATIVE_CUE = re.compile(r'全然|全く|まったく|少しも|ちっとも|決して|一切|あまり|あんまり|さほど|別に|大して')
 _DISAGREEMENT = re.compile(r'いや[、。]|そう(?:は)?思わない|そう(?:じゃ|では)ない|それは(?:違う|ちがう)')
+_TOPIC_CHANGE = re.compile(r'ところで|そういえば|それより|話(?:は|が|を)?(?:変|かわ)|別の話|別件|次の話|次は|今度は')
+_NEGATIVE_END = re.compile(r'(?:ない|なかった|ません|違う|ちがう)(?:んだ|です)?[よねな]*[。！!？?]*$')
+_OTHER_EVALUATION = re.compile(r'[一-龯々][ぁ-ゖ]{0,3}い(?:です|んだ)?[よねな]*[。！!？?]*$')
 
 
 def translation_source(options, text, evidence):
@@ -32,7 +35,8 @@ def translation_source(options, text, evidence):
             or options.source_language != '日语' or options.target_language not in ('简体中文', '繁体中文', '中文')):
         return text
     match = _BOTH_QUESTION.search(text)
-    if not match or _QUOTE.search(text) or _NEGATIVE_CUE.search(text) or _DISAGREEMENT.search(text):
+    if (not match or _QUOTE.search(text) or _NEGATIVE_CUE.search(text)
+            or _DISAGREEMENT.search(text) or _TOPIC_CHANGE.search(text)):
         return text
     stem = match[1]
     if stem.endswith(('な', 'た')):  # できなくない, 買いたくない
@@ -41,15 +45,20 @@ def translation_source(options, text, evidence):
                       if stem in (kanji, kana)), (stem,))
     predicate = re.compile('|'.join(map(re.escape, spellings)))
     positive_end = re.compile('(?:' + predicate.pattern + r')い(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
-    for previous in reversed(evidence[-2:]):
+    for distance, previous in enumerate(reversed(evidence[-3:])):
         for sentence in reversed(re.findall(r'[^。！？!?]+[。！？!?]*', previous)):
-            if _DISAGREEMENT.search(sentence):
+            if _DISAGREEMENT.search(sentence) or _TOPIC_CHANGE.search(sentence) or _NEGATIVE_END.search(sentence):
                 return text
             if not predicate.search(sentence):
+                if _OTHER_EVALUATION.search(sentence):
+                    return text
                 continue
-            if not (_QUOTE.search(previous) or _NEGATIVE_CUE.search(sentence)) and positive_end.search(sentence):
+            # A third-back assessment is weaker: use it only when the speaker
+            # stated the quality itself, without naming a different subject.
+            positive = positive_end.fullmatch(sentence.strip()) if distance == 2 else positive_end.search(sentence)
+            if positive and not (_QUOTE.search(previous) or _NEGATIVE_CUE.search(sentence) or 'だけ' in sentence):
                 return text[:match.start()] + '両方とも' + stem + 'いよね？'
-            return text  # Do not skip a newer question or rejection to find older agreement.
+            return text
     return text
 
 

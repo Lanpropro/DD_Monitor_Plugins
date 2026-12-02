@@ -176,8 +176,14 @@ class LiveQueueTests(unittest.TestCase):
         after_gap = finish_sentence(3, 32)
         self.assertEqual(after_gap['context'], ())
         self.assertEqual(after_gap['question_evidence'], ('2',))
+        finish_sentence(4, 33)
+        finish_sentence(5, 34)
+        recent = finish_sentence(6, 35)
+        self.assertEqual(recent['context'], ('4', '5'))
+        self.assertEqual(recent['question_evidence'], ('3', '4', '5'))
+        self.assertEqual(finish_sentence(7, 64)['question_evidence'], ('5', '6'))
         self.slot.reset()
-        self.assertEqual(finish_sentence(4, 33)['question_evidence'], ())
+        self.assertEqual(finish_sentence(8, 65)['question_evidence'], ())
 
 
 class ProcessGroupingTests(unittest.TestCase):

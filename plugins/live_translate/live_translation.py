@@ -12,7 +12,7 @@ class LiveTranslation:
         self.api_key = api_key
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='live-translation')
         self.pending = deque()
-        self.recent = deque(maxlen=2)
+        self.recent = deque(maxlen=3)
         self.context_epoch = 0
         self.generation = 0
         self.future = None
@@ -40,7 +40,7 @@ class LiveTranslation:
             return
         generation = self.generation
         now = monotonic()
-        context = tuple(text[:128] for epoch, _, text in self.recent if epoch == self.context_epoch)
+        context = tuple(text[:128] for epoch, _, text in self.recent if epoch == self.context_epoch)[-2:]
         question_evidence = tuple(text for _, when, text in self.recent if now - when <= 30)
         operation = partial(translate, caption['text'], options, self.api_key, context=context,
                             question_evidence=question_evidence,
