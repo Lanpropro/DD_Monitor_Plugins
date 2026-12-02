@@ -164,7 +164,9 @@ def check(app, host, module, output=None):
             for row in viewer.rows.values():
                 row.decoder = SimpleNamespace(history=history, pictures=None)
             viewer.playback_rate = .98  # Normal SafetyBuffer headroom building, not user replay.
-            with patch.object(viewer, 'shifts', return_value={'1': 0., '2': 0.}), \
+            live_shifts = {'1': 0., '2': 0.}
+            viewer.automatic.setChecked(True)
+            with patch.object(viewer, 'shifts', return_value=live_shifts), \
                     patch.object(viewer, 'live_clock', return_value=103.):
                 with patch.object(ui.ClockDialog, 'start_job') as auto_preview:
                     reparented_lanes = []
@@ -274,10 +276,12 @@ def check(app, host, module, output=None):
                     time.sleep(.01)
                 assert not async_dialog.busy and async_dialog.sample_token is not None, async_dialog.status.text()
                 viewer.playback_rate = 1.005
+                live_shifts['2'] = -.2
                 async_dialog.check_session()
-                assert async_dialog.sample_token is not None, 'Adaptive live speed must not invalidate cached samples'
-                async_dialog.calculate_proposal()
+                assert async_dialog.sample_token is not None, 'Automatic alignment must not invalidate cached frames'
+                async_dialog.calculate.click()
                 assert async_dialog.apply.isEnabled(), async_dialog.status.text()
+                assert abs(async_dialog.proposal['2'] - async_dialog.proposal['1']) < .001
                 viewer.replay.delay = 2
                 try:
                     ui.session_token(viewer, ('1', '2'))
@@ -311,6 +315,7 @@ def check(app, host, module, output=None):
                     assert stopped.wait(1), 'Closing must cancel background capture'
                     closing.deleteLater()
                     app.processEvents()
+            viewer.automatic.setChecked(False)
             shifts = {'1': -3., '2': -4.}
             with patch.object(viewer, 'shifts', return_value=shifts), \
                     patch.object(ui.ClockDialog, 'start_job', lambda *_a, **_k: None):
@@ -321,6 +326,7 @@ def check(app, host, module, output=None):
                 dialog.sample_keys = ('1', '2')
                 dialog.sample_token = ui.session_token(viewer, dialog.sample_keys)
                 dialog.sample_shifts = dict(shifts)
+                dialog.sample_automatic = False
                 dialog.anchors = {'1': 101.5, '2': 101.5}
                 for key, transition in (('1', 5), ('2', 2)):
                     lane = dialog.lanes[key]
@@ -346,11 +352,24 @@ def check(app, host, module, output=None):
                 viewer.rows['2'].decoder = SimpleNamespace(history=history)
                 dialog.apply_proposal()
                 assert viewer.rows['2'].delay.value() == old_delay, 'Reject results from replaced sources'
+                dialog.check_session()
+                error = dialog.status.text()
+                assert '来源已变化' in error
+                dialog.calculate.click()
+                assert dialog.status.text() == error, 'Calculating must keep the reason a sample expired'
+                assert not dialog.apply.isEnabled()
+
+                viewer.automatic.setChecked(True)
                 dialog.sample_token = ui.session_token(viewer, dialog.sample_keys)
+                dialog.sample_automatic = True
+                shifts['2'] = -4.2
                 dialog.calculate_proposal()
+                assert dialog.apply.isEnabled(), dialog.status.text()
+                shifts.update({'1': -2.6, '2': -7.4})
                 with patch.object(viewer, 'render'), patch.object(viewer, 'changed'):
                     dialog.apply_proposal()
                 assert dialog.result() == ui.QDialog.DialogCode.Accepted
+                assert abs(viewer.stable_reference_shift + 2.6) < .001, 'Keep the current main position on apply'
                 assert abs(viewer.rows['2'].delay.value() - 1.3) < .011
                 assert not viewer.automatic.isChecked() and viewer.alignment.manual_locked
                 assert viewer.rows['2'].user_confirmed
@@ -420,7 +439,8 @@ def check(app, host, module, output=None):
             app.processEvents()
     return {'passed': True, 'clock_directions': True, 'bounded_real_video_capture': True,
             'windows_ocr': not note, 'manual_review': True, 'stale_source_rejected': True,
-            'explicit_apply': True, 'async_sample_ocr_ui': True, 'open_requests_preview_once': True,
+             'explicit_apply': True, 'async_sample_ocr_ui': True, 'open_requests_preview_once': True,
+             'auto_offset_updates_keep_samples': True, 'expired_sample_keeps_reason': True,
             'real_live_test': False, 'real_messages': 0}
 
 

@@ -2,7 +2,8 @@
 from dataclasses import replace
 
 from .engine import Match, Sample, match_scenes, refine_match, np
-from .media import fingerprint, scene_feature
+from .media import crop_pixels, normalize_scene, scene_gray
+from .region_motion import match_region_motion
 
 try:
     import cv2
@@ -97,22 +98,52 @@ def locate_regions(reference, other):
 
 
 def region_samples(frames, crop):
-    return [Sample(stamp, *fingerprint(image, crop), scene_feature(image, crop, (64, 24)))
-            for stamp, image, _large in frames]
+    samples = [None] * len(frames)
+    missing = []
+    previous_size = None
+    for i, (stamp, image, _large) in enumerate(frames):
+        size = image.width(), image.height()
+        if size != previous_size:
+            rect = crop_pixels(crop, *size)
+            previous_size = size
+        key = image.cacheKey()
+        cached = getattr(image, '_match_region_descriptor', None)
+        if cached is not None and cached[0] == key and cached[1] == rect:
+            samples[i] = Sample(stamp, 0, 0., cached[2])
+        else:
+            missing.append((i, key, rect))
+    # Normalize each frame independently while bounding the temporary arrays.
+    for offset in range(0, len(missing), 32):
+        chunk = missing[offset:offset + 32]
+        pixels = np.empty((len(chunk), 24, 64), dtype=np.uint8)
+        for i, (index, _key, _rect) in enumerate(chunk):
+            gray = scene_gray(frames[index][1], crop, (64, 24))
+            pixels[i] = np.frombuffer(gray.constBits(), dtype=np.uint8).reshape(24, 64)
+        centre = pixels.mean(axis=(1, 2), keepdims=True)
+        scale = np.maximum(8, pixels.std(axis=(1, 2), keepdims=True))
+        features = normalize_scene(pixels, centre, scale)
+        for (index, key, rect), feature in zip(chunk, features):
+            stamp, image, _large = frames[index]
+            data = feature.tobytes()
+            # Each retained frame owns one immutable slot. Concurrent crops can
+            # evict one another, but the slot always identifies its own pixels.
+            image._match_region_descriptor = (key, rect, data)
+            samples[index] = Sample(stamp, 0, 0., data)
+    return samples
 
 
 def match_regions(reference, other, regions=(), expected=None, *, hint=None):
     missing = Match(None, 0, '未找到可靠的共同游戏区域；不同视角需有共同动态内容')
     if len(reference) < 40 or len(other) < 40:
         return missing
-    options = [regions] if regions else []
+    crops = regions
     for attempt in range(2 if regions else 1):
-        if attempt or not options:
+        if attempt or not crops:
             located = locate_regions(reference, other)
-            if located is None:
+            # Identical crops and frame snapshots would repeat the same timing checks.
+            if located is None or located == crops:
                 return missing
-            options.append(located)
-        crops = options[-1]
+            crops = located
         a, b = region_samples(reference, crops[0]), region_samples(other, crops[1])
         candidate = (refine_match(Match(expected, .9, '复核共同区域'), a, b, focused=True, verify_edges=True)
                      if expected is not None else missing)
@@ -123,4 +154,8 @@ def match_regions(reference, other, regions=(), expected=None, *, hint=None):
             candidate = refine_match(candidate, a, b, focused=True, hint=hint, verify_edges=True)
         if candidate.lag is not None and candidate.confidence >= .65:
             return replace(candidate, reason='已自动识别共同游戏区域并验证连续画面', regions=crops)
+        if cv2 is not None and hint is None:
+            verified = match_region_motion(reference, other, crops, cv2)
+            if verified is not None:
+                return verified
     return missing

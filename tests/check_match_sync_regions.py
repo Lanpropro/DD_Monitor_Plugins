@@ -1,5 +1,6 @@
 """Common content can move/scale inside independent overlays; never infer time from stills."""
 import argparse
+import gc
 from importlib import import_module
 import os
 from pathlib import Path
@@ -8,8 +9,72 @@ import time
 import tempfile
 import threading
 import subprocess
+import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
+
+
+def check_region_descriptor_cache(regions, media, image):
+    from PySide6.QtGui import QImage
+
+    crop = (.1, .1, .7, .6)
+    frame = [(1., image, None)]
+    expected = media.scene_feature(image, crop, (64, 24))
+    assert regions.region_samples(frame, crop)[0].feature == expected
+    equivalent = tuple(value + 1e-8 for value in crop)
+    with patch.object(regions, 'scene_gray', side_effect=AssertionError('Pixel-equivalent crop recomputed')):
+        sample, = regions.region_samples([(2., image, None)], equivalent)
+        assert sample.time == 2. and sample.feature == expected
+
+    shifted = (crop[0] + 1 / image.width(), *crop[1:])
+    samples = regions.region_samples(frame, shifted)
+    assert samples[0].feature == media.scene_feature(image, shifted, (64, 24)) != expected
+    other = QImage(image)
+    assert other.cacheKey() == image.cacheKey()
+    with patch.object(regions, 'scene_gray', wraps=regions.scene_gray) as extract:
+        assert regions.region_samples([(1., other, None)], shifted) == samples
+        assert extract.call_count == 1, 'A different frame must start with its own slot'
+        other.fill(100)
+        changed, = regions.region_samples([(1., other, None)], shifted)
+        assert extract.call_count == 2 and changed.feature == media.scene_feature(other, shifted, (64, 24))
+    ref = weakref.ref(other)
+    del extract, other
+    gc.collect()
+    assert ref() is None, 'Discarded frames must also release their descriptor slots'
+
+
+def check_region_motion(regions, rng):
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    cv2 = regions.cv2
+    crops = ((0, 0, 1, 1), (0, 0, 1, 1))
+    # Known geometry isolates the timing verifier from feature detection.
+    signals = rng.integers(40, 210, (240, 8, 16), dtype=np.uint8)
+    def pair(mode):
+        lanes = [[], []]
+        for i in range(240):
+            common = cv2.resize(signals[i % 30 if mode == 'periodic' else i], (160, 90),
+                                interpolation=cv2.INTER_NEAREST)
+            for lane, frames in enumerate(lanes):
+                pixels = common.copy()
+                if mode == 'badge':
+                    pixels[:] = 90
+                    pixels[32:58, 55:105] = common[32:58, 55:105]
+                elif mode == 'cut':
+                    pixels[:] = 110 if i < 180 else 35 + lane * 80
+                    if i == 180:
+                        pixels[:] = common
+                else:
+                    pixels[60:, 102:] = 50 + lane * 100
+                q = QImage(pixels.data, 160, 90, pixels.strides[0], QImage.Format_Grayscale8).copy()
+                frames.append((100 + i / 10 + 1.4 * lane, q, None))
+        return regions.match_region_motion(*lanes, crops, cv2)
+
+    assert abs(pair('game').lag - 1.4) < .05
+    assert pair('badge') is None, 'An animated badge spanning the centre cannot verify separate regions'
+    assert pair('cut') is None, 'One simultaneous transition cannot confirm unrelated pictures'
+    assert pair('periodic') is None, 'Comparable offsets in repeating gameplay must stay ambiguous'
 
 
 def check(module):
@@ -18,6 +83,7 @@ def check(module):
     from PySide6.QtGui import QImage
     regions = import_module(module.__package__ + '.regions')
     rng = np.random.default_rng(14)
+    check_region_motion(regions, np.random.default_rng(8))
     background = rng.integers(35, 200, (180, 320), dtype=np.uint8)
     background = cv2.GaussianBlur(background, (3, 3), 0)
     for _ in range(80):
@@ -50,6 +116,18 @@ def check(module):
     began = time.perf_counter()
     located = regions.locate_regions(a, b)
     assert located is not None, 'Find corresponding gameplay despite a shifted, scaled wrapper'
+    media = import_module(module.__package__ + '.media')
+    check_region_descriptor_cache(regions, media, a[0][1])
+    focused, with_hashes = [], []
+    for frames, crop in zip((a, b), located):
+        descriptors = regions.region_samples(frames, crop)
+        assert [(s.time, s.feature) for s in descriptors] == [
+            (stamp, media.scene_feature(image, crop, (64, 24))) for stamp, image, _ in frames]
+        samples = descriptors[::5]
+        focused.append(samples)
+        with_hashes.append([regions.Sample(stamp, *media.fingerprint(image, crop), sample.feature)
+                            for (stamp, image, _), sample in zip(frames[::5], samples)])
+    assert regions.match_scenes(*focused, focused=True) == regions.match_scenes(*with_hashes, focused=True)
     # The reference has already cut to a new shot that the delayed peer has yet to show.
     new_shot = rng.integers(0, 256, background.shape, dtype=np.uint8)
     image = QImage(new_shot.data, 320, 180, new_shot.strides[0], QImage.Format_Grayscale8).copy()
@@ -90,7 +168,6 @@ def check(module):
         assert result_with_logo.lag is None and result_with_logo.mismatch_end is None, (
             'One shared moving badge on otherwise static slates cannot establish or contradict an offset',
             result_with_logo)
-    media = import_module(module.__package__ + '.media')
     from ddm import recording
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / 'region-capture.mkv'
