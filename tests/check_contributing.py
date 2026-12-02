@@ -54,7 +54,7 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertNotIn(old['release_url'], changes)
         change_index = (ROOT / 'docs/changes/README.md').read_text(encoding='utf-8')
         match_row = next(line for line in change_index.splitlines() if '](match_sync.md)' in line)
-        self.assertIn('/releases/tag/match-sync-v2.1', match_row)
+        self.assertIn('/releases/tag/match-sync-v2.2', match_row)
 
     def test_m3u_live_1_0_archive_preserves_source_and_replacement(self):
         directory = ROOT / 'docs/releases'
