@@ -101,6 +101,7 @@ class ProjectPreview(QObject):
         self.main_source_keys = {}
         self.layer_source_keys, self.following_video = {}, {}
         self.audio_key = None
+        self.trim = self.trim_source = None
         self.ready, self.preparing, self.closed = False, True, False
         self.want_play, self.muted, self.ended = False, editor.muted.isChecked(), False
         self.rate = editor.playback_rate.rate()
@@ -239,6 +240,26 @@ class ProjectPreview(QObject):
             self.sources[key] = source
         return source.frame(stamp, playing, speed * self.rate, width, height)
 
+    def set_trim(self, target):
+        if target is None and self.trim_source is not None:
+            self.trim_source.close()
+            self.trim_source = None
+        if target is not None and self.trim is None and self.clock:
+            self.clock.core.pause = True
+        self.trim = target
+
+    def draw_trim(self, frame, width, height):
+        path, stamp, _, _ = self.trim
+        if self.trim_source is None:
+            self.trim_source = VideoFrames(path, self.widget.source_url, contain=True, precise=True)
+        image, ready = self.trim_source.frame(stamp, False, 1, width, height)
+        if not ready:
+            return
+        dimensions = self.display.osd_dimensions if self.display is not None else None
+        signature = ('trim', stamp, id(image), frame.getRect(), str(dimensions))
+        if signature != self.frame_signature:
+            self.present_frame(image, signature, frame, dimensions)
+
     def draw(self, draft=None):
         if self.closed or self.project is None or self.error:
             return
@@ -246,6 +267,9 @@ class ProjectPreview(QObject):
         frame = self.editor.stage.frame()
         width = max(2, min(960, round(frame.width()) or 640))
         height = max(2, round(width*render['height']/render['width']))
+        if self.trim is not None:
+            self.draw_trim(frame, width, height)
+            return
         stamp = min(self.position, max(0, duration(self.project)-.00001))
         playing = self.want_play and not self.preparing
         clips = placed_clips(self.project)
@@ -352,6 +376,9 @@ class ProjectPreview(QObject):
                 painter.drawImage(0, 0, SubtitleGraphics(self.project, width, height).frame_at(stamp))
         finally:
             painter.end()
+        self.present_frame(image, signature, frame, dimensions)
+
+    def present_frame(self, image, signature, frame, dimensions):
         self.last_frame, self.frame_signature = image, signature
         if dimensions and dimensions.get('w') and dimensions.get('h'):
             viewport = QRectF(0, 0, dimensions['w'], dimensions['h'])
@@ -373,6 +400,13 @@ class ProjectPreview(QObject):
 
     def tick(self):
         if self.closed or self.project is None or self.error:
+            return
+        if self.trim is not None:
+            try:
+                self.draw()
+            except Exception as error:
+                self.set_trim(None)
+                self.editor.show_status('裁剪预览失败：' + str(error))
             return
         try:
             if self.editor.timeline.scrubbing:
@@ -410,6 +444,8 @@ class ProjectPreview(QObject):
             self.clock.core.pause = True
 
     def refresh_frame(self, draft=None):
+        if self.trim is not None:
+            return
         try:
             self.draw(draft)
         except Exception as error:
@@ -420,6 +456,7 @@ class ProjectPreview(QObject):
             return
         self.closed = True
         self.timer.stop()
+        self.set_trim(None)
         if self.display is not None:
             self.display.overlay_remove(61)
         for source in self.sources.values():

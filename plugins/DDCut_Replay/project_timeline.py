@@ -27,6 +27,7 @@ class ProjectTimeline(QWidget):
     panRequested = Signal(float)
     editRequested = Signal(dict)
     stickerPreviewChanged = Signal(object)
+    videoTrimPreviewChanged = Signal(object)
     filesDropped = Signal(list)
     mediaDropped = Signal(list, float, str, int)
     trackRequested = Signal(str)
@@ -332,9 +333,14 @@ class ProjectTimeline(QWidget):
         if self.drag is None:
             return
         move, self.drag = self.drag, None
-        if move['kind'] == 'image':
-            self.stickerPreviewChanged.emit(None)
+        self.emit_drag_preview(move, None)
         self.update()
+
+    def emit_drag_preview(self, move, draft):
+        if move['kind'] == 'image':
+            self.stickerPreviewChanged.emit(draft)
+        elif move['kind'] == 'video' and move['edge'] != 'move':
+            self.videoTrimPreviewChanged.emit(draft)
 
     def update_box(self, point):
         if self.selection_box is None and (point - self.box_origin).manhattanLength() < QApplication.startDragDistance():
@@ -426,8 +432,7 @@ class ProjectTimeline(QWidget):
             self.scrub(event)
         elif self.drag:
             self.update_drag(event.position())
-            if self.drag['kind'] == 'image':
-                self.stickerPreviewChanged.emit(self.drag if self.drag['moved'] else None)
+            self.emit_drag_preview(self.drag, self.drag if self.drag['moved'] else None)
             self.update()
         elif self.cut_mode:
             self.cut_hover = self.cut_target(event.position())
@@ -457,8 +462,7 @@ class ProjectTimeline(QWidget):
             move, self.drag = self.drag, None
             if move['moved']:
                 self.editRequested.emit(move)
-            if move['kind'] == 'image':
-                self.stickerPreviewChanged.emit(None)
+            self.emit_drag_preview(move, None)
             self.update()
 
     def keyPressEvent(self, event):

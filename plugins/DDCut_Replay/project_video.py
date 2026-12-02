@@ -6,10 +6,11 @@ from .hls import preview_options
 
 
 class VideoFrames:
-    def __init__(self, path, source_url, *, contain=False):
+    def __init__(self, path, source_url, *, contain=False, precise=False):
         from ddm.player import EMBEDDED_OPTIONS
         import mpv
         self.mpv = mpv
+        self.precise, self.requested_stamp = precise, None
         self.started = time.monotonic()
         self.core = mpv.MPV(**EMBEDDED_OPTIONS, vo='libmpv', audio=False, hwdec='auto-copy', pause=True,
                             keep_open=True, keepaspect=contain, **preview_options(path))
@@ -72,7 +73,10 @@ class VideoFrames:
             if self.target is not None and self.has_frame and not seeking and self.restarts > self.seek_restart:
                 self.target = None
             reference = current if self.target is None else self.target
-            if abs(stamp-reference) > tolerance:
+            if self.precise and self.requested_stamp is not None:
+                reference = self.requested_stamp
+            if abs(stamp-reference) > (.001 if self.precise else tolerance):
+                self.requested_stamp = stamp
                 self.seek_restart = self.restarts
                 self.seek_command = core.command_async('seek', max(0, stamp), 'absolute+exact')
                 self.target, self.has_frame = stamp, False
@@ -85,7 +89,7 @@ class VideoFrames:
             if rate != self.rate:
                 self.rate = rate
                 core.command_async('set', 'speed', rate)
-        ready = self.has_frame and not seeking and self.target is None and abs(drift) <= tolerance
+        ready = self.has_frame and not seeking and self.target is None and (self.precise or abs(drift) <= tolerance)
         return self.image, ready and self.image is not None
 
     def render_frame(self, size):

@@ -214,6 +214,7 @@ class ProjectTests(unittest.TestCase):
         source.seek_command = source.target = None
         source.restarts = source.seek_restart = 0
         source.paused = True
+        source.precise, source.requested_stamp = False, None
 
         def ready(target):
             return source.frame(target, False, 1, 320, 180)[1]
@@ -1293,6 +1294,95 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
         self.assertEqual(bytes(runtime.buffer)[:size], pixels)
         runtime.close()
         self.assertIsNone(runtime.buffer)
+
+    @unittest.skipUnless(args.native, 'Native trim frame check is explicit')
+    def test_video_edge_preview_shows_source_and_cancel_does_not_commit(self):
+        source = self.root/'trim-colors.mp4'
+        run(ffmpeg, '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=320x180:rate=25:d=2',
+            '-f', 'lavfi', '-i', 'color=green:size=320x180:rate=25:d=2',
+            '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', '-threads', '1', source)
+        hub = media.TaskHub(self.root/'trim-preview')
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_ShowWithoutActivating)
+        host.move(-30000, -30000)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
+            preview_server=SimpleNamespace(source_url=lambda path: path))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1440, 900)
+        host.show()
+        try:
+            data = project.new_project(free_tracks=True)
+            data['media'][str(source)] = engine.inspect_file(media.Job('trim fixture', 'test'), ffmpeg, source, self.root/'work')
+            data['render'] = {'width': 320, 'height': 180, 'fps': 25}
+            item_id = project.place_media(data, str(source), 0, 1)
+            doc = project.ProjectDocument(hub.root/'projects/trim.ddcut.json', data)
+            doc.save()
+            view.open_project_document(doc)
+            editor = view.project_editor
+            timeline = editor.timeline
+            timeline.snap = False
+            editor.seek(.6)
+            until(lambda: not editor.preview_dirty)
+            revision = doc.revision
+            clock = editor.runtime.clock
+            original = doc.path.read_bytes()
+
+            def color():
+                image = editor.runtime.last_frame
+                return image.pixelColor(image.width()//2, image.height()//2)
+
+            def send(kind, x):
+                _, _, _, rect, _ = next(block for block in timeline.blocks if block[0]['id'] == item_id)
+                point = QPointF(x, rect.center().y())
+                QCoreApplication.sendEvent(timeline, QMouseEvent(kind, point, timeline.mapToGlobal(point),
+                    Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton,
+                    Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton, Qt.NoModifier))
+
+            self.assertGreater(color().red(), 200)
+            left = timeline.x(0) + 2
+            send(QEvent.MouseButtonPress, left)
+            send(QEvent.MouseMove, left + 2.4*timeline.scale)
+            until(lambda: color().green() > 100)
+            self.assertEqual(editor.runtime.trim[2:], ('left', 2.4))
+            self.assertIn('00:00:02.400', editor.preview_hint.text())
+            self.assertEqual(doc.path.read_bytes(), original)
+            self.assertIs(editor.runtime.clock, clock)
+            self.assertAlmostEqual(editor.position, .6, places=2)
+            frame = self.root/'trim-display.png'
+            editor.preview.core.command('screenshot-to-file', str(frame), 'window')
+            picture = QImage(str(frame))
+            self.assertFalse(picture.isNull())
+            self.assertGreater(picture.pixelColor(picture.width()//2, picture.height()//2).green(), 100)
+            if args.screenshots:
+                picture.save(str(args.screenshots/'trim-preview-frame.png'))
+
+            QTest.keyClick(timeline, Qt.Key_Escape)
+            until(lambda: color().red() > 200)
+            self.assertIsNone(editor.runtime.trim_source)
+            self.assertEqual(doc.revision, revision)
+            self.assertEqual(doc.path.read_bytes(), original)
+
+            _, _, _, rect, _ = next(block for block in timeline.blocks if block[0]['id'] == item_id)
+            right = rect.right()-2
+            send(QEvent.MouseButtonPress, right)
+            send(QEvent.MouseMove, right - 1.6*timeline.scale)
+            until(lambda: color().green() > 100)
+            self.assertEqual(editor.runtime.trim[2:], ('right', 2.4))
+            self.assertAlmostEqual(editor.runtime.trim[1], 2.36, places=3)
+            send(QEvent.MouseButtonRelease, right - 1.6*timeline.scale)
+            self.assertIsNone(editor.runtime.trim_source)
+            self.assertEqual(doc.revision, revision+1)
+            self.assertAlmostEqual(doc.data['layers'][0]['duration'], 2.4)
+            editor.history(False)
+            self.assertEqual(doc.data['layers'][0]['duration'], 4)
+        finally:
+            view.close()
+            hub.close()
+            host.close()
+            host.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     @unittest.skipUnless(args.native, 'Native project stage check is explicit')
     def test_native_stage_selection_move_resize_rotate_cancel_history_and_layers(self):

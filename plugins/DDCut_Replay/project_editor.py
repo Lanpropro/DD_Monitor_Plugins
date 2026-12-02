@@ -1,5 +1,6 @@
 """Embedded project editor: external file bin, preview, inspector and timeline."""
 from copy import deepcopy
+from math import ceil
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal, QSize
@@ -465,6 +466,7 @@ class ProjectEditor(QWidget):
         self.timeline.zoomRequested.connect(self.zoom)
         self.timeline.editRequested.connect(self.timeline_edit)
         self.timeline.stickerPreviewChanged.connect(self.preview_sticker_edit)
+        self.timeline.videoTrimPreviewChanged.connect(self.preview_video_trim)
         self.timeline.mediaDropped.connect(self.drop_on_track)
         self.timeline.trackRequested.connect(self.add_track)
         self.split_button.toggled.connect(self.timeline.set_cut_mode)
@@ -1192,6 +1194,39 @@ class ProjectEditor(QWidget):
             self.inspector_draft = draft
             self.guard(self.stage.update)
 
+    def preview_video_trim(self, edit):
+        if self.runtime is None:
+            return
+        target = None
+        selected = self.selected() if edit else None
+        if selected and selected[0]['id'] == edit['id']:
+            item = selected[0]
+            try:
+                draft = self.edited_layer(item, edit)
+            except ValueError:
+                draft = None
+            if draft is not None:
+                info = self.document.data['media'][item['source']]
+                source_end = draft['in'] + draft['duration'] * draft['speed']
+                if 0 <= draft['in'] < info['duration'] and source_end <= info['duration'] + .001:
+                    edge = edit['edge']
+                    sample = draft['at']
+                    if edge == 'right':
+                        end = draft['at'] + draft['duration']
+                        fps = self.document.data['render']['fps']
+                        sample = max(sample, (ceil(end * fps - 1e-8) - 1) / fps)
+                    source_stamp = draft['in'] + (sample - draft['at']) * draft['speed']
+                    target = (item['source'], source_stamp, edge, edit['preview'])
+        had_trim = self.runtime.trim is not None
+        self.runtime.set_trim(target)
+        if target:
+            label = '裁剪入点' if target[2] == 'left' else '裁剪出点'
+            self.preview_hint.setText(label + ' · ' + timecode(target[3], milliseconds=True))
+            self.screen.set_paused(False)
+            self.stage.clear()
+        elif had_trim:
+            self.preview_hint.clear()
+
     def timeline_edit(self, edit):
         cue = next((row for row in self.document.data.get('subtitles', []) if row['id'] == edit['id']), None)
         if cue:
@@ -1468,10 +1503,8 @@ class ProjectEditor(QWidget):
         if self.runtime:
             if self.runtime.error:
                 self.preview_hint.setText('预览失败：'+self.runtime.error)
-            elif not self.runtime.ready:
-                self.preview_hint.setText('正在准备当前位置的声音与画面…')
-            else:
-                self.preview_hint.setText('')
+            elif self.runtime.trim is None:
+                self.preview_hint.setText('正在准备当前位置的声音与画面…' if not self.runtime.ready else '')
         self.timeline.position = self.position
         self.timeline.update()
         self.clock.setText(timecode(self.position)+' / '+timecode(duration(self.document.data)))
@@ -1482,7 +1515,8 @@ class ProjectEditor(QWidget):
             self.play_button.setAccessibleName(label)
             self.play_button.setToolTip(self.workspace.keyboard.tooltip('project_play', label))
             self.play_button.update()
-        self.screen.set_paused(bool(self.runtime and self.runtime.ready and not self.playing and not self.stage.drag))
+        self.screen.set_paused(bool(self.runtime and self.runtime.ready and self.runtime.trim is None
+                                    and not self.playing and not self.stage.drag))
         self.guard(self.stage.update)
 
     def shutdown_preview(self):

@@ -291,6 +291,10 @@ class ProjectStage(QObject):
         core = self.preview.core
         if core is not None and core is self.core:
             self.sync_shortcuts()
+        if self.editor.runtime and getattr(self.editor.runtime, 'trim', None) is not None:
+            if self.visible:
+                self.clear()
+            return
         item = self.drag['draft'] if self.drag else self.current()
         if self.editor.runtime and self.editor.runtime.ready:
             self.editor.runtime.refresh_frame(item if self.drag else self.editor.inspector_draft)
