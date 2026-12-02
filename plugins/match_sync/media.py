@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
@@ -104,6 +105,13 @@ def decode_command(executable: str, url: str, headers: dict, port: int, quality:
         if hls_retry:
             inputs = inputs[:-2] + ["-http_persistent", "0", "-http_multiple", "1",
                                    "-seg_max_retry", "3"] + inputs[-2:]
+        if (platform_kind == "chzzk" and url.lower().startswith("https://")
+                and urlsplit(url).path.lower().endswith(".m3u8")):
+            # CHZZK names fragmented MP4 segments .m4v. Restrict the demuxers
+            # and network protocols while accepting the mismatched extension.
+            inputs[-2:-2] = ["-f", "hls", "-extension_picky", "0",
+                             "-protocol_whitelist", "http,https,tcp,tls,crypto",
+                             "-format_whitelist", "hls,mov,mpegts"]
     # Only local fixtures/files need pacing. Throttling real live inputs loses
     # packets when the server delivers a burst (especially Douyu's FLV).
     pacing = [] if url.lower().startswith(("http://", "https://", "rtmp://", "rtmps://")) else ["-readrate", "1"]
@@ -136,7 +144,7 @@ class Decoder:
         self.crop = (0.0, 0.0, 1.0, 1.0)
         self.crop_generation = 0
         self.analysis_size = (640, 360)
-        self.region_frames = deque(maxlen=600)
+        self.region_frames = deque(maxlen=600) if self.seed.get('decorated_alignment') else None
         self.cancelled = threading.Event()
         self.process = None
         self.thread = None
@@ -168,6 +176,13 @@ class Decoder:
         self.thread = threading.Thread(target=self._run,
                                        name=f"match-sync-video-{self.room_id}", daemon=True)
         self.thread.start()
+
+    def set_decorated_alignment(self, enabled):
+        with self.lock:
+            if enabled and self.region_frames is None:
+                self.region_frames = deque(maxlen=600)
+            elif not enabled:
+                self.region_frames = None
 
     def set_crop(self, crop) -> None:
         with self.lock:
@@ -466,7 +481,8 @@ class Decoder:
             next_detail = 0.0
             next_region = next_region_large = 0.0
             with self.lock:
-                self.region_frames.clear()
+                if self.region_frames is not None:
+                    self.region_frames.clear()
             self.acquisition.phase('input_open')
             with av.open(StreamInput(process.stdout, lambda: self.acquisition.mark('first_byte')), "r", format="nut",
                          options={"probesize": "65536", "analyzeduration": "100000"}) as container, recording_template(self.history, container):
@@ -525,7 +541,8 @@ class Decoder:
                         self.video_size = (frame.width, frame.height)
                         self.history.video_size = self.video_size
                         conversions = {}
-                        if pts + .0001 >= next_region:
+                        region_frames = self.region_frames
+                        if region_frames is not None and pts + .0001 >= next_region:
                             next_region = pts + .1
                             large = pts + .0001 >= next_region_large
                             if large:
@@ -539,9 +556,9 @@ class Decoder:
                             small = image.scaled(160, 90, Qt.IgnoreAspectRatio, Qt.SmoothTransformation) if large else image.copy()
                             self.timings.record('analysis_region_images', time.perf_counter() - started)
                             with self.lock:
-                                self.region_frames.append((timestamp, small, full))
-                                while self.region_frames and timestamp - self.region_frames[0][0] > 60:
-                                    self.region_frames.popleft()
+                                region_frames.append((timestamp, small, full))
+                                while region_frames and timestamp - region_frames[0][0] > 60:
+                                    region_frames.popleft()
                         sample = None
                         if pts + .0001 >= next_detail:
                             while next_detail <= pts + .0001:

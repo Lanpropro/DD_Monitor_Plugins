@@ -225,7 +225,7 @@ def check(app, host, module, output=None):
             assert console.minimize.styleSheet() == viewer.minimize_settings.styleSheet()
             QTest.mouseClick(viewer.match_settings_button, Qt.LeftButton)
             assert viewer.match_settings is not None and viewer.match_settings.isVisible()
-            assert viewer.buffer_reserve.parentWidget() is viewer.match_settings
+            assert viewer.match_settings.playback_section.isAncestorOf(viewer.buffer_reserve)
             assert viewer.automatic.parentWidget() is viewer.compare.parentWidget()
             assert viewer.console_toolbar.isAncestorOf(viewer.automatic)
             assert viewer.console_toolbar.isAncestorOf(viewer.compare)
@@ -465,10 +465,13 @@ def check(app, host, module, output=None):
                 viewer.minimize_chat.click()
                 QTest.qWait(30)
                 assert viewer.panel.isHidden() and viewer.restore_chat.isVisible()
-                assert viewer.chat_pane.isVisible()
-                assert viewer.left_pane.width() == old_width
+                assert viewer.chat_pane.isHidden() == collapsed_console
                 assert console.isHidden() == collapsed_console
-                if not collapsed_console:
+                if collapsed_console:
+                    assert viewer.picture_split.sizes()[1] == 0
+                    assert viewer.left_pane.width() > old_width
+                else:
+                    assert viewer.left_pane.width() == old_width
                     assert console.mapTo(viewer, QPoint()).y() == console_top
                 assert viewer.rows == rows and second.text() == draft
                 viewer.panel.add_event({'text': 'received while hidden', 'uname': 'fixture'})
@@ -706,8 +709,23 @@ def check(app, host, module, output=None):
             second.setText('draft 2')
             viewer.rows['2'].alias.setText('changed name')
             assert 'changed name' in console.rooms.currentItem().text()
+            sending_height = console.height()
             viewer.set_settings_visible(False)
-            assert console.isHidden()
+            QTest.qWait(40)
+            assert viewer.settings_panel.isHidden() and console.isVisible()
+            assert console.height() == sending_height, 'Retain sending height while playback is collapsed'
+            assert not console.restore.isVisible() and viewer.panel.property('joined') is True
+            console.minimize.click()
+            QTest.qWait(40)
+            viewer.set_settings_visible(True)
+            QTest.qWait(40)
+            assert console.isHidden(), 'Playback restore must not reopen sending'
+            console.restore.click()
+            QTest.qWait(40)
+            viewer.set_settings_visible(False)
+            viewer.resize(1100, 800)
+            QTest.qWait(40)
+            assert console.isVisible(), 'Resize must preserve independent visibility'
             viewer.set_settings_visible(True)
             QTest.qWait(50)
             assert console.isVisible() and second.text() == 'draft 2'

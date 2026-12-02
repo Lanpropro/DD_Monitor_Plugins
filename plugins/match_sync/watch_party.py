@@ -83,6 +83,7 @@ class WatchRoom(WatchPartyPanel):
         self.members = []
         self.member_list.hide()
         self.code.textEdited.connect(lambda: self.set_phase(""))
+        self.code.textEdited.connect(lambda: self.set_code_error())
         self.create.clicked.connect(lambda: self.start(None))
         self.join.clicked.connect(lambda: self.start(self.code.text().strip()))
         self.code.returnPressed.connect(self.join.click)
@@ -128,8 +129,11 @@ class WatchRoom(WatchPartyPanel):
     def start(self, code):
         if self.link:
             return
+        self.set_code_error()
         if code is not None and not (len(code) == 6 and code.isascii() and code.isdigit()):
-            self.set_phase("", "请输入六位房间码。")
+            self.set_phase("")
+            self.set_code_error("房间码需要六位数字。")
+            self.code.setFocus()
             return
         if not self.viewer.running:
             self.set_phase("", "请先开始播放共同主播的直播。")

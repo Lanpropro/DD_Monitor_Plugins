@@ -135,7 +135,7 @@ def main():
     sys.path[:0] = [str(host_root), str(repo / "tools/watch_party")]
     os.chdir(host_root)
     os.environ["DDM_NO_SAVE"] = "1"
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QPoint, QRect, Qt
     from PySide6.QtGui import QColor, QPainter, QPixmap
     from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
     from ddm.account_widgets import AccountRow
@@ -167,6 +167,10 @@ def main():
             console = viewer.send_console
             tabs = console.console_tabs
             dialog = viewer.watch_room
+
+            def panel_rect(control):
+                return QRect(control.mapTo(dialog, QPoint()), control.size())
+
             def capture(name):
                 app.processEvents()
                 source = dialog.grab()
@@ -191,18 +195,57 @@ def main():
                 select(1)
                 assert dialog.isVisible() and not console.body_scroll.isVisible()
                 assert tabs.rect().contains(tabs.tabRect(1))
-                for control in (dialog.create, dialog.code, dialog.join):
-                    assert control.isVisible() and dialog.rect().contains(control.geometry())
+                for control in (dialog.create, dialog.join):
+                    assert control.isVisible() and dialog.rect().contains(panel_rect(control))
+                assert dialog.code.isVisible() and dialog.content_scroll.isAncestorOf(dialog.code)
                 assert console.height() == height
                 select(0)
                 assert console.body_scroll.isVisible() and not dialog.isVisible()
             select(1)
             assert dialog.mode.currentData() == "local" and dialog.mode.itemData(1) == "cloud"
-            if output:
-                capture("entry.png")
-            dialog.code.setText("123")
-            dialog.join.click()
-            assert "六位" in dialog.status.text()
+            for width, stacked in ((580, False), (320, True), (580, False)):
+                dialog.setFixedSize(width, 294)
+                app.processEvents()
+                mode, code = (panel_rect(control) for control in (dialog.mode, dialog.code))
+                create, join = (panel_rect(control) for control in (dialog.create, dialog.join))
+                viewport = panel_rect(dialog.content_scroll.viewport())
+                assert viewport.contains(mode) and viewport.contains(code)
+                assert mode.height() >= dialog.mode.minimumHeight() >= 32
+                assert code.height() >= dialog.code.minimumHeight() >= 32
+                if stacked:
+                    assert mode.bottom() < code.top() and mode.left() == code.left()
+                    if output:
+                        capture("entry-narrow.png")
+                else:
+                    assert mode.top() == code.top() and mode.right() < code.left()
+                    if output:
+                        capture("entry.png")
+                assert abs(create.width() - join.width()) <= 1 and create.top() == join.top()
+                assert dialog.content_scroll.geometry().bottom() < dialog.entry_actions.geometry().top()
+                assert dialog.height() - create.bottom() - 1 == dialog.layout().contentsMargins().bottom()
+            dialog.setFixedSize(320, 135)
+            app.processEvents()
+            entry_footer = dialog.entry_actions.geometry()
+            scrollbar = dialog.content_scroll.verticalScrollBar()
+            assert scrollbar.maximum() > 0
+            scrollbar.setValue(scrollbar.maximum())
+            app.processEvents()
+            assert dialog.entry_actions.geometry() == entry_footer and dialog.rect().contains(entry_footer)
+            assert panel_rect(dialog.content_scroll.viewport()).contains(panel_rect(dialog.code))
+            dialog.setMinimumSize(0, 0)
+            dialog.setMaximumSize(16777215, 16777215)
+            app.processEvents()
+            dialog.mode.setCurrentIndex(1)
+            assert any("云端服务" in label.text() for label in dialog.entry.findChildren(QLabel))
+            dialog.mode.setCurrentIndex(0)
+            QTest.keyClicks(dialog.code, "123")
+            QTest.keyClick(dialog.code, Qt.Key_Return)
+            assert dialog.code_error.isVisible() and "六位" in dialog.code_error.text() and dialog.link is None
+            QTest.keyClicks(dialog.code, "4567")
+            assert dialog.code.text() == "123456" and not dialog.code_error.isVisible()
+            QTest.keyClick(dialog.code, Qt.Key_Return)
+            assert "先开始播放" in dialog.status.text() and not dialog.code_error.isVisible()
+            dialog.code.clear()
             dialog.create.click()
             assert "先开始播放" in dialog.status.text()
             package = sys.modules[dialog.__class__.__module__]
