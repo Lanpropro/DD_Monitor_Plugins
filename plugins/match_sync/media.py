@@ -24,14 +24,17 @@ from .chat_clients import PlatformChat, Chat
 FRAME_TIMEOUT = 8.0
 
 
+def crop_pixels(crop, image_width, image_height):
+    x, y, width, height = crop
+    return (round(x * image_width), round(y * image_height),
+            max(1, round(width * image_width)), max(1, round(height * image_height)))
+
+
 def fingerprint(jpeg: bytes, crop=(0.0, 0.0, 1.0, 1.0)) -> tuple[int, float]:
     image = jpeg if isinstance(jpeg, QImage) else QImage.fromData(jpeg)
     if image.isNull():
         return 0, 0
-    x, y, width, height = crop
-    image = image.copy(round(x * image.width()), round(y * image.height()),
-                       max(1, round(width * image.width())),
-                       max(1, round(height * image.height())))
+    image = image.copy(*crop_pixels(crop, image.width(), image.height()))
     image = image.scaled(17, 17, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_Grayscale8)
     pixels = bytes(image.constBits())
     stride = image.bytesPerLine()
@@ -49,9 +52,7 @@ def fingerprint(jpeg: bytes, crop=(0.0, 0.0, 1.0, 1.0)) -> tuple[int, float]:
 
 
 def scene_gray(image, crop, size):
-    x, y, width, height = crop
-    image = image.copy(round(x * image.width()), round(y * image.height()),
-                       max(1, round(width * image.width())), max(1, round(height * image.height())))
+    image = image.copy(*crop_pixels(crop, image.width(), image.height()))
     width, height = size
     return image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_Grayscale8)
 
