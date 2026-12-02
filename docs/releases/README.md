@@ -12,7 +12,6 @@
 
 ## 待发布草稿
 
-- [比赛二路同步 2.2](RELEASE-match-sync-v2.2.md)
 
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
 
@@ -23,6 +22,7 @@
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
+| 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
 | 比赛二路同步 | [2.1](RELEASE-match-sync-v2.1.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.1) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |

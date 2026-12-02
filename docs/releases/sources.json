@@ -6,11 +6,29 @@
     {
       "tag": "match-sync-v2.2",
       "file": "RELEASE-match-sync-v2.2.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "last_edit_verified": false,
-      "base_commit": "fd00ef1b8bd3c3ea5df08fb442cedf808950d221",
-      "sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29",
+      "release_id": 466561480,
+      "release_updated_at": "2026-12-02T16:06:22Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2",
+      "raw_body_sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29",
+      "release_name": "比赛二路同步 2.2",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-02T16:03:57Z",
+      "release_published_at": "2026-12-02T16:06:22Z",
+      "source_commit": "8bb00e5b2833ca808f6e3485ff9e790e2c61eb17",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 823000755,
+          "name": "match_sync-2.2.zip",
+          "size": 19313272,
+          "sha256": "6a36901a332e3a28e79cb52025b274b86fcf2d3e94b237d70ebb3fc2ccdbe26c",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.2/match_sync-2.2.zip"
+        }
+      ]
     },
     {
       "tag": "live-translate-v1.1",
