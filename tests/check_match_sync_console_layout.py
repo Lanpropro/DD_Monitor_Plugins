@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 
 def check(app, host, module, output=None):
-    from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
+    from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, Qt
     from PySide6.QtGui import QDragMoveEvent
     from PySide6.QtTest import QTest
     from ddm import plugins
@@ -27,7 +27,23 @@ def check(app, host, module, output=None):
             viewer.align_room_controls()
             app.processEvents()
             empty_height = viewer.console_content_height
-            viewer.add_room('101', {'alias': 'Machine', 'audio_channel': 3})
+            reparented = set()
+
+            class ParentProbe(QObject):
+                def eventFilter(self, widget, event):
+                    if event.type() == QEvent.ParentChange and widget.children():
+                        reparented.add(widget)
+                    return False
+
+            probe = ParentProbe()
+            app.installEventFilter(probe)
+            try:
+                viewer.add_room('101', {'alias': 'Machine', 'audio_channel': 3})
+            finally:
+                app.removeEventFilter(probe)
+            row = viewer.rows['101']
+            assert row.parentWidget() is viewer.rows_layout.parentWidget()
+            assert not reparented.intersection((row, *row.control_widgets)), 'Construct populated groups under their final parent'
             viewer.add_room('202', {'alias': 'Second'})
             QTest.qWait(40)
             viewer.align_room_controls()

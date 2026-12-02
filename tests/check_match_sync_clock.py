@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 
 def check(app, host, module, output=None):
-    from PySide6.QtCore import QRectF, QSize, Qt
+    from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt
     from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QCheckBox, QWidget
@@ -167,7 +167,25 @@ def check(app, host, module, output=None):
             with patch.object(viewer, 'shifts', return_value={'1': 0., '2': 0.}), \
                     patch.object(viewer, 'live_clock', return_value=103.):
                 with patch.object(ui.ClockDialog, 'start_job') as auto_preview:
-                    async_dialog = ui.ClockDialog(viewer)
+                    reparented_lanes = []
+
+                    class LaneParentProbe(QObject):
+                        def eventFilter(self, widget, event):
+                            if (event.type() == QEvent.ParentChange and isinstance(widget, ui.ClockLane)
+                                    and hasattr(widget, 'strip')):
+                                reparented_lanes.append(widget)
+                            return False
+
+                    probe = LaneParentProbe()
+                    app.installEventFilter(probe)
+                    try:
+                        async_dialog = ui.ClockDialog(viewer)
+                    finally:
+                        app.removeEventFilter(probe)
+                    assert not reparented_lanes, 'A populated clock lane changed parent during construction'
+                    assert len(async_dialog.lanes) == 2
+                    assert all(lane.parentWidget() is async_dialog.scroll.widget()
+                               for lane in async_dialog.lanes.values())
                     async_dialog.setAttribute(Qt.WA_DontShowOnScreen)
                     async_dialog.show()
                     QTest.qWait(120)

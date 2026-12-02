@@ -110,10 +110,12 @@ class CompactStatus(QLabel):
 
 class RoomRow(QFrame):
     def __init__(self, viewer, room_id, preferences, color, *, platform=None):
-        super().__init__(viewer)
+        super().__init__(viewer.rows_layout.parentWidget())
         self.viewer = viewer
         self.room_id = room_id
         self.setObjectName("MatchSyncRoomRow")
+        self.setFrameShape(QFrame.NoFrame)
+        self.setStyleSheet(f'QFrame#MatchSyncRoomRow {{border: none; border-bottom: 1px solid {theme.BORDER_STRONG};}}')
         self.anchor = None
         self.setAcceptDrops(True)
         self.platform = platform if platform is not None else viewer.context.manager.platform_for(room_id)
@@ -322,7 +324,7 @@ class RoomRow(QFrame):
         self.buffer_warning.hide()
         self.status = CompactStatus()
         self.status.setStyleSheet(f'font-size: 12px; color: {theme.TEXT2};')
-        identity = QWidget()
+        identity = QWidget(self)
         identity_layout = QHBoxLayout(identity)
         identity_layout.setContentsMargins(0, 0, 0, 0)
         identity_layout.setSpacing(10)
@@ -366,7 +368,7 @@ class RoomRow(QFrame):
                         (self.show_chat, self.color_choice),
                         (self.offset_box, self.assist, self.clock_controls),
                         (region, self.remove_button)), 1):
-            group = QWidget()
+            group = QWidget(self)
             line = QHBoxLayout(group)
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(4)
@@ -398,8 +400,6 @@ class RoomRow(QFrame):
         layout.setSpacing(4)
         layout.setSizeConstraint(QLayout.SetMinimumSize)
         layout.addLayout(self.controls_grid)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setStyleSheet(f'QFrame#MatchSyncRoomRow {{border: none; border-bottom: 1px solid {theme.BORDER_STRONG};}}')
         self.refresh_status()
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.delay.setToolTip("单位秒；+ 延后本路，− 相对提前本路（必要时延后其他路）。画面、声音和弹幕一起移动。")
