@@ -29,11 +29,19 @@ class SourceHistory:
 
 def check(viewer, sample_type, app):
     from PySide6.QtGui import QImage
+    from plugins.match_sync import alignment_control
+    from plugins.match_sync.media import Decoder
 
+    viewer.match_settings_button.click()
+    toggle = viewer.match_settings.decorated_alignment
+    assert not toggle.isChecked() and viewer.alignment.automatic
+    viewer.match_settings.hide()
     histories = [SourceHistory(), SourceHistory()]
     for key, history in zip(('1', '2'), histories):
         viewer.add_room(key)
-        viewer.rows[key].decoder = SimpleNamespace(history=history, region_frames=[], lock=history.lock)
+        decoder = SimpleNamespace(history=history, region_frames=None, lock=history.lock)
+        decoder.set_decorated_alignment = lambda enabled, d=decoder: Decoder.set_decorated_alignment(d, enabled)
+        viewer.rows[key].decoder = decoder
     main, secondary = viewer.rows.values()
     viewer.running = True
     now = end = 100.
@@ -95,7 +103,10 @@ def check(viewer, sample_type, app):
         assert seen[-1].refined and secondary.awaiting_confirmation
         viewer.confirm_alignment('2')
         assert scan() and secondary.match_confirmed and secondary.user_confirmed
-        assert scan('different') and not seen[-1].refined
+        crops = ((0., 0., .5, 1.),) * 2
+        secondary.auto_regions = ('1', crops)
+        with patch.object(alignment_control, 'match_regions', side_effect=AssertionError('Disabled regional search')):
+            assert scan('different', region='common') and seen[-1].mismatch_end is not None
         for _ in range(5):
             assert scan(repeat=True), 'A repeated window is not new evidence'
         for mode, count in (('frozen', 101), ('different', 8), ('periodic', 101), ('cut', 101)):
@@ -116,7 +127,20 @@ def check(viewer, sample_type, app):
             admitted = scan()
         assert seen[-1].refined and secondary.match_confirmed and admitted
         # A cached shared game area takes precedence over unrelated full-frame overlays.
-        crops = ((0., 0., .5, 1.),) * 2
+        old_serial, old_epoch = viewer.analysis_serial, viewer.generation
+        applied = viewer.alignment.lags.copy()
+        admitted_before = viewer.admitted_rooms.copy()
+        viewer.alignment.candidates['2'] = (4., 1)
+        secondary.mismatch_streak = (old_epoch, end, 2)
+        secondary.large_candidate = (20., 2, now, end)
+        toggle.click()
+        assert viewer.context.setting('decorated_alignment') is True and viewer.alignment.automatic
+        assert viewer.alignment.lags == applied and viewer.admitted_rooms == admitted_before
+        assert secondary.match_confirmed and not viewer.alignment.candidates and not secondary.auto_regions[1]
+        assert secondary.mismatch_streak is None and secondary.large_candidate is None
+        calls = len(seen)
+        viewer._analysis_finished(old_serial, old_epoch, {'2': seen[-1]})
+        assert len(seen) == calls, 'A worker started before the toggle applied its result'
         secondary.auto_regions = ('1', crops)
         for _ in range(3):
             assert scan('different', region='common') and seen[-1].refined and seen[-1].regions == crops
@@ -128,6 +152,11 @@ def check(viewer, sample_type, app):
         for _ in range(3):
             assert not scan('different', 301, region='returning', buffered_ahead=10.1), 'Future region readmitted audio'
         viewer.toggle_independent('2')
+        independent = viewer.independent_shifts.copy()
+        toggle.click()
+        assert not viewer.decorated_alignment and viewer.context.setting('decorated_alignment') is False
+        assert secondary.decoder.region_frames is None and not secondary.auto_regions[1]
+        assert '2' in viewer.independent_playback and viewer.independent_shifts == independent
         for _ in range(4):
             assert scan('different') and '2' in viewer.independent_playback
         viewer.toggle_independent('2')
