@@ -589,6 +589,8 @@ class Panel(QWidget):
                 f'FFmpeg/本地翻译子进程 RSS：{label}；识别在宿主线程内运行；'
                 f'待发音频 {value["pending_pcm_bytes"]} B；过载丢弃 {value["dropped_audio_seconds"]:.2f} 秒。')
         elif value['event'] == 'caption':
+            self.processing.setText(f'识别 {value["asr_ms"]:.0f} ms')
+        elif value['event'] == 'translation':
             self.processing.setText(f'识别 {value["asr_ms"]:.0f} ms · 翻译 {value["translation_ms"]:.0f} ms')
 
     def export_metrics(self, values):

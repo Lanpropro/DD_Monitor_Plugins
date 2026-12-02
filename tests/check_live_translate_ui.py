@@ -164,7 +164,7 @@ class PanelLayoutTests(unittest.TestCase):
         panel.navigation.setValue('models')
         APP.processEvents()
         for button in (panel.recognition_details, panel.translation_details):
-            panel.scroll.verticalScrollBar().setValue(0)
+            panel.scroll.ensureWidgetVisible(button)
             APP.processEvents()
             expected = button.mapTo(panel.scroll.widget(), QPoint()).y()
             positions = []
@@ -348,7 +348,9 @@ class PanelLayoutTests(unittest.TestCase):
         panel.update_caption('こんにちは。', '你好。')
         self.assertTrue(panel.preview.translated.isVisible())
         panel.status.setText('译文未满足目标语言要求')
-        panel.update_metrics({'event': 'caption', 'asr_ms': 230, 'translation_ms': 440})
+        panel.update_metrics({'event': 'caption', 'asr_ms': 230, 'translation_ms': 0})
+        self.assertEqual(panel.processing.text(), '识别 230 ms')
+        panel.update_metrics({'event': 'translation', 'asr_ms': 230, 'translation_ms': 440})
         self.assertEqual(panel.status.text(), '译文未满足目标语言要求')
         self.assertIn('230 ms', panel.processing.text())
         self.assertIn('440 ms', panel.processing.text())

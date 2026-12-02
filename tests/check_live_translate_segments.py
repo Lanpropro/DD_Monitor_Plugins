@@ -120,12 +120,31 @@ class SpeechPipelineTests(unittest.TestCase):
 
 
 class CaptionProgressTests(unittest.TestCase):
-    def test_draft_retains_last_translation_but_cannot_overwrite_final(self):
+    def test_translation_only_updates_its_visible_final_even_during_next_draft(self):
+        state = CaptionProgress()
+        first = dict(phase='final', segment_id=1, revision=2, text='第一句', translated='')
+        update = dict(first, event='translation', translated='第一句译文')
+        self.assertEqual(state.accept(first), ('第一句', ''))
+        self.assertEqual(state.accept(dict(phase='draft', segment_id=2, revision=1, text='下句')), ())
+        self.assertEqual(state.accept(update), ('第一句', '第一句译文'))
+        self.assertIsNone(state.accept(dict(update, revision=1)))
+        state.accept(dict(first, segment_id=2))
+        self.assertIsNone(state.accept(update))
+        state.reset()
+        self.assertIsNone(state.accept(update))
+
+    def test_original_mode_displays_next_draft_without_translation(self):
+        state = CaptionProgress()
+        state.accept(dict(phase='final', segment_id=1, revision=1, text='一句'))
+        self.assertEqual(state.accept(dict(phase='draft', segment_id=2, revision=1, text='二句'),
+                                      original_only=True), ('二句 …', ''))
+
+    def test_next_source_draft_can_replace_a_completed_pair_without_its_translation(self):
         state = CaptionProgress()
         self.assertEqual(state.accept(dict(phase='final', segment_id=1, revision=2,
                                            text='原文一', translated='译文一')), ('原文一', '译文一'))
         self.assertEqual(state.accept(dict(phase='draft', segment_id=2, revision=1,
-                                           text='原文二')), ('原文二 …', '译文一'))
+                                           text='原文二')), ('原文二 …', ''))
         self.assertEqual(state.accept(dict(phase='final', segment_id=2, revision=2,
                                            text='完整原文二', translated='译文二')), ('完整原文二', '译文二'))
         for result in (dict(phase='draft', segment_id=2, revision=3, text='迟到草稿'),
@@ -138,6 +157,38 @@ class CaptionProgressTests(unittest.TestCase):
         state.accept(dict(phase='final', segment_id=9, revision=1, text='旧源', translated='旧译文'))
         state.reset()
         self.assertEqual(state.accept(dict(phase='draft', segment_id=1, revision=1, text='新源')), ('新源 …', ''))
+
+    def test_preview_withdrawal_and_final_only_update_their_own_revision(self):
+        state = CaptionProgress()
+        caption = dict(phase='final', segment_id=2, revision=2, text='今日は行くつもりはない。')
+        preview = dict(caption, event='translation_partial', translated='今天')
+        done = dict(preview, event='translation', translated='今天没打算去。')
+        state.accept(caption)
+        self.assertIsNone(state.accept(dict(preview, revision=1)))
+        self.assertEqual(state.accept(preview), (caption['text'], '今天 …'))
+        self.assertEqual(state.accept(dict(preview, translated='')), (caption['text'], ''))
+        self.assertEqual(state.accept(done), (caption['text'], '今天没打算去。'))
+        self.assertIsNone(state.accept(preview))
+        state.accept(dict(phase='draft', segment_id=3, revision=1, text='次は'))
+        self.assertEqual(state.accept(dict(phase='final', event='quality_review', segment_id=3, revision=2)),
+                         (caption['text'], '今天没打算去。'))
+        state.reset()
+        self.assertIsNone(state.accept(done))
+
+    def test_audio_gap_discards_only_unfinished_recognition(self):
+        state = CaptionProgress()
+        gap = dict(event='audio_gap')
+        draft = dict(phase='draft', segment_id=1, revision=1, text='今は')
+        state.accept(draft)
+        self.assertEqual(state.accept(gap), ('', ''))
+        final = dict(event='caption', segment_id=2, revision=2, text='行かないよ。')
+        state.accept(final)
+        state.accept(dict(final, event='translation_partial', translated='我'))
+        self.assertEqual(state.accept(gap), ())
+        done = dict(final, event='translation', translated='我不去。')
+        self.assertEqual(state.accept(done), (final['text'], done['translated']))
+        state.accept(dict(draft, segment_id=3))
+        self.assertEqual(state.accept(gap), (final['text'], done['translated']))
 
 
 if __name__ == '__main__':

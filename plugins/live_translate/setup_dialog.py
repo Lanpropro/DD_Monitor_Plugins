@@ -2,12 +2,13 @@
 from pathlib import Path
 from dataclasses import replace
 import threading
-from PySide6.QtCore import QEvent, QObject, QStandardPaths, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 from ddm.ui import HintLabel, SettingsProgressBar, TitleLabel
 from .options import Options, with_bundled_defaults
 from .panel_controls import RoundedAction
 from .runtime_setup import install_models
+from .setup_errors import DownloadFailure, failure_hint
 from .embedded_recognition import runtime_paths
 
 _jobs = set()
@@ -34,15 +35,25 @@ class SetupJob(QObject):
         self.cancelled.set()
 
     def _run(self):
+        stage = '准备本地模型'
+
+        def report(label, done, total):
+            nonlocal stage
+            stage = label.partition(' · ')[0]
+            self.progress.emit(label, done, total)
+
         try:
-            values = self.operation(self.directory, self.progress.emit, self.cancelled)
+            values = self.operation(self.directory, report, self.cancelled)
             if not self.cancelled.is_set():
+                stage = '检查模型与运行库'
                 Options(**values).validate()
                 self.completed.emit(values)
         except InterruptedError:
             self.failed.emit('已取消，可稍后重试；已完成的模型文件会复用')
+        except DownloadFailure as error:
+            self.failed.emit(str(error))
         except Exception as error:
-            self.failed.emit(f'模型准备失败（{type(error).__name__}），请检查网络、保存位置和磁盘空间后重试')
+            self.failed.emit(f'{stage}\n{failure_hint(error)}')
         finally:
             self.finished.emit()
 
@@ -77,6 +88,8 @@ class SetupDialog(QDialog):
         row.addWidget(self.browse)
         box.addLayout(row)
         self.status = HintLabel('安装插件和打开此窗口不会开始下载。')
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(self.status)
         self.progress = SettingsProgressBar(self)
         self.progress.setRange(0, 100)

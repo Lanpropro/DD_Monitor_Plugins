@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import uuid
 
 
 def _host_name():
@@ -40,8 +41,10 @@ class HostProcess:
         target = self.target.resolve()
         if not target.is_file():
             raise FileNotFoundError(target)
+        directory = target.parent / ('.live-translate-' + uuid.uuid4().hex)
         try:
-            directory = Path(tempfile.mkdtemp(prefix='.live-translate-', dir=target.parent))
+            # Windows mkdtemp may retry denied writes as name collisions.
+            directory.mkdir(mode=0o700)
         except OSError:
             directory = Path(tempfile.mkdtemp(prefix='live-translate-'))
         try:

@@ -9,7 +9,7 @@ import threading
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .protocol import HEADER, MAX_PENDING
-from .translation import TranslationSlot
+from .live_translation import LiveTranslation
 from .music_detection import MusicDetector, MUSIC_MARKER
 from .speech_pipeline import SpeechPipeline
 
@@ -211,8 +211,9 @@ class EmbeddedRecognition(QObject):
             from .recognizer_pool import acquire, release
             model_key, recognizer, decode_lock = acquire(self.options, sherpa)
             vad = create_vad(self.options, sherpa)
-            translator = TranslationSlot(self.options, self.api_key)
-            pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, translator)
+            translator = LiveTranslation(self.api_key, lambda epoch, update: self.caption.emit(self, epoch, update))
+            pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, None,
+                                      pending_seconds=lambda: self.pending_bytes / 32000)
             if self.options.music_detection:
                 detector = MusicDetector(self.options.music_model_dir, sherpa, np)
             if self._stop.is_set():
@@ -228,27 +229,42 @@ class EmbeddedRecognition(QObject):
                     self._release_frame(len(audio))
                     if not self._current_source(epoch):
                         continue
-                    active_epoch = epoch
-                    if self._consume_reset(reset):
+                    if self._consume_reset(reset) or epoch != active_epoch:
+                        if epoch != active_epoch or (detector is not None and detector.active):
+                            translator.reset()
+                            self.original.emit(self, epoch, '')
+                        else:
+                            # Completed speech still belongs to this room across a gap in the PCM.
+                            translator.clear_context()
+                            self.caption.emit(self, epoch, dict(event='audio_gap'))
                         pipeline.reset(self.options)
                         if detector is not None:
                             detector.reset()
-                        self.original.emit(self, epoch, '')
+                    active_epoch = epoch
                     waveform = np.frombuffer(audio, dtype='<i2').astype(np.float32) / 32768
                     changed = detector.feed(waveform) if detector is not None else None
                     if not self._current_source(epoch):
                         continue
                     if changed is not None:
+                        translator.reset()
                         pipeline.reset()
                         self.original.emit(self, epoch, MUSIC_MARKER if changed else '')
                     if detector is not None and detector.active:
                         continue
                     jobs = pipeline.feed(waveform)
                 for job in jobs:
-                    result = pipeline.process(job, lambda epoch=epoch: not self._stop.is_set() and self._current_source(epoch),
-                                              can_review=lambda: self.pending_bytes == 0)
+                    def current(epoch=epoch):
+                        return not self._stop.is_set() and self._current_source(epoch)
+                    result = pipeline.process(job, current, can_review=lambda: self.pending_bytes == 0)
                     if result is not None:
+                        # A result completed just before the decode returned
+                        # gets delivered before the next source caption.
+                        translator.poll()
                         self.caption.emit(self, epoch, result)
+                        if result['event'] == 'caption':
+                            skipped = translator.enqueue(result, self.options, current, epoch=epoch)
+                            if skipped is not None:
+                                self.caption.emit(self, epoch, skipped)
         except Exception as error:
             if not self._stop.is_set():
                 self.failed.emit(self, _safe_error(error))

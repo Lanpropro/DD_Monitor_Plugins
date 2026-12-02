@@ -15,6 +15,7 @@ _KANA = re.compile(r'[\u3040-\u30ff]')
 _HANGUL = re.compile(r'[\uac00-\ud7af]')
 _HAN = re.compile(r'[\u3400-\u9fff]')
 _LATIN = re.compile(r'[A-Za-z]')
+_KATAKANA_NOUN = re.compile(r'(?<![ァ-ヺー])([ァ-ヺ][ァ-ヺー]{1,11})(?=が|は|さん|ちゃん|くん|様)')
 _TRANSLATION_INTRO = re.compile(
     r'^(?:(?:当然|好的|好|可以|没问题)[，,。!！\s]*)?'
     r'(?=以下是|下面是|这是|将|把|中文|简体中文|繁体中文|日语|英语|韩语|译文如下|翻译如下)'
@@ -60,7 +61,7 @@ def repeats_context(text, source, context):
                for previous in map(_letters, context))
 
 
-def translation_matches(text, source, target_language, terms=()):
+def translation_matches(text, source, target_language, terms=(), *, allow_source_noun=False):
     """Reject clear wrong-language prose, retaining source terms conservatively.
 
     Script checks cannot identify every proper noun or distinguish Chinese from
@@ -73,6 +74,17 @@ def translation_matches(text, source, target_language, terms=()):
     if not letters:
         return bool(matched_terms(terms, source)) and bool(_letters(text))
     if target_language in ('中文', '简体中文', '繁体中文'):
+        if allow_source_noun and _KANA.search(remainder):
+            # Keep one verbatim katakana subject or addressed name inside
+            # Chinese prose. Reject kana fragments, translated clauses and
+            # kanji copied around a noun from the Japanese input.
+            for noun in _KATAKANA_NOUN.findall(source):
+                if noun in remainder and not any(original == noun for original, _ in terms):
+                    chinese = remainder.replace(noun, '', 1)
+                    han = _HAN.findall(chinese)
+                    if len(han) >= 3 and any(char not in source for char in han):
+                        remainder = chinese
+                        break
         return bool(_HAN.search(remainder)) and not (_KANA.search(remainder) or _HANGUL.search(remainder) or _LATIN.search(remainder))
     if target_language in ('日语', 'Japanese'):
         return bool(_KANA.search(remainder) or _HAN.search(remainder)) and not _HANGUL.search(remainder)
