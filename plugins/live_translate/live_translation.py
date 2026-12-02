@@ -1,6 +1,7 @@
 """One room's bounded translation queue and independently delivered captions."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from functools import partial
 from threading import Condition, Thread
 from time import monotonic
@@ -9,7 +10,7 @@ from .translation import translate
 
 
 class LiveTranslation:
-    def __init__(self, api_key, on_update=None):
+    def __init__(self, api_key, on_update=None, *, playback_position=None):
         self.api_key = api_key
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='live-translation')
         self.pending = deque()
@@ -21,6 +22,7 @@ class LiveTranslation:
         self.next_preview_at = 0.0
         self._changed = Condition()
         self._on_update = on_update
+        self._playback_position = playback_position
         self._delivery = None
         self._closed = False
 
@@ -64,12 +66,12 @@ class LiveTranslation:
         now = monotonic()
         context = tuple(text[:128] for epoch, _, text in self.recent if epoch == self.context_epoch)[-2:]
         question_evidence = tuple(text for _, when, text in self.recent if now - when <= 30)
-        operation = partial(translate, caption['text'], options, self.api_key, context=context,
+        operation = partial(translate, caption['text'], context=context,
                             question_evidence=question_evidence,
                             current=lambda: generation == self.generation and current())
         self.recent.append((self.context_epoch, now, caption['text']))
         dropped = self.pending.popleft()[0] if len(self.pending) == 2 else None
-        self.pending.append((caption, operation, options.timeout, current, epoch))
+        self.pending.append((caption, operation, options, current, epoch, now))
         self._start_next()
         if dropped is not None:
             return dict(event='translation_skipped', segment_id=dropped['segment_id'],
@@ -97,7 +99,7 @@ class LiveTranslation:
     def _poll(self):
         update = None
         if self.active is not None:
-            caption, started, timeout, current, previews, epoch = self.active
+            caption, started, timeout, current, previews, epoch, budget_source, queue_ms = self.active
             now = monotonic()
             if self.future.done() or now - started >= timeout:
                 translated, warning, details, elapsed = '', '', {}, timeout
@@ -106,13 +108,16 @@ class LiveTranslation:
                         translated, warning, details, elapsed = self.future.result()
                     except Exception:
                         warning = '翻译请求失败，当前句保留原文'
-                if elapsed >= timeout:
+                timed_out = elapsed >= timeout or details.get('timed_out', False)
+                if timed_out:
                     translated, warning = '', '翻译超过等待上限，当前句保留原文'
                 if current():
                     update = dict(event='translation', segment_id=caption['segment_id'],
                                   revision=caption['revision'], text=caption['text'], translated=translated,
                                   warning=warning, has_translation=bool(translated),
                                   translation_ms=round(elapsed * 1000, 1), asr_ms=caption['asr_ms'],
+                                  translation_budget_ms=round(timeout * 1000, 1), translation_queue_ms=queue_ms,
+                                  translation_budget_source=budget_source, translation_timed_out=timed_out,
                                   translation_attempts=details.get('attempts', 0),
                                   quality_reasons=details.get('reasons', []))
                 self.active = None
@@ -120,22 +125,45 @@ class LiveTranslation:
                 self.next_preview_at = now + 0.1
                 update = dict(event='translation_partial', segment_id=caption['segment_id'],
                               revision=caption['revision'], text=caption['text'], translated=previews.pop())
+        if update is not None and 'speech_pts' in caption:
+            update['speech_pts'] = caption['speech_pts']
+            update['caption_generation'] = caption.get('caption_generation', 0)
         self._start_next()
         if update is not None and self._on_update is not None:
             self._on_update(epoch, update)
             return None
         return update
 
+    def _budget(self, caption, options):
+        if (not options.playback_delay or options.translation_mode != 'local' or 'speech_pts' not in caption
+                or self._playback_position is None):
+            return options.timeout, 'configured'
+        if self.pending:
+            return options.timeout, 'backlog'
+        clock = self._playback_position()
+        if clock is None:
+            return options.timeout, 'configured'
+        position, source = clock
+        remaining = caption['speech_pts'] - position
+        return max(options.timeout, min(options.playback_delay, remaining)), source
+
     def _start_next(self):
         if self.active is not None or self.future is not None and not self.future.done():
             return
         while self.pending:
-            caption, operation, timeout, current, epoch = self.pending.popleft()
+            caption, operation, options, current, epoch, enqueued = self.pending.popleft()
             if current():
                 # Reset or timeout detaches this request's mailbox even if its network read finishes later.
                 previews = deque(maxlen=1)
-                operation = partial(operation, on_partial=previews.append)
+                timeout, source = self._budget(caption, options)
+                if timeout != options.timeout:
+                    options = replace(options, timeout=timeout)
                 self.next_preview_at = 0.0
-                self.active = caption, monotonic(), timeout, current, previews, epoch
+                started = monotonic()
+                operation = partial(operation, options, self.api_key, on_partial=previews.append)
+                if options.playback_delay and options.translation_mode == 'local':
+                    operation = partial(operation, request_deadline=started + timeout)
+                queue_ms = round((started - enqueued) * 1000, 1)
+                self.active = caption, started, timeout, current, previews, epoch, source, queue_ms
                 self.future = self.pool.submit(self._request, operation)
                 return

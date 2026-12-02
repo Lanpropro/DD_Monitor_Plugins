@@ -94,6 +94,18 @@ class LiveQueueTests(unittest.TestCase):
         sixth, _ = self.requests[2]
         self.assertEqual((sixth.args[0], sixth.keywords['context']), ('6', ()))
 
+    def test_translation_previews_and_final_keep_utterance_media_time(self):
+        caption = dict(text='文', segment_id=9, revision=2, asr_ms=5, speech_pts=12.375, caption_generation=3)
+        self.slot.enqueue(caption, self.options, lambda: True)
+        operation, future = self.requests[0]
+        operation.keywords['on_partial']('增量')
+        preview = self.slot.poll()
+        self.assertEqual((preview['event'], preview['speech_pts']), ('translation_partial', 12.375))
+        future.set_result(('完整译文', '', {}, .1))
+        final = self.slot.poll()
+        self.assertEqual((final['event'], final['speech_pts']), ('translation', 12.375))
+        self.assertEqual((preview['caption_generation'], final['caption_generation']), (3, 3))
+
     def test_timed_out_operation_does_not_queue_another_network_call(self):
         with patch('check_translate_plugin.live_translation.monotonic', return_value=0):
             self.enqueue(1)
@@ -111,6 +123,50 @@ class LiveQueueTests(unittest.TestCase):
             self.requests[0][1].set_result(('过期译文', '', {}, 6))
             self.assertIsNone(self.slot.poll())
             self.assertEqual(self.requests[1][0].args[0], '2')
+
+    def test_delayed_local_budget_uses_actual_remaining_lead_when_dequeued(self):
+        options = replace(self.options, playback_delay=8, timeout=1.5)
+        position = [10.]
+        self.slot._playback_position = lambda: (position[0], 'playback')
+        def enqueue(segment, pts):
+            row = dict(text=str(segment), segment_id=segment, revision=1, speech_pts=pts, asr_ms=0)
+            self.slot.enqueue(row, options, lambda: True)
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=100):
+            enqueue(1, 30)  # Startup lead can exceed the requested delay.
+            enqueue(2, 18)
+            enqueue(3, 19)
+            request, future = self.requests[0]
+            self.assertEqual((request.args[1].timeout, request.keywords['request_deadline']), (8, 108))
+        position[0] = 14
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=104):
+            future.set_result(('一', '', {}, 4))
+            self.assertEqual(self.slot.poll()['translation_budget_ms'], 8000)
+            # One more sentence is queued behind the second. Preserve its ordinary budget.
+            request, future = self.requests[1]
+            self.assertEqual(request.args[1].timeout, 1.5)
+        position[0] = 16
+        with patch('check_translate_plugin.live_translation.monotonic', return_value=106):
+            future.set_result(('', '', {}, 1.6))
+            finished = self.slot.poll()
+            self.assertEqual((finished['translation_budget_source'], finished['translation_timed_out']),
+                             ('backlog', True))
+            request, future = self.requests[2]
+            self.assertEqual((request.args[1].timeout, request.keywords['request_deadline']), (3, 109))
+            future.set_result(('三', '', {}, 1.9))
+            finished = self.slot.poll()
+            self.assertEqual((finished['translation_queue_ms'], finished['translation_budget_source'],
+                              finished['translation_timed_out']), (6000, 'playback', False))
+
+    def test_extended_budget_is_limited_to_delayed_local_mode_and_never_shortens_configured_wait(self):
+        self.slot._playback_position = lambda: (3., 'pcm')
+        row = dict(speech_pts=8.)
+        configured = replace(self.options, timeout=1.5)
+        self.assertEqual(self.slot._budget(row, configured), (1.5, 'configured'))
+        api = replace(configured, playback_delay=6, translation_mode='api')
+        self.assertEqual(self.slot._budget(row, api), (1.5, 'configured'))
+        local = replace(configured, playback_delay=6)
+        self.assertEqual(self.slot._budget(row, local), (5., 'pcm'))
+        self.assertEqual(self.slot._budget(dict(speech_pts=2.), local), (1.5, 'pcm'))
 
     def test_coalesces_preview_withdraws_and_prefers_finished_result(self):
         with patch('check_translate_plugin.live_translation.monotonic', return_value=0) as clock:
@@ -463,6 +519,25 @@ class RecognitionSetupTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_delayed_playback_clock_starts_from_pcm_then_follows_audible_position(self):
+        worker = EmbeddedRecognition(Options(playback_delay=8))
+        pcm = bytes(32000)
+        frame = HEADER.pack(len(pcm), False) + pcm
+        try:
+            with patch('check_translate_plugin.embedded_recognition.monotonic', return_value=50):
+                worker.feed(frame, first_sample=16000)
+                self.assertEqual(worker._estimated_position(), (-6., 'pcm'))
+            with patch('check_translate_plugin.embedded_recognition.monotonic', return_value=51):
+                self.assertEqual(worker._estimated_position(), (-5., 'pcm'))
+                worker.set_playback_position(1.2)
+            with patch('check_translate_plugin.embedded_recognition.monotonic', return_value=51.5):
+                worker.feed(frame, first_sample=32000)
+                self.assertEqual(worker._estimated_position(), (1.7, 'playback'))
+                worker.reset_source()
+                self.assertIsNone(worker._estimated_position())
+        finally:
+            worker.deleteLater()
+
     def test_embedded_pcm_capacity_does_not_shrink_with_small_pipe_reads(self):
         worker = EmbeddedRecognition(Options())
         try:
@@ -882,7 +957,7 @@ class LifecycleTests(unittest.TestCase):
                 detector.active = changed
             return changed
         detector.feed = feed
-        frames = iter([(b'\0\0' * 1600, False, 0)] * 3)
+        frames = iter([(b'\0\0' * 1600, False, 0, None)] * 3)
         def next_frame():
             item = next(frames, None)
             if item is None:
@@ -929,7 +1004,7 @@ class LifecycleTests(unittest.TestCase):
                 def frames():
                     if switch_source:
                         worker.reset_source()
-                    yield b'\0\0' * 1600, True, worker.source_epoch
+                    yield b'\0\0' * 1600, True, worker.source_epoch, None
                     worker._stop.set()
                     yield None
                 worker._next_frame = frames().__next__
@@ -950,6 +1025,43 @@ class LifecycleTests(unittest.TestCase):
                 detector.reset.assert_called_once()
                 worker.deleteLater()
 
+    def test_delayed_audio_clock_counts_skipped_music_and_discarded_pcm(self):
+        import numpy as np
+        from check_translate_plugin.music_detection import MUSIC_MARKER
+        worker = EmbeddedRecognition(Options(music_detection=True))
+        audio = bytes(3200)
+        frames = (0, 1600, 3200, 8000)
+        for start in frames:
+            self.assertTrue(worker.feed(HEADER.pack(len(audio), False) + audio, first_sample=start))
+        def take():
+            if worker._queue.empty():
+                worker._stop.set()
+                return None
+            return worker._queue.get_nowait()
+        worker._next_frame = take
+        transitions = iter((True, None, False, None))
+        detector = SimpleNamespace(active=False, reset=Mock())
+        def music(_pcm):
+            changed = next(transitions)
+            if changed is not None:
+                detector.active = changed
+            return changed
+        detector.feed = music
+        events = []
+        worker.caption.connect(lambda _w, _e, value: events.append(value))
+        pipeline = Mock()
+        pipeline.feed.return_value = pipeline.poll.return_value = []
+        with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
+                patch('check_translate_plugin.embedded_recognition.MusicDetector', return_value=detector), \
+                patch('check_translate_plugin.embedded_recognition.SpeechPipeline', return_value=pipeline), \
+                patch('check_translate_plugin.recognition.create_recognizer'), \
+                patch('check_translate_plugin.recognition.create_vad'):
+            worker._run()
+        self.assertEqual([(row['event'], row['speech_pts'], row.get('text')) for row in events],
+                         [('caption_reset', 0., MUSIC_MARKER), ('caption_reset', .2, ''), ('audio_gap', .5, None)])
+        self.assertEqual([call.kwargs['first_sample'] for call in pipeline.feed.call_args_list], [3200, 8000])
+        worker.deleteLater()
+
     def test_second_final_arrives_across_audio_gap_while_first_translation_is_blocked(self):
         import numpy as np
         worker = EmbeddedRecognition(Options(translation_mode='api', endpoint='http://localhost/v1', timeout=5))
@@ -965,7 +1077,7 @@ class LifecycleTests(unittest.TestCase):
             if len(finals) == 1:
                 self.assertTrue(started.wait(2))
             if len(finals) < 2:
-                return b'\0\0' * 1600, len(finals) == 1, 0
+                return b'\0\0' * 1600, len(finals) == 1, 0, None
             release.set()
             if len([event for event in events if event['event'] == 'translation']) == 2:
                 worker._stop.set()
@@ -1027,7 +1139,7 @@ class LifecycleTests(unittest.TestCase):
             return dict(event='caption', text='第一句' if job == 1 else '第二句', asr_ms=1, revision=1, segment_id=job)
         def frames():
             for _ in range(2):
-                yield bytes(1024), False, 0
+                yield bytes(1024), False, 0, None
             worker._stop.set()
             yield None
         worker._next_frame = frames().__next__

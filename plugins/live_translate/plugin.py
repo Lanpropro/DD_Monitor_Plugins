@@ -41,7 +41,7 @@ class LiveTranslate(Plugin):
         self.presentation = CaptionPresenter(context, self.sources, context.window)
         if context.window is None:
             return
-        self.session = Session(context.window)
+        self.session = Session(context.window, begin_playback=getattr(context, 'begin_caption_playback', None))
         self.group = SessionGroup(self.session, context.window)
         self.group.caption.connect(self._caption_for_tile)
         self.group.status.connect(self._status)

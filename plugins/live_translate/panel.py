@@ -153,6 +153,16 @@ class Panel(QWidget):
         self.translation_mode.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         mode_row = QHBoxLayout()
         mode_row.addWidget(self.translation_mode, 1)
+        self.playback_delay = StableSelect(self)
+        self.playback_delay.addItem('实时播放', 0)
+        for seconds in (4, 6, 8):
+            self.playback_delay.addItem(f'延后 {seconds} 秒', seconds)
+        self.playback_delay.setCurrentIndex(max(0, self.playback_delay.findData(settings.get('playback_delay', 0))))
+        self.playback_delay.setAccessibleName('字幕同步播放')
+        self.playback_delay.setToolTip('让声音和画面一起延后，按说话时间显示字幕。停止同传后恢复实时播放。')
+        self.playback_delay.setMinimumWidth(0)
+        self.playback_delay.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        mode_row.addWidget(self.playback_delay, 1)
         mode_row.addWidget(ControlSymbol('music', '音乐检测随传译自动启用'))
         form.addRow(mode_row)
 
@@ -242,7 +252,7 @@ class Panel(QWidget):
         self.timeout.setSuffix(' 秒')
         self.timeout.setValue(float(settings.get('timeout', 1.5)))
         self._row(performance, '响应等待上限', self.timeout)
-        self.timeout.parentWidget().setToolTip('超过等待上限时保留原文，避免翻译请求堆积。')
+        self.timeout.parentWidget().setToolTip('实时播放和 API 翻译按此上限等待。本地同步播放可利用开口前的剩余时间完成当前句。')
         self.translation_mode.currentIndexChanged.connect(self._mode_changed)
         self._mode_changed()
 
@@ -484,6 +494,7 @@ class Panel(QWidget):
                        local_model=self.local_model.text().strip(), local_server=self.local_server.text().strip(),
                        target_language=self.target_language.text().strip() or '简体中文',
                        threads=self.threads.value(), timeout=self.timeout.value(),
+                       playback_delay=self.playback_delay.currentData(),
                        music_detection=True,
                        music_model_dir=self.music_model_dir.text().strip(),
                        local_prompt='' if self.local_prompt.toPlainText().strip() == LOCAL_PROMPT else self.local_prompt.toPlainText().strip(),
@@ -531,6 +542,7 @@ class Panel(QWidget):
         self.stop.setEnabled(running)
         self.sources.setEnabled(not running)
         self.translation_mode.setEnabled(not running)
+        self.playback_delay.setEnabled(not running)
         self.source_language.setEnabled(not running)
         self.target_language.setEnabled(not running)
         self.glossary.setEnabled(not running)

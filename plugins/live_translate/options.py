@@ -84,6 +84,7 @@ class Options:
     api_prompt: str = ''
     glossary_language: str = ''
     glossary: tuple = ()
+    playback_delay: int = 0
 
     def files(self):
         if self.engine != 'qwen3_asr':
@@ -101,6 +102,8 @@ class Options:
         return result
 
     def validate(self):
+        if self.playback_delay not in (0, 4, 6, 8):
+            raise ValueError('请选择支持的字幕同步延时')
         validate_terms(self.glossary)
         if len(self.local_prompt) > 400 or len(self.api_prompt) > 2000:
             raise ValueError('本地提示词最多 400 字，API 提示词最多 2000 字')

@@ -4,7 +4,7 @@ import sys
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -57,6 +57,18 @@ class OnsetTests(unittest.TestCase):
         self.assertEqual(final.start, 0)
         self.assertEqual(len(final.samples), 20100)
         self.assertFalse(np.any(final.samples))
+
+    def test_media_time_excludes_asr_preroll_and_reanchors_after_resets(self):
+        samples = np.zeros(32000, np.float32)
+        with patch('recognition.recognize', return_value='こんにちは。'):
+            for origin in (0, 160000, 0):
+                self.pipeline.reset()
+                self.vad.empty.side_effect = [False, True]
+                self.vad.front = SimpleNamespace(start=8000, samples=samples[8000:])
+                final, = self.pipeline.feed(samples, first_sample=origin)
+                result = self.pipeline.process(final, lambda: True)
+                self.assertEqual(result['speech_pts'], origin / 16000 + .5)
+                self.assertEqual(result['audio_start'], .1)
 
     def test_drafts_continue_until_last_cycle_then_full_final_arrives(self):
         audio = np.arange(96000, dtype=np.float32)

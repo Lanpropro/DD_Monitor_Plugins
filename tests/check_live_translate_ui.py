@@ -78,6 +78,21 @@ class PanelLayoutTests(unittest.TestCase):
             for tile in tiles:
                 tile.deleteLater()
 
+    def test_sync_playback_is_optional_and_saved_with_the_selected_delay(self):
+        panel = self.panel
+        self.assertEqual(panel.options().playback_delay, 0)
+        panel.playback_delay.setCurrentIndex(panel.playback_delay.findData(6))
+        self.assertEqual(panel.options().playback_delay, 6)
+        panel.set_running(True)
+        self.assertFalse(panel.playback_delay.isEnabled())
+        panel.set_running(False)
+        self.assertTrue(panel.playback_delay.isEnabled())
+        restored = type(panel)({'playback_delay': 6})
+        try:
+            self.assertEqual(restored.options().playback_delay, 6)
+        finally:
+            restored.deleteLater()
+
     def test_focused_selector_ignores_wheel_without_changing_selection(self):
         panel = self.panel
         panel.resize(440, 420)

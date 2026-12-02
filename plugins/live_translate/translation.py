@@ -63,7 +63,7 @@ class TranslationSlot:
 
 
 def translate(text, options, api_key='', opener=None, context=(), *, current=None, diagnostics=None,
-              on_partial=None, question_evidence=()):
+              on_partial=None, question_evidence=(), request_deadline=None):
     review = diagnostics if diagnostics is not None else {}
     review.update(attempts=0, reasons=[])
     if not options.endpoint:
@@ -94,7 +94,7 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     if opener is None:
         opener = (urllib.request.build_opener(urllib.request.ProxyHandler({})).open
                   if options.translation_mode == 'local' else urllib.request.urlopen)
-    deadline = time.monotonic() + options.timeout
+    deadline = request_deadline if request_deadline is not None else time.monotonic() + options.timeout
     previewed = ''
 
     def active():
@@ -159,5 +159,7 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
         # URLs, response bodies and credentials are deliberately not logged.
         return '', '翻译超时或响应无效，已保留原文'
     finally:
+        if request_deadline is not None and time.monotonic() >= request_deadline:
+            review['timed_out'] = True
         if previewed:
             on_partial('')

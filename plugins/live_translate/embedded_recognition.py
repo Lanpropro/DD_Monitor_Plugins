@@ -5,6 +5,7 @@ import queue
 from pathlib import Path
 import sys
 import threading
+from time import monotonic
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
@@ -78,6 +79,8 @@ class EmbeddedRecognition(QObject):
         self._dropped = 0
         self._drop_next = False
         self._source_epoch = 0
+        self._caption_generation = 0
+        self._playback_clock = None
         self._thread = threading.Thread(target=self._run, name='live-translate-asr', daemon=True)
         self._retire_timer = QTimer(self)
         self._retire_timer.setInterval(50)
@@ -98,7 +101,7 @@ class EmbeddedRecognition(QObject):
         _recognition_workers.add(self)
         self._thread.start()
 
-    def feed(self, frame):
+    def feed(self, frame, *, first_sample=None):
         if self._stop.is_set():
             return False
         if len(frame) < HEADER.size:
@@ -109,13 +112,16 @@ class EmbeddedRecognition(QObject):
             return False
         with self._lock:
             epoch = self._source_epoch
+            if first_sample is not None and (self._playback_clock is None or self._playback_clock[2] == 'pcm'):
+                head = (first_sample + size // 2) / 16000
+                self._playback_clock = head - self.options.playback_delay, monotonic(), 'pcm'
             if self._pending + size + HEADER.size > MAX_PENDING:
                 self._dropped += size
                 self._drop_next = True
                 return False
             self._pending += size
         try:
-            self._queue.put_nowait((audio, reset, epoch))
+            self._queue.put_nowait((audio, reset, epoch, first_sample))
         except queue.Full:
             with self._lock:
                 self._pending -= size
@@ -142,6 +148,17 @@ class EmbeddedRecognition(QObject):
     def source_epoch(self):
         with self._lock:
             return self._source_epoch
+
+    def set_playback_position(self, position):
+        with self._lock:
+            self._playback_clock = position, monotonic(), 'playback'
+
+    def _estimated_position(self):
+        with self._lock:
+            if self._playback_clock is None:
+                return None
+            position, observed, source = self._playback_clock
+            return position + (monotonic() - observed), source
 
     def stop(self):
         self._stop.set()
@@ -177,6 +194,7 @@ class EmbeddedRecognition(QObject):
     def reset_source(self, *, glossary=None):
         with self._lock:
             self._source_epoch += 1
+            self._playback_clock = None
             if glossary is not None:
                 self.options = replace(self.options, glossary_language=self.options.target_language, glossary=glossary)
         self._clear_frames(reset=True)
@@ -202,6 +220,14 @@ class EmbeddedRecognition(QObject):
                 return True
             return reset
 
+    def _original_at(self, epoch, text, first_sample):
+        if first_sample is None:
+            self.original.emit(self, epoch, text)
+        else:
+            self._caption_generation += 1
+            self.caption.emit(self, epoch, dict(event='caption_reset', text=text, speech_pts=first_sample / 16000,
+                                                caption_generation=self._caption_generation))
+
     def _run(self):
         np = sherpa = recognizer = vad = translator = detector = pipeline = None
         model_key = None
@@ -211,7 +237,8 @@ class EmbeddedRecognition(QObject):
             from .recognizer_pool import acquire, release
             model_key, recognizer, decode_lock = acquire(self.options, sherpa)
             vad = create_vad(self.options, sherpa)
-            translator = LiveTranslation(self.api_key, lambda epoch, update: self.caption.emit(self, epoch, update))
+            translator = LiveTranslation(self.api_key, lambda epoch, update: self.caption.emit(self, epoch, update),
+                                         playback_position=self._estimated_position)
             pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, None,
                                       pending_seconds=lambda: self.pending_bytes / 32000)
             if self.options.music_detection:
@@ -220,23 +247,35 @@ class EmbeddedRecognition(QObject):
                 return
             self.ready.emit(self)
             active_epoch = self.source_epoch
+            expected_sample = None
             while not self._stop.is_set():
                 item = self._next_frame()
                 if item is None:
                     epoch, jobs = active_epoch, pipeline.poll()
                 else:
-                    audio, reset, epoch = item
+                    audio, reset, epoch, first_sample = item
                     self._release_frame(len(audio))
                     if not self._current_source(epoch):
                         continue
-                    if self._consume_reset(reset) or epoch != active_epoch:
+                    if first_sample is None:
+                        reset = self._consume_reset(reset)
+                    else:
+                        # Missing samples belong to this discontinuity, even when older
+                        # frames were still in the queue at the time of the drop.
+                        reset = reset or expected_sample is not None and first_sample != expected_sample
+                        expected_sample = first_sample + len(audio) // 2
+                    if reset or epoch != active_epoch:
                         if epoch != active_epoch or (detector is not None and detector.active):
                             translator.reset()
-                            self.original.emit(self, epoch, '')
+                            self._original_at(epoch, '', first_sample)
                         else:
                             # Completed speech still belongs to this room across a gap in the PCM.
                             translator.clear_context()
-                            self.caption.emit(self, epoch, dict(event='audio_gap'))
+                            gap = dict(event='audio_gap')
+                            if first_sample is not None:
+                                gap['speech_pts'] = first_sample / 16000
+                                gap['caption_generation'] = self._caption_generation
+                            self.caption.emit(self, epoch, gap)
                         pipeline.reset(self.options)
                         if detector is not None:
                             detector.reset()
@@ -248,15 +287,17 @@ class EmbeddedRecognition(QObject):
                     if changed is not None:
                         translator.reset()
                         pipeline.reset()
-                        self.original.emit(self, epoch, MUSIC_MARKER if changed else '')
+                        self._original_at(epoch, MUSIC_MARKER if changed else '', first_sample)
                     if detector is not None and detector.active:
                         continue
-                    jobs = pipeline.feed(waveform)
+                    jobs = pipeline.feed(waveform, first_sample=first_sample)
                 for job in jobs:
                     def current(epoch=epoch):
                         return not self._stop.is_set() and self._current_source(epoch)
                     result = pipeline.process(job, current, can_review=lambda: self.pending_bytes == 0)
                     if result is not None:
+                        if 'speech_pts' in result:
+                            result['caption_generation'] = self._caption_generation
                         # A result completed just before the decode returned
                         # gets delivered before the next source caption.
                         translator.poll()
