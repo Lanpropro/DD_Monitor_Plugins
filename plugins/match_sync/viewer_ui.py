@@ -217,8 +217,6 @@ def build_ui(viewer):
             viewer.canvas.flush_overlay_motion = enable_motion_coalescing()
         danmaku_settings.install(viewer, settings)
         viewer.picture.videoDanmakuChanged.connect(lambda: viewer.overlay_pending.clear())
-    viewer.panel.apply_style(settings.get("danmaku_font", ""),
-                           int(settings.get("danmaku_font_size") or 13))
     viewer.panel.set_max_blocks(int(settings.get("danmaku_max_blocks") or 3000))
     split = QSplitter(Qt.Horizontal)
     split.setOpaqueResize(False)
