@@ -11,7 +11,7 @@ from ddm.widgets import DanmakuPanel, circular_pixmap
 from .panels import ChatConnectionIcon
 from PySide6.QtGui import QCursor, QFont, QImage, QPainter, QPen, QTextCursor
 from PySide6.QtCore import QEvent, QPointF, QPropertyAnimation, QTimer, Qt
-from ddm import motion, theme
+from ddm import config, motion, theme
 
 
 class SendingDanmakuPanel(DanmakuPanel):
@@ -50,31 +50,39 @@ class SendingDanmakuPanel(DanmakuPanel):
         self._divider_resize.setSingleShot(True)
         self._divider_resize.timeout.connect(self._resize_dividers)
         self.body.viewport().installEventFilter(self)
-        self._host_font_size = None
-        self._host_font_timer = QTimer(self)
-        self._host_font_timer.timeout.connect(self._sync_host_font_size)
-        self._sync_host_font_size()
+        self._host_style = None
+        self._host_style_timer = QTimer(self)
+        self._host_style_timer.timeout.connect(self._sync_host_style)
+        self._sync_host_style()
 
     def showEvent(self, event):
-        self._sync_host_font_size()
-        if self._host_font_size is not None:
-            self._host_font_timer.start(500)
+        self._sync_host_style()
+        if self._host_style is not None:
+            self._host_style_timer.start(500)
         super().showEvent(event)
 
     def hideEvent(self, event):
-        self._host_font_timer.stop()
+        self._host_style_timer.stop()
         super().hideEvent(event)
 
-    def _sync_host_font_size(self):
+    def _sync_host_style(self):
         context = getattr(self.viewer, 'context', None)
         if context is None:
             return
         # Supported hosts do not publish settings changes. Read the live values only while visible.
         settings = getattr(context.window, 'settings', {})
+        font = str(settings.get('danmaku_font') or '')
         size = int(settings.get('danmaku_font_size') or self.BASE_FONT_SIZE)
-        if size != self._host_font_size:
-            self.apply_style(settings.get('danmaku_font', ''), size)
-            self._host_font_size = size
+        resolve_scales = getattr(config, 'danmaku_emoticon_scales', None)
+        scales = resolve_scales(settings) if resolve_scales is not None else None
+        style = font, size, scales
+        if style == self._host_style:
+            return
+        if scales is None:
+            self.apply_style(font, size)
+        else:
+            self.apply_style(font, size, emoticon_scales=scales)
+        self._host_style = style
 
     def begin_replay_section(self):
         self.flush_playback_events()
