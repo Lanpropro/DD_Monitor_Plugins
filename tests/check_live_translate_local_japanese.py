@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/live_translate'))
 from options import DEFAULT_TRANSLATION_FILE, Options
-from prompt_policy import translation_prompt, translation_source
+from prompt_policy import translation_prompt, translation_source, translation_terms
 from text_policy import translation_matches
 from translation import translate
 
@@ -16,6 +16,36 @@ from translation import translate
 class LocalJapaneseTranslationTests(unittest.TestCase):
     def setUp(self):
         self.options = Options(local_model=DEFAULT_TRANSLATION_FILE)
+
+    def test_exact_hundreds_in_the_default_model_request(self):
+        for source, expected in (
+                ('今の百倍ってことだよ。', '今の100倍ってことだよ。'),
+                ('二倍ならできるけど、百倍なんて無理。', '二倍ならできるけど、100倍なんて無理。'),
+                ('百倍。', '100倍。'),
+                ('今の二百倍ってことだよ。', '今の200倍ってことだよ。'),
+                ('九百倍になる。', '900倍になる。'),
+                ('十倍・数百倍・何百倍・1.25倍。', '十倍・数百倍・何百倍・1.25倍。'),
+                ('二千三百倍だよ。', '二千三百倍だよ。'),
+                ('百倍速の動画を見た。', '百倍速の動画を見た。')):
+            with self.subTest(source=source):
+                self.assertEqual(translation_source(self.options, source, ()), expected)
+        for change in (dict(local_prompt='按原来的写法翻译'), dict(local_model='other.gguf'),
+                       dict(translation_mode='api'), dict(target_language='英语'), dict(source_language='韩语')):
+            self.assertEqual(translation_source(replace(self.options, **change), '百倍。', ()), '百倍。')
+        self.assertEqual(translation_source(self.options, '百倍。', (), (('百倍', '一百倍'),)), '百倍。')
+
+    def test_broadcast_hint_on_a_standalone_ability_only(self):
+        for text in ('配信できるじゃできると思う。', '配信できるかな？', '配信できない。'):
+            self.assertEqual(translation_terms(self.options, text), (('配信', '播出'),))
+        for text in ('この荷物は明日配送できます。', '新曲を配信できる。', 'メールで配信できる。',
+                     '配信できるアプリを探しています。', '生配信できる。', '映画は動画配信サービスで見られます。'):
+            self.assertEqual(translation_terms(self.options, text), ())
+        self.assertEqual(translation_terms(self.options, '配信できるかな？', ('そのメールのこと。',)), ())
+        custom = replace(self.options, glossary_language='简体中文', glossary=(('配信', '推送'),))
+        self.assertEqual(translation_terms(custom, '配信できるかな？'), custom.glossary)
+        for change in (dict(local_prompt='自定义'), dict(local_model='other.gguf'), dict(translation_mode='api'),
+                       dict(source_language='韩语'), dict(target_language='英语')):
+            self.assertEqual(translation_terms(replace(self.options, **change), '配信できる。'), ())
 
     def test_only_bundled_default_uses_one_source_with_its_matching_glossary(self):
         recent = ('もう終わった話。',)

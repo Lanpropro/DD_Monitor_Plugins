@@ -32,10 +32,19 @@ _EXCESS = r'(?:すぎる|過ぎる)'
 _OTHER_STEMS = '|'.join((*_ADJECTIVE_READINGS, *_ADJECTIVE_READINGS.values(), '[一-龯々]'))
 _OTHER_EVALUATION = re.compile(r'(?:[一-龯々][ぁ-ゖ]{0,3}い|(?:' + _OTHER_STEMS + ')' + _EXCESS
                                + r')(?:です|んだ)?[よねな]*[。！!？?]*$')
+# Write exact hundreds as digits for MT. Leave estimates, larger numerals
+# and lexical compounds such as 百倍速 intact.
+_DIGITS = '一二三四五六七八九'
+_EXACT_HUNDREDS = re.compile(r'(?<![\d〇零一二三四五六七八九十百千万億兆数何幾])'
+                             r'([一二三四五六七八九]?)百倍(?=$|[ぁ-ゖ\s、。！？!?,.」』）)])')
+_BROADCAST_ABILITY = re.compile(r'配信でき(?:る|ない)(?:[ぁ-ゖ、\s]*と思(?:う|います)|かな|かも|よね|[よねか])?[。！？!?]*')
+_DISTRIBUTION_TOPIC = re.compile(r'メール|メルマガ|通知|ニュース|新曲|楽曲|映画|動画配信|配送')
 
 
-def translation_source(options, text, evidence):
-    """Keep a request for agreement interrogative for the default local MT."""
+def translation_source(options, text, evidence, terms=()):
+    """Prepare only the model input; the displayed ASR text stays verbatim."""
+    if '百倍' in text and not terms and direct_local_japanese(options):
+        text = _EXACT_HUNDREDS.sub(lambda m: f'{1 + _DIGITS.index(m[1] or "一")}00倍', text)
     if (not evidence or options.translation_mode != 'local' or options.local_prompt.strip()
             or options.source_language != '日语' or options.target_language not in ('简体中文', '繁体中文', '中文')):
         return text
@@ -81,10 +90,13 @@ def direct_local_japanese(options):
             and options.source_language == '日语' and options.target_language in ('中文', '简体中文', '繁体中文'))
 
 
-def translation_terms(options, source):
-    if options.glossary_language != options.target_language:
-        return ()
-    terms = matched_terms(options.glossary, source)
+def translation_terms(options, source, context=()):
+    terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
+    # Bare 配信できる can mean "can broadcast". 播出 does not imply a live
+    # broadcast. An explicit distribution topic or room glossary takes priority.
+    if (not terms and _BROADCAST_ABILITY.fullmatch(source) and direct_local_japanese(options)
+            and not any(_DISTRIBUTION_TOPIC.search(previous) for previous in context[-2:])):
+        return (('配信', '播出'),)
     if options.translation_mode != 'local':
         return terms
     result, size = [], 0
