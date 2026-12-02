@@ -144,14 +144,14 @@
     {
       "tag": "match-sync-v2.0.3",
       "file": "RELEASE-match-sync-v2.0.3.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "release_id": 460438005,
-      "release_updated_at": "2026-11-27T10:16:58Z",
+      "release_updated_at": "2026-11-27T10:37:24Z",
       "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.0.3",
       "last_edit_verified": true,
-      "raw_body_sha256": "f5dcc3529752b027621b108440ee75ec3a1ce9df4c67521af16bf5e9e95edfa1",
-      "sha256": "f5dcc3529752b027621b108440ee75ec3a1ce9df4c67521af16bf5e9e95edfa1",
+      "raw_body_sha256": "22ada441d0e1fc7d68209a2d528665d2be665d3cf38069787e74357780d8d282",
+      "sha256": "3408e1b46b2fbe05c185bcc71b9d1f91922ffb6d68db16bc6f4df5d3fa7c8f5b",
       "release_name": "比赛二路同步 2.0",
       "release_author": "Lanpropro",
       "plugin_author": "Lanpropro",
@@ -167,12 +167,14 @@
           "sha256": "c9cf9f6d35117003fa25c1f6c28387e5a041cfbd80b961c747f0c6117ecb52a3",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.0.3/match_sync-2.0.3.zip"
         }
-      ]
+      ],
+      "archived_at": "2026-12-02T08:45:53.491574+00:00",
+      "superseded_by": "match-sync-v2.1"
     },
     {
       "tag": "live-translate-v1.0",
       "file": "RELEASE-live-translate-v1.0.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "release_id": 459035490,
       "release_updated_at": "2026-11-26T06:25:55Z",
@@ -195,7 +197,9 @@
           "sha256": "1b8bf3d5d976bae00d9d3d20a25f4d958e5d5da5bf8be984ead4b93be1ef8dab",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/live-translate-v1.0/live_translate-1.0.zip"
         }
-      ]
+      ],
+      "archived_at": "2026-12-02T08:45:53.491574+00:00",
+      "superseded_by": "live-translate-v1.1"
     },
     {
       "tag": "live-translate-v0.1",
@@ -855,11 +859,31 @@
     {
       "tag": "m3u-live-v1.0",
       "file": "RELEASE-m3u-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "f71f7c5586d072a428d8d5e66ea9dbb6f64dc6f4",
-      "last_edit_verified": false,
-      "sha256": "cb241d3a9988feb14138f236d61d7b879a4eb8580bc176df636325ec499cd6ac"
+      "status": "archived_verified",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "39bdddcce75078f79edb5b189fa9c4d91ed8ee661b1eefabaefa768e4456d3a6",
+      "release_id": 452348556,
+      "release_updated_at": "2026-11-20T17:00:55Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0",
+      "raw_body_sha256": "f96898606914dac4d8e189a564972e2a674586b12c77ac2bc4b012c345b5120d",
+      "release_name": "IPTV Play v1.0",
+      "release_author": "Lanpropro",
+      "plugin_author": "Lanpropro",
+      "release_created_at": "2026-11-20T06:30:18Z",
+      "release_published_at": "2026-11-20T16:51:40Z",
+      "source_commit": "f6a3d6d9c7bb29dae74f0eec11722a7103691ddd",
+      "archived_at": "2026-12-02T08:45:53.491574+00:00",
+      "superseded_by": "m3u-live-v1.1",
+      "assets": [
+        {
+          "id": 770751227,
+          "name": "m3u_live-1.0.zip",
+          "size": 73591,
+          "sha256": "3a974893b5ec032cf34bd31e182721361b2018ebbeba49b5b6588eaef2892381",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.0/m3u_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "qie-live-v1.0",

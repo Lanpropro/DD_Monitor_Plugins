@@ -21,7 +21,7 @@
 
 ## 已发布 v1.0
 
-- [IPTV Play 1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0) 与 DD 监控室 CE 0.8 Hotfix 2 配套。
+- [IPTV Play 1.0](../releases/RELEASE-m3u-live-v1.0.md) 与 DD 监控室 CE 0.8 Hotfix 2 配套。
 
 ### 2026-11-20｜1.0 与通用宿主接口
 

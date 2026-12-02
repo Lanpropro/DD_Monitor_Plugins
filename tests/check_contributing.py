@@ -12,6 +12,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_superseded_stable_releases_are_archived_with_their_replacements(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        releases = {entry['tag']: entry for entry in entries}
+        index = (directory / 'README.md').read_text(encoding='utf-8')
+        online, archive = index.split('## 替代版本的核验归档', 1)
+        for old_tag, new_tag, archive_name in (
+                ('match-sync-v2.0.3', 'match-sync-v2.1', 'match_sync-2.0.3.zip'),
+                ('live-translate-v1.0', 'live-translate-v1.1', 'live_translate-1.0.zip'),
+                ('m3u-live-v1.0', 'm3u-live-v1.1', 'm3u_live-1.0.zip')):
+            with self.subTest(tag=old_tag):
+                old = releases[old_tag]
+                new = releases[new_tag]
+                self.assertEqual(old['status'], 'archived_verified')
+                self.assertEqual(old['superseded_by'], new_tag)
+                self.assertEqual(new['status'], 'online')
+                self.assertEqual([asset['name'] for asset in old['assets']], [archive_name])
+                self.assertNotIn(old['file'], online)
+                self.assertIn(new['file'], online)
+                row, = [line for line in archive.splitlines() if f'/tree/{old_tag})' in line]
+                self.assertIn(f']({old["file"]})', row)
+                self.assertIn(f']({new["file"]})', row)
+
     def test_youtube_1_0_archive_preserves_source_and_replacement(self):
         entries = json.loads((ROOT / 'docs/releases/sources.json').read_text(encoding='utf-8'))['entries']
         old = next(entry for entry in entries if entry['tag'] == 'youtube-live-v1.0')
