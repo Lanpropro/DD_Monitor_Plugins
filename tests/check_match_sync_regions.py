@@ -1,5 +1,6 @@
 """Common content can move/scale inside independent overlays; never infer time from stills."""
 import argparse
+import gc
 from importlib import import_module
 import os
 from pathlib import Path
@@ -8,8 +9,38 @@ import time
 import tempfile
 import threading
 import subprocess
+import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
+
+
+def check_region_descriptor_cache(regions, media, image):
+    from PySide6.QtGui import QImage
+
+    crop = (.1, .1, .7, .6)
+    frame = [(1., image, None)]
+    expected = media.scene_feature(image, crop, (64, 24))
+    assert regions.region_samples(frame, crop)[0].feature == expected
+    equivalent = tuple(value + 1e-8 for value in crop)
+    with patch.object(regions, 'scene_gray', side_effect=AssertionError('Pixel-equivalent crop recomputed')):
+        sample, = regions.region_samples([(2., image, None)], equivalent)
+        assert sample.time == 2. and sample.feature == expected
+
+    shifted = (crop[0] + 1 / image.width(), *crop[1:])
+    samples = regions.region_samples(frame, shifted)
+    assert samples[0].feature == media.scene_feature(image, shifted, (64, 24)) != expected
+    other = QImage(image)
+    assert other.cacheKey() == image.cacheKey()
+    with patch.object(regions, 'scene_gray', wraps=regions.scene_gray) as extract:
+        assert regions.region_samples([(1., other, None)], shifted) == samples
+        assert extract.call_count == 1, 'A different frame must start with its own slot'
+        other.fill(100)
+        changed, = regions.region_samples([(1., other, None)], shifted)
+        assert extract.call_count == 2 and changed.feature == media.scene_feature(other, shifted, (64, 24))
+    ref = weakref.ref(other)
+    del extract, other
+    gc.collect()
+    assert ref() is None, 'Discarded frames must also release their descriptor slots'
 
 
 def check_region_motion(regions, rng):
@@ -86,6 +117,7 @@ def check(module):
     located = regions.locate_regions(a, b)
     assert located is not None, 'Find corresponding gameplay despite a shifted, scaled wrapper'
     media = import_module(module.__package__ + '.media')
+    check_region_descriptor_cache(regions, media, a[0][1])
     focused, with_hashes = [], []
     for frames, crop in zip((a, b), located):
         descriptors = regions.region_samples(frames, crop)
