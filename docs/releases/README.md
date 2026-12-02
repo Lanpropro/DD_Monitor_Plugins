@@ -22,7 +22,6 @@
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | IPTV Play | [1.0](RELEASE-m3u-live-v1.0.md) | [m3u-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
-| 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0) |
 | 比赛二路同步 | [2.1](RELEASE-match-sync-v2.1.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.1) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | 国内直播平台 | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
@@ -44,6 +43,7 @@
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/live-translate-v1.0) | [1.1](RELEASE-live-translate-v1.1.md) |
 | B站稍后再看 | [1.1](RELEASE-bili-watchlater-v1.1.md) | [bili-watchlater-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.1) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
 | B站稍后再看 | [1.0](RELEASE-bili-watchlater-v1.0.md) | [bili-watchlater-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.0) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
 | 比赛二路同步 | [2.0（包版本 2.0.3）](RELEASE-match-sync-v2.0.3.md) | [match-sync-v2.0.3 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.0.3) | [2.1](RELEASE-match-sync-v2.1.md) |
