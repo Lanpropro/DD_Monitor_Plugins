@@ -17,6 +17,7 @@ class SpeechPipeline:
         self.options, self.np, self.vad = options, np, vad
         self.recognizer, self.decode_lock, self.translator = recognizer, decode_lock, translator
         self.segments = SpeechSegments(np)
+        self.vad_tail = np.empty(0, dtype=np.float32)
         self.cached = None
         self.previous = deque(maxlen=2)
 
@@ -26,6 +27,7 @@ class SpeechPipeline:
             if self.translator is not None:
                 self.translator.options = options
         self.vad.reset()
+        self.vad_tail = self.np.empty(0, dtype=self.np.float32)
         if self.translator is not None:
             self.translator.reset()
         self.segments.reset()
@@ -34,7 +36,14 @@ class SpeechPipeline:
 
     def feed(self, waveform):
         now = time.monotonic()
-        self.vad.accept_waveform(waveform)
+        self.segments.remember(waveform)
+        # Silero uses 512-sample windows at 16 kHz. Its reported endpoints
+        # also depend on the size of each push, so normalize FFmpeg pipe reads.
+        pcm = self.np.concatenate((self.vad_tail, waveform)) if len(self.vad_tail) else waveform
+        complete = len(pcm) // 512 * 512
+        for offset in range(0, complete, 512):
+            self.vad.accept_waveform(pcm[offset:offset + 512])
+        self.vad_tail = pcm[complete:].copy()
         jobs = []
         while not self.vad.empty():
             segment = self.vad.front

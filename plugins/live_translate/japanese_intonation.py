@@ -14,7 +14,7 @@ def restore_negative_question(text, samples, np, source_language):
     if source_language not in ('日语', 'Japanese') or not _NEGATIVE_END.search(text):
         return text
     # 16 kHz mono, as supplied to ASR. Analyze only the end of a finalized phrase.
-    tail = samples[-12800:]
+    tail = samples[-16000:]
     if len(tail) < 3200:
         return text
     pitch = pitch_trace(tail, np, hop=160)
@@ -27,9 +27,12 @@ def restore_negative_question(text, samples, np, source_language):
     if not len(indices):
         return text
     end = indices[-1]
-    # Don't take a rise earlier in the phrase for its ending when a substantial
-    # unvoiced sound or more than 400 ms of silence follows it.
-    if len(pitch) - end > 40 or np.any(power[end + 4:] > power.max() * .1):
+    # VAD may include half a second of room tone after the last syllable.
+    # Accept that longer tail only when it remains quiet throughout; a new
+    # syllable or a loud unvoiced sound can change the terminal contour.
+    trailing = len(pitch) - 1 - end
+    quiet_limit = .025 if trailing > 40 else .1
+    if trailing > 65 or np.any(power[end + 4:] > power.max() * quiet_limit):
         return text
     # Each hop is 10 ms. Look for a sustained glide over the last 160 ms;
     # pitch_trace reports semitones, so comparisons don't depend on voice register.

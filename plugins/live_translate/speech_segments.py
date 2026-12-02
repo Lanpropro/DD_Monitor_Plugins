@@ -1,8 +1,11 @@
 """Bounded VAD audio assembly; snapshots are drafts, only commits reach MT."""
+from collections import deque
 from dataclasses import dataclass
 
 SAMPLE_RATE = 16000
 MAX_SPEECH_SECONDS = 6.0
+ONSET_SAMPLES = int(.4 * SAMPLE_RATE)
+DRAFT_INTERVAL = 19200
 
 
 @dataclass(frozen=True)
@@ -23,17 +26,34 @@ class SpeechSegments:
         self.reset()
 
     def reset(self):
+        self.audio_history = deque()
+        self.fed = 0
         self.samples = self.np.empty(0, dtype=self.np.float32)
         self.start = self.committed_end = 0
         self.revision = 0
         self.last_draft_end = 0
         self.updated_at = None
+        self.partial_start = None
         self.segment_id += 1
+
+    def remember(self, waveform):
+        self.audio_history.append((self.fed, waveform))
+        self.fed += len(waveform)
+        # One maximum-length utterance plus its onset and one 1 s input frame.
+        oldest = self.fed - int((MAX_SPEECH_SECONDS + 1) * SAMPLE_RATE) - ONSET_SAMPLES
+        while self.audio_history and self.audio_history[0][0] + len(self.audio_history[0][1]) <= oldest:
+            self.audio_history.popleft()
 
     def _job(self, size, final, reason):
         self.revision += 1
-        job = SpeechJob(self.segment_id, self.revision, final, self.start,
-                        self.samples[:size].copy(), reason)
+        # VAD can start after a quiet initial consonant. Restore original
+        # samples up to the previous committed boundary for ASR only.
+        begin = max(self.committed_end, self.start - ONSET_SAMPLES)
+        lead = [pcm[max(0, begin - offset):self.start - offset]
+                for offset, pcm in self.audio_history
+                if offset < self.start and offset + len(pcm) > begin]
+        samples = self.np.concatenate([*lead, self.samples[:size]])
+        job = SpeechJob(self.segment_id, self.revision, final, self.start + size - len(samples), samples, reason)
         if final:
             self.start += size
             self.committed_end = self.start
@@ -72,10 +92,19 @@ class SpeechSegments:
         end = start + len(samples)
         accepted_end = self.start + len(self.samples) if len(self.samples) else self.committed_end
         forced = len(samples) >= int((MAX_SPEECH_SECONDS - 0.05) * SAMPLE_RATE)
+        # A live VAD snapshot includes still-unconfirmed trailing audio. Its
+        # finalized span can retract that tail once silence has been verified.
+        if finished and start == self.partial_start:
+            if self.start < end < accepted_end:
+                self.samples = self.samples[:end - self.start]
+                self.last_draft_end = min(self.last_draft_end, end)
+                accepted_end = end
+            self.partial_start = None
         if end <= accepted_end:
             if finished and not forced and end == accepted_end and len(self.samples) >= 19200:
                 return [self._job(len(self.samples), True, 'pause')]
             return jobs
+        self.partial_start = None if finished else start
         if len(self.samples) and start - accepted_end > SAMPLE_RATE:
             jobs.append(self._job(len(self.samples), True, 'gap'))
         if not len(self.samples):
@@ -90,8 +119,13 @@ class SpeechSegments:
             jobs.append(self._job(self._cut(), True, 'max_wait'))
         if finished and not forced and len(self.samples) >= int(1.2 * SAMPLE_RATE):
             jobs.append(self._job(len(self.samples), True, 'pause'))
-        elif not jobs and len(self.samples) and (finished or self.start + len(self.samples) - self.last_draft_end >= 19200):
-            jobs.append(self._job(len(self.samples), False, 'short_hold' if finished else 'speech'))
+        elif not jobs and len(self.samples):
+            # A long draft immediately before a mandatory final would decode
+            # almost all the same audio twice while incoming PCM backs up.
+            draft_due = self.start + len(self.samples) - self.last_draft_end >= DRAFT_INTERVAL
+            near_limit = len(self.samples) >= int(MAX_SPEECH_SECONDS * SAMPLE_RATE) - DRAFT_INTERVAL
+            if not near_limit and (finished or draft_due):
+                jobs.append(self._job(len(self.samples), False, 'short_hold' if finished else 'speech'))
         return jobs
 
     def poll(self, now):

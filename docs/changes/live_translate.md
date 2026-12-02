@@ -4,6 +4,12 @@
 
 插件 ID：`live_translate`。首个公开候选版本为 `0.1` 开发预览。
 
+## 2026-12-02 实时日语识别的语音边界
+
+参考[译声保留起音的做法](https://github.com/kayson-39/YishengTranslator-White/blob/4d82bfa160638b16cbf77e212737bc9768ba3d2c/jpsub/core/pipeline.py#L287-L292)。FFmpeg 到达的音频按 Silero 的 32 毫秒窗口切分。识别定稿保留句首前最多 400 毫秒原音，句尾取已确认的语音边界。长句接近强制切分时优先计算定稿，有界队列为暂时的解码积压保留约 4 秒容量。
+
+同一段游戏实录按四种大小输入，目标句送入识别的音频逐采样一致。原速回放把「海の上の女」恢复为「今回のショーの女」，保住了句末问号。聊天录音里，日文定稿也从「その変態」恢复为「その辺」。首轮双场回放均没有音频缺口。补回的中间对白暴露出翻译端的反问佐证会提早过期，另行复测。集成验收沿用 [PR #123](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/123)。
+
 ## 2026-12-02 本地日译中串句与漏译
 
 旧版在 75 秒聊天录音里，把电费对白译成了上一句的内容，连「只翻译当前用户消息」也显示在屏幕上。参考 [simul-subtitle 的当前句及术语处理](https://github.com/KorenKrita/simul-subtitle/blob/f96a7a6101ad7e0c0e7dcc9e443552ecf83ca3cb/core/src/main/java/io/github/korenkrita/simulsub/Translation.kt#L308-L325)，默认 1.7B 日译中逐句送译，房间术语继续参与翻译。反问仍可利用近期肯定评价，核对时支持常见形容词的汉字与假名写法。

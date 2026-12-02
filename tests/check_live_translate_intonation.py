@@ -37,6 +37,15 @@ class IntonationTests(unittest.TestCase):
         for audio in (np.zeros(1000), np.zeros(16000), waveform(12, gliding=False)):
             self.assertEqual(restore_negative_question('高くない。', audio, np, '日语'), '高くない。')
 
+    def test_long_vad_tail_is_accepted_only_if_quiet_after_the_last_syllable(self):
+        quiet = np.r_[waveform(6), np.zeros(6400)]
+        self.assertEqual(restore_negative_question('高くない。', quiet, np, '日语'), '高くない？')
+        trailing_noise = quiet.copy()
+        trailing_noise[-2000:-1600] = .15 * np.random.default_rng(0).standard_normal(400)
+        for ending in (trailing_noise, np.r_[waveform(6), np.zeros(14400)],
+                       np.r_[waveform(6), waveform(-2), np.zeros(6400)]):
+            self.assertEqual(restore_negative_question('高くない。', ending, np, '日语'), '高くない。')
+
     def test_rise_leaves_other_endings_languages_and_explicit_marks_alone(self):
         for text, language in (('良くない！', '日语'), ('良くない？', '日语'), ('良い。', '日语'),
                                ('詳しくないんだよね。', '日语'), ('行かない。', '日语'), ('良くない。', '英语')):
