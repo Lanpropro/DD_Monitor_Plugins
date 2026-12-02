@@ -166,6 +166,25 @@ def _save_delay_offsets(viewer, shifts):
     viewer.rematch_admit.clear()
 
 
+def set_decorated_alignment(viewer, enabled):
+    if enabled == viewer.decorated_alignment:
+        return
+    viewer.decorated_alignment = enabled
+    viewer.context.set_setting('decorated_alignment', enabled)
+    # Ignore the old worker's completion without resetting playback or applied lags.
+    viewer.analysis_serial += 1
+    viewer.matching = False
+    viewer.alignment.candidates.clear()
+    for row in viewer.rows.values():
+        if row.decoder is not None:
+            row.decoder.set_decorated_alignment(enabled)
+        row.auto_regions = (None, ())
+        row.mismatch_streak = row.large_candidate = None
+        row.match_failures = row.search_failures = 0
+        row.alignment_started = time.monotonic()
+        row.next_analysis = 0.
+
+
 def _automatic_changed(viewer, *_args):
     for current in viewer.rows.values():
         current.alignment_hint, current.hint_pending, current.hint_searching = None, False, False
@@ -526,9 +545,9 @@ def analyse(viewer):
             with value.decoder.history.lock:
                 details[key] = (list(getattr(value.decoder.history, "details", ()))
                                 if value.decoder.history.origin is not None else [])
-            if hasattr(value.decoder, 'region_frames'):
+            if viewer.decorated_alignment and hasattr(value.decoder, 'region_frames'):
                 with value.decoder.lock:
-                    region_frames[key] = list(value.decoder.region_frames)
+                    region_frames[key] = list(value.decoder.region_frames or ())
     known = {key: lag for key, lag in viewer.alignment.lags.items() if key not in viewer.independent_playback}
     hints = {key: viewer.rows[key].alignment_hint for key in others if viewer.rows[key].hint_searching}
     for key in hints:
@@ -543,12 +562,17 @@ def analyse(viewer):
     reacquiring_rooms = {key for key, value in viewer.rows.items() if value.needs_epoch_samples}
     reference_id = row.room_id
     cached_regions = {key: value.auto_regions[1] for key, value in viewer.rows.items()
-                      if getattr(value, 'auto_regions', (None, ()))[0] == reference_id}
+                      if getattr(value, 'auto_regions', (None, ()))[0] == reference_id} if viewer.decorated_alignment else {}
     clock, shifts = viewer.live_clock(), viewer.shifts()
     positions = {key: clock + shifts[key] for key in details}
     has_picture = viewer.canvas.frame_key is not None and not viewer.replay.active
     if has_picture:
         positions[reference_id] = viewer.canvas.frame_key
+    # A previously admitted, isolated room may have matching pictures ahead
+    # in the decoder while the audience is still watching different content.
+    playback_checks = set(tracking_rooms) if has_picture else set()
+    playback_checks.update(key for key in others if viewer.rows[key].user_confirmed
+                           and key in viewer.independent_shifts and key in viewer.rematch_admit)
     preview_rooms = set()
     for key in viewer.comparison_panel.shown_rooms if viewer.compare.isChecked() and not viewer.replay.active else ():
         canvas = viewer.comparison_panel.cards[key][2]
@@ -569,14 +593,17 @@ def analyse(viewer):
     def calculate():
         results = {}
         for key, samples in others.items():
+            mismatch_end = None
             hint_options = {'hint': hints[key]} if key in hints else {}
             reference_details = details.get(reference_id, [])
             other_details = details.get(key, [])
-            if key in tracking_rooms and has_picture:
+            if key in playback_checks:
                 reference_details = [sample for sample in reference_details if sample.time <= positions[reference_id]]
             if reference_details and other_details:
                 candidate = (refine_match(Match(known[key], .9, "跟踪已确认偏移"), reference_details, other_details)
                              if key in known else Match(None, 0, "首次匹配"))
+                if not cached_regions.get(key):
+                    mismatch_end = candidate.mismatch_end
                 if candidate.lag is None:
                     candidate = match_scenes(reference_details[::4], other_details[::4], **hint_options)
             else:
@@ -597,7 +624,7 @@ def analyse(viewer):
                 if candidate.lag is not None and peers:
                     peer = peers[0]
                     peer_details = details[peer]
-                    if key in tracking_rooms and has_picture:
+                    if key in playback_checks:
                         peer_details = [sample for sample in peer_details if sample.time <= positions[peer]]
                     check = refine_match(Match(candidate.lag - known[peer], .9, "三路一致性检查"), peer_details, other_details)
                     if check.lag is None and key not in known:
@@ -609,8 +636,13 @@ def analyse(viewer):
                             other_details[-1].time - other_details[0].time) < 4):
                 candidate = Match(None, 0, "恢复精校正需要连续至少 4 秒比赛画面，继续收集")
             if candidate.lag is None and region_frames.get(reference_id) and region_frames.get(key):
-                regional = match_regions(region_frames[reference_id], region_frames[key],
+                reference_regions = region_frames[reference_id]
+                if key in playback_checks:
+                    reference_regions = [frame for frame in reference_regions if frame[0] <= positions[reference_id]]
+                regional = match_regions(reference_regions, region_frames[key],
                                          cached_regions.get(key, ()), known.get(key), **hint_options)
+                if cached_regions.get(key):
+                    mismatch_end = regional.mismatch_end
                 if regional.lag is not None:
                     peers = [peer for peer in known if peer not in (key, reference_id)
                              and peer in confirmed_peers and region_frames.get(peer)]
@@ -621,7 +653,12 @@ def analyse(viewer):
                         if checked.lag is None or abs(checked.lag - (regional.lag - known[peer])) > .2:
                             regional = Match(None, 0, '共同区域的三路时间差尚未一致')
                     candidate = regional
-            results[key] = candidate
+            # Only the direct test of the established offset/region can vote
+            # against it. A valid alternative goes through normal admission.
+            if key not in tracking_rooms or not has_picture or key in preview_rooms or candidate.refined:
+                mismatch_end = None
+            results[key] = (replace(candidate, mismatch_end=mismatch_end)
+                            if candidate.mismatch_end != mismatch_end else candidate)
         return results
 
     def run():
@@ -654,6 +691,8 @@ def _matched(viewer, epoch, results):
         row = viewer.rows.get(room_id)
         if row is None:
             continue
+        previous_streak = row.mismatch_streak
+        row.mismatch_streak = None
         if match.regions and match.lag is not None and match.confidence >= .65:
             row.auto_regions = (viewer.alignment.reference, match.regions)
         if match.reason.startswith("匹配异常："):
@@ -720,6 +759,26 @@ def _matched(viewer, epoch, results):
             row.match_failures = 0
             row.next_analysis = time.monotonic() + 2
             row.match_text = match.reason + "；沿用已确认偏移，继续缓存播放"
+            if (match.mismatch_end is not None and room_id in viewer.admitted_rooms and not row.awaiting_confirmation
+                    and row.sync_state == "已同步" and not viewer.sync_waiting and not viewer.replay.active):
+                # Two seconds of new paired media between each of three
+                # negative checks prevents repeated scans of a cut or stall.
+                end = match.mismatch_end
+                count = 1
+                if previous_streak is not None and previous_streak[0] == epoch and end >= previous_streak[1]:
+                    _, last_end, count = previous_streak
+                    if end >= last_end + 2:
+                        count += 1
+                    else:
+                        end = last_end
+                if count >= 3:
+                    logging.getLogger(_VIEWER_LOGGER_NAME).info(
+                        "Alignment lost: slot=%s fresh_mismatches=%d paired_end=%.3f",
+                        tuple(viewer.rows).index(room_id), count, end)
+                    viewer._block_alignment(room_id, "连续复核发现两路画面不符；副路已静音")
+                    continue
+                row.mismatch_streak = (epoch, end, count)
+                row.match_text = "两路画面暂未吻合，正在复核已确认偏移"
             row.refresh_status()
             continue
         applied = viewer.alignment.accept(room_id, match)
