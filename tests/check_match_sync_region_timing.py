@@ -54,7 +54,9 @@ def main():
         delayed.append(engine.Sample(t + .092, 0, 30., feature))
 
     crops = ((0., 0., 1., 1.),) * 2
+    # These fixtures provide descriptors only and isolate the coarse/refine path.
     with patch.object(regions, 'region_samples', side_effect=lambda samples, crop: samples), \
+            patch.object(regions, 'match_region_motion', return_value=None), \
             patch.object(regions, 'locate_regions', return_value=None):
         for first, second, sign in ((reference, delayed, 1), (delayed, reference, -1)):
             actual = sign * .092

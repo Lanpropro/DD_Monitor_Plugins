@@ -2,7 +2,8 @@
 from dataclasses import replace
 
 from .engine import Match, Sample, match_scenes, refine_match, np
-from .media import fingerprint, scene_feature
+from .media import normalize_scene, scene_gray
+from .region_motion import match_region_motion
 
 try:
     import cv2
@@ -97,8 +98,19 @@ def locate_regions(reference, other):
 
 
 def region_samples(frames, crop):
-    return [Sample(stamp, *fingerprint(image, crop), scene_feature(image, crop, (64, 24)))
-            for stamp, image, _large in frames]
+    samples = []
+    # Normalize each frame independently while bounding the temporary arrays.
+    for offset in range(0, len(frames), 32):
+        chunk = frames[offset:offset + 32]
+        pixels = np.empty((len(chunk), 24, 64), dtype=np.uint8)
+        for i, (_, image, _) in enumerate(chunk):
+            gray = scene_gray(image, crop, (64, 24))
+            pixels[i] = np.frombuffer(gray.constBits(), dtype=np.uint8).reshape(24, 64)
+        centre = pixels.mean(axis=(1, 2), keepdims=True)
+        scale = np.maximum(8, pixels.std(axis=(1, 2), keepdims=True))
+        features = normalize_scene(pixels, centre, scale)
+        samples.extend(Sample(frame[0], 0, 0., feature.tobytes()) for frame, feature in zip(chunk, features))
+    return samples
 
 
 def match_regions(reference, other, regions=(), expected=None, *, hint=None):
@@ -123,4 +135,8 @@ def match_regions(reference, other, regions=(), expected=None, *, hint=None):
             candidate = refine_match(candidate, a, b, focused=True, hint=hint, verify_edges=True)
         if candidate.lag is not None and candidate.confidence >= .65:
             return replace(candidate, reason='已自动识别共同游戏区域并验证连续画面', regions=crops)
+        if cv2 is not None and hint is None:
+            verified = match_region_motion(reference, other, crops, cv2)
+            if verified is not None:
+                return verified
     return missing
