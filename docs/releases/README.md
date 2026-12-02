@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [IPTV Play 1.1](RELEASE-m3u-live-v1.1.md) · 央视清流官网链接导入与 25 路预设。
+
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
 
 - [IPTV Play 1.0](RELEASE-m3u-live-v1.0.md)，等待支持频道列表接口的宿主发布。

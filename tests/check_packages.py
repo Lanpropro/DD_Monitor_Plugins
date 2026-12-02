@@ -34,6 +34,10 @@ def main():
     tencent_release = tencent_notes.read_text(encoding="utf-8")
     assert tencent_release.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
     assert f"tencent_video_live-{tencent_version}.zip" in tencent_release
+    iptv_version = versions["m3u_live"]
+    iptv_readme = (ROOT / "plugins/m3u_live/README.md").read_text(encoding="utf-8")
+    assert iptv_readme.startswith(f"# IPTV Play v{iptv_version}\n")
+    assert f"m3u_live-{iptv_version}.zip" in iptv_readme
     watchlater_version = versions["bili_watchlater"]
     watchlater_readme = (ROOT / "plugins/bili_watchlater/README.md").read_text(encoding="utf-8")
     assert f"版本 **{watchlater_version}**" in watchlater_readme

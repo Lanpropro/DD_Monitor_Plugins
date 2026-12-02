@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from ddm import plugins as api
 
 from .branding import channel_branding
+from .cctv_sports import CLEAR_PAGES, room_id_for_cctv_page
 from .playlist import Channel, PlaylistError, http_url, read_playlist
 from .presets import PRESETS, PRESET_CHANNELS
 from .source_status import source_is_live
@@ -44,7 +45,7 @@ def _channel_id(channel):
 class PlaylistPlatform(api.Platform):
     kind = 'm3u'
     label = 'IPTV Play'
-    room_input_hint = 'M3U／M3U8 文件或链接；无扩展名的 HLS 地址前加 m3u:'
+    room_input_hint = 'M3U／M3U8 或央视清流直播页链接；无扩展名的 HLS 地址前加 m3u:'
     room_input_file_filter = '播放列表 (*.m3u *.m3u8)'
     capture_first_playback_cover = True
 
@@ -63,15 +64,19 @@ class PlaylistPlatform(api.Platform):
 
     def matches(self, room_id):
         text = str(room_id or '').strip()
-        return bool(text in PRESET_CHANNELS or CHANNEL_ID.fullmatch(text) or _input_source(text))
+        return bool(text in PRESET_CHANNELS or CHANNEL_ID.fullmatch(text)
+                    or room_id_for_cctv_page(text.strip('"')) or _input_source(text))
 
     def normalize(self, room_id):
         text = str(room_id or '').strip()
         if text in PRESET_CHANNELS or CHANNEL_ID.fullmatch(text):
             return text
+        cctv_room = room_id_for_cctv_page(text.strip('"'))
+        if cctv_room:
+            return cctv_room
         source = _input_source(text)
         if not source:
-            raise PlaylistError('请输入 M3U／M3U8 文件路径或 HTTP(S) 链接')
+            raise PlaylistError('请输入 M3U／M3U8 文件路径、播放地址或央视清流直播页链接')
         return INPUT_PREFIX + source
 
     def _channel(self, room_id):
@@ -102,6 +107,9 @@ class PlaylistPlatform(api.Platform):
                 room.update(uname=channel.name, title=channel.group, face=self._room_face(channel),
                             live_from_playback=True, import_group=channel.group)
                 room.setdefault('live_known', False)
+
+    def room_url(self, room_id):
+        return CLEAR_PAGES.get(room_id, '')
 
     def room_info(self, room_id):
         return self._room(room_id, self._channel(room_id))
