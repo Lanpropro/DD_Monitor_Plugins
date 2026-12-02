@@ -9,8 +9,8 @@
       "status": "prepared",
       "source_kind": "repository_candidate",
       "last_edit_verified": false,
-      "base_commit": "2762a890c0171a1832a45dbc03e162f979e94147",
-      "sha256": "41e9c073bf2af9cb76151ff2d72b1ddee31ddb8bd51821ad9acd7803232920bb"
+      "base_commit": "fd00ef1b8bd3c3ea5df08fb442cedf808950d221",
+      "sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29"
     },
     {
       "tag": "live-translate-v1.1",
