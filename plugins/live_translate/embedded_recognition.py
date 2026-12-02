@@ -211,7 +211,7 @@ class EmbeddedRecognition(QObject):
             from .recognizer_pool import acquire, release
             model_key, recognizer, decode_lock = acquire(self.options, sherpa)
             vad = create_vad(self.options, sherpa)
-            translator = LiveTranslation(self.api_key)
+            translator = LiveTranslation(self.api_key, lambda epoch, update: self.caption.emit(self, epoch, update))
             pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, None)
             if self.options.music_detection:
                 detector = MusicDetector(self.options.music_model_dir, sherpa, np)
@@ -220,9 +220,6 @@ class EmbeddedRecognition(QObject):
             self.ready.emit(self)
             active_epoch = self.source_epoch
             while not self._stop.is_set():
-                update = translator.poll()
-                if update is not None:
-                    self.caption.emit(self, active_epoch, update)
                 item = self._next_frame()
                 if item is None:
                     epoch, jobs = active_epoch, pipeline.poll()
@@ -259,9 +256,12 @@ class EmbeddedRecognition(QObject):
                         return not self._stop.is_set() and self._current_source(epoch)
                     result = pipeline.process(job, current, can_review=lambda: self.pending_bytes == 0)
                     if result is not None:
+                        # A result completed just before the decode returned
+                        # gets delivered before the next source caption.
+                        translator.poll()
                         self.caption.emit(self, epoch, result)
                         if result['event'] == 'caption':
-                            skipped = translator.enqueue(result, self.options, current)
+                            skipped = translator.enqueue(result, self.options, current, epoch=epoch)
                             if skipped is not None:
                                 self.caption.emit(self, epoch, skipped)
         except Exception as error:

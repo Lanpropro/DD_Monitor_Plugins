@@ -186,6 +186,71 @@ class LiveQueueTests(unittest.TestCase):
         self.assertEqual(finish_sentence(8, 65)['question_evidence'], ())
 
 
+class TranslationDeliveryTests(unittest.TestCase):
+    def test_reset_and_stop_detach_in_flight_translation_callbacks(self):
+        release, started, delivered = threading.Event(), threading.Event(), threading.Event()
+        received = []
+        def display(epoch, update):
+            received.append((epoch, update['translated']))
+            delivered.set()
+        def operation(text, *args, on_partial, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(2))
+            on_partial(text)
+            return text, ''
+        opts = Options(endpoint='http://localhost/v1', timeout=5)
+        caption = dict(text='旧', segment_id=1, revision=1, asr_ms=0)
+        with patch('check_translate_plugin.live_translation.translate', side_effect=operation):
+            slot = LiveTranslation('', display)
+            try:
+                slot.enqueue(caption, opts, lambda: True, epoch=7)
+                self.assertTrue(started.wait(2))
+                slot.reset()  # A music reset may keep the same room epoch and sentence ID.
+                slot.enqueue(dict(caption, text='新'), opts, lambda: True, epoch=7)
+                release.set()
+                self.assertTrue(delivered.wait(2))
+                self.assertTrue(all(row == (7, '新') for row in received))
+                slot.reset()
+                release.clear()
+                started.clear()
+                slot.enqueue(dict(caption, text='停止后'), opts, lambda: True, epoch=8)
+                self.assertTrue(started.wait(2))
+                slot.close()
+                count = len(received)
+                release.set()
+                slot.future.result(timeout=2)
+                self.assertEqual(len(received), count)
+            finally:
+                release.set()
+                slot.close()
+
+    def test_timeout_arrives_while_no_asr_frames_are_consumed(self):
+        release, delivered = threading.Event(), threading.Event()
+        received = []
+        def display(epoch, update):
+            received.append((epoch, update))
+            delivered.set()
+        def operation(*args, on_partial, **kwargs):
+            release.wait(2)
+            on_partial('过时')
+            return '过时', ''
+        with patch('check_translate_plugin.live_translation.translate', side_effect=operation):
+            slot = LiveTranslation('', display)
+            try:
+                slot.enqueue(dict(text='原文', segment_id=3, revision=1, asr_ms=0),
+                             Options(endpoint='http://localhost/v1', timeout=.12), lambda: True, epoch=2)
+                self.assertTrue(delivered.wait(2))
+                release.set()
+                slot.future.result(timeout=2)
+                self.assertEqual(len(received), 1)
+                epoch, update = received[0]
+                self.assertEqual((epoch, update['event'], update['translated']), (2, 'translation', ''))
+                self.assertIn('等待上限', update['warning'])
+            finally:
+                release.set()
+                slot.close()
+
+
 class ProcessGroupingTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Windows process naming only')
     def test_read_only_helper_directory_falls_back_after_one_denied_write(self):
@@ -847,7 +912,7 @@ class LifecycleTests(unittest.TestCase):
         translator.enqueue.assert_called_once()
         self.assertEqual(translator.enqueue.call_args.args[0], captions[0])
         self.assertEqual(translator.reset.call_count, 2)
-        self.assertEqual(vad.accept_waveform.call_count, 1)
+        self.assertEqual([len(call.args[0]) for call in vad.accept_waveform.call_args_list], [512] * 3)
         worker.deleteLater()
 
     def test_source_change_and_gap_during_music_still_clear_old_captions(self):
@@ -914,7 +979,8 @@ class LifecycleTests(unittest.TestCase):
         type(vad).front = unittest.mock.PropertyMock(side_effect=[
             SimpleNamespace(samples=np.zeros(24000), start=n) for n in (0, 24000)])
         worker._next_frame = frame
-        worker.caption.connect(lambda _w, _e, result: events.append(result))
+        # This test runs the ASR loop synchronously without a GUI event loop.
+        worker.caption.connect(lambda _w, _e, result: events.append(result), Qt.ConnectionType.DirectConnection)
         errors = []
         worker.failed.connect(lambda _w, message: errors.append(message))
         deadline = time.monotonic() + 6
@@ -935,6 +1001,51 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(update['translated'], '译文' + original['text'])
         finally:
             release.set()
+            worker.deleteLater()
+
+    def test_translation_stream_and_final_arrive_while_next_asr_decode_is_running(self):
+        import numpy as np
+        worker = EmbeddedRecognition(Options(endpoint='http://localhost/v1', translation_mode='api', timeout=5))
+        decoding, preview, completed = threading.Event(), threading.Event(), threading.Event()
+        received = []
+        def observe(_worker, epoch, update):
+            received.append((epoch, update['event'], update['segment_id']))
+            if update['event'] == 'translation_partial':
+                preview.set()
+            if update['event'] == 'translation':
+                completed.set()
+        def request(text, *args, on_partial, **kwargs):
+            if text == '第一句':
+                self.assertTrue(decoding.wait(2))
+                on_partial('流式')
+                self.assertTrue(preview.wait(2))
+            return '完整', ''
+        def decode(job, *args, **kwargs):
+            if job == 2:
+                decoding.set()
+                self.assertTrue(completed.wait(2), 'Translation waited for the next ASR decode')
+            return dict(event='caption', text='第一句' if job == 1 else '第二句', asr_ms=1, revision=1, segment_id=job)
+        def frames():
+            for _ in range(2):
+                yield bytes(1024), False, 0
+            worker._stop.set()
+            yield None
+        worker._next_frame = frames().__next__
+        worker.caption.connect(observe, Qt.ConnectionType.DirectConnection)
+        pipeline = Mock()
+        pipeline.feed.side_effect = [[1], [2]]
+        pipeline.process.side_effect = decode
+        pipeline.poll.return_value = []
+        try:
+            with patch('check_translate_plugin.embedded_recognition._load_runtime', return_value=(np, Mock())), \
+                    patch('check_translate_plugin.live_translation.translate', side_effect=request), \
+                    patch('check_translate_plugin.embedded_recognition.SpeechPipeline', return_value=pipeline), \
+                    patch('check_translate_plugin.recognition.create_recognizer'), \
+                    patch('check_translate_plugin.recognition.create_vad'):
+                worker._run()
+            self.assertEqual(received[:4], [(0, 'caption', 1), (0, 'translation_partial', 1),
+                                            (0, 'translation', 1), (0, 'caption', 2)])
+        finally:
             worker.deleteLater()
 
     def test_draft_final_session_order_retains_translation_and_rejects_old_source(self):
