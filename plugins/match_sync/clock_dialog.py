@@ -308,9 +308,9 @@ class ClockLane(QWidget):
                 self.frames = []
                 self.first.clear()
                 self.show_preview()
-                self.dialog.sample_token = None
-                self.status.setText('区域已保存，请重新采样')
-                self.dialog.invalidate()
+                message = '区域已保存，请重新采样'
+                self.dialog.invalidate_sample(message)
+                self.status.setText(message)
 
     def set_band(self, frames, readings, direction):
         self.frames = frames
@@ -362,6 +362,7 @@ class ClockDialog(QDialog):
         self.cancelled = threading.Event()
         self.busy = False
         self.sample_token = None
+        self.sample_error = ''
         self.proposal = None
         self.setObjectName('MatchSyncClockDialog')
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
@@ -574,14 +575,18 @@ class ClockDialog(QDialog):
         self.proposal = None
         self.apply.setEnabled(False)
 
+    def invalidate_sample(self, reason=''):
+        self.sample_token = None
+        self.sample_error = reason
+        self.invalidate()
+
     def clear_bands(self):
         for lane in self.lanes.values():
             lane.frames = []
             lane.first.clear()
             lane.show_preview()
-        self.sample_token = None
+        self.invalidate_sample()
         self.jump.setEnabled(False)
-        self.invalidate()
 
     def check_session(self):
         if not self.viewer.running:
@@ -592,19 +597,25 @@ class ClockDialog(QDialog):
             try:
                 self.validate_sample()
             except ValueError as error:
-                self.invalidate()
-                self.sample_token = None
+                self.invalidate_sample(str(error))
                 self.status.setText(str(error))
 
     def validate_sample(self):
         if self.sample_token is None:
-            raise ValueError('请先采样计时器画面')
+            raise ValueError(self.sample_error or '请先采样计时器画面')
         if session_token(self.viewer, self.sample_keys) != self.sample_token:
             raise ValueError('直播间、主画面或来源已变化，请重新采样')
         if self.selected_keys() != self.sample_keys:
             raise ValueError('参与对齐的直播间已变化，请重新采样')
+        if self.is_event_mode():
+            return
+        if self.viewer.alignment.automatic != self.sample_automatic:
+            raise ValueError('播放对齐模式已变化，请重新采样')
+        if self.sample_automatic:
+            # Offsets move the playback cursor, while the sampled media timestamps stay fixed.
+            return
         shifts = self.viewer.shifts()
-        if not self.is_event_mode() and any(abs(shifts[key] - self.sample_shifts[key]) > .05 for key in self.sample_keys):
+        if any(abs(shifts[key] - self.sample_shifts[key]) > .05 for key in self.sample_keys):
             raise ValueError('播放偏移已变化，请重新采样')
 
     def set_busy(self, busy):
@@ -628,6 +639,7 @@ class ClockDialog(QDialog):
             if not preview and not event_mode and any(self.lanes[key].region is None for key in keys):
                 raise ValueError('请先分别框选各路游戏计时器')
             clock, shifts = self.viewer.live_clock(), dict(self.viewer.shifts())
+            automatic = self.viewer.alignment.automatic
             requests = [(key, self.viewer.rows[key].decoder.history,
                          self.event_anchors.get(key, clock + shifts[key]) if event_mode else clock + shifts[key],
                          self.lanes[key].region or (0, 0, 1, 1)) for key in keys]
@@ -677,7 +689,7 @@ class ClockDialog(QDialog):
                 if error:
                     raise ValueError(error)
                 if preview:
-                    self.sample_token = None
+                    self.invalidate_sample()
                     for key, frames in bands.items():
                         self.lanes[key].set_preview(frames[-1])
                     self.status.setText('已标记位置，可框选区域并点击「赛事取帧」' if event_mode
@@ -686,7 +698,9 @@ class ClockDialog(QDialog):
                         self.start_job(preview=False)
                 else:
                     self.sample_token, self.sample_keys = token, keys
+                    self.sample_error = ''
                     self.sample_shifts = shifts
+                    self.sample_automatic = automatic
                     self.anchors = {key: anchor for key, _history, anchor, _region in requests}
                     for key, frames in bands.items():
                         self.lanes[key].set_band(frames, readings.get(key, [None] * len(frames)), self.mode.currentData())
@@ -738,8 +752,14 @@ class ClockDialog(QDialog):
             self.validate_sample()
             if self.proposal is None:
                 return
-            apply_offsets(self.viewer, self.proposal, self.reviewed_readings, event=self.is_event_mode())
-            if self.is_event_mode():
+            event_mode = self.is_event_mode()
+            desired = self.proposal
+            if not event_mode and self.sample_automatic:
+                # Keep the main playback position and carry over the measured relative offsets.
+                adjustment = self.viewer.shifts()[self.reference] - desired[self.reference]
+                desired = {key: value + adjustment for key, value in desired.items()}
+            apply_offsets(self.viewer, desired, self.reviewed_readings, event=event_mode)
+            if event_mode:
                 self.viewer.clock_recovery.cancel()
             else:
                 self.viewer.clock_recovery.arm(self.reviewed_readings,
