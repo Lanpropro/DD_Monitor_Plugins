@@ -27,7 +27,6 @@
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
 | 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
-| 比赛二路同步 | [2.1](RELEASE-match-sync-v2.1.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.1) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
@@ -47,6 +46,7 @@
 | 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/live-translate-v1.0) | [1.1](RELEASE-live-translate-v1.1.md) |
 | B站稍后再看 | [1.1](RELEASE-bili-watchlater-v1.1.md) | [bili-watchlater-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.1) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
 | B站稍后再看 | [1.0](RELEASE-bili-watchlater-v1.0.md) | [bili-watchlater-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.0) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
+| 比赛二路同步 | [2.1](RELEASE-match-sync-v2.1.md) | [match-sync-v2.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.1) | [2.2](RELEASE-match-sync-v2.2.md) |
 | 比赛二路同步 | [2.0（包版本 2.0.3）](RELEASE-match-sync-v2.0.3.md) | [match-sync-v2.0.3 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.0.3) | [2.1](RELEASE-match-sync-v2.1.md) |
 | 比赛二路同步 | [2.0 Pre-release 1](RELEASE-match-sync-v2.0-pre.1.md) | [match-sync-v2.0-pre.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.0-pre.1) | [2.0 正式版](RELEASE-match-sync-v2.0.3.md) |
 | 比赛二路同步 | [2.0 Pre-release 2](RELEASE-match-sync-v2.0.2.md) | [match-sync-v2.0.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.0.2) | [2.0 正式版](RELEASE-match-sync-v2.0.3.md) |
