@@ -27,7 +27,7 @@ from .glossary import room_terms
 class LiveTranslate(Plugin):
     name = '实时翻译'
     description = '本地识别直播音轨，显示原文与翻译字幕'
-    version = '0.1'
+    version = '1.1'
 
     def __init__(self):
         super().__init__()
@@ -52,7 +52,10 @@ class LiveTranslate(Plugin):
         entry = self.entry = QToolButton(context.window)
         self.action = QAction(self.name, context.window)
         self.action.setCheckable(True)
-        self.action.setIcon(QIcon(os.path.join(os.path.dirname(__file__), 'translate.svg')))
+        icon = QIcon(os.path.join(os.path.dirname(__file__), 'translate.svg'))
+        if icon.isNull():
+            icon = QIcon(os.path.join(os.path.dirname(__file__), 'store-icon.png'))
+        self.action.setIcon(icon)
         entry.setDefaultAction(self.action)
         entry.setToolTip('为所选直播间开启本地识别与翻译字幕')
         self.action.triggered.connect(self.toggle_panel)

@@ -1,7 +1,7 @@
 {
   "id": "live_translate",
   "name": "实时翻译",
-  "version": "1.0",
+  "version": "1.1",
   "icon": "store-icon.png",
   "description": "从选定直播间提取音轨，本地识别并显示双语字幕，支持本地或在线兼容翻译接口。",
   "author": "Lanpropro",

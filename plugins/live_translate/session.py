@@ -112,6 +112,7 @@ class Session(QObject):
         self._tail = b''
         self._audio_diagnostics = AudioDiagnostics()
         self._caption_progress.reset()
+        self.caption.emit('', '')
         if old_relay is not None:
             old_relay.stop()
         self._record({'event': 'audio_transport', 'relayed': relay is not None,
@@ -196,13 +197,22 @@ class Session(QObject):
     def _recognition_caption(self, worker, epoch, result):
         if self.worker is not worker or worker.source_epoch != epoch:
             return
-        value = self._caption_progress.accept(result)
+        if result.get('event') == 'translation_skipped':
+            self._record(result)
+            return
+        original_only = self._options is not None and self._options.translation_mode == 'original'
+        value = self._caption_progress.accept(result, original_only=original_only)
+        if result.get('event') in ('translation_partial', 'audio_gap'):
+            if value:
+                self.caption.emit(*value)
+            return
+        if value is not None or result.get('event') == 'translation':
+            self._record({key: val for key, val in result.items()
+                          if key not in ('text', 'translated', 'warning')})
         if value is None:
             return
         if value:
             self.caption.emit(*value)
-        self._record({key: value for key, value in result.items()
-                      if key not in ('text', 'translated', 'warning')})
         self.status.emit(result.get('warning') or ('正在听取后续语句…' if result.get('phase') == 'draft' else '传译中'))
 
     def _recognition_failed(self, worker, message):

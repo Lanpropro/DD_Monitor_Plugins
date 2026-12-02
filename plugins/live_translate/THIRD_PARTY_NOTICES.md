@@ -1,6 +1,6 @@
 # 运行库、模型与参考来源
 
-插件原创代码沿用仓库根 LICENSE。商店包 `live_translate-1.0.zip` 包含插件源码、图标、许可和准备脚本。权重与运行库在用户确认后从上游源下载。
+插件原创代码沿用仓库根 LICENSE。安装包包含插件源码、图标、许可和准备脚本。权重与运行库在用户确认后从固定来源下载并校验。
 
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)：Apache-2.0；图形准备使用官方 PyPI 的 [sherpa-onnx 1.13.8](https://pypi.org/project/sherpa-onnx/1.13.8/) 及 [sherpa-onnx-core 1.13.8](https://pypi.org/project/sherpa-onnx-core/1.13.8/) Windows x64 包，校验固定 SHA256，保留包内许可。
 - [NumPy 2.5.4](https://pypi.org/project/numpy/2.5.4/)：BSD-3-Clause，Windows wheel 中附带依赖的许可按其包内声明；图形准备使用 CPython 3.12 x64 官方 wheel，保留许可文件。
