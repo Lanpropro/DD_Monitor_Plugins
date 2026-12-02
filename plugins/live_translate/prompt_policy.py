@@ -1,24 +1,102 @@
 """Editable translation templates; output language validation remains separate."""
+import re
+from pathlib import Path
+
 try:
     from .glossary import matched_terms
+    from .options import DEFAULT_TRANSLATION_FILE
 except ImportError:
     from glossary import matched_terms
+    from options import DEFAULT_TRANSLATION_FILE
 
 LOCAL_PROMPT = '将{source_language}翻译成{target_language}，只输出译文。/no_think'
+CONTEXT_RULE = '只翻译当前用户消息。'
 API_PROMPT = ('把用户提供的{source_language}原文准确翻译成{target_language}。'
               '只输出{target_language}译文，不要解释、前缀、说话者标签或直播状态提示。'
               '保留原意、否定、疑问和语气，不添加原文没有的内容。'
               '普通词句必须翻译；只有人名、游戏名等专有名词可以保留原文，必要时用引号括起。/no_think')
+
+# In conversation, a negative adjective question may ask the listener to agree
+# with a positive evaluation. Require both its scope and that prior evaluation.
+_ADJECTIVE_READINGS = {'可愛': 'かわい', '面白': 'おもしろ', '難し': 'むずかし', '大き': 'おおき'}
+_BOTH_QUESTION = re.compile(r'(?:どっちも|どちらも|両方とも)([一-龯々]{1,3}[ぁ-ゖ]{0,3}|'
+                            + '|'.join(_ADJECTIVE_READINGS.values()) + r')くない[？?]$')
+_QUOTE = re.compile(r'[「」『』“”"（）()]')
+_NEGATIVE_CUE = re.compile(r'全然|全く|まったく|少しも|ちっとも|決して|一切|あまり|あんまり|さほど|別に|大して')
+_DISAGREEMENT = re.compile(r'いや[、。]|そう(?:は)?思わない|そう(?:じゃ|では)ない|それは(?:違う|ちがう)')
+_TOPIC_CHANGE = re.compile(r'ところで|そういえば|それより|話(?:は|が|を)?(?:変|かわ)|別の話|別件|次の話|次は|今度は')
+_NEGATIVE_END = re.compile(r'(?:ない|なかった|ません|違う|ちがう)(?:んだ|です)?[よねな]*[。！!？?]*$')
+_EXCESS = r'(?:すぎる|過ぎる)'
+# Only recognise unambiguous adjective stems here: 時が過ぎる describes
+# passing time and a malformed 難しいすぎる is not reliable contrary evidence.
+_OTHER_STEMS = '|'.join((*_ADJECTIVE_READINGS, *_ADJECTIVE_READINGS.values(), '[一-龯々]'))
+_OTHER_EVALUATION = re.compile(r'(?:[一-龯々][ぁ-ゖ]{0,3}い|(?:' + _OTHER_STEMS + ')' + _EXCESS
+                               + r')(?:です|んだ)?[よねな]*[。！!？?]*$')
+# Write exact hundreds as digits for MT. Leave estimates, larger numerals
+# and lexical compounds such as 百倍速 intact.
+_DIGITS = '一二三四五六七八九'
+_EXACT_HUNDREDS = re.compile(r'(?<![\d〇零一二三四五六七八九十百千万億兆数何幾])'
+                             r'([一二三四五六七八九]?)百倍(?=$|[ぁ-ゖ\s、。！？!?,.」』）)])')
+_BROADCAST_ABILITY = re.compile(r'配信でき(?:る|ない)(?:[ぁ-ゖ、\s]*と思(?:う|います)|かな|かも|よね|[よねか])?[。！？!?]*')
+_DISTRIBUTION_TOPIC = re.compile(r'メール|メルマガ|通知|ニュース|新曲|楽曲|映画|動画配信|配送')
+
+
+def translation_source(options, text, evidence, terms=()):
+    """Prepare only the model input; the displayed ASR text stays verbatim."""
+    if '百倍' in text and not terms and direct_local_japanese(options):
+        text = _EXACT_HUNDREDS.sub(lambda m: f'{1 + _DIGITS.index(m[1] or "一")}00倍', text)
+    if (not evidence or options.translation_mode != 'local' or options.local_prompt.strip()
+            or options.source_language != '日语' or options.target_language not in ('简体中文', '繁体中文', '中文')):
+        return text
+    match = _BOTH_QUESTION.search(text)
+    if (not match or _QUOTE.search(text) or _NEGATIVE_CUE.search(text)
+            or _DISAGREEMENT.search(text) or _TOPIC_CHANGE.search(text)):
+        return text
+    stem = match[1]
+    if stem.endswith(('な', 'た')):  # できなくない, 買いたくない
+        return text
+    spellings = next(((kanji, kana) for kanji, kana in _ADJECTIVE_READINGS.items()
+                      if stem in (kanji, kana)), (stem,))
+    predicate = re.compile('|'.join(map(re.escape, spellings)))
+    positive_end = re.compile('(?:' + predicate.pattern + ')(?:い|' + _EXCESS
+                              + r')(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
+    for distance, previous in enumerate(reversed(evidence[-3:])):
+        for sentence in reversed(re.findall(r'[^。！？!?]+[。！？!?]*', previous)):
+            if _DISAGREEMENT.search(sentence) or _TOPIC_CHANGE.search(sentence) or _NEGATIVE_END.search(sentence):
+                return text
+            if not predicate.search(sentence):
+                if _OTHER_EVALUATION.search(sentence):
+                    return text
+                continue
+            # A third-back assessment is weaker: use it only when the speaker
+            # stated the quality itself, without naming a different subject.
+            positive = positive_end.fullmatch(sentence.strip()) if distance == 2 else positive_end.search(sentence)
+            if positive and not (_QUOTE.search(previous) or _NEGATIVE_CUE.search(sentence) or 'だけ' in sentence):
+                return text[:match.start()] + '両方とも' + stem + 'いよね？'
+            return text
+    return text
 
 
 def local_context(context):
     return tuple(' '.join(text.split())[:80] for text in context[-2:] if text.strip())
 
 
-def translation_terms(options, source):
-    if options.glossary_language != options.target_language:
-        return ()
-    terms = matched_terms(options.glossary, source)
+def direct_local_japanese(options):
+    # The bundled small model can translate an earlier sentence even when the
+    # system message explicitly labels it as context. Keep its glossary and
+    # separate agreement evidence, but give it just one sentence to translate.
+    return (options.translation_mode == 'local' and not options.local_prompt.strip()
+            and Path(options.local_model).name.casefold() == DEFAULT_TRANSLATION_FILE.casefold()
+            and options.source_language == '日语' and options.target_language in ('中文', '简体中文', '繁体中文'))
+
+
+def translation_terms(options, source, context=()):
+    terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
+    # Bare 配信できる can mean "can broadcast". 播出 does not imply a live
+    # broadcast. An explicit distribution topic or room glossary takes priority.
+    if (not terms and _BROADCAST_ABILITY.fullmatch(source) and direct_local_japanese(options)
+            and not any(_DISTRIBUTION_TOPIC.search(previous) for previous in context[-2:])):
+        return (('配信', '播出'),)
     if options.translation_mode != 'local':
         return terms
     result, size = [], 0
@@ -39,10 +117,10 @@ def translation_prompt(options, context=(), terms=()):
     if terms:
         prompt += '\n术语（仅匹配原文时采用）：\n' + '\n'.join(' = '.join(term) for term in terms)
     if options.translation_mode == 'local':
-        background = local_context(context)
+        background = () if direct_local_japanese(options) else local_context(context)
         if background:
             prompt += '\n背景原文（仅理解指代，勿翻译、续写或回抄）：\n' + '\n'.join(background)
-            prompt += '\n只翻译当前用户消息。'
+            prompt += '\n' + CONTEXT_RULE
     elif context:
         prompt += '\n前文仅用于理解指代，不要重复翻译或输出：\n' + '\n'.join(context[-2:])
     return prompt

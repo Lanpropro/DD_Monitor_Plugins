@@ -4,7 +4,7 @@ import struct
 
 HEADER = struct.Struct('!I?')
 MAX_FRAME = 32000  # One second of 16 kHz mono signed 16-bit PCM.
-MAX_PENDING = 64000  # At most two seconds awaiting delivery to the worker.
+MAX_PENDING = 128000  # Four seconds to absorb a slow final decode; stale audio is still bounded.
 
 
 class AudioGate:

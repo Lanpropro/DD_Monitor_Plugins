@@ -18,6 +18,8 @@ from PySide6.QtGui import QImage, QPainter
 from ddm import theme
 from ddm.tile_widgets import Tile
 from ddm.video_caption import CaptionStyle, VideoCaption
+sys.path.insert(0, str(ROOT / 'plugins/live_translate'))
+from caption_progress import CaptionProgress
 
 APP = QApplication.instance() or QApplication([])
 
@@ -72,6 +74,24 @@ class CaptionSurfaceTests(unittest.TestCase):
         self.tile.setProperty('pictureInPicture', True)
         caption.sync_geometry()
         self.assertFalse(caption.isVisible())
+
+    def test_streamed_chinese_updates_the_same_visible_pair_in_the_video(self):
+        progress = CaptionProgress()
+        caption = VideoCaption(self.tile)
+        source = '今日は行くつもりはない。'
+        final = dict(event='caption', segment_id=1, revision=2, text=source)
+        preview = dict(final, event='translation_partial', translated='今天')
+        caption.set_caption(*progress.accept(final))
+        self.assertEqual(caption._texts(), [('original', source)])
+        caption.set_caption(*progress.accept(preview))
+        APP.processEvents()
+        self.assertTrue(caption.isVisible())
+        self.assertEqual(caption._texts(), [('original', source), ('translation', '今天 …')])
+        before = caption.grab().toImage()
+        caption.set_caption(*progress.accept(dict(preview, event='translation', translated='今天没打算去。')))
+        APP.processEvents()
+        self.assertEqual(caption._texts(), [('original', source), ('translation', '今天没打算去。')])
+        self.assertNotEqual(before, caption.grab().toImage())
 
     def test_background_follows_text_width_instead_of_the_whole_box(self):
         caption = VideoCaption(self.tile)
