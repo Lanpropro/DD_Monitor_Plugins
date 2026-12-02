@@ -7,7 +7,7 @@ from .canvas import Canvas
 from .floating import FloatingCrop
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegion, QShortcut
 from ddm import theme
 
@@ -92,6 +92,35 @@ def raise_floating_crops(viewer):
             child.raise_()
 
 
+class CropBarOcclusion(QObject):
+    """Supply crop masks in the coordinates of the window that owns the playback bar."""
+
+    def __init__(self, viewer):
+        super().__init__(viewer.body_split)
+        self.viewer = viewer
+        self.bar = viewer.picture.bottom
+        self.refresh = QTimer(self, singleShot=True)
+        self.refresh.timeout.connect(self.bar.sync_windowed_visibility)
+
+    @property
+    def region(self):
+        owner = self.viewer.picture.window()
+        region = QRegion()
+        for crop in self.viewer.all_floating_crops():
+            if crop.isVisible() and crop.window() is owner:
+                mask = crop.mask()
+                if mask.isEmpty():
+                    mask = QRegion(crop.rect())
+                region |= mask.translated(crop.mapTo(owner, QPoint()))
+        return region
+
+    def eventFilter(self, watched, event):
+        if (event.type() in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
+                and self.bar.windowed_overlay and not self.refresh.isActive()):
+            self.refresh.start(0)
+        return False
+
+
 def reparent_floating_crops(viewer, parent):
     for floating in viewer.all_floating_crops():
         geometry = floating.geometry()
@@ -139,6 +168,7 @@ def show_floating_crop(viewer, row, crop, frame, *, slot=0):
         # Windows gives native playback children priority over non-native siblings.
         native = viewer.workspace_crops or QApplication.platformName() == 'windows'
         floating = FloatingCrop(viewer.floating_surface(), row.label(), crop, native=native)
+        floating.installEventFilter(viewer.body_split.control_bar_occlusion)
         quick = getattr(viewer, 'quick_danmaku', None)
         if quick is not None:
             quick.watch_crop(floating)
