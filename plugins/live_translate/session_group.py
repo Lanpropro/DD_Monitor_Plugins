@@ -43,7 +43,7 @@ class SessionGroup(QObject):
         session.metrics.connect(lambda value: self._metrics(session, value))
 
     def start(self, options, key, sources, ffmpeg, *, glossaries=None):
-        options.validate()
+        self.primary.validate_options(options)
         self.stop()
         self._glossaries = glossaries or {}
         EmbeddedRecognition.ensure_available()
@@ -52,7 +52,8 @@ class SessionGroup(QObject):
             raise ValueError('请选择至少一个正在播放的直播间')
         self.samples.clear()
         for index, (tile, source) in enumerate(sources):
-            session = self.primary if index == 0 else Session(self, recognition_group=self)
+            session = self.primary if index == 0 else Session(
+                self, recognition_group=self, begin_playback=self.primary.begin_playback)
             if index:
                 self._connect(session)
             self.sessions[tile] = session

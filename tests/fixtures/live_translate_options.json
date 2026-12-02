@@ -11,6 +11,7 @@
   "target_language": "简体中文",
   "threads": 2,
   "timeout": 1.5,
+  "playback_delay": 0,
   "music_detection": false,
   "music_model_dir": "",
   "local_prompt": "",

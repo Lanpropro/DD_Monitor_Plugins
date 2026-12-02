@@ -21,6 +21,7 @@ class SpeechPipeline:
         self.cached = None
         self.previous = deque(maxlen=2)
         self.pending_seconds = pending_seconds
+        self._media_origin = None
 
     def reset(self, options=None):
         if options is not None:
@@ -32,11 +33,14 @@ class SpeechPipeline:
         if self.translator is not None:
             self.translator.reset()
         self.segments.reset()
+        self._media_origin = None
         self.cached = None
         self.previous.clear()
 
-    def feed(self, waveform):
+    def feed(self, waveform, *, first_sample=None):
         now = time.monotonic()
+        if not self.segments.fed:
+            self._media_origin = first_sample
         self.segments.remember(waveform)
         # Silero uses 512-sample windows at 16 kHz. Its reported endpoints
         # also depend on the size of each push, so normalize FFmpeg pipe reads.
@@ -139,7 +143,7 @@ class SpeechPipeline:
         if not current():
             return None
         review = getattr(self.translator, 'review', {}) if job.final and text else {}
-        return dict(event=('caption' if text else 'quality_review') if job.final else 'draft',
+        result = dict(event=('caption' if text else 'quality_review') if job.final else 'draft',
                     phase='final' if job.final else 'draft',
                     segment_id=job.segment_id, revision=job.revision, boundary=job.reason,
                     text=text, translated=translated, warning=warning if text else '识别未返回正文，已保留上一条字幕',
@@ -149,3 +153,6 @@ class SpeechPipeline:
                     translation_attempts=review.get('attempts', 0),
                     audio_start=job.start / 16000, audio_seconds=len(job.samples) / 16000,
                     asr_ms=round(asr_ms, 1), translation_ms=round((time.monotonic() - began) * 1000, 1))
+        if self._media_origin is not None:
+            result['speech_pts'] = (self._media_origin + job.start + job.onset_samples) / 16000
+        return result

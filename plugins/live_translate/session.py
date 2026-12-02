@@ -22,8 +22,10 @@ class Session(QObject):
     running = Signal(bool)
     stopping = Signal()
 
-    def __init__(self, parent=None, *, recognition_group=None):
+    def __init__(self, parent=None, *, recognition_group=None, begin_playback=None):
         super().__init__(parent)
+        self.begin_playback = begin_playback
+        self._sync = None
         self.worker = None
         self._recognition_group = recognition_group
         self.audio = None
@@ -56,8 +58,13 @@ class Session(QObject):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._memory)
 
-    def start(self, options, api_key, source, tile, ffmpeg, *, shared_translation=None):
+    def validate_options(self, options):
+        if options.playback_delay and self.begin_playback is None:
+            raise ValueError('当前宿主不支持字幕同步播放，请选择实时播放或更新宿主')
         options.validate()
+
+    def start(self, options, api_key, source, tile, ffmpeg, *, shared_translation=None):
+        self.validate_options(options)
         self.stop()
         EmbeddedRecognition.ensure_available(self._recognition_group)
         relay, arguments = self._build_source(source)
@@ -181,10 +188,25 @@ class Session(QObject):
         audio.setProgram(str(program))
         if self._ffmpeg_group.directory is not None:
             audio.setWorkingDirectory(str(self._ffmpeg_group.directory))
-        audio.setArguments(self._arguments)
+        arguments = self._arguments
+        if self._options is not None and self._options.playback_delay:
+            from .synchronized_playback import SynchronizedPlayback
+            try:
+                sync = self._sync = SynchronizedPlayback(self._options, self.begin_playback,
+                                                         self.tile, self._source,
+                                                         self.worker.set_playback_position, self)
+            except OSError:
+                self._failed(audio, '无法为字幕同步播放打开本机中继')
+                return
+            sync.caption.connect(self.caption)
+            sync.measured.connect(self._record)
+            sync.failed.connect(lambda message: self._failed(audio, message))
+            arguments = sync.arguments(arguments)
+        audio.setArguments(arguments)
         audio.start()
 
     def _restart_audio(self, *, reset_source=False):
+        self._close_sync()
         audio, self.audio = self.audio, None
         if audio is not None:
             if audio.state() != QProcess.NotRunning:
@@ -251,6 +273,13 @@ class Session(QObject):
         if result.get('event') == 'translation_skipped':
             self._record(result)
             return
+        if self._sync is not None:
+            self._sync.queue.add(result)
+            if result['event'] in ('caption', 'translation', 'quality_review'):
+                self._record({key: val for key, val in result.items()
+                              if key not in ('text', 'translated', 'warning')})
+                self.status.emit(result.get('warning') or '字幕同步播放中')
+            return
         original_only = self._options is not None and self._options.translation_mode == 'original'
         value = self._caption_progress.accept(result, original_only=original_only)
         if result.get('event') in ('translation_partial', 'audio_gap'):
@@ -285,7 +314,11 @@ class Session(QObject):
         for offset in range(0, len(data), MAX_FRAME):
             frame = self._gate.frame(data[offset:offset + MAX_FRAME], worker.pending_bytes)
             if frame is not None:
-                worker.feed(frame)
+                if self._sync is None:
+                    worker.feed(frame)
+                else:
+                    start = self._audio_diagnostics.received_bytes - len(self._tail) - len(data) + offset
+                    worker.feed(frame, first_sample=start // 2)
 
     def _read_audio_error(self, audio):
         data = bytes(audio.readAllStandardError())
@@ -345,6 +378,11 @@ class Session(QObject):
             self.stop()
             self.status.emit(message)
 
+    def _close_sync(self):
+        sync, self._sync = self._sync, None
+        if sync is not None:
+            sync.close()
+
     def stop(self):
         self._timer.stop()
         self.stopping.emit()
@@ -360,6 +398,7 @@ class Session(QObject):
         self._api_key = ''
         self._recognition_is_ready = False
         self._reset_captions()
+        self._close_sync()
         self._tail = b''
         if relay is not None:
             relay.stop()

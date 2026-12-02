@@ -32,6 +32,16 @@ APP = QApplication.instance() or QApplication([])
 
 
 class MultiRoomChecks(unittest.TestCase):
+    def test_host_without_delayed_playback_rejects_mode_before_loading_shared_model(self):
+        group = self.plugin.group
+        self.assertIsNone(group.primary.begin_playback)
+        with patch.object(LocalTranslation, 'start') as start, patch.object(Session, '_build_source') as source:
+            with self.assertRaisesRegex(ValueError, '请选择实时播放或更新宿主'):
+                group.start(Options(playback_delay=6), '', self.sources, 'ffmpeg')
+            start.assert_not_called()
+            source.assert_not_called()
+            self.assertFalse(group.is_running)
+
     def test_glossaries_reach_only_their_room_and_matching_target_language(self):
         first, second = [source for _tile, source in self.sources]
         rooms = {f'{first.platform}:{first.room_id}': {'简体中文': [['ぺこら', '佩克拉']]},
