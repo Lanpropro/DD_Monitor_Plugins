@@ -12,6 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_live_translate_1_0_archive_preserves_source_and_replacement(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        old = next(entry for entry in entries if entry['tag'] == 'live-translate-v1.0')
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], 'live-translate-v1.1')
+        self.assertEqual(old['source_commit'], 'ca971a92ede914674f08a1ed52d1732401a200be')
+        asset, = old['assets']
+        self.assertEqual(asset['sha256'], '1b8bf3d5d976bae00d9d3d20a25f4d958e5d5da5bf8be984ead4b93be1ef8dab')
+        changes = (ROOT / 'docs/changes/live_translate.md').read_text(encoding='utf-8')
+        self.assertNotIn(old['release_url'], changes)
+        self.assertIn('/tree/live-translate-v1.0)', changes)
+
     def test_release_completion_checks_development_and_published_plugin_versions(self):
         source = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
         completion = source.split('### 发布完成与本机同步', 1)[1]
