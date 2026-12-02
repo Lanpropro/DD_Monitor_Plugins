@@ -49,6 +49,7 @@ class LiveTranslate(Plugin):
         self.group.running.connect(self._running)
         self.group.stopping.connect(self._session_stopping)
         self.presentation.stopRequested.connect(self._stop_tile)
+        self.presentation.styleChanged.connect(self._sync_caption_modes)
         entry = self.entry = QToolButton(context.window)
         self.action = QAction(self.name, context.window)
         self.action.setCheckable(True)
@@ -175,6 +176,7 @@ class LiveTranslate(Plugin):
                         terms = room_terms(self.context.setting('glossary_rooms', {}), snapshot,
                                            session._options.target_language)
                         if session.switch_source(snapshot, glossary=terms):
+                            self._sync_caption_modes()
                             self._status('直播源已切换，正在接续传译')
                     except (ValueError, RuntimeError, OSError) as error:
                         self._status(str(error))
@@ -269,7 +271,12 @@ class LiveTranslate(Plugin):
         if self.panel is not None:
             self.panel.update_metrics(value)
 
+    def _sync_caption_modes(self):
+        for tile, session in self.group.sessions.items():
+            session.set_original_display(self.presentation.style_for(tile).mode == 'original')
+
     def _running(self, active):
+        self._sync_caption_modes()
         if self.panel is not None:
             self.panel.set_running(active)
 

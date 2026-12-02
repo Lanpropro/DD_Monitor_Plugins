@@ -30,7 +30,7 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from PySide6.QtCore import QByteArray, QEvent, QProcess, QTimer, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from ddm.plugins import StreamSource
 
@@ -1048,29 +1048,113 @@ class LifecycleTests(unittest.TestCase):
         finally:
             worker.deleteLater()
 
-    def test_draft_final_session_order_retains_translation_and_rejects_old_source(self):
+    def test_complete_translation_stays_on_tile_then_latest_pair_replaces_it(self):
         session = self.plugin.session
-        worker = session.worker = SimpleNamespace(source_epoch=2)
+        worker = session.worker = Mock(source_epoch=2)
+        tile = QWidget(self.window)
+        session.tile = weakref.ref(tile)
+        self.plugin.group.sessions[tile] = session
+        session.running.emit(True)
         values = []
-        session.caption.connect(lambda *pair: values.append(pair))
+        self.context.set_tile_caption = lambda target, ja, zh, **kwargs: values.append((target, ja, zh)) or True
+        delivered = QSignalSpy(session.caption)
         def event(phase, segment, revision, text, translated=''):
             return dict(event='caption' if phase == 'final' else 'draft', phase=phase,
                         segment_id=segment, revision=revision, text=text, translated=translated)
-        session._recognition_caption(worker, 2, event('final', 1, 1, '第一句', '译文一'))
+        first = event('final', 1, 1, '第一句')
+        session._recognition_caption(worker, 2, first)
+        session._recognition_caption(worker, 2, dict(first, event='translation_partial', translated='译'))
+        started = time.monotonic()
+        session._recognition_caption(worker, 2, dict(first, event='translation', translated='译文一'))
         session._recognition_caption(worker, 2, event('draft', 2, 1, '第二句草稿'))
-        self.assertEqual(values[-1], ('第二句草稿 …', ''))
+        self.assertEqual(values, [(tile, '第一句', ''), (tile, '第一句', '译 …'), (tile, '第一句', '译文一')])
         session._recognition_caption(worker, 2, event('final', 2, 2, '第二句', '译文二'))
         session._recognition_caption(worker, 2, event('draft', 2, 3, '迟到草稿'))
         session._recognition_caption(worker, 1, event('draft', 3, 1, '旧来源'))
-        self.assertEqual(values[-1], ('第二句', '译文二'))
-        self.assertEqual(len(values), 3)
+        self.assertEqual(values[-1], (tile, '第一句', '译文一'))
+        self.assertTrue(delivered.wait(3500))
+        self.assertGreaterEqual(time.monotonic() - started, 1.99)
+        self.assertEqual(values[-1], (tile, '第二句', '译文二'))
+        self.assertEqual(len(values), 4)
         empty = event('final', 3, 1, '')
         empty.update(event='quality_review', warning='识别未返回正文')
         session._recognition_caption(worker, 2, empty)
         session._recognition_caption(worker, 2, event('draft', 3, 2, '空结果后的迟到草稿'))
-        self.assertEqual(len(values), 3)
+        self.assertEqual(len(values), 4)
         self.assertEqual(session.samples[-1]['event'], 'quality_review')
-        session.worker = None
+
+    def test_original_display_uses_latest_japanese_during_translation(self):
+        tile = QWidget(self.window)
+        self.plugin.sources[tile] = StreamSource('room', 'https://example.com/live', platform='bilibili')
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        session.tile = weakref.ref(tile)
+        session._options = Options(translation_mode='api')
+        self.plugin.group.sessions[tile] = session
+        presentation = self.plugin.presentation
+        presentation.edited(tile, {'mode': 'original'})
+        session.running.emit(True)
+        calls = []
+        self.context.set_tile_caption = lambda target, ja, zh, **opts: calls.append((ja, opts['style']['mode'])) or True
+        def send(segment, text, *, draft=False, translated=''):
+            phase = 'draft' if draft else 'final'
+            session._recognition_caption(worker, 0, dict(event='draft' if draft else 'caption', phase=phase,
+                segment_id=segment, revision=1 if draft else 2, text=text, translated=translated))
+        send(1, '一', translated='第一')
+        send(2, '二', draft=True)
+        self.assertEqual(calls[-1], ('二 …', 'original'))
+        presentation.edited(tile, {'mode': 'both'})
+        send(2, '二。', translated='第二')
+        send(3, '三。', translated='第三')
+        send(4, '四', draft=True)
+        self.assertEqual(calls[-1], ('二。', 'both'))
+        self.plugin._caption_style_changed(replace(presentation.style, mode='original'))
+        self.assertEqual(calls[-1], ('四 …', 'original'))
+
+    def test_completed_translation_precedes_later_draft_after_reading_time(self):
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        session._reading_timer.setInterval(50)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        delivered = QSignalSpy(session.caption)
+        first = dict(event='caption', phase='final', segment_id=1, revision=1, text='いいね', translated='真好')
+        second = dict(first, segment_id=2, text='かわいい', translated='')
+        draft = dict(event='draft', phase='draft', segment_id=3, revision=1, text='それ')
+        for item in (first, second, dict(second, event='translation', translated='真可爱啊'), draft):
+            session._recognition_caption(worker, 0, item)
+        self.assertEqual(values, [('いいね', '真好')])
+        self.assertTrue(delivered.wait(1000))
+        self.assertEqual(values[-1], ('かわいい', '真可爱啊'))
+        self.assertTrue(delivered.wait(1000))
+        self.assertEqual(values[-1], ('それ …', ''))
+
+    def test_source_reset_and_stop_discard_pending_caption(self):
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        session._reading_timer.setInterval(40)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        final = dict(event='caption', segment_id=1, revision=1, text='第一句', translated='译文一')
+        draft = dict(event='draft', phase='draft', segment_id=2, revision=1, text='旧草稿')
+        for reset in ('recognition', 'switch', 'stop'):
+            session._recognition_caption(worker, 0, final)
+            session._recognition_caption(worker, 0, dict(final, segment_id=2, text='第二句', translated='译文二'))
+            session._recognition_caption(worker, 0, dict(draft, segment_id=3))
+            self.assertEqual(values[-1], ('第一句', '译文一'))
+            if reset == 'recognition':
+                session._recognition_original(worker, 0, '')
+            elif reset == 'switch':
+                session.tile = weakref.ref(self.window)
+                session._options = Options()
+                with patch.object(session, '_build_source', return_value=(None, [])):
+                    session.switch_source(StreamSource('1', 'https://example.com/new.flv'))
+            else:
+                session.stop()
+            count = len(values)
+            QTest.qWait(80)
+            self.assertEqual(len(values), count)
+            self.assertNotIn(('旧草稿 …', ''), values)
 
     def test_translation_previews_reach_the_tile_without_recording_extra_sentences(self):
         session = self.plugin.session
