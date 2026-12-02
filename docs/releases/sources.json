@@ -6,11 +6,29 @@
     {
       "tag": "live-translate-v1.1",
       "file": "RELEASE-live-translate-v1.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "5101be31aaa4f5bc04564e290a771fec4699925f",
-      "last_edit_verified": false,
-      "sha256": "30399d6a03a70c6de57d034d4ac1a96f485556852294f07110188e5e066021ba"
+      "status": "online",
+      "source_kind": "github_release",
+      "release_id": 466001309,
+      "release_updated_at": "2026-12-02T08:23:52Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1",
+      "last_edit_verified": true,
+      "raw_body_sha256": "30399d6a03a70c6de57d034d4ac1a96f485556852294f07110188e5e066021ba",
+      "sha256": "30399d6a03a70c6de57d034d4ac1a96f485556852294f07110188e5e066021ba",
+      "release_name": "实时翻译 1.1",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-02T08:21:07Z",
+      "release_published_at": "2026-12-02T08:23:52Z",
+      "source_commit": "20b6804da6a40eb67ac696627850163db3a3c740",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 821306826,
+          "name": "live_translate-1.1.zip",
+          "size": 119409,
+          "sha256": "feeb622640a7ac7949c9be5130cd875d2d035cbd8c00026de85b6dc64b682e5c",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/live-translate-v1.1/live_translate-1.1.zip"
+        }
+      ]
     },
     {
       "tag": "m3u-live-v1.1",
