@@ -202,8 +202,10 @@
     {
       "tag": "live-translate-v1.0",
       "file": "RELEASE-live-translate-v1.0.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
+      "archived_at": "2026-12-02T08:42:58Z",
+      "superseded_by": "live-translate-v1.1",
       "release_id": 459035490,
       "release_updated_at": "2026-11-26T06:25:55Z",
       "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0",
