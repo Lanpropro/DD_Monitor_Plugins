@@ -168,7 +168,7 @@
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.0.3/match_sync-2.0.3.zip"
         }
       ],
-      "archived_at": "2026-12-02T08:45:53.491574+00:00",
+      "archived_at": "2026-12-02T08:38:08Z",
       "superseded_by": "match-sync-v2.1"
     },
     {
@@ -176,6 +176,8 @@
       "file": "RELEASE-live-translate-v1.0.md",
       "status": "archived_verified",
       "source_kind": "github_release",
+      "archived_at": "2026-12-02T08:42:58Z",
+      "superseded_by": "live-translate-v1.1",
       "release_id": 459035490,
       "release_updated_at": "2026-11-26T06:25:55Z",
       "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0",
@@ -197,9 +199,7 @@
           "sha256": "1b8bf3d5d976bae00d9d3d20a25f4d958e5d5da5bf8be984ead4b93be1ef8dab",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/live-translate-v1.0/live_translate-1.0.zip"
         }
-      ],
-      "archived_at": "2026-12-02T08:45:53.491574+00:00",
-      "superseded_by": "live-translate-v1.1"
+      ]
     },
     {
       "tag": "live-translate-v0.1",

@@ -32,7 +32,7 @@
 
 安装包版本为 2.0.3，最低本体版本为 0.9.1。包含三人好友同看、独立滚动的成员与同步详情、一键比赛声校准、最长 30 分钟回看和新用户默认 D3D11。已验证公开版 2.0.2 升级保留配置，并对照发布标签核验了公开 ZIP。
 
-详见[发布说明](../releases/RELEASE-match-sync-v2.0.3.md)及[develop PR](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/109)和[main PR](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/110)。
+详见[发布说明](../releases/RELEASE-match-sync-v2.0.3.md)、[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.0.3)及[develop PR](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/109)和[main PR](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/110)。
 
 ## 已发布 2.0 Pre-release 2（2026-11-26）
 
