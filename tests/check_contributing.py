@@ -224,7 +224,7 @@ class ContributionGuideTests(unittest.TestCase):
                 if 'icon' in manifest:
                     self.assertIn(f'<img src="plugins/{plugin_id}/{manifest["icon"]}"', row)
                 if row in platform_table:
-                    self.assertRegex(row.split(' | ')[1], r'^(公开)?直播播放、(?:画质选择|固定 720p)(?:、|$)')
+                    self.assertRegex(row.split(' | ')[1], r'^(公开)?直播播放、(?:画质选择|固定 720p|自动画质)(?:、|$)')
 
     def test_release_notes_are_indexed_in_one_directory(self):
         self.assertFalse(list(ROOT.glob('RELEASE-*.md')))

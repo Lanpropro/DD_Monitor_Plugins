@@ -29,6 +29,11 @@ def main():
                 for path in (ROOT / "plugins").glob("*/plugin.json")}
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert all(f"| `{plugin_id}` | {version} |" in readme for plugin_id, version in versions.items())
+    tencent_version = versions["tencent_video_live"]
+    tencent_notes = (ROOT / "docs/releases" / f"RELEASE-tencent-video-live-v{tencent_version}.md")
+    tencent_release = tencent_notes.read_text(encoding="utf-8")
+    assert tencent_release.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
+    assert f"tencent_video_live-{tencent_version}.zip" in tencent_release
     watchlater_version = versions["bili_watchlater"]
     watchlater_readme = (ROOT / "plugins/bili_watchlater/README.md").read_text(encoding="utf-8")
     assert f"版本 **{watchlater_version}**" in watchlater_readme
@@ -53,6 +58,7 @@ def main():
     assert proxy_notes.read_text(encoding='utf-8').startswith(f'# 网络代理 v{proxy_version}\n')
     display_names = {'domestic_live': '国内直播平台', 'global_live': '海外直播平台', 'match_sync': '比赛二路同步', 'bili_live': 'B站直播互动', 'proxy_control': '网络代理', 'huya_live': '虎牙直播', 'douyu_live': '斗鱼直播', 'douyin_live': '抖音直播', 'twitch_live': 'Twitch直播', 'youtube_live': 'YouTube直播', 'chzzk_live': 'CHZZK直播', 'bili_watchlater': 'B站稍后再看', 'm3u_live': 'IPTV Play', 'qie_live': '企鹅体育'}
     display_names['live_translate'] = '实时翻译'
+    display_names['tencent_video_live'] = '腾讯视频直播'
     selected = set(args.plugin or versions)
     with tempfile.TemporaryDirectory() as directory:
         manager = PluginManager(plugins_dir=directory, enabled=[])
@@ -77,6 +83,10 @@ def main():
                 if plugin_id in ('m3u_live', 'qie_live'):
                     assert manifest['icon'] == 'icon.png'
                     assert archive.read(f'{plugin_id}/icon.png').startswith(b'\x89PNG\r\n\x1a\n')
+                if plugin_id == 'tencent_video_live':
+                    assert manifest['icon'] == 'icon.png'
+                    icon = QImage.fromData(archive.read(f'{plugin_id}/icon.png'), 'PNG')
+                    assert icon.size().toTuple() == (192, 192)
                 if plugin_id == 'm3u_live':
                     logos = ('cctv', 'cctv1', 'cctv5', 'cctv5plus', 'cctv6', 'cctv13', 'guangzhou', 'hebei', 'iptv')
                     assert all(f'{plugin_id}/logos/{logo}.png' in names for logo in logos)
@@ -138,7 +148,7 @@ def main():
         assert {plugin.context.name for plugin in manager.plugins} == installed and not manager.skipped
         assert all(plugin.version == versions[plugin.context.name] for plugin in manager.plugins)
         if not args.plugin:
-            assert set(manager.platforms) == {"huya", "douyu", "douyin", "twitch", "youtube", "chzzk", "m3u", "qie"}
+            assert set(manager.platforms) == {"huya", "douyu", "douyin", "twitch", "youtube", "chzzk", "m3u", "qie", "tencent_video"}
             assert manager.platforms['douyin'].room_input_hint == '抖音直播间链接'
             assert '__ddmDouyinProfile' in manager.platforms['douyin'].profile_browser_init_script
             assert manager._platform_owner['huya'] == 'huya_live'
@@ -155,6 +165,11 @@ def main():
                     icon = QImage.fromData(b64decode(png), 'PNG')
                     assert icon.size().toTuple() == (size, size)
                     assert icon.pixelColor(0, 0).alpha() == 0
+        if 'tencent_video_live' in selected:
+            entry = catalog['tencent_video_live']
+            assert manager.platforms['tencent_video'].label == '腾讯视频'
+            assert decode_catalog_icon(entry['icon_png']) == (
+                ROOT / 'plugins/tencent_video_live/icon.png').read_bytes()
         manager.unload()
     print("PASS: package integrity, source consistency, install without execution and platform registration")
 
