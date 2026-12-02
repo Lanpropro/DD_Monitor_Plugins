@@ -87,7 +87,7 @@
     {
       "tag": "match-sync-v2.1",
       "file": "RELEASE-match-sync-v2.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "last_edit_verified": true,
       "sha256": "35ae5b6f4c2a6ee91f271c6023438025a2f809e7f5b8c1f1920c2bd70bc99280",
@@ -109,7 +109,10 @@
           "sha256": "47eea47377ddd9c7d42b8eeed31740e3a914c7dea1ff8d35d5fc20662c1eb73f",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.1/match_sync-2.1.zip"
         }
-      ]
+      ],
+      "superseded_by": "match-sync-v2.2",
+      "archived_at": "2026-12-02T16:35:31Z",
+      "plugin_author": "Lanpropro"
     },
     {
       "tag": "bili-watchlater-v1.2",
