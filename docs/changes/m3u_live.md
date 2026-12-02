@@ -2,9 +2,17 @@
 
 > 类型：增量记录 ｜ 状态：维护中 ｜ 适用插件：m3u_live ｜ 更新：2026-12-02 ｜ 读者：维护者
 
-插件 ID 为 `m3u_live`。当前公开基线为 [IPTV Play 1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0)，配套本体为 0.8 Hotfix 2。
+插件 ID 为 `m3u_live`。当前公开基线为 [IPTV Play 1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1)。
 
-## 待发布 v1.1
+## 待发布
+
+暂无。
+
+## 已发布 v1.1
+
+- [公开 Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) · [正式 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.1/m3u_live-1.1.zip) · [发布工作流](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/46829503611)
+- 标签源码 `197477c96c2fd1bb7ba32076eb27c4a007c3a9ae`，正式包 74895 字节，SHA-256 `0f555c22d39958e58f936c97993827b6511f6af9d3721f8abf1007cf3199fc18`。匿名下载与标签构建逐字节一致，本机开发版安装的 21 个包内文件也已核对。
+- [develop #142](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/142) · [main #143](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/143)
 
 ### 2026-12-02｜央视清流网页链接与预设
 
