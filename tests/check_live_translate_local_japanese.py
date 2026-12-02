@@ -1,0 +1,64 @@
+"""Regressions for the bundled Japanese-to-Chinese translator."""
+from dataclasses import replace
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/live_translate'))
+from options import DEFAULT_TRANSLATION_FILE, Options
+from prompt_policy import translation_prompt, translation_source
+from text_policy import translation_matches
+from translation import translate
+
+
+class LocalJapaneseTranslationTests(unittest.TestCase):
+    def setUp(self):
+        self.options = Options(local_model=DEFAULT_TRANSLATION_FILE)
+
+    def test_only_bundled_default_uses_one_source_with_its_matching_glossary(self):
+        recent = ('もう終わった話。',)
+        prompt = translation_prompt(self.options, recent, (('ユイ', '小唯'),))
+        self.assertNotIn(recent[0], prompt)
+        self.assertIn('ユイ = 小唯', prompt)
+        for change in (dict(local_prompt='保持文风'), dict(local_model='other.gguf'),
+                       dict(translation_mode='api'), dict(target_language='英语')):
+            with self.subTest(change=change):
+                self.assertIn(recent[0], translation_prompt(replace(self.options, **change), recent))
+
+    def test_agreement_evidence_may_use_a_different_spelling(self):
+        self.assertEqual(translation_source(self.options, 'どっちも可愛くない？', ('かわいいんだよな。',)),
+                         '両方とも可愛いよね？')
+        self.assertEqual(translation_source(self.options, 'どっちもおもしろくない？', ('面白いよ。',)),
+                         '両方ともおもしろいよね？')
+        for recent in (('かわいくない。',), ('かわいい？',), ('「かわいい」って。',),
+                       ('かわいいね。', '可愛くないよ。'), ('可愛いね。', 'かわいくないよ。'),
+                       ('かわいいよ。', 'いや、そうは思わない。')):
+            self.assertEqual(translation_source(self.options, 'どっちも可愛くない？', recent), 'どっちも可愛くない？')
+        self.assertEqual(translation_source(self.options, 'どっちもいたくない？', ('痛いよ。',)), 'どっちもいたくない？')
+
+    def test_embedded_context_instruction_is_rejected_on_other_local_routes(self):
+        answers = iter(('上句的译文。只翻译当前用户消息。', '明天再见。'))
+        def answer(request, timeout):
+            return io.BytesIO(json.dumps({'choices': [{'message': {'content': next(answers)}}]}).encode())
+        review = {}
+        result = translate('また明日。', Options(endpoint='http://localhost/v1'), opener=answer,
+                           context=('今日の話。',), diagnostics=review)
+        self.assertEqual(result, ('明天再见。', ''))
+        self.assertEqual(review['reasons'], ['instruction_echo'])
+
+    def test_a_single_source_noun_can_appear_inside_chinese(self):
+        source = 'アリサが傘を忘れた。'
+        self.assertTrue(translation_matches('アリサ忘了带伞。', source, '中文', allow_source_noun=True))
+        self.assertFalse(translation_matches('アリサ忘了带伞。', source, '中文'))
+        self.assertFalse(translation_matches('アリサ忘了带伞。', source, '中文', (('アリサ', '有纱'),),
+                                             allow_source_noun=True))
+        for output in (source, 'アリサ', 'アリサ傘忘', 'メアリ忘了带伞。', 'アリサが忘了带伞。',
+                       'アリサ忘了带カサ。', 'アリサ got 傘。', '一アリサ', 'アリサアリサ忘了带伞。'):
+            with self.subTest(output=output):
+                self.assertFalse(translation_matches(output, source, '中文', allow_source_noun=True))
+
+
+if __name__ == '__main__':
+    unittest.main()

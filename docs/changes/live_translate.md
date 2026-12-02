@@ -4,6 +4,12 @@
 
 插件 ID：`live_translate`。首个公开候选版本为 `0.1` 开发预览。
 
+## 2026-12-02 本地日译中串句与漏译
+
+旧版在 75 秒聊天录音里，把电费对白译成了上一句的内容，连「只翻译当前用户消息」也显示在屏幕上。参考 [simul-subtitle 的当前句及术语处理](https://github.com/KorenKrita/simul-subtitle/blob/f96a7a6101ad7e0c0e7dcc9e443552ecf83ca3cb/core/src/main/java/io/github/korenkrita/simulsub/Translation.kt#L308-L325)，默认 1.7B 日译中逐句送译，房间术语继续参与翻译。反问仍可利用近期肯定评价，核对时支持常见形容词的汉字与假名写法。
+
+用相同本地模型重译游戏录音的定稿，旧版因中文里留有日文角色名而丢弃整句。候选允许中文正文中保留一个能与原文主语或称呼对应的片假名词，原样复述日文仍会被过滤。这句已能出中文，「特写」仍有错译。源句、流式回填和整句复核沿用现有接口。开发验收沿用 [PR #123](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/123)。
+
 ## 2026-12-02 日语否定反问的识别与翻译
 
 参考[译声的日语口语翻译规则](https://github.com/kayson-39/YishengTranslator-White/blob/4d82bfa160638b16cbf77e212737bc9768ba3d2c/jpsub/core/translate.py#L52-L63)及[同传字幕对肯否颠倒的复核](https://github.com/KorenKrita/simul-subtitle/blob/f96a7a6101ad7e0c0e7dcc9e443552ecf83ca3cb/core/src/main/java/io/github/korenkrita/simulsub/Translation.kt#L280-L299)。现有基频检测仅在日语否定词尾、真实句界及明确上扬同时出现时补问号。默认本地日译中只有在双数范围与近期同一形容词的肯定评价均可核实时才使用征同问法。继续使用双 1.7B 和流式送显。

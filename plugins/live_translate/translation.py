@@ -9,12 +9,14 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 try:
     from .text_policy import clean_translation, repeats_context, translation_matches
-    from .prompt_policy import local_context, translation_prompt, translation_source, translation_terms
+    from .prompt_policy import (CONTEXT_RULE, direct_local_japanese, local_context, translation_prompt,
+                                translation_source, translation_terms)
     from .quality_policy import repetitive
     from .translation_response import InvalidCompletion, display_text, read_completion
 except ImportError:
     from text_policy import clean_translation, repeats_context, translation_matches
-    from prompt_policy import local_context, translation_prompt, translation_source, translation_terms
+    from prompt_policy import (CONTEXT_RULE, direct_local_japanese, local_context, translation_prompt,
+                               translation_source, translation_terms)
     from quality_policy import repetitive
     from translation_response import InvalidCompletion, display_text, read_completion
 
@@ -67,6 +69,7 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     if not options.endpoint:
         return '', '未配置翻译接口，仅显示原文'
     terms = translation_terms(options, text)
+    allow_source_noun = direct_local_japanese(options)
     prompt = translation_prompt(options, context, terms)
     source = translation_source(options, text, question_evidence)
     body = {
@@ -100,11 +103,11 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     def rejection(content):
         if not content:
             return 'empty_translation'
-        if content in instructions:
+        if content in instructions or (CONTEXT_RULE in prompt and CONTEXT_RULE in content and CONTEXT_RULE not in text):
             return 'instruction_echo'
         if options.translation_mode == 'local' and repeats_context(content, text, local_context(context)):
             return 'context_echo'
-        if not translation_matches(content, text, options.target_language, terms):
+        if not translation_matches(content, text, options.target_language, terms, allow_source_noun=allow_source_noun):
             return 'wrong_language'
         if repetitive(content) and not repetitive(text):
             return 'repeated_translation'

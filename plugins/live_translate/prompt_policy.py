@@ -1,12 +1,16 @@
 """Editable translation templates; output language validation remains separate."""
 import re
+from pathlib import Path
 
 try:
     from .glossary import matched_terms
+    from .options import DEFAULT_TRANSLATION_FILE
 except ImportError:
     from glossary import matched_terms
+    from options import DEFAULT_TRANSLATION_FILE
 
 LOCAL_PROMPT = '将{source_language}翻译成{target_language}，只输出译文。/no_think'
+CONTEXT_RULE = '只翻译当前用户消息。'
 API_PROMPT = ('把用户提供的{source_language}原文准确翻译成{target_language}。'
               '只输出{target_language}译文，不要解释、前缀、说话者标签或直播状态提示。'
               '保留原意、否定、疑问和语气，不添加原文没有的内容。'
@@ -14,7 +18,9 @@ API_PROMPT = ('把用户提供的{source_language}原文准确翻译成{target_l
 
 # In conversation, a negative adjective question may ask the listener to agree
 # with a positive evaluation. Require both its scope and that prior evaluation.
-_BOTH_QUESTION = re.compile(r'(?:どっちも|どちらも|両方とも)([一-龯々]{1,3}[ぁ-ゖ]{0,3})くない[？?]$')
+_ADJECTIVE_READINGS = {'可愛': 'かわい', '面白': 'おもしろ', '難し': 'むずかし', '大き': 'おおき'}
+_BOTH_QUESTION = re.compile(r'(?:どっちも|どちらも|両方とも)([一-龯々]{1,3}[ぁ-ゖ]{0,3}|'
+                            + '|'.join(_ADJECTIVE_READINGS.values()) + r')くない[？?]$')
 _QUOTE = re.compile(r'[「」『』“”"（）()]')
 _NEGATIVE_CUE = re.compile(r'全然|全く|まったく|少しも|ちっとも|決して|一切|あまり|あんまり|さほど|別に|大して')
 _DISAGREEMENT = re.compile(r'いや[、。]|そう(?:は)?思わない|そう(?:じゃ|では)ない|それは(?:違う|ちがう)')
@@ -31,12 +37,15 @@ def translation_source(options, text, evidence):
     stem = match[1]
     if stem.endswith(('な', 'た')):  # できなくない, 買いたくない
         return text
-    positive_end = re.compile(re.escape(stem) + r'い(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
+    spellings = next(((kanji, kana) for kanji, kana in _ADJECTIVE_READINGS.items()
+                      if stem in (kanji, kana)), (stem,))
+    predicate = re.compile('|'.join(map(re.escape, spellings)))
+    positive_end = re.compile('(?:' + predicate.pattern + r')い(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
     for previous in reversed(evidence[-2:]):
         for sentence in reversed(re.findall(r'[^。！？!?]+[。！？!?]*', previous)):
             if _DISAGREEMENT.search(sentence):
                 return text
-            if stem not in sentence:
+            if not predicate.search(sentence):
                 continue
             if not (_QUOTE.search(previous) or _NEGATIVE_CUE.search(sentence)) and positive_end.search(sentence):
                 return text[:match.start()] + '両方とも' + stem + 'いよね？'
@@ -46,6 +55,15 @@ def translation_source(options, text, evidence):
 
 def local_context(context):
     return tuple(' '.join(text.split())[:80] for text in context[-2:] if text.strip())
+
+
+def direct_local_japanese(options):
+    # The bundled small model can translate an earlier sentence even when the
+    # system message explicitly labels it as context. Keep its glossary and
+    # separate agreement evidence, but give it just one sentence to translate.
+    return (options.translation_mode == 'local' and not options.local_prompt.strip()
+            and Path(options.local_model).name.casefold() == DEFAULT_TRANSLATION_FILE.casefold()
+            and options.source_language == '日语' and options.target_language in ('中文', '简体中文', '繁体中文'))
 
 
 def translation_terms(options, source):
@@ -72,10 +90,10 @@ def translation_prompt(options, context=(), terms=()):
     if terms:
         prompt += '\n术语（仅匹配原文时采用）：\n' + '\n'.join(' = '.join(term) for term in terms)
     if options.translation_mode == 'local':
-        background = local_context(context)
+        background = () if direct_local_japanese(options) else local_context(context)
         if background:
             prompt += '\n背景原文（仅理解指代，勿翻译、续写或回抄）：\n' + '\n'.join(background)
-            prompt += '\n只翻译当前用户消息。'
+            prompt += '\n' + CONTEXT_RULE
     elif context:
         prompt += '\n前文仅用于理解指代，不要重复翻译或输出：\n' + '\n'.join(context[-2:])
     return prompt
