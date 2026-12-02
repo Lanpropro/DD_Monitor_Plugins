@@ -212,7 +212,8 @@ class EmbeddedRecognition(QObject):
             model_key, recognizer, decode_lock = acquire(self.options, sherpa)
             vad = create_vad(self.options, sherpa)
             translator = LiveTranslation(self.api_key, lambda epoch, update: self.caption.emit(self, epoch, update))
-            pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, None)
+            pipeline = SpeechPipeline(self.options, np, vad, recognizer, decode_lock, None,
+                                      pending_seconds=lambda: self.pending_bytes / 32000)
             if self.options.music_detection:
                 detector = MusicDetector(self.options.music_model_dir, sherpa, np)
             if self._stop.is_set():

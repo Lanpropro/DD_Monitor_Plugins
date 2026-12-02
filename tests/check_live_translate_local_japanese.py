@@ -61,6 +61,18 @@ class LocalJapaneseTranslationTests(unittest.TestCase):
             with self.subTest(changed=changed):
                 self.assertEqual(translation_source(self.options, question, changed), question)
 
+    def test_excessive_adjective_can_confirm_the_same_quality(self):
+        question = 'どっちも面白くない？'
+        for positive in ('おもしろすぎる。', '面白過ぎるよね。', '面白すぎるんだ。'):
+            self.assertEqual(translation_source(self.options, question, (positive,)), '両方とも面白いよね？')
+        self.assertEqual(translation_source(self.options, 'どっちもかわいくない？', ('可愛すぎる。',)), '両方ともかわいいよね？')
+        for latest in ('面白すぎない。', 'おもしろすぎるわけがない。', '面白すぎる？', '「面白すぎる」と言った。',
+                       '高すぎる。', '難し過ぎるよ。', 'むずかしすぎる。'):
+            with self.subTest(latest=latest):
+                self.assertEqual(translation_source(self.options, question, ('面白いね。', latest)), question)
+        for neutral in ('難しいすぎる。', '時間が過ぎる。'):
+            self.assertEqual(translation_source(self.options, question, ('面白いね。', neutral)), '両方とも面白いよね？')
+
     def test_a_single_source_noun_can_appear_inside_chinese(self):
         source = 'アリサが傘を忘れた。'
         self.assertTrue(translation_matches('アリサ忘了带伞。', source, '中文', allow_source_noun=True))

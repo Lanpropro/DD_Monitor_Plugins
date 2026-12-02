@@ -26,7 +26,12 @@ _NEGATIVE_CUE = re.compile(r'全然|全く|まったく|少しも|ちっとも|�
 _DISAGREEMENT = re.compile(r'いや[、。]|そう(?:は)?思わない|そう(?:じゃ|では)ない|それは(?:違う|ちがう)')
 _TOPIC_CHANGE = re.compile(r'ところで|そういえば|それより|話(?:は|が|を)?(?:変|かわ)|別の話|別件|次の話|次は|今度は')
 _NEGATIVE_END = re.compile(r'(?:ない|なかった|ません|違う|ちがう)(?:んだ|です)?[よねな]*[。！!？?]*$')
-_OTHER_EVALUATION = re.compile(r'[一-龯々][ぁ-ゖ]{0,3}い(?:です|んだ)?[よねな]*[。！!？?]*$')
+_EXCESS = r'(?:すぎる|過ぎる)'
+# Only recognise unambiguous adjective stems here: 時が過ぎる describes
+# passing time and a malformed 難しいすぎる is not reliable contrary evidence.
+_OTHER_STEMS = '|'.join((*_ADJECTIVE_READINGS, *_ADJECTIVE_READINGS.values(), '[一-龯々]'))
+_OTHER_EVALUATION = re.compile(r'(?:[一-龯々][ぁ-ゖ]{0,3}い|(?:' + _OTHER_STEMS + ')' + _EXCESS
+                               + r')(?:です|んだ)?[よねな]*[。！!？?]*$')
 
 
 def translation_source(options, text, evidence):
@@ -44,7 +49,8 @@ def translation_source(options, text, evidence):
     spellings = next(((kanji, kana) for kanji, kana in _ADJECTIVE_READINGS.items()
                       if stem in (kanji, kana)), (stem,))
     predicate = re.compile('|'.join(map(re.escape, spellings)))
-    positive_end = re.compile('(?:' + predicate.pattern + r')い(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
+    positive_end = re.compile('(?:' + predicate.pattern + ')(?:い|' + _EXCESS
+                              + r')(?:(?:んだ|です)(?:よ)?[ねな]?|よ[ねな]?|[ねな])?[。！!]*$')
     for distance, previous in enumerate(reversed(evidence[-3:])):
         for sentence in reversed(re.findall(r'[^。！？!?]+[。！？!?]*', previous)):
             if _DISAGREEMENT.search(sentence) or _TOPIC_CHANGE.search(sentence) or _NEGATIVE_END.search(sentence):

@@ -16,6 +16,7 @@ class SpeechJob:
     start: int
     samples: object
     reason: str
+    onset_samples: int = 0
 
 
 class SpeechSegments:
@@ -53,7 +54,8 @@ class SpeechSegments:
                 for offset, pcm in self.audio_history
                 if offset < self.start and offset + len(pcm) > begin]
         samples = self.np.concatenate([*lead, self.samples[:size]])
-        job = SpeechJob(self.segment_id, self.revision, final, self.start + size - len(samples), samples, reason)
+        onset = len(samples) - size
+        job = SpeechJob(self.segment_id, self.revision, final, self.start - onset, samples, reason, onset)
         if final:
             self.start += size
             self.committed_end = self.start

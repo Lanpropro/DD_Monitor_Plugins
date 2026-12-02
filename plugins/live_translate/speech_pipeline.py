@@ -5,21 +5,22 @@ from collections import deque
 try:
     from .japanese_intonation import restore_negative_question
     from .speech_segments import SpeechSegments
-    from .quality_policy import recognition_issues
+    from .quality_policy import improves_recognition, recognition_issues
 except ImportError:
     from japanese_intonation import restore_negative_question
     from speech_segments import SpeechSegments
-    from quality_policy import recognition_issues
+    from quality_policy import improves_recognition, recognition_issues
 
 
 class SpeechPipeline:
-    def __init__(self, options, np, vad, recognizer, decode_lock, translator):
+    def __init__(self, options, np, vad, recognizer, decode_lock, translator, *, pending_seconds=None):
         self.options, self.np, self.vad = options, np, vad
         self.recognizer, self.decode_lock, self.translator = recognizer, decode_lock, translator
         self.segments = SpeechSegments(np)
         self.vad_tail = np.empty(0, dtype=np.float32)
         self.cached = None
         self.previous = deque(maxlen=2)
+        self.pending_seconds = pending_seconds
 
     def reset(self, options=None):
         if options is not None:
@@ -86,11 +87,21 @@ class SpeechPipeline:
             return None
         reasons, attempts, skipped = [], 0, ''
         if job.final:
-            reasons = recognition_issues(text, len(job.samples) / 16000, tuple(self.previous))
+            seconds = len(job.samples) / 16000
+            previous = tuple(self.previous)
+            language = self.options.source_language
+            reasons = recognition_issues(text, seconds, previous, language)
             if reasons:
-                if not can_review():
+                confirmed_span = 'irregular_japanese_inflection' in reasons and job.onset_samples > 0
+                # Estimate a short second listen from this utterance's own first decode.
+                estimate = self.cached[2] / 1000 * (1 - job.onset_samples / len(job.samples)) if confirmed_span else 0
+                capacity = can_review()
+                if not capacity and confirmed_span and seconds <= 2 and self.pending_seconds is not None:
+                    waiting = self.pending_seconds()
+                    capacity = waiting <= .6 and waiting + estimate < 1
+                if not capacity:
                     skipped = 'backlog'
-                elif time.monotonic() - process_started >= 1.0:
+                elif time.monotonic() - process_started + estimate >= 1.0:
                     skipped = 'deadline'
                 elif not self.decode_lock.acquire(blocking=False):
                     skipped = 'shared_model_busy'
@@ -100,17 +111,17 @@ class SpeechPipeline:
                         if not current():
                             return None
                         attempts = 1
-                        # Preserve the full utterance, adding 100 ms at each
-                        # boundary instead of dropping suspected words.
-                        padded = self.np.pad(job.samples, (1600, 1600))
-                        candidate = recognize(self.recognizer, padded, self.options.source_language)
+                        if confirmed_span:
+                            samples = job.samples[job.onset_samples:]  # Entire confirmed VAD span.
+                        else:
+                            samples = self.np.pad(job.samples, (1600, 1600))
+                        candidate = recognize(self.recognizer, samples, language)
                     finally:
                         self.decode_lock.release()
                     asr_ms += (time.monotonic() - began) * 1000
                     if time.monotonic() - process_started >= 1.0:
                         skipped = 'deadline'
-                    elif candidate and len(recognition_issues(candidate, len(job.samples) / 16000,
-                                                              tuple(self.previous))) < len(reasons):
+                    elif improves_recognition(candidate, reasons, seconds, previous, language):
                         text = candidate
             if not current():
                 return None
