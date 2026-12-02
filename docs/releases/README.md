@@ -12,6 +12,7 @@
 
 ## 待发布草稿
 
+- [实时翻译 1.1](RELEASE-live-translate-v1.1.md) 改善模型下载恢复、流式字幕及日语口语翻译。
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
 
 ## 当前在线发布说明
