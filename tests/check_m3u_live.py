@@ -145,8 +145,10 @@ class PlaylistTests(unittest.TestCase):
         restored = PlaylistPlatform(context)
         rooms = platform.room_input_presets()
         self.assertEqual([room.uname for room in rooms],
-                         ['CCTV-1 综合', 'CCTV-1 综合（备用）', 'CCTV-5+', 'CCTV-5+（备用）',
-                          'CCTV-6 电影', 'CCTV-6 电影（备用）', 'CCTV-13 新闻'])
+                         ['CCTV-1 综合', 'CCTV-1 综合（备用）', 'CCTV-5 体育', 'CCTV-5+',
+                          'CCTV-5+（备用）', 'CCTV-16 奥林匹克',
+                          'CCTV-6 电影', 'CCTV-6 电影（备用）', 'CCTV-13 新闻']
+                         + [f'央视清流 {number} 路' for number in (*range(1, 16), *range(19, 29))])
         self.assertEqual(len({room.room_id for room in rooms}), len(rooms))
         for room in rooms:
             with self.subTest(room=room.uname):
@@ -160,6 +162,47 @@ class PlaylistTests(unittest.TestCase):
                 self.assertIsNone(result.store)
                 self.assert_restored_room(restored, room)
         self.assertEqual(context.settings, {})
+
+    def test_cctv_pages_import_the_same_offline_room_as_the_preset(self):
+        context = Context()
+        platform = PlaylistPlatform(context)
+        numbers = (*range(1, 16), *range(19, 29))
+        for number in numbers:
+            room_id = f'm3u:preset:cctv-sports-live-{number}'
+            sports_url = f'https://sports.cctv.com/live/waicai{number}/index.shtml'
+            official = platform.room_url(room_id)
+            for page in (official, sports_url + '?spm=test#player'):
+                with self.subTest(page=page):
+                    self.assertTrue(platform.matches(page))
+                    self.assertEqual(platform.normalize(page), room_id)
+                    result = platform.room_list(page, lambda: False)
+                    self.assertEqual(result.rooms, [platform.room_info(room_id)])
+                    self.assertFalse(result.choose)
+                    self.assertIsNone(result.store)
+            self.assertEqual(platform.room_info(room_id).title, '央视清流')
+            self.assertTrue(platform.play_url(room_id)[0].endswith(
+                f'/cdrmtiyuip{number}_1/index.m3u8'))
+        self.assertEqual(platform.room_url('m3u:preset:cctv5'), '')
+        self.assertEqual(platform.room_url('m3u:preset:cctv-sports-live-2'),
+                         'https://www.olympicchannelchina.cn/live/index.shtml?channelid=tiyuip2')
+        self.assertEqual(context.settings, {})
+
+    def test_only_the_listed_official_cctv_feed_pages_are_accepted(self):
+        platform = PlaylistPlatform(Context())
+        for page in (
+            'https://sports.cctv.com/epg/?channel=tiyuip',
+            'https://sports.cctv.com/live/waicai16/index.shtml',
+            'https://sports.cctv.com/live/waicai29/index.shtml',
+            'https://sports.cctv.com.example.org/live/waicai7/index.shtml',
+            'https://user@sports.cctv.com/live/waicai7/index.shtml',
+            'https://sports.cctv.com/live/waicai7/index.shtml/other',
+            'https://www.olympicchannelchina.cn/live/index.shtml?channelid=cctv16',
+            'https://www.olympicchannelchina.cn/live/index.shtml?channelid=tiyuip2&channelid=tiyuip3',
+        ):
+            with self.subTest(page=page):
+                self.assertFalse(platform.matches(page))
+                with self.assertRaises(PlaylistError):
+                    platform.normalize(page)
 
     def assert_restored_room(self, platform, expected):
         room = {'room_id': expected.room_id, 'uname': f'房间 {expected.room_id}'}

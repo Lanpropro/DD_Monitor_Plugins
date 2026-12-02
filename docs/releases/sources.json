@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "m3u-live-v1.1",
+      "file": "RELEASE-m3u-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "197477c96c2fd1bb7ba32076eb27c4a007c3a9ae",
+      "last_edit_verified": false,
+      "sha256": "975fe9364ba38576b4a12441d70c60abefadf8a1782c544ed1704efaf421abf4"
+    },
+    {
       "tag": "match-sync-v2.1",
       "file": "RELEASE-match-sync-v2.1.md",
       "status": "online",
