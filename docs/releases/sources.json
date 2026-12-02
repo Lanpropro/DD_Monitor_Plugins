@@ -6,11 +6,29 @@
     {
       "tag": "match-sync-v2.1",
       "file": "RELEASE-match-sync-v2.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "last_edit_verified": false,
-      "base_commit": "a53e1fbce837e2a8ed9d4b0f506182e9d45c57c8",
-      "sha256": "35ae5b6f4c2a6ee91f271c6023438025a2f809e7f5b8c1f1920c2bd70bc99280"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "35ae5b6f4c2a6ee91f271c6023438025a2f809e7f5b8c1f1920c2bd70bc99280",
+      "release_id": 465887970,
+      "release_updated_at": "2026-12-02T06:13:59Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.1",
+      "raw_body_sha256": "feb8e76cb01181c1c2ae3351a4e8a1129adeab19f3662f354ecf0118daee0fe5",
+      "release_name": "比赛二路同步 2.1",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-02T06:10:53Z",
+      "release_published_at": "2026-12-02T06:13:59Z",
+      "source_commit": "04883ad4caba7140921572b2f5a70319b4b7c62e",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 820890997,
+          "name": "match_sync-2.1.zip",
+          "size": 19308901,
+          "sha256": "47eea47377ddd9c7d42b8eeed31740e3a914c7dea1ff8d35d5fc20662c1eb73f",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.1/match_sync-2.1.zip"
+        }
+      ]
     },
     {
       "tag": "bili-watchlater-v1.2",
