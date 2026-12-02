@@ -3,6 +3,6 @@
   "name": "比赛二路同步",
   "icon": "icon.png",
   "description": "对齐多路比赛直播，混合声音与弹幕，支持最长 30 分钟回看及最多三人好友同看。",
-  "version": "2.1",
+  "version": "2.2",
   "min_app_version": "0.9.1"
 }
