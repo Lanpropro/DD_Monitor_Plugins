@@ -88,7 +88,7 @@
 | B站稍后再看 | `bili_watchlater` | 1.2 |
 | 网络代理 | `proxy_control` | 1.0 |
 | 实时翻译 | `live_translate` | 1.0 |
-| IPTV Play | `m3u_live` | 1.0 |
+| IPTV Play | `m3u_live` | 1.1 |
 | 企鹅体育 | `qie_live` | 1.0 |
 | 腾讯视频直播（待发布） | `tencent_video_live` | 1.0 |
 | 国内直播平台（组合包） | `domestic_live` | 2.0 |
