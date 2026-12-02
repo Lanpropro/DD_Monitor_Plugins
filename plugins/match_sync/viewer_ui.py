@@ -11,7 +11,7 @@ from PySide6.QtCore import QTimer, Qt
 from .replay import ReplayBar
 from .sending import SendConsole
 from .chat_panel import SendingDanmakuPanel
-from . import danmaku_settings, quick_danmaku
+from . import danmaku_settings, floating_control, quick_danmaku
 from ddm.widgets import Tile, TileButton
 from ddm import theme
 
@@ -217,8 +217,6 @@ def build_ui(viewer):
             viewer.canvas.flush_overlay_motion = enable_motion_coalescing()
         danmaku_settings.install(viewer, settings)
         viewer.picture.videoDanmakuChanged.connect(lambda: viewer.overlay_pending.clear())
-    viewer.panel.apply_style(settings.get("danmaku_font", ""),
-                           int(settings.get("danmaku_font_size") or 13))
     viewer.panel.set_max_blocks(int(settings.get("danmaku_max_blocks") or 3000))
     split = QSplitter(Qt.Horizontal)
     split.setOpaqueResize(False)
@@ -245,6 +243,8 @@ def build_ui(viewer):
     viewer.controls.viewport().setAcceptDrops(True)
     viewer.controls.setMinimumHeight(60)
     viewer.body_split = QSplitter(Qt.Vertical)
+    # The host's windowed playback bar reads occlusion from the tile's parent.
+    viewer.body_split.control_bar_occlusion = floating_control.CropBarOcclusion(viewer)
     viewer.body_split.setOpaqueResize(False)
     viewer.body_split.setHandleWidth(4)
     viewer.body_split.setStyleSheet("QSplitter::handle { background: transparent; } QSplitter::handle:hover { background: palette(mid); }")

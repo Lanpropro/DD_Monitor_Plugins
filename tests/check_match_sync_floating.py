@@ -144,7 +144,8 @@ def check(app, host, module, output=None):
                 assert dialog.titlebar.close_button.accessibleName() == '关闭画中画选区'
                 assert [button.objectName() for button in (reset, confirm, cancel)] == ['IconButton', 'PrimaryButton', 'IconButton']
                 picker = dialog.findChild(module.floating_control.CropSelections)
-                assert picker.add_button.objectName() == picker.remove_button.objectName() == 'IconButton'
+                assert picker.add_button.accessibleName() == '新增画中画'
+                assert picker.remove_button.accessibleName() == '删除当前选区'
                 assert picker.buttons[0].objectName() == picker.arrangement_toggle.objectName() == 'PickerTab'
                 centers = [button.mapTo(dialog, button.rect().center()).y() for button in (reset, confirm, cancel)]
                 assert max(centers) - min(centers) <= 1, 'All crop actions belong on the same row'
@@ -533,8 +534,17 @@ def check_native_input(app, module):
     hit_test = ctypes.windll.user32.ChildWindowFromPointEx
     hit_test.argtypes = (wintypes.HWND, wintypes.POINT, wintypes.UINT)
     hit_test.restype = wintypes.HWND
+    window_region = ctypes.windll.user32.GetWindowRgn
+    window_region.argtypes = (wintypes.HWND, wintypes.HRGN)
+    create_region = ctypes.windll.gdi32.CreateRectRgn
+    create_region.argtypes = (ctypes.c_int,) * 4
+    create_region.restype = wintypes.HRGN
+    point_in_region = ctypes.windll.gdi32.PtInRegion
+    point_in_region.argtypes = (wintypes.HRGN, ctypes.c_int, ctypes.c_int)
+    delete_region = ctypes.windll.gdi32.DeleteObject
+    delete_region.argtypes = (wintypes.HGDIOBJ,)
     host = QMainWindow()
-    host.settings, host.rooms = {}, []
+    host.settings, host.rooms = {'windowed_transparent_controls': True}, []
     host.setAttribute(Qt.WA_ShowWithoutActivating)
     host.setWindowFlag(Qt.Tool)
     host.resize(1200, 820)
@@ -605,12 +615,44 @@ def check_native_input(app, module):
             hit_crop()
             image = crop.grab().toImage()
             assert image.pixelColor(image.rect().center()) == QColor('red'), 'The moved crop still paints its source'
+
+            bar = viewer.picture.bottom
+            assert bar.isWindow() and bar.windowed_overlay and bar.controls_exposed()
+            covered = QPoint(bar.width() // 2, bar.height() // 2)
+            exposed = QPoint(3 * bar.width() // 4, covered.y())
+            assert bar.mask().contains(covered) and bar.mask().contains(exposed)
+            center = root.mapFromGlobal(bar.mapToGlobal(covered))
+            crop.fit_geometry(center.x() - 80, center.y() - 45, 160)
+            app.processEvents()
+            assert crop.mask().contains(crop.mapFromGlobal(bar.mapToGlobal(covered)))
+            assert not bar.mask().contains(covered), 'The native playback bar must leave a hole for the crop'
+            assert bar.mask().contains(exposed), 'Controls outside the crop must stay visible and clickable'
+            native_region = create_region(0, 0, 0, 0)
+            try:
+                assert window_region(int(bar.winId()), native_region)
+                scale = bar.devicePixelRatioF()
+                assert not point_in_region(native_region, round(covered.x() * scale), round(covered.y() * scale))
+                assert point_in_region(native_region, round(exposed.x() * scale), round(exposed.y() * scale))
+            finally:
+                delete_region(native_region)
+            hit_crop()
+            bar.sync_windowed_visibility()
+            assert not bar.mask().contains(covered), 'A relayout must keep the overlap clipped'
+            crop.move(crop.x(), crop.y() - 120)
+            app.processEvents()
+            assert bar.mask().contains(covered), 'Moving the crop away must restore the bar'
+            crop.fit_geometry(center.x() - 80, center.y() - 45, 160)
+            app.processEvents()
+            assert not bar.mask().contains(covered)
+            crop.close()
+            app.processEvents()
+            assert bar.mask().contains(covered), 'Closing the last crop must restore the bar'
         finally:
             viewer.close()
             host.close()
             app.processEvents()
     return {'passed': True, 'native_hit_after_both_drags': True, 'hover_tools_return': True,
-            'stays_above_restacks_and_new_siblings': True}
+            'stays_above_restacks_and_new_siblings': True, 'clips_native_playback_bar': True}
 
 
 def main():

@@ -100,13 +100,36 @@ def align_room_controls(viewer):
             row.name_label.setFixedWidth(name_width)
     widths = [max(min(widget.maximumWidth(), max(widget.minimumWidth(), widget.sizeHint().width()))
                   for widget in widgets) for widgets in zip(*(row.control_widgets for row in rows))]
-    compact = viewer.controls.viewport().width() < sum(widths) + 12 * 5 + 16
+    first = rows[0]
+    margins = first.layout().contentsMargins()
+    available = viewer.controls.viewport().width() - margins.left() - margins.right()
+    spacing = first.CONTROL_SPACING
+    # Leave room for the hint buttons when choosing a wrap point. In a wrapped
+    # line, distribute the space they leave free while collapsed.
+    hint_reserve = 0
+    if all(row.hint_fast.isHidden() for row in rows):
+        hint_reserve = first.hint_fast.width() + first.hint_slow.width() + 2 * first.clock_controls.layout().spacing()
+    widths[4] += hint_reserve
+
+    def line_width(groups):
+        return sum(widths[index] for index in groups) + spacing * (len(groups) - 1)
+
+    all_groups = tuple(range(len(widths)))
+    lines = (all_groups,)
+    if line_width(all_groups) > available:
+        # Keep source-level actions on the identity line, and keep related controls together.
+        actions = (1, 2, 3, 4)
+        bands = ((0, 5), actions) if line_width(actions) <= available else ((0, 5), (1, 2), (3, 4))
+        lines = []
+        for band in bands:
+            if line_width(band) <= available:
+                lines.append(band)
+            else:
+                lines.extend((index,) for index in band)
+        lines = tuple(lines)
+        widths[4] -= hint_reserve
     for index, row in enumerate(rows):
-        row.layout_controls(compact, index == 0)
-        for column in set(row.control_columns):
-            needed = max(w for c, w in zip(row.control_columns, widths) if c == column)
-            if row.controls_grid.columnMinimumWidth(column) != needed:
-                row.controls_grid.setColumnMinimumWidth(column, needed)
+        row.layout_controls(lines, index == 0, widths)
     viewer.queue_console_height()
 
 

@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [比赛二路同步 2.2](RELEASE-match-sync-v2.2.md)
+
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
 
 ## 当前在线发布说明

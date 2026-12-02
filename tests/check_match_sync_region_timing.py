@@ -34,6 +34,31 @@ def check_regional_mismatch(engine, np):
             assert result.mismatch_end == (a[end - 1].time if should_vote else None), (label, end, result)
 
 
+def check_relocated_crops(regions, engine):
+    frames = list(range(50))
+    cached = ((0., 0., .8, .8), (.1, .1, .8, .8))
+    changed = (cached[0], (.1, .1, .7, .8))
+    mismatch = engine.Match(None, 0, 'mismatch', mismatch_end=32.)
+    good = engine.Match(.8, .9, 'matched', refined=True)
+    for located, expected_passes in ((cached, 1), (changed, 2)):
+        # Each pass checks the established offset first, then a new coarse candidate.
+        outcomes = [mismatch, engine.Match(None, 0, 'no candidate')]
+        if located != cached:
+            outcomes.append(good)
+        with patch.object(regions, 'locate_regions', return_value=located) as find, \
+                patch.object(regions, 'region_samples', return_value=frames) as samples, \
+                patch.object(regions, 'match_scenes', return_value=engine.Match(None, 0, 'coarse')), \
+                patch.object(regions, 'refine_match', side_effect=outcomes), \
+                patch.object(regions, 'match_region_motion', return_value=None):
+            result = regions.match_regions(frames, frames, cached, expected=.8)
+        find.assert_called_once()
+        assert samples.call_count == expected_passes * 2
+        if located == cached:
+            assert result.lag is None and result.mismatch_end == 32.
+        else:
+            assert result.lag == .8 and result.regions == changed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, required=True)
@@ -42,6 +67,7 @@ def main():
     import numpy as np
     from plugins.match_sync import engine, regions
 
+    check_relocated_crops(regions, engine)
     check_regional_mismatch(engine, np)
     phase = np.arange(48) * .41
     reference, delayed = [], []
@@ -54,7 +80,9 @@ def main():
         delayed.append(engine.Sample(t + .092, 0, 30., feature))
 
     crops = ((0., 0., 1., 1.),) * 2
+    # These fixtures provide descriptors only and isolate the coarse/refine path.
     with patch.object(regions, 'region_samples', side_effect=lambda samples, crop: samples), \
+            patch.object(regions, 'match_region_motion', return_value=None), \
             patch.object(regions, 'locate_regions', return_value=None):
         for first, second, sign in ((reference, delayed, 1), (delayed, reference, -1)):
             actual = sign * .092

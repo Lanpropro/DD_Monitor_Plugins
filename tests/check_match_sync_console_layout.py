@@ -121,6 +121,54 @@ def check(app, host, module, output=None):
                 output = Path(output)
                 output.parent.mkdir(parents=True, exist_ok=True)
                 viewer.grab().save(str(output))
+            for width, bands in ((1200, ((0, 5), (1, 2, 3, 4))), (1000, ((0, 5), (1, 2), (3, 4))),
+                                 (2000, ((0, 1, 2, 3, 4, 5),))):
+                viewer.resize(width, 900)
+                QTest.qWait(35)
+                viewer.align_room_controls()
+                app.processEvents()
+                viewport = viewer.controls.viewport()
+                assert viewer.controls.horizontalScrollBar().maximum() == 0
+                for row in viewer.rows.values():
+                    groups = row.control_widgets
+                    last_bottom = -1
+                    for band in bands:
+                        positions = [groups[index].geometry() for index in band]
+                        assert len({rect.top() for rect in positions}) == 1, (width, band, positions)
+                        assert positions[0].top() > last_bottom
+                        assert all(left.right() < right.left() for left, right in zip(positions, positions[1:]))
+                        assert positions[-1].right() < viewport.width()
+                        if len(bands) > 1 and 0 not in band:
+                            margins = row.layout().contentsMargins()
+                            assert positions[0].left() == margins.left(), (width, band, positions)
+                            assert positions[-1].right() == row.width() - margins.right() - 1, (width, band, positions)
+                            controls = ((row.sound_offset_info, row.clock_button) if band[-1] == 4 else
+                                        (row.calibrate_sound, row.undo_sound_calibration, row.channel.right))
+                            rightmost = next(control for control in controls if control.isVisible())
+                            assert rightmost.mapTo(row, rightmost.rect().topRight()).x() == positions[-1].right()
+                            gaps = [right.left() - left.right() - 1 for left, right in zip(positions, positions[1:])]
+                            assert max(gaps) - min(gaps) <= 1, (width, band, gaps)
+                        last_bottom = max(rect.bottom() for rect in positions)
+                assert [group.x() for group in first.control_widgets] == [group.x() for group in second.control_widgets]
+                if width == 1000:
+                    scroll = viewer.controls.verticalScrollBar()
+                    assert scroll.maximum() > 0
+                    scroll.setValue(scroll.maximum())
+                    last = first.control_widgets[4]
+                    assert last.mapTo(viewport, last.rect().bottomRight()).y() < viewport.height()
+                    scroll.setValue(0)
+                if output and width != 2000:
+                    viewer.settings_panel.grab().save(str(output.with_name(f'console-{width}.png')))
+                if width == 1200:
+                    first._toggle_hint_choices(True)
+                    QTest.qWait(35)
+                    assert first.control_lines == second.control_lines == bands
+                    assert viewer.controls.horizontalScrollBar().maximum() == 0
+                    assert first.hint_slow.mapTo(first, first.hint_slow.rect().topRight()).x() < first.clock_button.mapTo(first, QPoint()).x()
+                    assert first.clock_button.mapTo(first, first.clock_button.rect().topRight()).x() == first.control_widgets[4].geometry().right()
+                    first._toggle_hint_choices(False)
+                    QTest.qWait(35)
+            assert [first.channel.currentData(), second.channel.currentData()] == before
             viewer.remove_room('202')
             viewer.align_room_controls()
             QTest.qWait(20)
