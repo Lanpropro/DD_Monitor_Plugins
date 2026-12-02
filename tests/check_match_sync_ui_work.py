@@ -12,9 +12,11 @@ from unittest.mock import patch
 
 def check(app, host, module):
     from PySide6.QtCore import QUrl
-    from PySide6.QtGui import QTextCursor, QTextDocument
+    from PySide6.QtGui import QColor, QPalette, QTextCursor, QTextDocument
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
     from ddm import plugins
+    from ddm.continuous_corners import source_stylesheet
     sending = import_module(module.__package__ + '.sending')
     with tempfile.TemporaryDirectory() as directory, \
             patch.object(sending.SendingDanmakuPanel, '_ensure_emoticon', lambda *_args: None):
@@ -23,6 +25,25 @@ def check(app, host, module):
             plugins.PluginManager(window=host, plugins_dir=directory), 'ui_work'), {})
         panel = sending.SendingDanmakuPanel(host)
         try:
+            console = viewer.send_console
+            module.theme.apply('dark')
+            console.ensurePolished()
+            dark = sending.stylesheet()
+            assert source_stylesheet(console.styleSheet()) == dark and console.styleSheet() != dark
+            editor = QLineEdit(console)
+            palette = editor.palette()
+            palette.setColor(QPalette.PlaceholderText, QColor('#ff00ff'))
+            editor.setPalette(palette)
+            with patch.object(console, 'setStyleSheet', wraps=console.setStyleSheet) as apply_style:
+                viewer.add_room('2')
+                viewer.remove_room('2')
+                apply_style.assert_not_called()
+            assert editor.palette().color(QPalette.PlaceholderText).name() == sending.colors()['secondary']
+            module.theme.apply('light')
+            assert sending.stylesheet() != dark and source_stylesheet(console.styleSheet()) == sending.stylesheet()
+            module.theme.apply('dark')
+            assert source_stylesheet(console.styleSheet()) == dark
+            editor.deleteLater()
             panel.resize(600, 400)
             panel.show()
             for index in range(100):
@@ -100,6 +121,7 @@ def check(app, host, module):
                 assert emitted[-1]['color'] == row.color
                 assert emitted[-1]['emoticons'] == incoming['emoticons'] and emitted[-1]['self_sent']
                 assert emitted[-1]['source_label'] == '主播一' and emitted[-1]['source_room'] == '1'
+                viewer.panel.flush_playback_events()
                 assert '【主播一】 观众' in viewer.panel.body.toPlainText(), 'Keep source labels in the chat list'
                 recorded = dict(viewer.replay.messages[-1][1])
                 assert recorded['text'] == incoming['text'], 'Keep original replay text'
@@ -117,11 +139,11 @@ def check(app, host, module):
                     plain = dict(recorded, color=color)
                     viewer.overlay_pending['1'] = (base, plain)
                     viewer._render_overlay(base, {'1': 0})
-                    assert emitted[-1]['text'] == '【主播一】 ' + incoming['text']
+                    assert emitted[-1]['text'] == incoming['text'] and emitted[-1]['color'] == row.color
                     assert plain['text'] == incoming['text'], 'Fallback must not change the chat/replay event'
             return {'passed': True, 'resize_full_rebuilds': 0, 'messages_preserved': 100,
                     'playback_updates': 125, 'metadata_refreshes': 4, 'platform_polls': 0, 'immediate_controls': True,
-                    'colored_overlay_without_source_prefix': True, 'uncolored_prefix_preserved': True,
+                    'colored_overlay_without_source_prefix': True, 'missing_color_uses_room_color': True,
                     'replay_overlay_consistent': True, 'sidebar_source_preserved': True}
         finally:
             panel.close()

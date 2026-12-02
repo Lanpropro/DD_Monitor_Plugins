@@ -9,6 +9,9 @@ from .engine import np
 from .mix_lag_probe import MixLagProbe
 
 
+MAX_CORRECTIONS = 3
+
+
 class LagEvidence:
     def __init__(self):
         self.windows = deque(maxlen=24)
@@ -51,6 +54,8 @@ class SoundCalibration(QObject):
         self.probe = None
         self.phase = 'idle'
         self.requested = self.verifying = False
+        self.corrections = 0
+        self.request_trims = {}
         self.feedback_key = None
         self.refresh()
 
@@ -63,6 +68,7 @@ class SoundCalibration(QObject):
         self.clear_probe()
         self.scope, self.keys = None, ()
         self.previous.clear()
+        self.request_trims.clear()
         self.evidence = LagEvidence()
         self.requested = self.verifying = False
         self.feedback_key = None
@@ -132,9 +138,12 @@ class SoundCalibration(QObject):
 
     def calibrate(self, key):
         self.sync_scope()
-        if not self.available() or key not in self.keys:
+        if self.requested or not self.available() or key not in self.keys:
             return
         self.requested = True
+        self.corrections = 0
+        audio = self.viewer.audio
+        self.request_trims = {source: audio.trim_goal(source) for source in self.keys}
         self.feedback_key = key
         if self.phase != 'sampling':
             if not self.finish_if_ready(time.monotonic()):
@@ -181,7 +190,12 @@ class SoundCalibration(QObject):
         self.clear_probe()
         corrections = {key: lag for key, lag in lags.items() if abs(lag) > 10}
         if self.requested and corrections:
-            self.apply_lags(corrections)
+            if self.corrections < MAX_CORRECTIONS:
+                self.corrections += 1
+                self.apply_lags(corrections)
+                # A fresh measurement of the adjusted audio will finish the request.
+                return True
+            self.phase = 'limit'
         elif self.verifying:
             self.phase = 'residual' if corrections else 'verified'
         else:
@@ -192,9 +206,11 @@ class SoundCalibration(QObject):
     def apply_lags(self, lags):
         audio = self.viewer.audio
         rows = self.viewer.rows
-        self.previous.update({key: (rows[self.scope[1]], rows[key], audio.trim_goal(key)) for key in lags})
         for key, lag in lags.items():
-            audio.set_trim(key, self.previous[key][2] - lag)
+            goal = audio.trim_goal(key)
+            baseline = self.request_trims[key] if self.requested else goal
+            self.previous[key] = (rows[self.scope[1]], rows[key], baseline)
+            audio.set_trim(key, goal - lag)
         self.sample(verifying=True)
 
     def restore(self, key):
@@ -230,19 +246,23 @@ class SoundCalibration(QObject):
             if self.verifying:
                 text, brief = (('正在复测共同比赛声…', '复测中') if self.viewer.audio.trims_settled()
                                else ('正在平滑调整声音…', '调整中'))
+                if self.requested and self.corrections > 1:
+                    text += f' 第 {self.corrections} 轮'
             else:
                 text, brief = (('等待共同比赛声…', '等待比赛声…') if self.requested
                                else ('正在预采样共同比赛声…', ''))
         elif self.phase == 'insufficient':
             text = '复测样本不足，可重试' if self.verifying else '共同比赛声样本不足，可重试'
             brief = '样本不足'
+        elif self.phase == 'limit':
+            text, brief = f'已自动修正 {MAX_CORRECTIONS} 轮，复测仍有偏差', '仍有偏差'
         else:
             text = {'idle': '入混后自动取样', 'ready': '已取样，点击即可校准', 'aligned': '声音已对齐',
                     'verified': '复测通过', 'residual': '复测仍有偏差，可再校准'}[self.phase]
             brief = {'aligned': '声音已对齐', 'verified': '复测通过', 'residual': '仍有偏差'}.get(self.phase, '')
         if self.phase == 'ready' and any(self.estimate(key) is None for key in self.keys if key != self.scope[1]):
             text = '点击即可重新检测'
-        if self.phase in ('aligned', 'verified', 'residual'):
+        if self.phase in ('aligned', 'verified', 'residual', 'limit'):
             lags = [abs(lag) for key in self.keys if (lag := self.estimate(key)) is not None]
             if lags:
                 text += f' · 最大偏差约 {max(lags)} ms'

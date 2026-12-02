@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 def check(app, host, module, output=None):
     from ddm import plugins
     from ddm.widgets import Tile
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QPoint, Qt
     from PySide6.QtWidgets import QCheckBox, QLabel
     own = import_module(module.__package__ + '.danmaku_settings')
     host.settings = dict(video_danmaku_color_mode='custom', video_danmaku_color='#ffffff',
@@ -42,7 +42,7 @@ def check(app, host, module, output=None):
             assert overlay.settings['video_danmaku_scale_curve'] is None
             assert overlay.settings['video_danmaku_size'] == 20
             assert overlay.settings['super_chat_enabled'] is False, 'Keep host super-chat settings'
-            assert len(menu.findChildren(QCheckBox)) == 1, 'Only screen scaling; no global/independent switch'
+            assert [item for item in menu.findChildren(QCheckBox) if item is not menu.super_chat] == [menu.scale]
             assert not any('缩放曲线' in label.text() for label in menu.findChildren(QLabel))
             assert not hasattr(menu, 'color_button') and not hasattr(menu, 'scale_curve')
             for row in viewer.rows.values():
@@ -83,6 +83,33 @@ def check(app, host, module, output=None):
             menu.open_at(viewer.picture.danmaku_settings_button)
             app.processEvents()
             assert menu.width() > 300 and menu.height() < 600
+            if own.PlaybackSettingsMenu is not None:
+                from ddm.playback_material import refresh_plugin_popups
+                from ddm.settings_backdrop import blur_available
+
+                def panel_alpha():
+                    point = menu.holder.mapTo(menu, QPoint(6, 6))
+                    image = menu.grab().toImage()
+                    return image.pixelColor(point * image.devicePixelRatio()).alpha()
+
+                assert isinstance(menu, own.PlaybackSettingsMenu)
+                assert panel_alpha() == 255
+                hwnd = menu.winId()
+                host.settings.update(settings_glass_enabled=True, settings_glass_opacity=30)
+                refresh_plugin_popups(host)
+                assert menu.isVisible() and menu.winId() == hwnd
+                if blur_available():
+                    assert menu.property('settings_glass_enabled')
+                    assert abs(panel_alpha() - 77) <= 1, panel_alpha()
+                    host.settings['settings_glass_opacity'] = 70
+                    refresh_plugin_popups(host)
+                    assert abs(panel_alpha() - 179) <= 1, panel_alpha()
+                else:
+                    assert not menu.property('settings_glass_enabled') and panel_alpha() == 255
+                host.settings.clear()
+                host.settings.update(original)
+                refresh_plugin_popups(host)
+                assert panel_alpha() == 255
             if output:
                 menu.grab().save(str(output))
             menu.hide()

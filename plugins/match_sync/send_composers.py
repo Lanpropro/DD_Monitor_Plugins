@@ -10,8 +10,8 @@ from ddm.widgets import Tile
 
 
 class SendRow(QFrame):
-    def __init__(self, viewer, row):
-        super().__init__()
+    def __init__(self, viewer, row, parent=None):
+        super().__init__(parent)
         self.manager = viewer.context.manager
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 4, 0, 4)
@@ -144,8 +144,7 @@ class BatchSend(QWidget):
             if room is None:
                 self.console.set_status(key, '已移除，未发送')
                 continue
-            row = SendRow(self.console.viewer, room)
-            row.setParent(self)
+            row = SendRow(self.console.viewer, room, self)
             row.hide()
             controls = row.tile._plugin_controls
             editor = controls._repeat_editor()

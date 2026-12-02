@@ -43,12 +43,14 @@ def _recover_clock(viewer, clock, shifts):
         viewer.sync_waiting = False
         return clock
     secondary_edit = viewer.offset_target in viewer.rows and viewer.offset_target != main.room_id
-    main_bounds = main.decoder.history.bounds_at(clock + shifts[main.room_id])
-    if main_bounds is None or not main_bounds[0] <= clock + shifts[main.room_id] <= main_bounds[1]:
+    initial_history = main.decoder.history
+    initial_position = clock + shifts[main.room_id]
+    main_bounds = initial_history.bounds_at(initial_position)
+    if main_bounds is None or not main_bounds[0] <= initial_position <= main_bounds[1]:
         viewer.late_buffer = LateBuffer(viewer.reserve_seconds)
         viewer.late_notice.hide()
     if (viewer.offset_repositioning and secondary_edit and main_bounds
-            and main_bounds[0] <= clock + shifts[main.room_id] <= main_bounds[1] - .05):
+            and main_bounds[0] <= initial_position <= main_bounds[1] - .05):
         viewer.offset_repositioning = False
     if viewer.offset_repositioning:
         reposition_rows = {viewer.alignment.reference}
@@ -67,7 +69,11 @@ def _recover_clock(viewer, clock, shifts):
                 viewer.audio.correction += recovered - clock
                 clock = recovered
                 viewer.offset_repositioning = False
-    bounds = main.decoder.history.bounds_at(clock + shifts[main.room_id])
+    history = main.decoder.history
+    position = clock + shifts[main.room_id]
+    bounds = main_bounds
+    if history is not initial_history or position != initial_position:
+        bounds = history.bounds_at(position)
     reserve = viewer.safety_buffer.target + (max(0, main.delay.value()) if not viewer.alignment.automatic else 0)
     if bounds is None:
         viewer.sync_waiting = main.was_isolated
@@ -76,7 +82,6 @@ def _recover_clock(viewer, clock, shifts):
         return recovered
     arrival = getattr(main.decoder, "last_frame_received", 0)
     fresh = not arrival or now - arrival <= 3
-    position = clock + shifts[main.room_id]
     if (viewer.sync_waiting and not viewer.offset_repositioning
             and bounds[0] <= position <= bounds[1] + .05):
         # bounds_at keeps separate PTS intervals. Once a later interval is
