@@ -2,11 +2,13 @@
 
 插件 ID：`match_sync`。
 
-当前公开版本：[2.0（包版本 2.0.3）](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.0.3)。
+当前公开版本：[2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.1)。
 
 记录规则与条目模板见[增量记录入口](README.md)。
 
-## 待发布 2.1
+## 待发布
+
+## 已发布 2.1（2026-12-02）
 
 完整范围见[2.1 发布说明](../releases/RELEASE-match-sync-v2.1.md)。
 
