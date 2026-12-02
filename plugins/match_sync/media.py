@@ -48,15 +48,24 @@ def fingerprint(jpeg: bytes, crop=(0.0, 0.0, 1.0, 1.0)) -> tuple[int, float]:
     return signature, texture / SIGNATURE_BITS
 
 
-def scene_feature(image, crop, size=(16, 16)):
+def scene_gray(image, crop, size):
     x, y, width, height = crop
     image = image.copy(round(x * image.width()), round(y * image.height()),
                        max(1, round(width * image.width())), max(1, round(height * image.height())))
     width, height = size
-    image = image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_Grayscale8)
+    return image.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation).convertToFormat(QImage.Format_Grayscale8)
+
+
+def normalize_scene(pixels, centre, scale):
+    return np.clip(np.rint(128 + (pixels.astype(np.float32) - centre) * 48 / scale), 0, 255).astype(np.uint8)
+
+
+def scene_feature(image, crop, size=(16, 16)):
+    image = scene_gray(image, crop, size)
+    width, height = size
     pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(height, image.bytesPerLine())[:, :width]
     centre, scale = pixels.mean(), max(8, pixels.std())
-    return np.clip(np.rint(128 + (pixels.astype(np.float32) - centre) * 48 / scale), 0, 255).astype(np.uint8).tobytes()
+    return normalize_scene(pixels, centre, scale).tobytes()
 
 
 def analysis_gray(frame, timings, conversions, **options):

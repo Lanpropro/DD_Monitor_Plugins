@@ -58,7 +58,7 @@ def check(app, host, module):
         calls.clear()
         decoder.acquisition.begin(4)
         decoder._resolve(0)
-        assert calls == [('metadata', None), ('play', 1014100), ('play', 1014000)], calls
+        assert calls == [('metadata', None), ('play', 1014100), ('play', 1014000), ('metadata', None)], calls
         assert decoder.seed['quality'] == 1014000 and 'url' not in decoder.seed
         assert decoder.acquisition.snapshot()['actual_quality'] == 1014000
         decoder.seed['balanced_quality'] = True
@@ -102,6 +102,16 @@ def check(app, host, module):
             native._resolve(0)
             assert [call.args[1] for call in fetch.call_args_list] == [10000, 400]
             assert native.seed['quality'] == 400
+        with patch.object(media.bili, 'room_info', return_value={}), \
+                patch.object(media.bili, 'room_quality_options', return_value=[{'qn': 10000}, {'qn': 400}]), \
+                patch.object(media.bili, 'play_url') as fetch:
+            for attempt, actual in enumerate((250, 10000)):
+                fetch.return_value = ('https://private.invalid/video', actual, 'app', {})
+                native.acquisition.begin(attempt)
+                native._resolve(attempt)
+                receipt = native.acquisition.snapshot()
+                assert receipt['requested_quality'] == 10000 and receipt['actual_quality'] == actual
+            assert [call.kwargs['source_offset'] for call in fetch.call_args_list] == [0, 1]
     finally:
         native.stop()
         native.events.deleteLater()
