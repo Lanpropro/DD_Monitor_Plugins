@@ -30,7 +30,6 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 from PySide6.QtCore import QCoreApplication, QObject
-from PySide6.QtTest import QTest
 from ddm.plugins import StreamSource
 import psutil
 
@@ -108,13 +107,18 @@ def main():
             return (len(translated_rooms) == args.rooms if coordinator is not None else
                     any(translated for _original, translated in captions))
         while not complete() and time.monotonic() < deadline:
-            QTest.qWait(25)
+            app.processEvents()
+            time.sleep(.01)  # Let the Python audio fixture and ASR worker run between GUI ticks.
             if (coordinator is None and session.tile is None or
                     coordinator is not None and not coordinator.is_running):
                 break
         if not complete():
             print(json.dumps({'fixture_events': list((coordinator or session).samples)}, ensure_ascii=True), flush=True)
         assert complete(), f'Not every room produced a translated caption: {statuses[-3:]}'
+        if coordinator is None:
+            translated_index = next(index for index, pair in enumerate(captions) if pair[1])
+            assert (captions[translated_index][0], '') in captions[:translated_index], \
+                'Expected the finalized original before its matching translation'
         sessions = list(coordinator.sessions.values()) if coordinator else [session]
         recognition_workers = [item.worker for item in sessions]
         assert all(worker and worker.is_alive for worker in recognition_workers)
@@ -147,7 +151,8 @@ def main():
         (coordinator or session).stop()
         deadline = time.monotonic() + 5
         while any(worker.is_alive for worker in recognition_workers) and time.monotonic() < deadline:
-            QTest.qWait(20)
+            app.processEvents()
+            time.sleep(.01)
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
