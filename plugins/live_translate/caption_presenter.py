@@ -10,6 +10,7 @@ from .glossary import room_key
 
 class CaptionPresenter(QObject):
     stopRequested = Signal(object)
+    styleChanged = Signal()
 
     def __init__(self, context, sources, parent=None):
         super().__init__(parent)
@@ -121,6 +122,7 @@ class CaptionPresenter(QObject):
             self.room_styles = {key: CaptionStyle.from_mapping(dict(value, **changed)).mapping()
                                 for key, value in self.room_styles.items()}
             self.context.set_setting('caption_rooms', dict(self.room_styles))
+        self.styleChanged.emit()
         for tile in list(self.values):
             self.render(tile)
         if self.legacy_window is not None and self.last is not None:
@@ -138,6 +140,7 @@ class CaptionPresenter(QObject):
             style = CaptionStyle.from_mapping(dict(self.style_for(tile).mapping(), **value))
             self.room_styles[key] = style.mapping()
             self.context.set_setting('caption_rooms', dict(self.room_styles))
+        self.styleChanged.emit()
         self.render(tile)
 
     def close(self):

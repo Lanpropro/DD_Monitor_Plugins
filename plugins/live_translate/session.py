@@ -4,7 +4,7 @@ from dataclasses import replace
 import time
 import weakref
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QTimer, Qt, Signal
 
 from .options import audio_arguments
 from .protocol import AudioGate, MAX_FRAME
@@ -41,6 +41,15 @@ class Session(QObject):
         self._audio_diagnostics = AudioDiagnostics()
         self._audio_started = 0
         self._caption_progress = CaptionProgress()
+        self._original_display = False
+        self._pending_caption = None
+        self._pending_complete = None
+        self._reading_sequence = None
+        self._reading_timer = QTimer(self)
+        self._reading_timer.setSingleShot(True)
+        self._reading_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._reading_timer.setInterval(2000)
+        self._reading_timer.timeout.connect(self._show_pending_caption)
         self._ffmpeg_group = None
         self.samples = deque(maxlen=300)
         self._timer = QTimer(self)
@@ -111,7 +120,7 @@ class Session(QObject):
         self._gate = AudioGate()
         self._tail = b''
         self._audio_diagnostics = AudioDiagnostics()
-        self._caption_progress.reset()
+        self._reset_captions()
         self.caption.emit('', '')
         if old_relay is not None:
             old_relay.stop()
@@ -191,8 +200,50 @@ class Session(QObject):
 
     def _recognition_original(self, worker, epoch, text):
         if self.worker is worker and worker.source_epoch == epoch:
-            self._caption_progress.reset()
+            self._reset_captions()
             self.caption.emit(text, '')
+
+    def _reset_captions(self):
+        self._reading_timer.stop()
+        self._reading_sequence = None
+        self._pending_caption = None
+        self._pending_complete = None
+        self._caption_progress.reset()
+
+    def set_original_display(self, original):
+        if original == self._original_display:
+            return
+        self._original_display = original
+        if original:
+            self._reading_timer.stop()
+            self._pending_complete = None
+            self._show_pending_caption()
+
+    def _schedule_caption(self, value):
+        progress = self._caption_progress
+        complete = progress.visible_final if value[1] and progress.translation_done else None
+        if self._reading_timer.isActive() and complete == self._reading_sequence:
+            # A rejected draft restored the pair that is still on screen.
+            self._pending_caption = None
+            self._pending_complete = None
+            return
+        self._pending_caption = value, complete
+        if complete is not None:
+            self._pending_complete = self._pending_caption
+        if not self._reading_timer.isActive():
+            self._show_pending_caption()
+
+    def _show_pending_caption(self):
+        next_caption = self._pending_complete or self._pending_caption
+        if next_caption is None:
+            return
+        self._pending_complete = None
+        if next_caption is self._pending_caption:
+            self._pending_caption = None
+        value, self._reading_sequence = next_caption
+        if self._reading_sequence is not None and not self._original_display:
+            self._reading_timer.start()
+        self.caption.emit(*value)
 
     def _recognition_caption(self, worker, epoch, result):
         if self.worker is not worker or worker.source_epoch != epoch:
@@ -204,7 +255,7 @@ class Session(QObject):
         value = self._caption_progress.accept(result, original_only=original_only)
         if result.get('event') in ('translation_partial', 'audio_gap'):
             if value:
-                self.caption.emit(*value)
+                self._schedule_caption(value)
             return
         if value is not None or result.get('event') == 'translation':
             self._record({key: val for key, val in result.items()
@@ -212,7 +263,7 @@ class Session(QObject):
         if value is None:
             return
         if value:
-            self.caption.emit(*value)
+            self._schedule_caption(value)
         self.status.emit(result.get('warning') or ('正在听取后续语句…' if result.get('phase') == 'draft' else '传译中'))
 
     def _recognition_failed(self, worker, message):
@@ -308,7 +359,7 @@ class Session(QObject):
         self._options = self._source = self._source_key = None
         self._api_key = ''
         self._recognition_is_ready = False
-        self._caption_progress.reset()
+        self._reset_captions()
         self._tail = b''
         if relay is not None:
             relay.stop()
