@@ -20,6 +20,29 @@ class ContributionGuideTests(unittest.TestCase):
                       '原路径、现路径与校验值'):
             self.assertIn(value, completion)
 
+    def test_match_sync_2_0_3_archive_preserves_source_and_replacement(self):
+        releases = ROOT / 'docs/releases'
+        entries = json.loads((releases / 'sources.json').read_text(encoding='utf-8'))['entries']
+        old = next(entry for entry in entries if entry['tag'] == 'match-sync-v2.0.3')
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['release_updated_at'], '2026-11-27T10:37:24Z')
+        self.assertEqual(old['source_commit'], '1c72430d47fd19050af5cbf1c2925953e31c1677')
+        self.assertEqual(old['superseded_by'], 'match-sync-v2.1')
+        asset, = old['assets']
+        self.assertEqual(asset['name'], 'match_sync-2.0.3.zip')
+        self.assertEqual(asset['sha256'], 'c9cf9f6d35117003fa25c1f6c28387e5a041cfbd80b961c747f0c6117ecb52a3')
+        index = (releases / 'README.md').read_text(encoding='utf-8')
+        online, archived = index.split('## 替代版本的核验归档', 1)
+        self.assertIn('RELEASE-match-sync-v2.1.md', online)
+        self.assertNotIn(old['file'], online)
+        self.assertNotIn('RELEASE-match-sync-v1.7.0.md', online)
+        self.assertIn('/tree/match-sync-v2.0.3', archived)
+        changes = (ROOT / 'docs/changes/match_sync.md').read_text(encoding='utf-8')
+        self.assertNotIn(old['release_url'], changes)
+        change_index = (ROOT / 'docs/changes/README.md').read_text(encoding='utf-8')
+        match_row = next(line for line in change_index.splitlines() if '](match_sync.md)' in line)
+        self.assertIn('/releases/tag/match-sync-v2.1', match_row)
+
     def test_youtube_1_0_archive_preserves_source_and_replacement(self):
         entries = json.loads((ROOT / 'docs/releases/sources.json').read_text(encoding='utf-8'))['entries']
         old = next(entry for entry in entries if entry['tag'] == 'youtube-live-v1.0')
