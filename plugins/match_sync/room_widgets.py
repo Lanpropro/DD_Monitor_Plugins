@@ -303,8 +303,6 @@ class RoomRow(QFrame):
             button.setFocusPolicy(Qt.StrongFocus)
             clock_layout.addWidget(button)
         clock_layout.addWidget(self.sound_offset_info)
-        clock_layout.addStretch()
-        self.clock_controls.setMinimumWidth(44 * 2 + 32 + 4 * 2)
         self.join = QPushButton("确认对齐并加入")
         self.join.setAutoDefault(False)
         self.join.setFixedHeight(28)
@@ -433,18 +431,23 @@ class RoomRow(QFrame):
                 grid = QGridLayout()
                 grid.setHorizontalSpacing(self.CONTROL_SPACING)
                 grid.setVerticalSpacing(5)
-                for column, index in enumerate(groups):
+                justify = self._compact_controls and 0 not in groups
+                for position, index in enumerate(groups):
+                    column = 2 * position
                     grid.addWidget(self.group_labels[index], 0, column)
                     grid.addWidget(self.control_widgets[index], 1, column)
                     if index == 0 or (not self._compact_controls and index == 4):
                         grid.setColumnStretch(column, 1)
-                if 0 not in groups:
-                    grid.setColumnStretch(len(groups), 1)
+                    if justify and column:
+                        grid.setColumnStretch(column - 1, 1)
+                if justify and len(groups) == 1:
+                    grid.setColumnStretch(1, 1)
                 self.controls_layout.addLayout(grid)
                 self.control_grids.append(grid)
         if widths is not None:
             for grid, groups in zip(self.control_grids, lines):
-                for column, index in enumerate(groups):
+                for position, index in enumerate(groups):
+                    column = 2 * position
                     if grid.columnMinimumWidth(column) != widths[index]:
                         grid.setColumnMinimumWidth(column, widths[index])
 

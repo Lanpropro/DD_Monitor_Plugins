@@ -138,6 +138,16 @@ def check(app, host, module, output=None):
                         assert positions[0].top() > last_bottom
                         assert all(left.right() < right.left() for left, right in zip(positions, positions[1:]))
                         assert positions[-1].right() < viewport.width()
+                        if len(bands) > 1 and 0 not in band:
+                            margins = row.layout().contentsMargins()
+                            assert positions[0].left() == margins.left(), (width, band, positions)
+                            assert positions[-1].right() == row.width() - margins.right() - 1, (width, band, positions)
+                            controls = ((row.sound_offset_info, row.clock_button) if band[-1] == 4 else
+                                        (row.calibrate_sound, row.undo_sound_calibration, row.channel.right))
+                            rightmost = next(control for control in controls if control.isVisible())
+                            assert rightmost.mapTo(row, rightmost.rect().topRight()).x() == positions[-1].right()
+                            gaps = [right.left() - left.right() - 1 for left, right in zip(positions, positions[1:])]
+                            assert max(gaps) - min(gaps) <= 1, (width, band, gaps)
                         last_bottom = max(rect.bottom() for rect in positions)
                 assert [group.x() for group in first.control_widgets] == [group.x() for group in second.control_widgets]
                 if width == 1000:
@@ -149,6 +159,15 @@ def check(app, host, module, output=None):
                     scroll.setValue(0)
                 if output and width != 2000:
                     viewer.settings_panel.grab().save(str(output.with_name(f'console-{width}.png')))
+                if width == 1200:
+                    first._toggle_hint_choices(True)
+                    QTest.qWait(35)
+                    assert first.control_lines == second.control_lines == bands
+                    assert viewer.controls.horizontalScrollBar().maximum() == 0
+                    assert first.hint_slow.mapTo(first, first.hint_slow.rect().topRight()).x() < first.clock_button.mapTo(first, QPoint()).x()
+                    assert first.clock_button.mapTo(first, first.clock_button.rect().topRight()).x() == first.control_widgets[4].geometry().right()
+                    first._toggle_hint_choices(False)
+                    QTest.qWait(35)
             assert [first.channel.currentData(), second.channel.currentData()] == before
             viewer.remove_room('202')
             viewer.align_room_controls()

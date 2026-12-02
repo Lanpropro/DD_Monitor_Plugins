@@ -104,6 +104,12 @@ def align_room_controls(viewer):
     margins = first.layout().contentsMargins()
     available = viewer.controls.viewport().width() - margins.left() - margins.right()
     spacing = first.CONTROL_SPACING
+    # Leave room for the hint buttons when choosing a wrap point. In a wrapped
+    # line, distribute the space they leave free while collapsed.
+    hint_reserve = 0
+    if all(row.hint_fast.isHidden() for row in rows):
+        hint_reserve = first.hint_fast.width() + first.hint_slow.width() + 2 * first.clock_controls.layout().spacing()
+    widths[4] += hint_reserve
 
     def line_width(groups):
         return sum(widths[index] for index in groups) + spacing * (len(groups) - 1)
@@ -121,6 +127,7 @@ def align_room_controls(viewer):
             else:
                 lines.extend((index,) for index in band)
         lines = tuple(lines)
+        widths[4] -= hint_reserve
     for index, row in enumerate(rows):
         row.layout_controls(lines, index == 0, widths)
     viewer.queue_console_height()
