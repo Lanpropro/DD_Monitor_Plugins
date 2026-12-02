@@ -121,6 +121,35 @@ def check(app, host, module, output=None):
                 output = Path(output)
                 output.parent.mkdir(parents=True, exist_ok=True)
                 viewer.grab().save(str(output))
+            for width, bands in ((1200, ((0, 5), (1, 2, 3, 4))), (1000, ((0, 5), (1, 2), (3, 4))),
+                                 (2000, ((0, 1, 2, 3, 4, 5),))):
+                viewer.resize(width, 900)
+                QTest.qWait(35)
+                viewer.align_room_controls()
+                app.processEvents()
+                viewport = viewer.controls.viewport()
+                assert viewer.controls.horizontalScrollBar().maximum() == 0
+                for row in viewer.rows.values():
+                    groups = row.control_widgets
+                    last_bottom = -1
+                    for band in bands:
+                        positions = [groups[index].geometry() for index in band]
+                        assert len({rect.top() for rect in positions}) == 1, (width, band, positions)
+                        assert positions[0].top() > last_bottom
+                        assert all(left.right() < right.left() for left, right in zip(positions, positions[1:]))
+                        assert positions[-1].right() < viewport.width()
+                        last_bottom = max(rect.bottom() for rect in positions)
+                assert [group.x() for group in first.control_widgets] == [group.x() for group in second.control_widgets]
+                if width == 1000:
+                    scroll = viewer.controls.verticalScrollBar()
+                    assert scroll.maximum() > 0
+                    scroll.setValue(scroll.maximum())
+                    last = first.control_widgets[4]
+                    assert last.mapTo(viewport, last.rect().bottomRight()).y() < viewport.height()
+                    scroll.setValue(0)
+                if output and width != 2000:
+                    viewer.settings_panel.grab().save(str(output.with_name(f'console-{width}.png')))
+            assert [first.channel.currentData(), second.channel.currentData()] == before
             viewer.remove_room('202')
             viewer.align_room_controls()
             QTest.qWait(20)

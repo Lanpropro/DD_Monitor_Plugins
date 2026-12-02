@@ -109,6 +109,8 @@ class CompactStatus(QLabel):
 
 
 class RoomRow(QFrame):
+    CONTROL_SPACING = 12
+
     def __init__(self, viewer, room_id, preferences, color, *, platform=None):
         super().__init__(viewer.rows_layout.parentWidget())
         self.viewer = viewer
@@ -386,20 +388,19 @@ class RoomRow(QFrame):
                     widget.setFocusPolicy(Qt.StrongFocus)
             groups.append(group)
         self.control_widgets = tuple(groups)
-        self.control_columns = tuple(range(6))
         self.group_labels = [QLabel(text, self) for text in ('直播来源', '画面', '声音', '弹幕', '偏移', '其他')]
         for label in self.group_labels:
             label.setStyleSheet(f'color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;')
-        self.controls_grid = QGridLayout()
-        self.controls_grid.setHorizontalSpacing(12)
-        self.controls_grid.setVerticalSpacing(5)
-        self._compact_controls = None
-        self.layout_controls(False, True)
+        self.control_lines = ()
+        self.control_grids = []
+        self.controls_layout = QVBoxLayout()
+        self.controls_layout.setSpacing(8)
+        self.layout_controls((tuple(range(len(groups))),), True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(4)
         layout.setSizeConstraint(QLayout.SetMinimumSize)
-        layout.addLayout(self.controls_grid)
+        layout.addLayout(self.controls_layout)
         self.refresh_status()
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.delay.setToolTip("单位秒；+ 延后本路，− 相对提前本路（必要时延后其他路）。画面、声音和弹幕一起移动。")
@@ -415,30 +416,41 @@ class RoomRow(QFrame):
         self.alias.editingFinished.connect(viewer.update_main_choices)
         self.refresh_avatar()
 
-    def layout_controls(self, compact, heading):
+    def layout_controls(self, lines, heading, widths=None):
         for label in self.group_labels:
             label.setVisible(heading)
-        if compact == self._compact_controls:
-            return
-        self._compact_controls = compact
-        grid = self.controls_grid
-        for widget in (*self.control_widgets, *self.group_labels):
-            grid.removeWidget(widget)
-        for column in range(6):
-            grid.setColumnMinimumWidth(column, 0)
-            grid.setColumnStretch(column, 0)
-        positions = (((1, 0, 2), (3, 0, 1), (5, 0, 1), (5, 1, 1), (7, 0, 2), (3, 1, 1))
-                     if compact else tuple((1, i, 1) for i in range(6)))
-        for widget, label, (line, column, span) in zip(self.control_widgets, self.group_labels, positions):
-            grid.addWidget(label, line - 1, column, 1, span)
-            grid.addWidget(widget, line, column, 1, span)
-        for column in range(2 if compact else 6):
-            grid.setColumnStretch(column, 1 if compact or column in (0, 4) else 0)
-        self.control_columns = tuple(column for _, column, _ in positions)
+        if lines != self.control_lines:
+            for grid, groups in zip(self.control_grids, self.control_lines):
+                for index in groups:
+                    grid.removeWidget(self.control_widgets[index])
+                    grid.removeWidget(self.group_labels[index])
+                self.controls_layout.removeItem(grid)
+                grid.deleteLater()
+            self.control_lines = lines
+            self._compact_controls = len(lines) > 1
+            self.control_grids = []
+            for groups in lines:
+                grid = QGridLayout()
+                grid.setHorizontalSpacing(self.CONTROL_SPACING)
+                grid.setVerticalSpacing(5)
+                for column, index in enumerate(groups):
+                    grid.addWidget(self.group_labels[index], 0, column)
+                    grid.addWidget(self.control_widgets[index], 1, column)
+                    if index == 0 or (not self._compact_controls and index == 4):
+                        grid.setColumnStretch(column, 1)
+                if 0 not in groups:
+                    grid.setColumnStretch(len(groups), 1)
+                self.controls_layout.addLayout(grid)
+                self.control_grids.append(grid)
+        if widths is not None:
+            for grid, groups in zip(self.control_grids, lines):
+                for column, index in enumerate(groups):
+                    if grid.columnMinimumWidth(column) != widths[index]:
+                        grid.setColumnMinimumWidth(column, widths[index])
 
     def event(self, event):
         result = super().event(event)
-        if event.type() == QEvent.LayoutRequest and hasattr(self, 'control_columns'):
+        if event.type() == QEvent.LayoutRequest and hasattr(self, 'control_lines'):
             self.viewer.align_room_controls()
         return result
 
