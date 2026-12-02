@@ -12,6 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_live_translate_1_0_archive_preserves_source_and_replacement(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        old = next(entry for entry in entries if entry['tag'] == 'live-translate-v1.0')
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], 'live-translate-v1.1')
+        self.assertEqual(old['source_commit'], 'ca971a92ede914674f08a1ed52d1732401a200be')
+        asset, = old['assets']
+        self.assertEqual(asset['sha256'], '1b8bf3d5d976bae00d9d3d20a25f4d958e5d5da5bf8be984ead4b93be1ef8dab')
+        changes = (ROOT / 'docs/changes/live_translate.md').read_text(encoding='utf-8')
+        self.assertNotIn(old['release_url'], changes)
+        self.assertIn('/tree/live-translate-v1.0)', changes)
+
     def test_release_completion_checks_development_and_published_plugin_versions(self):
         source = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
         completion = source.split('### 发布完成与本机同步', 1)[1]
@@ -20,28 +33,44 @@ class ContributionGuideTests(unittest.TestCase):
                       '原路径、现路径与校验值'):
             self.assertIn(value, completion)
 
-    def test_superseded_stable_releases_are_archived_with_their_replacements(self):
+    def test_match_sync_2_0_3_archive_preserves_source_and_replacement(self):
+        releases = ROOT / 'docs/releases'
+        entries = json.loads((releases / 'sources.json').read_text(encoding='utf-8'))['entries']
+        old = next(entry for entry in entries if entry['tag'] == 'match-sync-v2.0.3')
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['release_updated_at'], '2026-11-27T10:37:24Z')
+        self.assertEqual(old['source_commit'], '1c72430d47fd19050af5cbf1c2925953e31c1677')
+        self.assertEqual(old['superseded_by'], 'match-sync-v2.1')
+        asset, = old['assets']
+        self.assertEqual(asset['name'], 'match_sync-2.0.3.zip')
+        self.assertEqual(asset['sha256'], 'c9cf9f6d35117003fa25c1f6c28387e5a041cfbd80b961c747f0c6117ecb52a3')
+        index = (releases / 'README.md').read_text(encoding='utf-8')
+        online, archived = index.split('## 替代版本的核验归档', 1)
+        self.assertIn('RELEASE-match-sync-v2.1.md', online)
+        self.assertNotIn(old['file'], online)
+        self.assertNotIn('RELEASE-match-sync-v1.7.0.md', online)
+        self.assertIn('/tree/match-sync-v2.0.3', archived)
+        changes = (ROOT / 'docs/changes/match_sync.md').read_text(encoding='utf-8')
+        self.assertNotIn(old['release_url'], changes)
+        change_index = (ROOT / 'docs/changes/README.md').read_text(encoding='utf-8')
+        match_row = next(line for line in change_index.splitlines() if '](match_sync.md)' in line)
+        self.assertIn('/releases/tag/match-sync-v2.1', match_row)
+
+    def test_m3u_live_1_0_archive_preserves_source_and_replacement(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
         releases = {entry['tag']: entry for entry in entries}
+        old = releases['m3u-live-v1.0']
+        new = releases['m3u-live-v1.1']
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], new['tag'])
+        self.assertEqual(new['status'], 'online')
+        self.assertEqual([asset['name'] for asset in old['assets']], ['m3u_live-1.0.zip'])
         index = (directory / 'README.md').read_text(encoding='utf-8')
-        online, archive = index.split('## 替代版本的核验归档', 1)
-        for old_tag, new_tag, archive_name in (
-                ('match-sync-v2.0.3', 'match-sync-v2.1', 'match_sync-2.0.3.zip'),
-                ('live-translate-v1.0', 'live-translate-v1.1', 'live_translate-1.0.zip'),
-                ('m3u-live-v1.0', 'm3u-live-v1.1', 'm3u_live-1.0.zip')):
-            with self.subTest(tag=old_tag):
-                old = releases[old_tag]
-                new = releases[new_tag]
-                self.assertEqual(old['status'], 'archived_verified')
-                self.assertEqual(old['superseded_by'], new_tag)
-                self.assertEqual(new['status'], 'online')
-                self.assertEqual([asset['name'] for asset in old['assets']], [archive_name])
-                self.assertNotIn(old['file'], online)
-                self.assertIn(new['file'], online)
-                row, = [line for line in archive.splitlines() if f'/tree/{old_tag})' in line]
-                self.assertIn(f']({old["file"]})', row)
-                self.assertIn(f']({new["file"]})', row)
+        archive = index.split('## 替代版本的核验归档', 1)[1]
+        row, = [line for line in archive.splitlines() if '/tree/m3u-live-v1.0)' in line]
+        self.assertIn(f']({old["file"]})', row)
+        self.assertIn(f']({new["file"]})', row)
 
     def test_youtube_1_0_archive_preserves_source_and_replacement(self):
         entries = json.loads((ROOT / 'docs/releases/sources.json').read_text(encoding='utf-8'))['entries']
