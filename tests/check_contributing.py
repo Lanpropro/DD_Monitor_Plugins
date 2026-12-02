@@ -290,6 +290,25 @@ class ContributionGuideTests(unittest.TestCase):
             with self.subTest(note=note.name):
                 self.assertIn(f']({note.name})', index)
 
+    def test_legacy_platform_bundles_mark_support_status_and_keep_downloads(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        index = (directory / 'README.md').read_text(encoding='utf-8')
+        status = '旧版兼容 · 已停止维护'
+        for tag, replacements in (
+                ('domestic-live-v2.0', ('huya', 'douyu', 'douyin')),
+                ('global-live-v1.2', ('twitch', 'youtube', 'chzzk'))):
+            with self.subTest(tag=tag):
+                entry = next(item for item in entries if item['tag'] == tag)
+                self.assertEqual(entry['status'], 'online')
+                self.assertIn(status, entry['release_name'])
+                row, = [line for line in index.splitlines() if f'/releases/tag/{tag})' in line]
+                self.assertIn(status, row)
+                notes = (directory / entry['file']).read_text(encoding='utf-8')
+                self.assertIn(status, notes)
+                for platform in replacements:
+                    self.assertIn(f'/releases/tag/{platform}-live-v', notes)
+
     def test_release_archive_sources_match_saved_bodies(self):
         directory = ROOT / 'docs/releases'
         sources = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))
