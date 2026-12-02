@@ -2,19 +2,31 @@
 
 > 类型：增量记录 ｜ 状态：维护中 ｜ 适用插件：m3u_live ｜ 更新：2026-12-02 ｜ 读者：维护者
 
-插件 ID 为 `m3u_live`。尚无公开发布，首版在配套宿主开发版验收，见 [1.0 发布说明](../releases/RELEASE-m3u-live-v1.0.md)。
+插件 ID 为 `m3u_live`。当前公开基线为 [IPTV Play 1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1)。
 
-## 待发布 v1.1
+## 待发布
+
+暂无。
+
+## 已发布 v1.1
+
+- [公开 Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) · [正式 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.1/m3u_live-1.1.zip) · [发布工作流](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/46829503611)
+- 标签源码 `197477c96c2fd1bb7ba32076eb27c4a007c3a9ae`，正式包 74895 字节，SHA-256 `0f555c22d39958e58f936c97993827b6511f6af9d3721f8abf1007cf3199fc18`。匿名下载与标签构建逐字节一致，本机开发版安装的 21 个包内文件也已核对。
+- [develop #142](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/142) · [main #143](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/143)
 
 ### 2026-12-02｜央视清流网页链接与预设
 
 - 按央视节目单公开配置加入 25 路清流预设，同时接受央视体育与奥林匹克频道的对应直播页。官网链接和电视预设共享线路 ID，既有第 7 路关注仍可使用。
 - 核对 25 路总播放列表均可访问。赛事实际出画取决于线路排播，第 7 路已有 1080p 画面墙实播记录。
 
+## 已发布 v1.0
+
+- [IPTV Play 1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.0) 与 DD 监控室 CE 0.8 Hotfix 2 配套。
+
 ### 2026-11-20｜1.0 与通用宿主接口
 
 - 沿用已验收的频道预设、列表导入、台标与首帧封面。预设、解析和频道探测随插件包提供，宿主只提供原生导入和卡片接口。
-- 初版 v0.8 缺少该接口，安装包留作发布候选，等配套宿主公开后再启用商店分发。
+- 频道导入、预设和关注卡片接口随本体 0.8 Hotfix 2 公开。
 
 ### 2026-11-19｜更名并加入电视预设
 

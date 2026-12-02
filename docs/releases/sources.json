@@ -6,11 +6,29 @@
     {
       "tag": "m3u-live-v1.1",
       "file": "RELEASE-m3u-live-v1.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "197477c96c2fd1bb7ba32076eb27c4a007c3a9ae",
-      "last_edit_verified": false,
-      "sha256": "975fe9364ba38576b4a12441d70c60abefadf8a1782c544ed1704efaf421abf4"
+      "status": "online",
+      "source_kind": "github_release",
+      "release_id": 465929190,
+      "release_updated_at": "2026-12-02T07:03:23Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1",
+      "last_edit_verified": true,
+      "raw_body_sha256": "975fe9364ba38576b4a12441d70c60abefadf8a1782c544ed1704efaf421abf4",
+      "sha256": "975fe9364ba38576b4a12441d70c60abefadf8a1782c544ed1704efaf421abf4",
+      "release_name": "IPTV Play v1.1",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-02T07:02:32Z",
+      "release_published_at": "2026-12-02T07:03:23Z",
+      "source_commit": "197477c96c2fd1bb7ba32076eb27c4a007c3a9ae",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 821049713,
+          "name": "m3u_live-1.1.zip",
+          "size": 74895,
+          "sha256": "0f555c22d39958e58f936c97993827b6511f6af9d3721f8abf1007cf3199fc18",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.1/m3u_live-1.1.zip"
+        }
+      ]
     },
     {
       "tag": "match-sync-v2.1",
