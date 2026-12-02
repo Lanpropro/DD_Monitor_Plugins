@@ -82,7 +82,13 @@
 
 ## 待发布
 
-1.1 候选基于已验收的 `5101be31` 打包，沿用两套默认 1.7B 和白色线条图标。用户可导入 ZIP 验证从 1.0 升级及原目录续传。[1.1 更新说明](../releases/RELEASE-live-translate-v1.1.md)
+暂无。
+
+## 已发布 v1.1
+
+实播日文定稿与中文流式字幕按句子配对；模型准备支持备用下载源、Windows 代理及大权重续传。升级沿用两套默认 1.7B 模型、已有路径和白色线条图标。[1.1 更新说明](../releases/RELEASE-live-translate-v1.1.md)
+
+正式包 `live_translate-1.1.zip` 为 119,409 字节，SHA-256 `feeb622640a7ac7949c9be5130cd875d2d035cbd8c00026de85b6dc64b682e5c`，标签源码 `20b6804da6a40eb67ac696627850163db3a3c740`。[公开 Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) · [正式 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/live-translate-v1.1/live_translate-1.1.zip) · [发布校验](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/46840856855)
 
 ### 默认模型下载与恢复
 
@@ -97,7 +103,7 @@
 - 翻译模式下，下一句草稿期间保持当前定稿可读；译文按句子和修订号补到仍显示的同一条字幕。识别模型、切句和质量复核沿用 1.0。
 - 用同一段日语录音对比正式 1.0 和候选，两者均输出三条草稿、一条定稿，定稿文字和音频起止一致。双 1.7B 单房间回放已检查先出原文再补译及停止后进程回收。开发候选待真实直播人工验收。
 
-### 0.1
+## 0.1 开发预览记录
 
 - 支持缩略图多选直播间，识别宿主 `stream.resolved` 提供的独立音轨，在各格子成组显示原文和译文。
 - 支持 Qwen3-ASR ONNX 本地识别、llama.cpp 本地翻译、兼容 `/v1/chat/completions` 的 API 翻译和仅原文模式；已移除 ReazonSpeech。
@@ -304,7 +310,7 @@
 
 - PR：[DD_Monitor_Plugins #74](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/74)，目标分支 `develop`，当前待维护者审阅，尚未合并。
 - 宿主配套 PR：[DD_Monitor_CE #234](https://github.com/Lanpropro/DD_Monitor_CE/pull/234)，提供 `set_tile_caption()` / `clear_tile_caption()`；旧宿主继续回退独立字幕窗。
-- 发布基线：[live-translate-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0)。以下 0.1 附件为开发预览历史。
+- 1.0 历史基线：[live-translate-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.0)。以下 0.1 附件为开发预览历史。
 - 预发布：[live-translate-v0.1](https://github.com/Soraray/DD_Monitor_Plugins/releases/tag/live-translate-v0.1)，由贡献账号 `Soraray` 的 fork 代管，供 PR 审阅和附件下载。
 - 附件：`live_translate-0.1.zip` 47,176 B，SHA256 `f80c282b11f698e7a3959b7519e7bfc932d9a9bef6794f6edec46a783e270712`；`live_translate-0.1-offline.zip` 750,841,281 B，SHA256 `2cccb71e9d8f725473412bf35537a5e55f7dfc18403ccc2d9fa6d2b983940fdd`。
 - 旧宿主没有字幕覆盖层接口时回退独立字幕窗；内嵌字幕需要配套宿主接口。
