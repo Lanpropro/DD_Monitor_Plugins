@@ -50,6 +50,12 @@ def check(module):
     began = time.perf_counter()
     located = regions.locate_regions(a, b)
     assert located is not None, 'Find corresponding gameplay despite a shifted, scaled wrapper'
+    # The reference has already cut to a new shot that the delayed peer has yet to show.
+    new_shot = rng.integers(0, 256, background.shape, dtype=np.uint8)
+    image = QImage(new_shot.data, 320, 180, new_shot.strides[0], QImage.Format_Grayscale8).copy()
+    ahead = a + [(124 + i / 10, image.scaled(160, 90), image if i % 10 == 0 else None)
+                 for i in range(60)]
+    assert regions.locate_regions(ahead, b) is not None, 'Earlier shared scenes can locate the game'
     result = regions.match_regions(a, b, located)
     assert result.refined and result.lag is not None and abs(result.lag - 1.4) < .11, result
     assert result.confidence >= .65 and result.regions
@@ -57,6 +63,33 @@ def check(module):
     assert cached.lag is not None and abs(cached.lag - result.lag) < .11
     assert regions.match_regions(sequence(static=True), sequence(wrapped=True, static=True)).lag is None
     assert regions.match_regions(a, sequence(wrapped=True, unrelated=True), located).lag is None, 'The same game background is not enough to establish time'
+    corners = ([], [])
+    unrelated_bgs = [rng.integers(0, 256, background.shape, dtype=np.uint8) for _ in corners]
+    for i in range(60):
+        badge = rng.integers(0, 256, (30, 48), dtype=np.uint8)
+        for clip, bg in zip(corners, unrelated_bgs):
+            pixels = np.roll(bg, i, axis=1)
+            pixels[:30, :48] = badge
+            large = QImage(pixels.data, 320, 180, pixels.strides[0], QImage.Format_Grayscale8).copy()
+            clip.append((i / 10, large.scaled(160, 90), large if i % 10 == 0 else None))
+    assert regions.locate_regions(*corners) is None, 'A shared animated corner cannot locate the game'
+    # Old common gameplay can establish geometry even after the feeds have cut away.
+    slates = [a[:150], a[:150]]
+    for i in range(150):
+        badge = cv2.resize(rng.integers(0, 256, (6, 8), dtype=np.uint8), (48, 32),
+                           interpolation=cv2.INTER_NEAREST)
+        for clip, title in zip(slates, ('PAUSED', 'FINISHED')):
+            pixels = np.full(background.shape, 128, np.uint8)
+            cv2.putText(pixels, title, (86, 130), cv2.FONT_HERSHEY_SIMPLEX, .9, 220, 2)
+            pixels[32:64, 48:96] = badge
+            large = QImage(pixels.data, 320, 180, pixels.strides[0], QImage.Format_Grayscale8).copy()
+            clip.append((115 + i / 10, large.scaled(160, 90), large if i % 10 == 0 else None))
+    old_crops = regions.locate_regions(*slates)
+    assert old_crops is not None, 'The two feeds shared the full game before the cut'
+    for result_with_logo in (regions.match_regions(*slates), regions.match_regions(*slates, old_crops, 0.)):
+        assert result_with_logo.lag is None and result_with_logo.mismatch_end is None, (
+            'One shared moving badge on otherwise static slates cannot establish or contradict an offset',
+            result_with_logo)
     media = import_module(module.__package__ + '.media')
     from ddm import recording
     with tempfile.TemporaryDirectory() as directory:
@@ -76,6 +109,14 @@ def check(module):
         try:
             with patch.object(media, 'decode_command', side_effect=unpaced):
                 decoder._capture(executable, str(path), {})
+            assert decoder.region_frames is None
+            assert decoder.history.details and decoder.history.snapshots() and decoder.history.sequence
+        finally:
+            decoder.stop()
+        decoder = media.Decoder('offline-regions', {'decorated_alignment': True})
+        try:
+            with patch.object(media, 'decode_command', side_effect=unpaced):
+                decoder._capture(executable, str(path), {})
             assert len(decoder.region_frames) >= 80
             assert all(image.width() == 160 and image.height() == 90 for _stamp, image, _large in decoder.region_frames)
             assert sum(large is not None for _stamp, _image, large in decoder.region_frames) >= 10
@@ -88,7 +129,10 @@ def check(module):
         host = QWidget()
         host.settings, host.rooms = {}, []
         manager = plugins.PluginManager(window=host, plugins_dir=directory)
-        viewer = module.Viewer(plugins.PluginContext(manager, 'regions_check'), {})
+        context = plugins.PluginContext(manager, 'regions_check')
+        context.set_setting('decorated_alignment', True)
+        viewer = module.Viewer(context, {})
+        assert viewer.decorated_alignment
         try:
             for key, frames in (('1', a), ('2', b)):
                 viewer.add_room(key)

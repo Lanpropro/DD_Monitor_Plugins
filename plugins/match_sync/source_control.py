@@ -161,6 +161,7 @@ def _start_row(viewer, row):
         seed.pop("url", None)
     seed["quality"] = row.quality
     seed['replay_seconds'] = viewer.replay.seconds
+    seed['decorated_alignment'] = viewer.decorated_alignment
     seed['highest_quality'] = row.quality_auto and row.room_id == viewer.alignment.reference
     policy = viewer._crop_source_policy(row)
     seed['crop_quality_policy'] = policy

@@ -166,6 +166,25 @@ def _save_delay_offsets(viewer, shifts):
     viewer.rematch_admit.clear()
 
 
+def set_decorated_alignment(viewer, enabled):
+    if enabled == viewer.decorated_alignment:
+        return
+    viewer.decorated_alignment = enabled
+    viewer.context.set_setting('decorated_alignment', enabled)
+    # Ignore the old worker's completion without resetting playback or applied lags.
+    viewer.analysis_serial += 1
+    viewer.matching = False
+    viewer.alignment.candidates.clear()
+    for row in viewer.rows.values():
+        if row.decoder is not None:
+            row.decoder.set_decorated_alignment(enabled)
+        row.auto_regions = (None, ())
+        row.mismatch_streak = row.large_candidate = None
+        row.match_failures = row.search_failures = 0
+        row.alignment_started = time.monotonic()
+        row.next_analysis = 0.
+
+
 def _automatic_changed(viewer, *_args):
     for current in viewer.rows.values():
         current.alignment_hint, current.hint_pending, current.hint_searching = None, False, False
@@ -526,9 +545,9 @@ def analyse(viewer):
             with value.decoder.history.lock:
                 details[key] = (list(getattr(value.decoder.history, "details", ()))
                                 if value.decoder.history.origin is not None else [])
-            if hasattr(value.decoder, 'region_frames'):
+            if viewer.decorated_alignment and hasattr(value.decoder, 'region_frames'):
                 with value.decoder.lock:
-                    region_frames[key] = list(value.decoder.region_frames)
+                    region_frames[key] = list(value.decoder.region_frames or ())
     known = {key: lag for key, lag in viewer.alignment.lags.items() if key not in viewer.independent_playback}
     hints = {key: viewer.rows[key].alignment_hint for key in others if viewer.rows[key].hint_searching}
     for key in hints:
@@ -543,7 +562,7 @@ def analyse(viewer):
     reacquiring_rooms = {key for key, value in viewer.rows.items() if value.needs_epoch_samples}
     reference_id = row.room_id
     cached_regions = {key: value.auto_regions[1] for key, value in viewer.rows.items()
-                      if getattr(value, 'auto_regions', (None, ()))[0] == reference_id}
+                      if getattr(value, 'auto_regions', (None, ()))[0] == reference_id} if viewer.decorated_alignment else {}
     clock, shifts = viewer.live_clock(), viewer.shifts()
     positions = {key: clock + shifts[key] for key in details}
     has_picture = viewer.canvas.frame_key is not None and not viewer.replay.active

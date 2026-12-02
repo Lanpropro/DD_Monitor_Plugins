@@ -3,7 +3,7 @@ from PySide6.QtCore import QPoint, QSignalBlocker, Qt
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QLabel, QMenu,
                               QScrollArea, QSlider, QWidget, QWidgetAction)
 
-from ddm import theme
+from ddm import theme, ui
 from ddm.config import DEFAULT_SETTINGS
 
 try:
@@ -21,6 +21,8 @@ except ModuleNotFoundError as error:
         raise
     style_menu = None
 
+PlaybackSettingsMenu = getattr(ui, 'PlaybackSettingsMenu', None)
+
 
 CONTROLS = (
     ('video_danmaku_area', '显示区域', 10, 100, '%'),
@@ -31,9 +33,12 @@ CONTROLS = (
 )
 
 
-class MatchDanmakuSettings(QMenu):
+class MatchDanmakuSettings(PlaybackSettingsMenu or QMenu):
     def __init__(self, viewer, settings):
-        super().__init__(viewer.picture)
+        if PlaybackSettingsMenu is None:
+            super().__init__(viewer.picture)
+        else:
+            super().__init__(viewer.picture, settings_owner=viewer.context.window)
         self.viewer = viewer
         self.setObjectName('MatchDanmakuSettings')
         self.setStyleSheet(f'''QSlider::sub-page:horizontal {{background: {theme.PINK};}}
@@ -86,6 +91,10 @@ class MatchDanmakuSettings(QMenu):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(holder)
+        self.scroll.setObjectName('PlaybackDanmakuScroll')
+        self.scroll.setStyleSheet('#PlaybackDanmakuScroll { background: transparent; border: none; }')
+        self.scroll.viewport().setAutoFillBackground(False)
+        holder.setAutoFillBackground(False)
         action = QWidgetAction(self)
         action.setDefaultWidget(self.scroll)
         self.addAction(action)
@@ -126,7 +135,7 @@ class MatchDanmakuSettings(QMenu):
 
     def open_at(self, button, _settings=None):
         self.apply_settings(self.viewer.video_danmaku.settings)
-        if style_menu is not None:
+        if PlaybackSettingsMenu is None and style_menu is not None:
             appearance = normalize(self.viewer.context.window.settings)
             opacity = appearance['settings_glass_opacity'] if appearance['settings_glass_enabled'] else None
             style_menu(self, opacity)

@@ -62,6 +62,9 @@ def set_comparison_visible(viewer, visible):
     height = 240 if visible else 0
     if len(sizes) == 3:
         split = viewer.body_split
+        # QSplitter refreshes its handles on the next layout request. Apply
+        # the comparison handle now so setSizes sees its final available height.
+        split.handle(1).setVisible(visible)
         handles = int(visible) + int(not viewer.settings_panel.isHidden())
         picture_height = split.contentsRect().height() - handles * split.handleWidth() - height - sizes[2]
         split.setSizes([max(1, picture_height), height, sizes[2]])

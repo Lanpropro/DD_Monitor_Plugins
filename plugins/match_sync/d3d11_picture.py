@@ -59,6 +59,18 @@ class PresentedFrame:
     displayed_stamp: float = 0.
 
 
+def _is_live_frame_reversal(target, previous, step_back):
+    # The GUI can refresh the same audio clock just as its worker crosses a frame boundary.
+    if previous.observation is None or target.observation is None:
+        return False
+    fps = target.decoder.fps
+    return (previous.decoder is target.decoder and previous.generation == target.generation
+            and 59. <= fps <= 61. and .98 <= target.rate <= 1.02
+            and target.stamp >= previous.stamp and step_back <= 1. / fps + .001
+            and previous.audio is target.audio and previous.correction == target.correction
+            and previous.observation[3] == target.observation[3])
+
+
 class PictureWorker:
     def __init__(self, directory, parent, *, transport=FrameTransport):
         self.directory = directory
@@ -113,8 +125,11 @@ class PictureWorker:
                     continue
                 stamp, image = frame
                 identity = target.decoder, target.generation, stamp
-                if identity == last or (self.latest is not None and self.latest.target is target
-                                        and stamp < self.latest.frame[0]):
+                latest = self.latest
+                step_back = latest.frame[0] - stamp if latest is not None else 0.
+                if (identity == last or (step_back > 0 and latest.target is target)
+                        or (step_back > 0 and last is not None
+                            and _is_live_frame_reversal(target, latest.target, step_back))):
                     duplicates += 1
                     continue
                 if not isinstance(image, QImage):

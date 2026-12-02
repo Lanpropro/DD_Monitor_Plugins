@@ -22,6 +22,7 @@ from .send_composers import SendRow, BatchSend
 class SendConsole(SettingsPanel):
     def __init__(self, viewer):
         super().__init__(viewer, 'MatchSyncSendConsole')
+        self._design_stylesheet = None
         self.rows = {}
         self.statuses = {}
         self.status_timers = {}
@@ -243,17 +244,23 @@ class SendConsole(SettingsPanel):
         self.console_tabs.setTabIcon(1, icon)
         self.console_tabs.setTabToolTip(1, self.viewer.watch_room.status.text() if phase else '')
 
-    def refresh_design(self):
+    def refresh_design(self, *, rooms_changed=False):
         style = stylesheet()
-        if self.styleSheet() != style:
+        full_refresh = not rooms_changed or self._design_stylesheet != style
+        # The host rewrites local QSS when it paints continuous corners.
+        if self._design_stylesheet != style:
+            self._design_stylesheet = style
             self.setStyleSheet(style)
-        self.viewer.watch_room.refresh_design()
+        if full_refresh:
+            self.viewer.watch_room.refresh_design()
+            self.divider.setStyleSheet(f'QFrame#SendDivider {{background: {theme.BORDER_STRONG}; border: none;}}')
+            style_compose(self.batch_panel.edit, self.batch_panel.send)
         c = colors()
-        self.divider.setStyleSheet(f'QFrame#SendDivider {{background: {theme.BORDER_STRONG}; border: none;}}')
         for row in self.rows.values():
             for entry in row.tile._plugin_controls.applicable():
-                align_composer(entry.control.widget, self)
-        style_compose(self.batch_panel.edit, self.batch_panel.send)
+                widget = entry.control.widget
+                if full_refresh or not widget.property('sendRowAligned'):
+                    align_composer(widget, self)
         for editor in self.findChildren(QLineEdit):
             palette = editor.palette()
             palette.setColor(QPalette.Text, QColor(c['text']))
@@ -382,7 +389,7 @@ class SendConsole(SettingsPanel):
                     timer.deleteLater()
         for key, room in available.items():
             if key not in self.rows:
-                self.rows[key] = SendRow(self.viewer, room)
+                self.rows[key] = SendRow(self.viewer, room, self.stack)
                 self.stack.addWidget(self.rows[key])
                 room.alias.textChanged.connect(lambda _text: self.sync_rooms())
                 editor = self.rows[key].tile._plugin_controls._repeat_editor()
@@ -428,10 +435,9 @@ class SendConsole(SettingsPanel):
         finally:
             self.rooms.blockSignals(blocked)
         self._update_selection()
-        self._layout_workspace()
         self.work.setVisible(bool(self.rows))
         self.viewer.replay_bar.refresh(force=True)
-        self.refresh_design()
+        self.refresh_design(rooms_changed=True)
 
     def checked_rooms(self):
         return [key for key in self.rows if key in self.batch_targets and key in self.sendable_rooms]

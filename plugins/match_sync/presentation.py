@@ -75,6 +75,9 @@ def render_auxiliary_tick(viewer):
     if not viewer.running or update is None or update[0] != viewer.generation:
         return
     _, position, waiting = update
+    # Alignment changes can clear offsets, or a new room can arrive between the two timers.
+    if position[1].keys() != viewer.rows.keys():
+        return
     probe = viewer.playback_probe if viewer.playback_probe.thread is not None else None
     timeline = probe.gui_timeline if probe is not None else None
     if probe is not None:

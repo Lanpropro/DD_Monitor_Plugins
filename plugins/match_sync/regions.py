@@ -14,6 +14,15 @@ def _gray(image):
     return np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())[:, :image.width()].copy()
 
 
+def _scene_signatures(frames):
+    # Subtract each location's usual level so a fixed border does not drive retrieval.
+    # Sorting the thumbnail values keeps this shortlist insensitive to their positions.
+    thumbs = np.float32([cv2.resize(_gray(image), (8, 5), interpolation=cv2.INTER_AREA)
+                         for _stamp, image in frames])
+    thumbs -= np.median(thumbs, axis=0)
+    return np.sort(thumbs.reshape(len(frames), -1), axis=1)
+
+
 def locate_regions(reference, other):
     if cv2 is None or np is None:
         return None
@@ -21,17 +30,25 @@ def locate_regions(reference, other):
     b = [(stamp, large) for stamp, _small, large in other if large is not None]
     if len(a) < 5 or len(b) < 5:
         return None
-    a = a[-5::2]
-    b = [b[index] for index in np.unique(np.linspace(0, len(b) - 1, min(24, len(b))).astype(int))]
+    first_signatures = _scene_signatures(a)
+    second_signatures = _scene_signatures(b)
+    anchors = np.linspace(0, len(a) - 1, min(12, len(a))).round().astype(int)
     orb = cv2.ORB_create(nfeatures=600, edgeThreshold=8, patchSize=15, fastThreshold=8)
-    first = [(stamp, orb.detectAndCompute(_gray(image), None)) for stamp, image in a]
-    second = [(stamp, orb.detectAndCompute(_gray(image), None)) for stamp, image in b]
+    second = {}
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     groups = []
-    for ta, (ka, da) in first:
+    # At most 12 x 6 geometric comparisons, covering the retained history on both sides.
+    for index in anchors:
+        ta, image = a[index]
+        ka, da = orb.detectAndCompute(_gray(image), None)
         if da is None:
             continue
-        for tb, (kb, db) in second:
+        distances = np.abs(second_signatures - first_signatures[index]).mean(axis=1)
+        for peer in np.argsort(distances, kind='stable')[:6]:
+            tb, peer_image = b[peer]
+            if peer not in second:
+                second[peer] = orb.detectAndCompute(_gray(peer_image), None)
+            kb, db = second[peer]
             if db is None or len(db) < 2:
                 continue
             pairs = [pair[0] for pair in matcher.knnMatch(da, db, k=2)
@@ -97,13 +114,13 @@ def match_regions(reference, other, regions=(), expected=None, *, hint=None):
             options.append(located)
         crops = options[-1]
         a, b = region_samples(reference, crops[0]), region_samples(other, crops[1])
-        candidate = (refine_match(Match(expected, .9, '复核共同区域'), a, b, focused=True)
+        candidate = (refine_match(Match(expected, .9, '复核共同区域'), a, b, focused=True, verify_edges=True)
                      if expected is not None else missing)
         if regions and attempt == 0 and candidate.mismatch_end is not None:
             missing = replace(missing, mismatch_end=candidate.mismatch_end)
         if candidate.lag is None:
             candidate = match_scenes(a[::5], b[::5], focused=True, hint=hint)
-            candidate = refine_match(candidate, a, b, focused=True, hint=hint)
+            candidate = refine_match(candidate, a, b, focused=True, hint=hint, verify_edges=True)
         if candidate.lag is not None and candidate.confidence >= .65:
             return replace(candidate, reason='已自动识别共同游戏区域并验证连续画面', regions=crops)
     return missing

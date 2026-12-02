@@ -60,6 +60,7 @@ class Viewer(QDialog):
         self.overlay_pending = {}
         self.overlay_last = ""
         self.alignment = Alignment()
+        self.decorated_alignment = bool(context.setting('decorated_alignment', False))
         self.alignment.buffer_seconds = 6.0
         self.safety_buffer = SafetyBuffer()
         self.reserve_seconds = context.setting('buffer_reserve', 5)
@@ -453,6 +454,9 @@ class Viewer(QDialog):
 
     def _automatic_changed(self, *_args):
         return alignment_control._automatic_changed(self, *_args)
+
+    def set_decorated_alignment(self, enabled):
+        return alignment_control.set_decorated_alignment(self, enabled)
 
     def remove_room(self, room_id):
         return source_control.remove_room(self, room_id)
