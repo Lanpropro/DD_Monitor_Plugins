@@ -1,4 +1,4 @@
-"""Plugin overlay settings stay independent and preserve per-room colors."""
+"""The chat panel follows host sizing and the overlay keeps its own settings."""
 import argparse
 from copy import deepcopy
 from importlib import import_module
@@ -7,6 +7,102 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import Mock, patch
+
+
+def check_sidebar_font(viewer, host):
+    from PySide6.QtTest import QTest
+
+    panel = viewer.panel
+    document = panel.body.document()
+    assert panel._font_size() == panel.BASE_FONT_SIZE
+    message = 'Existing chat message'
+    panel.add_event({'uname': 'fixture', 'text': message})
+    with patch.dict(host.settings), patch.object(panel, 'apply_style', wraps=panel.apply_style) as apply_style:
+        host.settings['danmaku_font_size'] = 24
+        QTest.qWait(1100)
+        assert panel._font_size() == 24, 'Visible chat must follow the host font size'
+        assert document.find(message).charFormat().font().pixelSize() == 24
+        apply_style.assert_called_once()
+
+        viewer.set_chat_visible(False)
+        host.settings['danmaku_font_size'] = 18
+        QTest.qWait(600)
+        assert panel._font_size() == 24, 'Collapsed chat must not restyle in the background'
+        viewer.set_chat_visible(True)
+        assert panel._font_size() == 18
+        assert document.find(message).charFormat().font().pixelSize() == 18
+
+
+def check_sidebar_emoticons(viewer, host):
+    from ddm import config
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtTest import QTest
+
+    if not hasattr(config, 'danmaku_emoticon_scales'):
+        return False
+    panel = viewer.panel
+    document = panel.body.document()
+    general, official, inline, douyin = (f'https://example.invalid/{name}.png'
+                                         for name in ('general', 'official', 'inline', 'douyin'))
+    emoji = ('😂', '👩🏽‍💻', '♥️')
+    plain = '普通文字'
+    events = [
+        {'platform': 'bilibili', 'text': '[图片]', 'emoticon': general, 'emoticon_unique': 'room_1'},
+        {'platform': 'bilibili', 'text': '[官方]', 'emoticon': official, 'emoticon_unique': 'official_1'},
+        {'platform': 'bilibili', 'text': '文字[内联]', 'emoticons': {'[内联]': inline},
+         'bilibili_inline_emoji': True},
+        {'platform': 'douyin', 'text': '[贴纸]', 'content_parts': [('[贴纸]', douyin)]},
+        {'text': plain + ' '.join(emoji)},
+    ]
+    for url in (general, official, inline, douyin):
+        image = QPixmap(24 if url == general else 16, 16)
+        image.fill()
+        panel._on_emoticon_loaded(url, image)
+
+    def check_sizes(general_width, emoji_width):
+        widths = {}
+        block = document.begin()
+        while block.isValid():
+            fragments = block.begin()
+            while not fragments.atEnd():
+                fmt = fragments.fragment().charFormat()
+                if fmt.isImageFormat():
+                    image = fmt.toImageFormat()
+                    widths[image.name()] = int(image.width())
+                fragments += 1
+            block = block.next()
+        assert widths == {general: general_width, official: emoji_width, inline: emoji_width,
+                          douyin: emoji_width}, widths
+        for cluster in emoji:
+            found = document.find(cluster)
+            assert not found.isNull() and found.charFormat().font().pixelSize() == emoji_width, cluster
+        assert document.find(plain).charFormat().font().pixelSize() == 20
+
+    with patch.dict(host.settings, danmaku_font_size=20, danmaku_emoticon_scale=100,
+                    danmaku_official_emoticon_scale=100, danmaku_emoticon_scales_linked=False):
+        QTest.qWait(600)
+        panel.add_events(events)
+        check_sizes(30, 20)
+        with patch.object(panel, 'apply_style', wraps=panel.apply_style) as apply_style:
+            host.settings.update(danmaku_emoticon_scale=200, danmaku_official_emoticon_scale=50)
+            QTest.qWait(1100)
+            check_sizes(60, 10)
+            apply_style.assert_called_once()
+
+            viewer.set_chat_visible(False)
+            host.settings['danmaku_emoticon_scales_linked'] = True
+            QTest.qWait(650)
+            check_sizes(60, 10)
+            apply_style.assert_called_once()
+            viewer.set_chat_visible(True)
+            check_sizes(60, 40)
+            assert apply_style.call_count == 2
+
+            host.settings['danmaku_emoticon_scales_linked'] = False
+            QTest.qWait(600)
+            check_sizes(60, 10)
+    panel.clear()
+    return True
 
 
 def check(app, host, module, output=None):
@@ -32,6 +128,8 @@ def check(app, host, module, output=None):
             viewer.setAttribute(Qt.WA_DontShowOnScreen)
             viewer.resize(1500, 900)
             viewer.show()
+            check_sidebar_font(viewer, host)
+            sidebar_emoticons = check_sidebar_emoticons(viewer, host)
             viewer.add_room('1', {'alias': 'Blue', 'color': '#38bdf8'})
             viewer.add_room('2', {'alias': 'Pink', 'color': '#fb7185'})
             menu = viewer.picture.danmaku_settings_menu
@@ -127,7 +225,8 @@ def check(app, host, module, output=None):
             viewer.close()
             viewer.deleteLater()
             app.processEvents()
-    return dict(passed=True, room_colors_preserved=True, plugin_settings_persisted=True,
+    return dict(passed=True, sidebar_font_follows_host=True, sidebar_emoticons_follow_host=sidebar_emoticons,
+                room_colors_preserved=True, plugin_settings_persisted=True,
                 host_settings_untouched=True, host_menu_preserved=True,
                 no_curve_or_color_picker=True, local_button_entry=True,
                 host_reapply_and_main_switch=True, real_messages=0, media_playback=False)

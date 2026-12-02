@@ -122,9 +122,11 @@ def check(app, host, module, output=None):
             assert first.name_label.toolTip() == first.label()
             assert first.name_label.text() != first.label()
             first.alias.setText('Machine')
-            # L/R buttons retain saved values and keyboard routing without a popup.
+            # The visible L/R buttons accept keyboard input without a popup.
             assert first.channel.left.text() == 'L' and first.channel.right.text() == 'R'
-            QTest.keyClick(first.channel, Qt.Key_Down)
+            QTest.keyClick(first.channel.right, Qt.Key_Space)
+            assert first.channel.currentData() == 0
+            QTest.keyClick(first.channel.left, Qt.Key_Space)
             assert first.channel.currentData() == 4
             QTest.keyClick(first.channel, Qt.Key_Up)
             assert first.channel.currentData() == 3

@@ -53,7 +53,9 @@ def main():
     assert match_readme.startswith(f"# 比赛二路同步 v{match_version}\n")
     assert f"match_sync-{match_version}.zip" in match_readme
     notes = ROOT / 'docs/releases' / f"RELEASE-match-sync-v{match_version}.md"
-    assert notes.read_text(encoding="utf-8").startswith(f"# 比赛二路同步 v{match_version}\n")
+    match_notes = notes.read_text(encoding="utf-8")
+    assert match_notes.startswith(f"# 比赛二路同步 v{match_version}\n")
+    assert f"match_sync-{match_version}.zip" in match_notes
     proxy_version = versions['proxy_control']
     proxy_readme = (ROOT / 'plugins/proxy_control/README.md').read_text(encoding='utf-8')
     assert proxy_readme.startswith(f'# 网络代理 v{proxy_version}\n')

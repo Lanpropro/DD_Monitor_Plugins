@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "match-sync-v2.2",
+      "file": "RELEASE-match-sync-v2.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "base_commit": "fd00ef1b8bd3c3ea5df08fb442cedf808950d221",
+      "sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29"
+    },
+    {
       "tag": "live-translate-v1.1",
       "file": "RELEASE-live-translate-v1.1.md",
       "status": "online",
