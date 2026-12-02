@@ -27,7 +27,7 @@ from .glossary import room_terms
 class LiveTranslate(Plugin):
     name = '实时翻译'
     description = '本地识别直播音轨，显示原文与翻译字幕'
-    version = '0.1'
+    version = '1.1'
 
     def __init__(self):
         super().__init__()
