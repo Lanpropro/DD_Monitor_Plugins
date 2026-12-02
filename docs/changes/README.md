@@ -63,3 +63,4 @@
 - [Twitch直播候选记录](twitch_live.md)
 - [YouTube 直播记录](youtube_live.md) · [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1)
 - [CHZZK直播候选记录](chzzk_live.md)
+- [腾讯视频直播候选记录](tencent_video_live.md)

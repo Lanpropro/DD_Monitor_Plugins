@@ -17,6 +17,8 @@
 - [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
+- [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
+
 - [0.8 热修复 1 与 B站稍后再看 1.0 联发记录](DRAFT-bili-watchlater-v1.0.md)
 
 ## 当前在线发布说明
