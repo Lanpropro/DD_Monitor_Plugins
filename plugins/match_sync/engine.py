@@ -45,6 +45,7 @@ class Match:
     candidates: tuple[float, ...] = ()
     evidence_end: float | None = None
     regions: tuple = ()
+    mismatch_end: float | None = None
 
 
 def feature_distances(a, b):
@@ -186,12 +187,25 @@ def assisted_match(lag: float, reference: list[Sample], other: list[Sample], *, 
                         reference, other, focused=focused)
 
 
-def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, focused=False, hint=None) -> Match:
+def _active_quadrants(active):
+    half_h, half_w = (8, 8) if len(active) == 256 else (12, 32)
+    grid = np.arange(len(active)).reshape(2 * half_h, 2 * half_w)
+    for y in (0, half_h):
+        for x in (0, half_w):
+            region = grid[y:y + half_h, x:x + half_w].ravel()
+            area = region[active[region]]
+            if len(area) >= 8:
+                yield area
+
+
+def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, focused=False, hint=None,
+                 verify_edges=False) -> Match:
     """Refine a coarse candidate using recent ordered, normalized grayscale scenes."""
     if np is None:
         return Match(None, 0, "缺少精校正组件 NumPy，请更新 requirements.txt 中的依赖")
     if match.candidates:
-        results = [refine_match(Match(candidate, .9, "粗匹配候选"), reference, other, focused=focused, hint=hint)
+        results = [refine_match(Match(candidate, .9, "粗匹配候选"), reference, other,
+                                focused=focused, hint=hint, verify_edges=verify_edges)
                    for candidate in match.candidates]
         results = sorted((result for result in results if result.lag is not None),
                          key=lambda result: result.confidence - hint_penalty(result.lag, hint), reverse=True)
@@ -252,34 +266,62 @@ def refine_match(match: Match, reference: list[Sample], other: list[Sample], *, 
     # Both ordered halves must agree; keep the same one-to-one support guards.
     first = valid & (np.cumsum(valid, axis=1) <= counts[:, None] // 2)
     second = valid & ~first
-    halves = np.maximum((errors * first).sum(axis=1) / np.maximum(1, first.sum(axis=1)),
-                        (errors * second).sum(axis=1) / np.maximum(1, second.sum(axis=1)))
-    admitted = (counts >= max(12 if focused else 30, len(a) * .8)) & (halves <= .20)
+    first_error = (errors * first).sum(axis=1) / np.maximum(1, first.sum(axis=1))
+    second_error = (errors * second).sum(axis=1) / np.maximum(1, second.sum(axis=1))
+    halves = np.maximum(first_error, second_error)
+    covered = counts >= max(12 if focused else 30, len(a) * .8)
+    admitted = covered & (halves <= .20)
     scores = np.where(admitted, scores, np.inf)
     ranked_scores = scores + np.array([hint_penalty(value, hint) for value in candidates]) if hint else scores
     best = int(np.argmin(ranked_scores))
     score = float(scores[best])
     if not np.isfinite(score):
+        # A cut in one half, ambiguous timing, or missing paired frames is
+        # insufficient to contradict an established offset.
+        centre = len(candidates) // 2
+        if covered[centre] and np.all(np.minimum(first_error, second_error)[covered] > .20):
+            if length == 1536 and focused:
+                # One animated overlay can dominate both halves of a quiet game.
+                # Each contradicting quadrant must disagree across the same lag search.
+                masks = (first[covered], second[covered])
+                paired = indices[covered]
+                contradictions = 0
+                for area in _active_quadrants(active):
+                    local = feature_distances(a_features[:, area], b_features[:, area])
+                    local = local[np.arange(len(a)), paired]
+                    if all(np.all((local * mask).sum(axis=1) > .20 * mask.sum(axis=1)) for mask in masks):
+                        contradictions += 1
+                        if contradictions >= 2:
+                            break
+                if contradictions < 2:
+                    return Match(None, 0, "共同比赛区域的持续失配证据不足，保持已确认偏移")
+            paired_end = float(a_times[valid[centre]][-1])
+            return Match(None, 0, "两路动态画面持续不符", mismatch_end=paired_end)
         return Match(None, 0, "精校正尚未确认，保持已确认偏移")
     rivals = ranked_scores[np.abs(candidates - candidates[best]) >= .2]
     if score > .15 or (len(rivals) and float(rivals.min()) <= ranked_scores[best] + .025):
         return Match(None, 0, "精校正时间差不明确，保持已确认偏移")
     # The sample timestamps refine the grid centre without inventing sub-frame time.
     good = valid[best] & (errors[best] <= .20)
-    if length == 256 and not focused:
-        grid = np.arange(256).reshape(16, 16)
-        regions = [grid[y:y + 8, x:x + 8].ravel() for y in (0, 8) for x in (0, 8)]
+    # Whole frames and automatically located gameplay both need distributed motion.
+    # An explicitly selected timer may change in just one part of its crop.
+    if (length == 256 and not focused) or (length == 1536 and focused):
         supported = 0
-        for region in regions:
-            area = region[active[region]]
-            if len(area) >= 8:
-                error = np.abs(a_features[good][:, area] - b_features[indices[best, good]][:, area]).mean() / 128
-                supported += error <= .20
+        for area in _active_quadrants(active):
+            error = np.abs(a_features[good][:, area] - b_features[indices[best, good]][:, area]).mean() / 128
+            supported += error <= .20
         if supported < 2:
             return Match(None, 0, "共同比赛区域不足；请框选比赛画面，避开局部动画")
     precise = float(np.median(b_times[indices[best, good]] - a_times[good]))
     confidence = min(1.0, int(counts[best]) / (30 if focused else 60)) * max(0, 1 - score)
-    return Match(precise, confidence, "已精校正共同比赛画面", refined=True, evidence_end=float(a_times[-1]))
+    result = Match(precise, confidence, "已精校正共同比赛画面", refined=True, evidence_end=float(a_times[-1]))
+    # Near a ±1 s scan edge, a rival 0.2 s farther out may be invisible.
+    if verify_edges and abs(precise - lag) >= .8:
+        centered = refine_match(result, reference, other, focused=focused, hint=hint)
+        if centered.lag is None or abs(centered.lag - precise) > .15:
+            return Match(None, 0, "精校正时间差不明确，保持已确认偏移")
+        return centered
+    return result
 
 
 class AudioRing:

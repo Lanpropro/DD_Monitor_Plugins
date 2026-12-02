@@ -79,8 +79,19 @@ def run():
         inputs = v.audio.snapshot[1]
         assert inputs[0][1] == 0. and abs(inputs[1][1] - 1.952) < .5 / RATE
         assert v.shifts()['second'] == 2.
+        observations(18.)
+        assert v.audio.trim_goal('second') == 30 and bar.requested
+        assert bar.phase == 'sampling' and bar.estimate('second') is None
+        assert not measure.isEnabled() and '延后 30 ms' in caption.text()
+        for _ in range(300):
+            now.return_value += .01
+            v.audio.update_snapshot()
+        bar.poll()
+        assert v.audio.trims_settled() and '第 2 轮' in bar.status_text
+        inputs = v.audio.snapshot[1]
+        assert len(inputs) == 2 and abs(inputs[1][1] - 1.970) < .5 / RATE
         observations(2.)
-        assert '复测通过' in caption.text()
+        assert '复测通过' in caption.text() and not bar.requested
         assert not undo.isHidden() and v.rows['main'].undo_sound_calibration.isHidden()
         undo.click()
         assert v.audio.trim_goal('second') == 0
@@ -130,23 +141,36 @@ def run():
         third_undo.clicked.connect(lambda: bar.restore('third'))
         bar.poll()
         assert not bar.requested, 'Changing who is in the mix invalidates a pending calibration'
-        triple = dict(pairs=[dict(first=i, second=j, windows=[dict(usable=True, lag_ms=lag)] * 4)
-                            for i, j, lag in ((0, 1, -44.), (0, 2, 38.), (1, 2, 82.))])
-        bar.evidence.add(triple, 0, now.return_value - 24)
-        bar.evidence.add(triple, 0, now.return_value - 12)
-        bar.poll()
+        def triple_observations(second, third):
+            triple = dict(pairs=[dict(first=i, second=j, windows=[dict(usable=True, lag_ms=lag)] * 4)
+                                 for i, j, lag in ((0, 1, second), (0, 2, third), (1, 2, third - second))])
+            bar.evidence.add(triple, 0, now.return_value - 24)
+            bar.evidence.add(triple, 0, now.return_value - 12)
+            bar.poll()
+
+        triple_observations(-44., 38.)
         assert not v.audio.sound_trims and bar.phase == 'ready'
         v.rows['third'].calibrate_sound.click()
         assert (v.audio.trim_goal('second'), v.audio.trim_goal('third')) == (44, -38)
         assert not undo.isHidden() and not third_undo.isHidden()
         assert '声音延后 44 ms' in caption.text() and '声音提前 38 ms' in third_caption.text()
         assert main_caption.isHidden()
+        for _ in range(750):
+            now.return_value += .01
+            v.audio.update_snapshot()
+        bar.poll()
+        triple_observations(-14., 3.)
+        assert (v.audio.trim_goal('second'), v.audio.trim_goal('third')) == (58, -38)
+        assert bar.requested
         undo.click()
         assert v.audio.trim_goal('second') == 0 and v.audio.trim_goal('third') == -38
         assert undo.isHidden() and caption.isHidden() and not third_undo.isHidden()
         third_undo.click()
         assert not v.audio.trim_goal('second') and not v.audio.trim_goal('third')
         assert third_undo.isHidden()
+        for _ in range(750):
+            now.return_value += .01
+            v.audio.update_snapshot()
         del v.rows['third']
         v.audio.update_snapshot()
         bar.poll()
@@ -157,6 +181,21 @@ def run():
         assert bar.phase == 'insufficient' and not bar.requested and measure.isEnabled()
         assert not caption.isHidden() and caption.text() == '样本不足' and '样本不足' in measure.toolTip()
         assert not v.audio.sound_trims
+
+        measure.click()
+        observations(-32.)
+        for expected in (32, 20, 8):
+            assert v.audio.trim_goal('second') == expected and bar.requested
+            for _ in range(50):
+                now.return_value += .1
+                v.audio.update_snapshot()
+            bar.poll()
+            observations(12.)
+        assert v.audio.trim_goal('second') == 8 and not bar.requested and measure.isEnabled()
+        assert bar.phase == 'limit' and '已自动修正 3 轮' in bar.status_text
+        assert '仍有偏差' in caption.text() and not undo.isHidden()
+        undo.click()
+        assert v.audio.trim_goal('second') == 0
     from plugins.match_sync.mix_lag_probe import MixLagProbe
     h1, h2, silent = object(), object(), object()
     probe = MixLagProbe((h1, h2))

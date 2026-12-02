@@ -12,7 +12,9 @@
 
 ## 待发布草稿
 
+- [比赛二路同步 2.1](RELEASE-match-sync-v2.1.md)
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
+
 - [IPTV Play 1.0](RELEASE-m3u-live-v1.0.md)，等待支持频道列表接口的宿主发布。
 
 ## 当前在线发布说明
