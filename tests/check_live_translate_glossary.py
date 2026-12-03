@@ -88,12 +88,27 @@ class GlossaryTests(unittest.TestCase):
         self.assertEqual(translation_terms(options, text), ())
         for compound in ('롤케이크', '스크롤', '롤러코스터'):
             self.assertEqual(translation_terms(options, compound, recent), ())
+        for other_meaning in ('보드게임에서 주사위 롤은 중요해요.', '저녁으로 캘리포니아 롤을 먹었어요.'):
+            self.assertEqual(translation_terms(options, other_meaning, recent), ())
+        self.assertEqual(translation_terms(options, '롤은 맛있어요.', ('방금 게임 끝났어요.',)), ())
         glossary = (('롤', 'LOL'),)
         self.assertEqual(translation_terms(replace(options, glossary_language='简体中文', glossary=glossary),
                                            text, recent), glossary)
         self.assertEqual(translation_terms(replace(options, target_language='繁体中文'), text, recent),
                          (('롤', '英雄聯盟'),))
         self.assertEqual(translation_terms(replace(options, local_model='another.gguf'), text, recent), ())
+
+    def test_game_scene_requires_evidence_in_this_korean_sentence(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        text = '원신도 좋아합니다.'
+        self.assertIn('电子游戏', translation_prompt(options, source=text))
+        self.assertIn('电子游戏', translation_prompt(options, source='이 비디오 게임은 재밌어요.'))
+        for unrelated in ('게임 이론을 공부해요.', '원신청자는 누구죠?', '잘 지내요?'):
+            self.assertNotIn('电子游戏', translation_prompt(options, (text,), source=unrelated))
+        self.assertNotIn('电子游戏', translation_prompt(options, terms=(('원신', '用户术语'),), source=text))
+        for change in (dict(local_prompt='自定义'), dict(translation_mode='api'), dict(source_language='日语'),
+                       dict(local_model='other.gguf'), dict(target_language='英语')):
+            self.assertNotIn('电子游戏', translation_prompt(replace(options, **change), source=text))
 
 
 if __name__ == '__main__':
