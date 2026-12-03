@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import sys
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -153,6 +154,117 @@ class QieTests(unittest.TestCase):
                      markup(ROOM, HLS.split('?')[0])):
             with self.subTest(html=html), self.assertRaises(QieError):
                 mobile_hls_url(mobile_room_payload(html, ROOM), ROOM)
+
+    def test_hls_reload_renews_official_url_and_preserves_segment_identity(self):
+        from qie_live.mobile_source import LivePlaylist
+
+        def response(text='', code=200):
+            result = MagicMock(status_code=code, text=text)
+            result.__enter__.return_value = result
+            return result
+
+        def manifest(sequence, *parts):
+            return (f'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{sequence}\n' +
+                    ''.join(f'#EXTINF:20,\n{part}\n' for part in parts))
+
+        fresh = HLS.replace('test.qiecdn.com', 'second.qiecdn.com')
+        rooms = [dict(show_status=1, hls_url=url) for url in (HLS, fresh)]
+        access = Mock()
+        with (patch('qie_live.mobile_source.fetch_mobile_room', side_effect=rooms) as resolve,
+              patch('qie_live.mobile_source.requests.get') as get):
+            get.side_effect = [response(manifest(42, 'a.ts', 'b.ts?old')), response(code=403),
+                               response(manifest(43, 'b.ts?new', 'c.ts')), response(manifest(44, 'wrong.ts'))]
+            playlist = LivePlaylist(ROOM, lambda: False, access)
+            playlist.first_manifest = playlist.manifest(initial=True)
+            with playlist.open(HLS, 1, {}) as first:
+                self.assertIn(b'https://test.qiecdn.com/live/b.ts?old', first.read())
+            with playlist.open(HLS, 1, {}) as renewed:
+                self.assertIn(b'https://second.qiecdn.com/live/c.ts', renewed.read())
+            with self.assertRaisesRegex(QieError, '缺口'):
+                playlist.open(HLS, 1, {})
+            self.assertEqual(resolve.call_count, 2)
+            access.assert_called_once_with()
+            self.assertEqual([c.args[0] for c in get.call_args_list], [HLS, HLS, fresh, fresh])
+
+    def test_renewal_respects_guest_access_and_cancellation(self):
+        from qie_live.mobile_source import LivePlaylist
+
+        rejected = MagicMock(status_code=403)
+        rejected.__enter__.return_value = rejected
+        access = Mock(side_effect=QieError('限制访客'))
+        with (patch('qie_live.mobile_source.fetch_mobile_room', return_value=dict(show_status=1, hls_url=HLS)) as resolve,
+              patch('qie_live.mobile_source.requests.get', return_value=rejected) as get):
+            playlist = LivePlaylist(ROOM, lambda: False, access)
+            playlist.window = 0, ['part.ts']
+            with self.assertRaisesRegex(QieError, '限制访客'):
+                playlist.open(HLS, 1, {})
+            resolve.assert_called_once_with(ROOM)
+            playlist.stopped.set()
+            with self.assertRaisesRegex(OSError, '取消'):
+                playlist.open(HLS, 1, {})
+            get.assert_called_once()
+
+    def test_other_single_variant_formats_keep_native_hls(self):
+        from qie_live.mobile_source import open_mobile_720p
+
+        for directive, part in (('#EXT-X-MAP:URI="init.mp4"', 'segment.m4s'),
+                                ('#EXT-X-KEY:METHOD=AES-128,URI="key"', 'part.ts'),
+                                ('#EXT-X-BYTERANGE:123@0', 'part.ts')):
+            response = MagicMock(status_code=200, text=f'#EXTM3U\n{directive}\n#EXTINF:4,\n{part}\n')
+            response.__enter__.return_value = response
+            real_open = av.open
+            def fixture(source, *args, **kwargs):
+                if source == HLS:
+                    self.assertNotIn('io_open', kwargs)
+                    return real_open(BytesIO(flv()))
+                return real_open(source, *args, **kwargs)
+            with (self.subTest(directive=directive),
+                  patch('qie_live.mobile_source.fetch_mobile_room', return_value=dict(show_status=1, hls_url=HLS)),
+                  patch('qie_live.mobile_source.requests.get', return_value=response),
+                  patch('qie_live.mobile_source.av.open', side_effect=fixture)):
+                reader = open_mobile_720p(ROOM, lambda: False, Mock())
+                reader.close()
+
+    def test_media_reopen_rechecks_guest_access(self):
+        restricted = (ONLINE[0], {'status': 1, 'is_allow': 0})
+        with (patch.object(self.platform, '_room', side_effect=[ONLINE, restricted]) as room,
+              patch('qie_live.media.open_720p') as open_source):
+            self.platform.play_url(KEY)
+            reopen, _ = self.context.retain_media_source.call_args.args
+            with self.assertRaisesRegex(OSError, '取消'):
+                reopen(lambda: True)
+            with self.assertRaisesRegex(OSError, '限制访客'):
+                reopen(lambda: False)
+            self.assertEqual(room.call_count, 2)
+            open_source.assert_called_once()
+
+    def test_close_during_read_releases_containers_once(self):
+        from qie_live.mobile_source import HlsReader
+
+        entered, unblock = Event(), Event()
+        def packets():
+            entered.set()
+            unblock.wait(3)
+            yield None
+        reader = HlsReader.__new__(HlsReader)
+        reader._packets, reader._lock = packets(), Lock()
+        reader._buffer, reader._stopped = bytearray(), Event()
+        media, output = Mock(), Mock()
+        reader._media, reader._output = media, output
+        thread = Thread(target=reader.read, args=(188,))
+        thread.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            reader.close()
+            self.assertTrue(thread.is_alive())
+            media.close.assert_not_called()
+        finally:
+            unblock.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        reader.close()
+        media.close.assert_called_once()
+        output.close.assert_called_once()
 
     def test_uses_mobile_avatar_when_desktop_omits_it_and_local_platform_branding(self):
         desktop = dict(ONLINE[0], owner_avatar='')
