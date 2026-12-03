@@ -132,6 +132,127 @@ class ReplayTests(unittest.TestCase):
         dialog.close()
         app.processEvents()
 
+    def test_saved_room_and_fullscreen_capture_lifecycle(self):
+        from PySide6.QtTest import QTest
+        from ddm.dialogs import SettingsDialog
+        from ddm.player import TilePlayer
+        from ddm.plugins import PluginContext
+        from ddcut_replay.capture import Capture
+        from ddcut_replay.plugin import MemoryReplay
+        from selfcheck_main_notices import MainNoticesTests
+
+        MainNoticesTests.setUpClass()
+        fixture = MainNoticesTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        rooms = [dict(room_id=str(index), uname=f'回放测试 {index}', live=True) for index in (1, 2)]
+        self.enterContext(patch.object(TilePlayer, 'bind'))
+        self.enterContext(patch.object(TilePlayer, '_start_pending_media'))
+        start = self.enterContext(patch.object(Capture, 'start', autospec=True))
+
+        def play(window, tile):
+            url = f"http://127.0.0.1:9/{tile.room['room_id']}"
+            window._play_on(tile, url, profile='web', source_codec='avc')
+            return url
+
+        def create_window(rooms, enabled):
+            window = fixture.window(rooms, offscreen=True)
+            window.settings['recording_replay_enabled'] = enabled
+            self.enterContext(patch.object(window, '_upgrade_fullscreen_quality', return_value=False))
+            return window
+
+        def load(window):
+            context = PluginContext(window.plugins, 'ddcut_replay')
+            plugin = MemoryReplay()
+            plugin.on_load(context)
+            fixture.addCleanup(context._clear_wall_replay_replacement)
+            fixture.addCleanup(plugin.on_unload)
+            return context, plugin
+
+        window = create_window(rooms, False)
+        first, second = window.wall.tiles[:2]
+        play(window, first)
+        second_url = play(window, second)
+        context, plugin = load(window)
+        dialog = SettingsDialog(window.settings, {}, window, plugin_manager=window.plugins)
+        page = dialog._recording_settings_page(window.settings)
+        self.assertTrue(page.replay_enabled.isEnabled())
+        self.assertFalse(page.replay_enabled.isChecked())
+        self.assertFalse(page.replay_scope.isEnabled())
+        dialog.deleteLater()
+        window.sidebar.replay_button.click()
+        picker = window.wall_replay.dialog
+        picker.checks['1'].click()
+        picker.confirm.click()
+        QTest.qWait(30)
+        self.assertEqual(context.setting('selected_room'), '1')
+        self.assertIsNone(plugin.capture)
+
+        window._on_fullscreen(second)
+        window._exit_fullscreen()
+        QTest.qWait(30)
+        start.assert_not_called()  # Exiting before source binding cancels the queued start.
+        window._on_fullscreen(second)
+        capture = wait_for(lambda: plugin.capture, 'fullscreen capture with the switch off', pump=QTest.qWait)
+        self.assertIs(plugin.lease.tile, second)
+        self.assertFalse(window.settings['recording_replay_enabled'])
+        self.assertEqual(context.setting('selected_room'), '1')
+        self.assertFalse(second.replay_button.isHidden())
+        second.replay_button.click()
+        self.assertIsNotNone(plugin.view)
+        self.assertTrue(capture.buffer.open_part(0))
+        self.assertTrue(capture.buffer.append(0, b'cached'))
+        capture.buffer.finish_part(0)
+        capture.buffer.describe(0, 0, 1)
+        capture.snapshot(capture.buffer.history()[0])
+        self.assertGreater(capture.buffer.history()[2], 0)
+        window._exit_fullscreen()
+        self.assertIsNone(plugin.capture)
+        self.assertIsNone(second._memory_replay_controls)
+        self.assertTrue(second.replay_button.isHidden())
+        self.assertEqual(window.players[second]._media, second_url)
+        self.assertEqual(capture.buffer.history(), ((), 0, 0))
+        self.assertFalse(capture._manifests)
+
+        window.settings['recording_replay_enabled'] = True
+        window._sync_replay_scope()
+        wait_for(lambda: plugin.capture, 'saved room restored in windowed mode', pump=QTest.qWait)
+        self.assertIs(plugin.lease.tile, first)
+        previous = plugin.capture
+        window._on_fullscreen(second)
+        fullscreen = wait_for(lambda: plugin.capture, 'fullscreen takes the single capture', pump=QTest.qWait)
+        self.assertIs(plugin.lease.tile, second)
+        self.assertEqual(previous.buffer.history(), ((), 0, 0))
+        window._exit_fullscreen()
+        self.assertIs(plugin.capture, fullscreen)
+        self.assertEqual(context.setting('selected_room'), '1')
+        window.sidebar.replay_button.click()
+        picker = window.wall_replay.dialog
+        self.assertIn('2', picker.checks)
+        self.assertEqual(picker.selected_rooms(), ('1',))
+        picker.reject()
+        plugin.on_unload()
+        context._clear_wall_replay_replacement()
+
+        restored = create_window(list(reversed(rooms)), True)
+        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': context.setting('selected_room')}
+        restored_context, reloaded = load(restored)
+        different_slot = restored.wall.tiles[1]
+        self.assertEqual(different_slot.room['room_id'], '1')
+        play(restored, restored.wall.tiles[0])
+        QTest.qWait(30)
+        self.assertIsNone(reloaded.capture)
+        play(restored, different_slot)
+        wait_for(lambda: reloaded.capture, 'persisted room starts in its new slot', pump=QTest.qWait)
+        self.assertIs(reloaded.lease.tile, different_slot)
+        restored.sidebar.replay_button.click()
+        picker = restored.wall_replay.dialog
+        self.assertEqual(picker.selected_rooms(), ('1',))
+        picker.checks['1'].click()
+        picker.confirm.click()
+        self.assertEqual(restored_context.setting('selected_room'), '')
+        self.assertIsNone(reloaded.capture)
+
     def test_live_seek_and_return_with_one_upstream_request(self):
         from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest
@@ -224,8 +345,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(picker.replacement_options.duration(), 0)
                 picker.checks['1'].click()
                 picker.confirm.click()
-                capture = plugin.capture
-                self.assertIsNotNone(capture)
+                capture = wait(lambda: plugin.capture, 'capture starts after confirming the room')
                 self.assertIsNone(plugin.view)
                 self.assertFalse(tile.replay_button.isHidden())
                 wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'captured live output')
@@ -310,13 +430,23 @@ class ReplayTests(unittest.TestCase):
                 self.assertTrue(tile.replay_button.isChecked())
                 self.assertIsNotNone(plugin.view)
                 wait(lambda: core.path == restarted.live_url and bool(core.time_pos), 'new live source displayed')
+                wait(lambda: restarted.buffer.history()[2], 'non-empty replay buffer before exiting fullscreen')
+                with patch.object(window, '_upgrade_fullscreen_quality', return_value=False):
+                    window._on_fullscreen(tile)
+                window.settings['recording_replay_enabled'] = False
+                window._sync_replay_scope()
+                self.assertIs(plugin.capture, restarted)
+                window._exit_fullscreen()
+                self.assertIsNone(plugin.capture)
+                self.assertEqual(restarted.buffer.history(), ((), 0, 0))
+                wait(lambda: restarted.ended, 'fullscreen exit ended the FFmpeg capture process')
+                wait(lambda: core.path == next_url and core.time_pos is not None, 'normal playback restored')
                 plugin.on_unload()
+                window.settings['recording_replay_enabled'] = True
                 context._clear_wall_replay_replacement()
                 self.assertTrue(window._replay_enabled())
                 self.assertIsNone(player.replay_playback)
                 self.assertIsNone(tile._memory_replay_controls)
-                self.assertEqual(restarted.buffer.history()[2], 0)
-                wait(lambda: core.path == next_url and core.time_pos is not None, 'normal playback restored')
 
 
 if __name__ == '__main__':

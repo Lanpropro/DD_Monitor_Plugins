@@ -137,4 +137,5 @@ class ReplayBuffer:
             self._closed = True
             self._parts.clear()
             self._size = 0
+            self._rate = 0
             self._condition.notify_all()

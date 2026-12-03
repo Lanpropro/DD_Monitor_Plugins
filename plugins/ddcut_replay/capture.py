@@ -177,9 +177,11 @@ class Capture:
         return f'{self._base}/play/{name}', sum(durations)
 
     def close(self):
-        if self._closed:
-            return
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._manifests.clear()
         self.buffer.close()
         if self._process is not None and self._process.poll() is None:
             self._process.kill()

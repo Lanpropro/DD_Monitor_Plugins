@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
-from ddm.plugins import EVENT_STREAM_RESOLVED, Plugin
+from ddm.plugins import Plugin
 
 if not __package__:
     __path__ = [str(Path(__file__).parent)]
@@ -25,6 +25,7 @@ class MemoryReplay(Plugin):
         self.capture = None
         self.view = None
         self._selected_room = ''
+        self._target_room = ''
         self._expanded = False
         self._resume_tile = None
         self._resume_timer = QTimer()
@@ -42,29 +43,47 @@ class MemoryReplay(Plugin):
     def on_load(self, context):
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
-        required = ('begin_tile_replay', 'can_begin_tile_replay', 'replace_wall_replay', 'start_ffmpeg')
+        saved_room = context.setting('selected_room', '')
+        self._selected_room = saved_room if isinstance(saved_room, str) else ''
+        required = ('begin_tile_replay', 'can_begin_tile_replay', 'replace_wall_replay',
+                    'start_ffmpeg', 'sync_wall_replay')
         if not all(callable(getattr(context, name, None)) for name in required):
             raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
         context.replace_wall_replay(self)
+        context.sync_wall_replay()
 
     def supports_tile(self, tile):
-        return self.context.can_begin_tile_replay(tile)
+        lease = self.lease
+        return (lease is not None and lease.tile is tile and lease.active
+                or self.context.can_begin_tile_replay(tile))
 
     def is_selected(self, tile):
         return bool(self._selected_room and self._selected_room == str(tile.room.get('room_id') or ''))
 
-    def on_event(self, event, payload):
-        if event != EVENT_STREAM_RESOLVED:
-            return
-        tile = payload['tile']
-        if self.is_selected(tile) and self.lease is None:
+    def sync_capture(self, rooms, fullscreen_tile, global_enabled):
+        tile = fullscreen_tile
+        if tile is None and global_enabled:
+            # Keep the current fullscreen capture when returning to the wall.
+            tile = rooms.get(self._target_room)
+            if tile is None or not self.supports_tile(tile):
+                tile = rooms.get(self._selected_room)
+        room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
+        if room_id != self._target_room and (self.lease is None or self.lease.tile is not tile):
+            self._expanded = False
+        self._target_room = room_id
+        self._resume_timer.stop()
+        self._resume_tile = None
+        if self.lease is not None and (self.lease.tile is not tile or not self.lease.active):
+            self._stop()
+        if tile is not None and room_id and self.lease is None and tile.room.get('live') and self.supports_tile(tile):
             self._resume_tile = tile
             self._resume_timer.start(0)
 
-    def _resume_capture(self):
+    def _resume_capture(self, *, interactive=False):
         tile, self._resume_tile = self._resume_tile, None
-        if tile is not None and self.lease is None and self.supports_tile(tile) and self.is_selected(tile):
-            self._start(tile, quiet=True)
+        if (tile is not None and self.lease is None and tile.room.get('live')
+                and str(tile.room.get('room_id') or '') == self._target_room and self.supports_tile(tile)):
+            self._start(tile, interactive=interactive)
 
     def tile_actions(self, tile):
         if (self.lease is not None and self.lease.tile is tile) or (
@@ -77,20 +96,16 @@ class MemoryReplay(Plugin):
 
     def apply_selection(self, tile, options):
         self.set_duration(options.duration())
-        self._resume_timer.stop()
-        self._resume_tile = None
-        if tile is None:
-            self._selected_room = ''
-            self._expanded = False
-            self._stop()
-            return
-        if not self.is_selected(tile):
-            self._selected_room = str(tile.room.get('room_id') or '')
-            self._expanded = False
-        if self.lease is not None and (self.lease.tile is not tile or not self.lease.active):
-            self._stop()
-        if self.lease is None and self.supports_tile(tile):
-            self._start(tile)
+        room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
+        if self._selected_room != room_id:
+            self._selected_room = room_id
+            self.context.set_setting('selected_room', room_id)
+        if self._target_room != room_id:
+            self._target_room = ''
+        self.context.sync_wall_replay()
+        if tile is not None and self._resume_tile is tile:
+            self._resume_timer.stop()
+            self._resume_capture(interactive=True)
 
     def toggle_review(self, tile):
         lease = self.lease
@@ -110,7 +125,7 @@ class MemoryReplay(Plugin):
         self.view = ReplayControls(self)
         self.lease.attach_controls(self.view)
 
-    def _start(self, tile, *, quiet=False):
+    def _start(self, tile, *, interactive):
         capture = None
         lease = None
         try:
@@ -122,6 +137,8 @@ class MemoryReplay(Plugin):
             self.lease, self.capture = lease, capture
             lease.play(capture.live_url)
             capture.start(self.context.start_ffmpeg, lease.url, lease.headers)
+            if tile.paused:
+                lease.pause(True)
             if self._expanded:
                 self._open_timeline()
             self._timer.start()
@@ -130,13 +147,15 @@ class MemoryReplay(Plugin):
                 lease.close()
             if capture is not None:
                 capture.close()
-            if quiet:
-                self.context.log(f'无法恢复内存即时回放：{type(error).__name__}')
-            else:
+            if interactive:
                 QMessageBox.warning(self.context.window, '内存即时回放', str(error))
+            else:
+                self.context.log(f'无法开启内存即时回放：{type(error).__name__}')
 
     def _stop(self):
         if self.lease is not None:
+            if self.lease.active and self.view is not None and self.view.timeline.isSliderDown():
+                self.lease.pause(False)
             self.lease.close()
 
     def _detached(self):
