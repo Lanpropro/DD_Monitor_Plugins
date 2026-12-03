@@ -3,7 +3,6 @@ from collections import OrderedDict
 import csv
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import math
-import os
 import re
 import subprocess
 from threading import BoundedSemaphore, Lock, Thread
@@ -132,10 +131,10 @@ class Capture:
     def ended(self):
         return self._process is not None and self._process.poll() is not None
 
-    def start(self, executable, url, headers):
+    def start(self, launch, url, headers):
         header_lines = ''.join(f'{key}: {value}\r\n' for key, value in headers.items()
                                if value and not any(c in str(key) + str(value) for c in '\r\n'))
-        command = [executable, '-nostdin', '-hide_banner', '-loglevel', 'error',
+        command = ['-nostdin', '-hide_banner', '-loglevel', 'error',
                    '-rw_timeout', '8000000']
         if header_lines:
             command += ['-headers', header_lines]
@@ -144,9 +143,7 @@ class Capture:
                     '-segment_format_options', 'mpegts_flags=+resend_headers+initial_discontinuity',
                     '-flush_packets', '1', '-segment_list', 'pipe:1', '-segment_list_type', 'csv',
                     f'{self._base}/input/part-%05d.ts']
-        self._process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL,
-                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self._process = launch(command, stdout=subprocess.PIPE)
         Thread(target=self._read_index, name='ddcut-index', daemon=True).start()
 
     def _read_index(self):

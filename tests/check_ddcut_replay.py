@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+from queue import Queue
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,65 @@ def wait_for(probe, description, seconds=10, pump=None):
 
 
 class ReplayTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows process job')
+    def test_ffmpeg_exits_when_host_is_killed(self):
+        import ctypes
+        import textwrap
+
+        owner_code = textwrap.dedent("""
+            import ctypes
+            import subprocess
+            import time
+            from ddm.plugin_types import PluginContext
+            from ddm.plugins import PluginManager
+            from ddm.recording_process import _ensure_job, _kernel32
+
+            context = PluginContext(PluginManager(), 'ddcut_job_check')
+            ffmpeg = context.start_ffmpeg(
+                ['-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'anullsrc',
+                 '-t', '30', '-f', 'null', '-'], stdout=subprocess.DEVNULL)
+            in_job = _kernel32.IsProcessInJob
+            in_job.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+            in_job.restype = ctypes.c_int
+            inside = ctypes.c_int()
+            assert in_job(int(ffmpeg._handle), _ensure_job(), ctypes.byref(inside)) and inside.value
+            print(ffmpeg.pid, flush=True)
+            time.sleep(30)
+        """)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel.TerminateProcess.restype = ctypes.c_int
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel.CloseHandle.restype = ctypes.c_int
+
+        with subprocess.Popen([sys.executable, '-c', owner_code], cwd=HOST, stdout=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW, text=True) as owner:
+            ready = Queue()
+            Thread(target=lambda: ready.put(owner.stdout.readline()), daemon=True).start()
+            handle = None
+            try:
+                pid = int(ready.get(timeout=10))
+                handle = kernel.OpenProcess(0x00100001, False, pid)  # SYNCHRONIZE | PROCESS_TERMINATE
+                self.assertTrue(handle)
+                self.assertEqual(kernel.WaitForSingleObject(handle, 0), 0x102,
+                                 'FFmpeg must still run before owner termination')
+                owner.kill()
+                owner.wait(timeout=5)
+                self.assertEqual(kernel.WaitForSingleObject(handle, 5000), 0,
+                                 'Windows must stop FFmpeg after owner termination')
+            finally:
+                if handle:
+                    if kernel.WaitForSingleObject(handle, 0) == 0x102:
+                        kernel.TerminateProcess(handle, 1)
+                    kernel.CloseHandle(handle)
+                if owner.poll() is None:
+                    owner.kill()
+                    owner.wait(timeout=5)
+
     def test_budget_and_index_publication_order(self):
         from ddcut_replay.budget import MEDIA_BYTES, estimate, normal_duration
         from ddcut_replay.buffer import ReplayBuffer

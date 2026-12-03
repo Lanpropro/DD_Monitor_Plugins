@@ -36,7 +36,7 @@ class MemoryReplay(Plugin):
     def on_load(self, context):
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
-        if not callable(getattr(context, 'begin_tile_replay', None)):
+        if not all(callable(getattr(context, name, None)) for name in ('begin_tile_replay', 'start_ffmpeg')):
             raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
 
     def tile_actions(self, tile):
@@ -58,7 +58,7 @@ class MemoryReplay(Plugin):
             capture = Capture(self.duration)
             self.lease, self.capture = lease, capture
             lease.play(capture.live_url)
-            capture.start(executable, lease.url, lease.headers)
+            capture.start(self.context.start_ffmpeg, lease.url, lease.headers)
             self.view = ReplayControls(self)
             lease.attach_controls(self.view)
             self._timer.start()
