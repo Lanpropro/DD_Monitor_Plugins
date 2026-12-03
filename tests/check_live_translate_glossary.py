@@ -1,6 +1,7 @@
 """Room/language term selection, prompt budgets and explicit-name validation."""
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -8,10 +9,10 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/live_translate'))
 from glossary import parse_terms, room_terms, matched_terms
-from options import Options
+from options import DEFAULT_TRANSLATION_FILE, Options
 from translation import translate
 from text_policy import translation_matches
-from prompt_policy import translation_terms
+from prompt_policy import translation_prompt, translation_terms
 
 
 class GlossaryTests(unittest.TestCase):
@@ -65,6 +66,34 @@ class GlossaryTests(unittest.TestCase):
         terms = translation_terms(options, ' '.join(source for source, _target in entries))
         self.assertLessEqual(len(terms), 6)
         self.assertLessEqual(sum(len(' = '.join(term)) + 1 for term in terms), 120)
+
+    def test_bundled_korean_translation_keeps_the_current_sentence_and_matching_terms(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        recent = ('Nice to meet you.', "I'm Mary.")
+        terms = (('메리', '玛丽'),)
+        prompt = translation_prompt(options, recent, terms)
+        self.assertIn('메리 = 玛丽', prompt)
+        self.assertNotIn(recent[-1], prompt)
+        for changed in (dict(local_model='another.gguf'), dict(local_prompt='自定义'), dict(translation_mode='api'),
+                        dict(target_language='英语'), dict(source_language='英语')):
+            self.assertIn(recent[-1], translation_prompt(replace(options, **changed), recent, terms))
+
+    def test_korean_game_abbreviation_uses_recent_gaming_evidence_and_respects_room_terms(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        recent = ('원신도 좋아합니다.',)
+        text = '그리고 이제 롤인데요.'
+        term = (('롤', '英雄联盟'),)
+        self.assertEqual(translation_terms(options, text, recent), term)
+        self.assertEqual(translation_terms(options, '롤을 잘하고 싶어서 넣은 게임이에요.'), term)
+        self.assertEqual(translation_terms(options, text), ())
+        for compound in ('롤케이크', '스크롤', '롤러코스터'):
+            self.assertEqual(translation_terms(options, compound, recent), ())
+        glossary = (('롤', 'LOL'),)
+        self.assertEqual(translation_terms(replace(options, glossary_language='简体中文', glossary=glossary),
+                                           text, recent), glossary)
+        self.assertEqual(translation_terms(replace(options, target_language='繁体中文'), text, recent),
+                         (('롤', '英雄聯盟'),))
+        self.assertEqual(translation_terms(replace(options, local_model='another.gguf'), text, recent), ())
 
 
 if __name__ == '__main__':
