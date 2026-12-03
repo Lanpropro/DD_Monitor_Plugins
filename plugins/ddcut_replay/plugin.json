@@ -1,0 +1,8 @@
+{
+  "id": "ddcut_replay",
+  "name": "更好的即时回放",
+  "description": "使用内存缓存直播流，支持多路即时回放。点击保存时将缓存导出到录像目录。",
+  "author": "Soraray",
+  "version": "0.2.3",
+  "min_app_version": "1.1.1"
+}

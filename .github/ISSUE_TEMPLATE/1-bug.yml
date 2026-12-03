@@ -29,6 +29,7 @@ body:
         - 腾讯视频直播
         - 网络代理
         - 实时翻译
+        - 更好的即时回放
         - 多个插件或暂不确定
     validations:
       required: true

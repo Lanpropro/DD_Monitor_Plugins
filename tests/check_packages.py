@@ -64,6 +64,7 @@ def main():
     assert proxy_notes.read_text(encoding='utf-8').startswith(f'# 网络代理 v{proxy_version}\n')
     display_names = {'domestic_live': '国内直播平台', 'global_live': '海外直播平台', 'match_sync': '比赛二路同步', 'bili_live': 'B站直播互动', 'proxy_control': '网络代理', 'huya_live': '虎牙直播', 'douyu_live': '斗鱼直播', 'douyin_live': '抖音直播', 'twitch_live': 'Twitch直播', 'youtube_live': 'YouTube直播', 'chzzk_live': 'CHZZK直播', 'bili_watchlater': 'B站稍后再看', 'm3u_live': 'IPTV Play', 'qie_live': '企鹅体育'}
     display_names['live_translate'] = '实时翻译'
+    display_names['ddcut_replay'] = '更好的即时回放'
     display_names['tencent_video_live'] = '腾讯视频直播'
     selected = set(args.plugin or versions)
     with tempfile.TemporaryDirectory() as directory:
@@ -79,6 +80,8 @@ def main():
                 assert manifest["id"] == plugin_id
                 assert manifest["name"] == display_names[plugin_id]
                 assert manifest["version"] == versions[plugin_id]
+                if plugin_id == 'ddcut_replay':
+                    assert '使用内存缓存' in manifest['description']
                 if plugin_id == 'live_translate':
                     readme = archive.read('live_translate/README.md').decode('utf-8').splitlines()
                     assert readme[0] == f"# 实时翻译 v{manifest['version']}"

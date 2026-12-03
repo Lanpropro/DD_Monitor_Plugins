@@ -799,6 +799,61 @@
       "archived_at": "2026-11-25T13:36:46+00:00",
       "superseded_by": "youtube-live-v1.1"
     },
+
+    {
+      "tag": "ddcut-replay-v0.1.0",
+      "file": "RELEASE-ddcut-replay-v0.1.0.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "62bee91f51967879356aef25775dfc2a094e2df568d7479e5e263809b5cdf06b",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
+      "tag": "ddcut-replay-v0.1.1",
+      "file": "RELEASE-ddcut-replay-v0.1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "266cfa6a9180635e2b5cd7ef4af081669aaffe97ef35fb40bd91f70a65511aef",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
+      "tag": "ddcut-replay-v0.2.0",
+      "file": "RELEASE-ddcut-replay-v0.2.0.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "42f63c9deb3f3d9752605ab3a38f11583f49d7ef1fc7f0a0471f14f1653cba66",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
+      "tag": "ddcut-replay-v0.2.1",
+      "file": "RELEASE-ddcut-replay-v0.2.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "0cf06e4f567f1d41f98cb6292af7ce538f4915f939c1f6be0c3dd8f455264a8d",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
+      "tag": "ddcut-replay-v0.2.2",
+      "file": "RELEASE-ddcut-replay-v0.2.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "724c4e747d940bb09ebc8771ea199cd996584da5bb6c0f523f579c9adeaf0f64",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
+      "tag": "ddcut-replay-v0.2.3",
+      "file": "RELEASE-ddcut-replay-v0.2.3.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "3aa754dd42ae3f56853e98c79f0960be6c8cbc5dc4f993bcce1dc1633cb5aca1",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
     {
       "tag": "tencent-video-live-v1.0",
       "file": "RELEASE-tencent-video-live-v1.0.md",
