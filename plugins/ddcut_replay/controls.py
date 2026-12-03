@@ -1,9 +1,10 @@
 """Controls for the selected wall tile and the replay duration."""
-from PySide6.QtCore import Qt, QSignalBlocker, Signal
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-                               QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
+                               QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .budget import DURATIONS, MAX_MINUTES, RESERVE_BYTES, estimate
+from .timeline import ReplayTimeline
 
 
 def clock(seconds):
@@ -17,7 +18,7 @@ class ReplayControls(QWidget):
         bar = QHBoxLayout(self)
         bar.setContentsMargins(12, 4, 10, 4)
         bar.setSpacing(6)
-        self.timeline = QSlider(Qt.Horizontal, self)
+        self.timeline = ReplayTimeline(self)
         self.timeline.setAccessibleName('内存回放进度')
         self.timeline.setToolTip('拖动回看，松手后继续播放')
         self.timeline.setTracking(False)

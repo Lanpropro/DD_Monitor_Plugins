@@ -47,6 +47,44 @@ def publish_part(buffer, number, size, *, timing):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_gif_timeline_keeps_native_drag_keyboard_and_visibility(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtGui import QMovie
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from ddcut_replay.timeline import ReplayTimeline
+
+        app = QApplication.instance() or QApplication([])
+        with patch('ddcut_replay.timeline.motion.enabled', return_value=True):
+            slider = ReplayTimeline()
+            slider.resize(360, 28)
+            slider.setRange(0, 100)
+            slider.setValue(20)
+            slider.show()
+            wait_for(lambda: slider._movie.currentFrameNumber() > 0, 'GIF advances while shown',
+                     pump=QTest.qWait)
+            self.assertEqual(slider._handle_rect().width(), 26)
+            self.assertTrue(slider.rect().contains(slider._handle_rect()))
+            start = slider._handle_rect().center()
+            end = start + QPoint(115, 0)
+            QTest.mousePress(slider, Qt.LeftButton, pos=start)
+            self.assertTrue(slider.isSliderDown())
+            QTest.mouseMove(slider, end)
+            QTest.mouseRelease(slider, Qt.LeftButton, pos=end)
+            self.assertGreater(slider.value(), 20)
+            value = slider.value()
+            QTest.keyClick(slider, Qt.Key_Right)
+            self.assertEqual(slider.value(), value + 1)
+            slider.hide()
+            self.assertEqual(slider._movie.state(), QMovie.Paused)
+            app.processEvents()
+        with patch('ddcut_replay.timeline.motion.enabled', return_value=False):
+            slider.show()
+            QTest.qWait(60)
+            self.assertEqual(slider._movie.state(), QMovie.Paused)
+            self.assertFalse(slider._movie.currentPixmap().isNull())
+            slider.close()
+
     @unittest.skipUnless(os.name == 'nt', 'Windows process job')
     def test_ffmpeg_exits_when_host_is_killed(self):
         import ctypes

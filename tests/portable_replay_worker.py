@@ -11,7 +11,7 @@ from threading import Thread
 import time
 import traceback
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QRect, QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QSpinBox
 
 
@@ -135,9 +135,18 @@ def exercise():
         assert not tile.replay_button.isHidden()
         tile.replay_button.click()
         slider = replay.view.timeline
+        assert slider._movie.isValid() and slider._movie.frameCount() == 18
         assert replay.view.parentWidget() == tile.bottom
         assert tile.bottom.height() >= replay.view.height() * 2
         wait(lambda: slider.maximum() - slider.minimum() >= 1000, 'history range')
+        if output := os.environ.get('DDCUT_TIMELINE_PREVIEW'):
+            with QSignalBlocker(slider):
+                previous = slider.value()
+                slider.setValue((slider.minimum() + slider.maximum()) // 2)
+                center = slider.mapTo(replay.view, slider._handle_rect().center())
+                region = QRect(center.x() - 135, 0, 270, replay.view.height())
+                assert replay.view.grab(region.intersected(replay.view.rect())).save(output)
+                slider.setValue(previous)
         slider.setSliderDown(True)
         slider.setSliderPosition(slider.minimum() + 300)
         wait(lambda: replay.lease.showing, 'seek and reveal history')
