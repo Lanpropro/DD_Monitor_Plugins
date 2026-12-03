@@ -11,7 +11,8 @@ from threading import Thread
 import time
 import traceback
 
-from PySide6.QtCore import QEventLoop, QRect, QSignalBlocker, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QPointF, QRect, QSignalBlocker, QTimer, Qt
+from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QSpinBox
 
 
@@ -139,6 +140,15 @@ def exercise():
         assert replay.view.parentWidget() == tile.bottom
         assert tile.bottom.height() >= replay.view.height() * 2
         wait(lambda: slider.maximum() - slider.minimum() >= 1000, 'history range')
+        app.sendEvent(slider, QKeyEvent(QEvent.KeyPress, Qt.Key_Shift, Qt.ShiftModifier))
+        assert slider._keyboard_focus
+        center = slider._handle_rect().center()
+        local, screen = QPointF(center), QPointF(slider.mapToGlobal(center))
+        app.sendEvent(slider, QMouseEvent(QEvent.MouseButtonPress, local, screen,
+                                         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        assert slider.isSliderDown() and not slider._keyboard_focus
+        app.sendEvent(slider, QMouseEvent(QEvent.MouseButtonRelease, local, screen,
+                                         Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
         if output := os.environ.get('DDCUT_TIMELINE_PREVIEW'):
             with QSignalBlocker(slider):
                 previous = slider.value()

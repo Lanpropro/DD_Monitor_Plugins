@@ -3,6 +3,6 @@
   "name": "内存即时回放",
   "description": "按直播间开启内存回放，多路共享缓存预算。",
   "author": "Soraray",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "min_app_version": "1.1.1"
 }

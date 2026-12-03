@@ -15,6 +15,7 @@ class ReplayTimeline(QSlider):
     def __init__(self, parent=None):
         super().__init__(Qt.Horizontal, parent)
         self._opacity_window = None
+        self._keyboard_focus = False
         self._movie = QMovie(str(Path(__file__).with_name('replay_handle.gif')), parent=self)
         self._movie.setScaledSize(QSize(self.HANDLE_SIZE * 2, self.HANDLE_SIZE * 2))
         self._movie.setCacheMode(QMovie.CacheAll)
@@ -80,6 +81,22 @@ class ReplayTimeline(QSlider):
         if event.type() == QEvent.EnabledChange:
             self._sync_motion()
 
+    def focusInEvent(self, event):
+        self._keyboard_focus = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason,
+                                                   Qt.ShortcutFocusReason)
+        super().focusInEvent(event)
+        self.update(self._handle_rect())
+
+    def mousePressEvent(self, event):
+        self._keyboard_focus = False
+        super().mousePressEvent(event)
+        self.update(self._handle_rect())
+
+    def keyPressEvent(self, event):
+        self._keyboard_focus = True
+        super().keyPressEvent(event)
+        self.update(self._handle_rect())
+
     def paintEvent(self, event):
         super().paintEvent(event)
         frame = self._movie.currentPixmap()
@@ -91,7 +108,7 @@ class ReplayTimeline(QSlider):
         if not self.isEnabled():
             painter.setOpacity(.55)
         painter.drawPixmap(handle, frame)
-        if self.hasFocus():
+        if self._keyboard_focus and self.hasFocus():
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(self.palette().highlight().color())
             painter.drawRoundedRect(handle.adjusted(0, 0, -1, -1), 4, 4)
