@@ -43,7 +43,7 @@
 | 插件 | 功能 | 作者与维护 | 下载 |
 | --- | --- | --- | --- |
 | <img src="plugins/match_sync/icon.png" width="24" alt=""> [比赛二路同步](plugins/match_sync/README.md) | 对齐比赛主画面与多路解说，混合声音及弹幕。使用其他平台前先启用对应平台插件。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
-| [内存即时回放](plugins/ddcut_replay/README.md) | 按直播间开启回放，多路共享缓存预算。 | [@Soraray](https://github.com/Soraray) | [开发候选](docs/releases/RELEASE-ddcut-replay-v0.2.2.md) |
+| [更好的即时回放](plugins/ddcut_replay/README.md) | 使用内存缓存直播流，支持多路即时回放。 | [@Soraray](https://github.com/Soraray) | [开发候选](docs/releases/RELEASE-ddcut-replay-v0.2.3.md) |
 | <img src="docs/assets/platforms/bilibili.png" alt="" width="20" height="20"> [B站直播互动](plugins/bili_live/README.md) | 使用本体登录，发送弹幕和表情，浏览礼物目录及背包。 | 作者 [@reon-nynes](https://github.com/reon-nynes)，兼容维护 [@Lanpropro](https://github.com/Lanpropro) | [本体内置](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.9.1) |
 | <img src="docs/assets/platforms/bilibili.png" alt="" width="20" height="20"> [B站稍后再看](plugins/bili_watchlater/README.md) | 浏览稍后再看，将视频放入画面墙。需要本体 **0.8 热修复 1** 或具备相同接口的更新版本。 | 作者[@Mrhaimian](https://github.com/Mrhaimian)，兼容维,UI制作 [@Lanpropro](https://github.com/Lanpropro) | [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
 | [网络代理](plugins/proxy_control/README.md) | 导入订阅与节点，按需启动代理，查看连接、测速与切换配置。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
@@ -89,7 +89,7 @@
 | B站稍后再看 | `bili_watchlater` | 1.2 |
 | 网络代理 | `proxy_control` | 1.0 |
 | 实时翻译 | `live_translate` | 1.1 |
-| 内存即时回放 | `ddcut_replay` | 0.2.2 |
+| 更好的即时回放 | `ddcut_replay` | 0.2.3 |
 | IPTV Play | `m3u_live` | 1.1 |
 | 企鹅体育 | `qie_live` | 1.0 |
 | 腾讯视频直播（待发布） | `tencent_video_live` | 1.0 |

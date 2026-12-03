@@ -168,7 +168,7 @@ class MemoryReplay(Plugin):
     def recording_settings_view(self, page, controls):
         """Replace only the replay card in the host's recording settings page."""
         card = page.sections.section('replay')
-        card.findChild(QLabel, 'SettingsSectionTitle').setText('插件即时回放')
+        card.findChild(QLabel, 'SettingsSectionTitle').setText('更好的即时回放')
         grid = card.grid
         while grid.count():
             widget = grid.takeAt(0).widget()
@@ -182,7 +182,7 @@ class MemoryReplay(Plugin):
         self._settings_signals.duration_changed.connect(options.sync_duration)
         options.duration_edited.connect(lambda: self.apply_options(options))
         grid.addWidget(options, 1, 0, 1, 3)
-        hint = QLabel('在侧栏「直播回放」多选需要持续缓存的直播间。'
+        hint = QLabel('回放使用内存缓存。在侧栏「直播回放」多选需要持续缓存的直播间。'
                       '仅因全屏开始的缓存会在退出全屏时清空。', card,
                       objectName='SettingsHint', wordWrap=True)
         grid.addWidget(hint, 2, 0, 1, 3)

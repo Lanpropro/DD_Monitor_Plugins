@@ -97,7 +97,8 @@ def exercise():
         cleanup.callback(settings.deleteLater)
         cleanup.callback(page.deleteLater)
         card = page.sections.section('replay')
-        assert card.findChild(QLabel, 'SettingsSectionTitle').text() == '插件即时回放'
+        assert card.findChild(QLabel, 'SettingsSectionTitle').text() == '更好的即时回放'
+        assert any('回放使用内存缓存' in label.text() for label in card.findChildren(QLabel))
         assert page.replay_scope.isHidden() and page.replay_max_stepper.isHidden()
         assert page.replay_minutes_stepper.isHidden() and page.replay_enabled.isHidden()
         assert page.directory.text() == str(recording_dir)

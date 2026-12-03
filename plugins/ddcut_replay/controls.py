@@ -156,7 +156,7 @@ class DurationOptions(QWidget):
 class DurationDialog(QDialog):
     def __init__(self, plugin, parent):
         super().__init__(parent)
-        self.setWindowTitle('内存即时回放')
+        self.setWindowTitle('更好的即时回放')
         self.setMinimumWidth(390)
         self.plugin = plugin
         layout = QVBoxLayout(self)
