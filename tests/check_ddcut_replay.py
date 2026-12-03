@@ -177,7 +177,9 @@ class ReplayTests(unittest.TestCase):
             fixture = MainNoticesTests()
             cleanup.callback(fixture.doCleanups)
             fixture.setUp()
-            window = fixture.window([dict(room_id='1', uname='回放测试', live=True)], offscreen=True)
+            window = fixture.window([dict(room_id='1', uname='回放测试', live=True)],
+                                    offscreen=True, layout_id='1x1')
+            window.resize(1140, 748)
             tile = window.wall.tiles[0]
             plugin = MemoryReplay()
             plugin.on_load(PluginContext(window.plugins, 'ddcut_replay'))
@@ -206,6 +208,8 @@ class ReplayTests(unittest.TestCase):
                 self.assertIsNotNone(capture)
                 wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'captured live output')
                 wait(lambda: plugin.view.timeline.maximum() >= 3000, 'closed segments and tile progress')
+                wait(lambda: plugin.view.timeline.isVisible() and plugin.view.timeline.width() > 120,
+                     'usable tile slider width while plugin replay is attached')
                 wait(lambda: core.time_pos is not None and core.time_pos > 2.5,
                      'continuous live playback across segment boundaries')
                 parts = capture.buffer.history()[0]
@@ -228,6 +232,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertIs(player.player, core)
                 plugin.on_unload()
                 self.assertIsNone(player.replay_playback)
+                self.assertIsNone(tile._memory_replay_controls)
                 self.assertEqual(capture.buffer.history()[2], 0)
                 wait(lambda: core.path == url and core.time_pos is not None, 'normal playback restored')
 
