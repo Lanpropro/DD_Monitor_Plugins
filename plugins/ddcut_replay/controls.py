@@ -15,7 +15,7 @@ class ReplayControls(QWidget):
     def __init__(self, plugin):
         super().__init__()
         bar = QHBoxLayout(self)
-        bar.setContentsMargins(4, 0, 4, 0)
+        bar.setContentsMargins(12, 4, 10, 4)
         bar.setSpacing(6)
         self.timeline = QSlider(Qt.Horizontal, self)
         self.timeline.setAccessibleName('内存回放进度')
@@ -29,20 +29,14 @@ class ReplayControls(QWidget):
         self.live.setMinimumWidth(58)
         self.live.setAccessibleName('回到直播最新位置')
         self.live.setDisabled(True)
-        settings = QPushButton('时长', self)
-        settings.setObjectName('TileCtrl')
-        settings.setMinimumWidth(44)
-        settings.setAccessibleName('内存回放时长设置')
         bar.addWidget(self.timeline, 1)
         bar.addWidget(self.time)
         bar.addWidget(self.live)
-        bar.addWidget(settings)
         self.timeline.sliderMoved.connect(plugin.drag)
         self.timeline.sliderReleased.connect(lambda: plugin.seek(self.timeline.sliderPosition()))
         self.timeline.valueChanged.connect(self._keyboard_seek)
         self._seek = plugin.seek
         self.live.clicked.connect(plugin.go_live)
-        settings.clicked.connect(plugin.settings)
 
     def _keyboard_seek(self, value):
         if not self.timeline.isSliderDown():
@@ -63,13 +57,12 @@ class ReplayControls(QWidget):
                           clock((end - start) / 1000) if end > start else '缓存中')
 
 
-class DurationDialog(QDialog):
+class DurationOptions(QWidget):
     def __init__(self, plugin, parent):
         super().__init__(parent)
-        self.setWindowTitle('内存即时回放')
-        self.setMinimumWidth(390)
         self.plugin = plugin
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         title = QLabel('回放时长', self)
         self.options = QComboBox(self)
@@ -89,17 +82,14 @@ class DurationDialog(QDialog):
         self.detail = QLabel(self)
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, parent=self)
-        buttons.button(QDialogButtonBox.Save).setText('保存')
-        buttons.button(QDialogButtonBox.Cancel).setText('取消')
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
         self.options.currentIndexChanged.connect(self.refresh)
         self.refresh()
 
+    def duration(self):
+        return self.options.currentData()
+
     def refresh(self):
-        duration = self.options.currentData()
+        duration = self.duration()
         bitrate = self.plugin.rate
         seconds, media = estimate(duration, bitrate)
         total = (media + RESERVE_BYTES) // 1_000_000
@@ -109,6 +99,26 @@ class DurationDialog(QDialog):
         self.detail.setText(f'{rate_text}，约可回看 {clock(seconds)}。'
                             f'媒体缓存约 {media // 1_000_000} MB，其余为播放和临时缓冲预留。')
 
+
+class DurationDialog(QDialog):
+    def __init__(self, plugin, parent):
+        super().__init__(parent)
+        self.setWindowTitle('内存即时回放')
+        self.setMinimumWidth(390)
+        self.plugin = plugin
+        layout = QVBoxLayout(self)
+        self.duration_options = DurationOptions(plugin, self)
+        layout.addWidget(self.duration_options)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, parent=self)
+        buttons.button(QDialogButtonBox.Save).setText('保存')
+        buttons.button(QDialogButtonBox.Cancel).setText('取消')
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def refresh(self):
+        self.duration_options.refresh()
+
     def _save(self):
-        self.plugin.set_duration(self.options.currentData())
+        self.plugin.set_duration(self.duration_options.duration())
         self.accept()

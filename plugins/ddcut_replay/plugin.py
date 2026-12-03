@@ -13,7 +13,7 @@ if not __package__:
 
 from .budget import normal_duration
 from .capture import Capture
-from .controls import DurationDialog, ReplayControls
+from .controls import DurationDialog, DurationOptions, ReplayControls
 
 
 class MemoryReplay(Plugin):
@@ -36,15 +36,42 @@ class MemoryReplay(Plugin):
     def on_load(self, context):
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
-        if not all(callable(getattr(context, name, None)) for name in ('begin_tile_replay', 'start_ffmpeg')):
+        required = ('begin_tile_replay', 'can_begin_tile_replay', 'replace_wall_replay', 'start_ffmpeg')
+        if not all(callable(getattr(context, name, None)) for name in required):
             raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
+        context.replace_wall_replay(self)
+
+    def supports_tile(self, tile):
+        return self.context.can_begin_tile_replay(tile)
 
     def tile_actions(self, tile):
-        if self.lease is not None and self.lease.tile is tile:
-            return [('关闭内存即时回放', self._stop), ('内存回放时长…', self.settings)]
-        if tile.room and tile.room.get('live'):
-            return [('开启内存即时回放', lambda: self._start(tile)), ('内存回放时长…', self.settings)]
+        if (self.lease is not None and self.lease.tile is tile) or (
+                tile.room and tile.room.get('live') and self.supports_tile(tile)):
+            return [('内存回放时长…', self.settings)]
         return []
+
+    def duration_options(self, parent):
+        return DurationOptions(self, parent)
+
+    def apply_selection(self, tile, options):
+        self.set_duration(options.duration())
+        if tile is None:
+            self._stop()
+        elif self.lease is None or self.lease.tile is not tile or not self.lease.active:
+            self._start(tile)
+
+    def toggle_review(self, tile):
+        lease = self.lease
+        if lease is None or lease.tile is not tile or not lease.active:
+            return
+        if self.view is not None:
+            self.go_live()
+            self.view = None
+            lease.detach_controls()
+            return
+        self.view = ReplayControls(self)
+        lease.attach_controls(self.view)
+        self._tick()
 
     def _start(self, tile):
         capture = None
@@ -59,8 +86,6 @@ class MemoryReplay(Plugin):
             self.lease, self.capture = lease, capture
             lease.play(capture.live_url)
             capture.start(self.context.start_ffmpeg, lease.url, lease.headers)
-            self.view = ReplayControls(self)
-            lease.attach_controls(self.view)
             self._timer.start()
         except (OSError, RuntimeError, ValueError) as error:
             if lease is not None:
@@ -105,7 +130,10 @@ class MemoryReplay(Plugin):
             dialog.deleteLater()
 
     def set_duration(self, value):
-        self.duration = normal_duration(value)
+        duration = normal_duration(value)
+        if duration == self.duration:
+            return
+        self.duration = duration
         self.context.set_setting('duration_seconds', self.duration)
         if self.capture is not None:
             self.capture.buffer.set_duration(self.duration)
@@ -171,7 +199,7 @@ class MemoryReplay(Plugin):
             self.rate = rate
             if self._dialog is not None:
                 self._dialog.refresh()
-        if not parts:
+        if not parts or self.view is None:
             return
         now = time.monotonic()
         try:

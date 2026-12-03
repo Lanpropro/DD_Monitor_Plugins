@@ -122,12 +122,13 @@ class ReplayTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         plugin = SimpleNamespace(duration=0, rate=0)
         dialog = DurationDialog(plugin, None)
-        self.assertEqual(dialog.options.currentData(), 0)
-        self.assertIn('1 GB', dialog.memory.text())
-        self.assertIn('15:33', dialog.detail.text())
-        dialog.options.setCurrentIndex(dialog.options.findData(300))
-        self.assertIn('525 MB', dialog.memory.text())
-        self.assertIn('05:00', dialog.detail.text())
+        options = dialog.duration_options
+        self.assertEqual(options.duration(), 0)
+        self.assertIn('1 GB', options.memory.text())
+        self.assertIn('15:33', options.detail.text())
+        options.options.setCurrentIndex(options.options.findData(300))
+        self.assertIn('525 MB', options.memory.text())
+        self.assertIn('05:00', options.detail.text())
         dialog.close()
         app.processEvents()
 
@@ -135,6 +136,7 @@ class ReplayTests(unittest.TestCase):
         from PySide6.QtTest import QTest
         from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
         from ddm.plugins import PluginContext
+        from ddm.recording import RecordingManager
         from ddcut_replay.plugin import MemoryReplay
         from selfcheck_main_notices import MainNoticesTests
 
@@ -182,7 +184,7 @@ class ReplayTests(unittest.TestCase):
             window.resize(1140, 748)
             tile = window.wall.tiles[0]
             plugin = MemoryReplay()
-            plugin.on_load(PluginContext(window.plugins, 'ddcut_replay'))
+            context = PluginContext(window.plugins, 'ddcut_replay')
             cleanup.callback(plugin.on_unload)
 
             def bind(player):
@@ -201,15 +203,39 @@ class ReplayTests(unittest.TestCase):
                 core = player.player
                 wait(lambda: core.time_pos is not None and core.time_pos > .05, 'normal live output')
                 self.assertEqual(Source.requests, 1)
-                action = next(action for label, action in plugin.tile_actions(tile)
-                              if label == '开启内存即时回放')
-                action()
+                window.settings['recording_dir'] = str(Path(folder) / 'native-caches')
+                with patch.object(RecordingManager, '_launch', autospec=True):
+                    window.wall_replay.configure({'1': 5})
+                    self.assertTrue(window.wall_replay.sources)
+                    self.assertTrue(window.recorder.start(tile, recording=False))
+                plugin.on_load(context)
+                self.assertTrue(window.wall_replay.has_replacement)
+                self.assertTrue(window.settings['recording_replay_enabled'])
+                self.assertFalse(window._replay_enabled())
+                self.assertFalse(window.recorder.sessions)
+                self.assertFalse(window.recorder.start(tile, recording=False))
+                window.wall_replay.configure({'1': 5})
+                self.assertFalse(window.wall_replay.sources)
+                window.sidebar.replay_button.click()
+                picker = window.wall_replay.dialog
+                self.assertIsNotNone(picker)
+                self.assertEqual(picker.replacement_options.duration(), 0)
+                picker.checks['1'].click()
+                picker.confirm.click()
                 capture = plugin.capture
                 self.assertIsNotNone(capture)
+                self.assertIsNone(plugin.view)
+                self.assertFalse(tile.replay_button.isHidden())
                 wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'captured live output')
+                tile.replay_button.click()
+                self.assertIsNotNone(plugin.view)
                 wait(lambda: plugin.view.timeline.maximum() >= 3000, 'closed segments and tile progress')
                 wait(lambda: plugin.view.timeline.isVisible() and plugin.view.timeline.width() > 120,
                      'usable tile slider width while plugin replay is attached')
+                self.assertLess(plugin.view.geometry().bottom(), tile.bottom.layout_top)
+                self.assertTrue(tile._plugin_controls.widget.isVisible())
+                self.assertFalse(any(button.text() == '时长' for button in
+                                     plugin.view.findChildren(type(plugin.view.live))))
                 wait(lambda: core.time_pos is not None and core.time_pos > 2.5,
                      'continuous live playback across segment boundaries')
                 parts = capture.buffer.history()[0]
@@ -228,9 +254,22 @@ class ReplayTests(unittest.TestCase):
                      'capture advanced while history played')
                 plugin.view.live.click()
                 wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'return to live')
+                tile.replay_button.click()
+                self.assertIsNone(plugin.view)
+                self.assertIs(plugin.capture, capture)
+                self.assertFalse(tile.replay_button.isChecked())
+                self.assertTrue(tile._plugin_controls.widget.isVisible())
+                last_part = capture.buffer.history()[0][-1][0]
+                wait(lambda: capture.buffer.history()[0][-1][0] > last_part,
+                     'capture advances with the replay timeline collapsed')
+                tile.replay_button.click()
+                self.assertIsNotNone(plugin.view)
+                self.assertIs(plugin.capture, capture)
                 self.assertEqual(Source.requests, 2, 'one normal request plus one continuous replay ingest')
                 self.assertIs(player.player, core)
                 plugin.on_unload()
+                context._clear_wall_replay_replacement()
+                self.assertTrue(window._replay_enabled())
                 self.assertIsNone(player.replay_playback)
                 self.assertIsNone(tile._memory_replay_controls)
                 self.assertEqual(capture.buffer.history()[2], 0)
