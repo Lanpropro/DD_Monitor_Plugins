@@ -81,17 +81,33 @@ def local_context(context):
     return tuple(' '.join(text.split())[:80] for text in context[-2:] if text.strip())
 
 
-def direct_local_japanese(options):
+def _direct_local_chinese(options, source_language):
     # The bundled small model can translate an earlier sentence even when the
     # system message explicitly labels it as context. Keep its glossary and
     # separate agreement evidence, but give it just one sentence to translate.
     return (options.translation_mode == 'local' and not options.local_prompt.strip()
             and Path(options.local_model).name.casefold() == DEFAULT_TRANSLATION_FILE.casefold()
-            and options.source_language == '日语' and options.target_language in ('中文', '简体中文', '繁体中文'))
+            and options.source_language == source_language and options.target_language in ('中文', '简体中文', '繁体中文'))
+
+
+def direct_local_japanese(options):
+    return _direct_local_chinese(options, '日语')
+
+
+# 롤 also describes a roll. Match the standalone game abbreviation and its
+# common particles, and require a gaming cue before supplying a Chinese name.
+_LEAGUE = re.compile(r'(?:^|[.!?。！？]\s*)(?:(?:그리고|그래서|이제|다음은)\s+)*'
+                     r'롤(?:은|는|이|을|도|에|에서|인데요|입니다)?(?!\w)')
+_GAME_TOPIC = re.compile(r'(?<!\w)(?:비디오\s?게임|리그 오브 레전드|원신|스타레일)'
+                         r'(?:을|를|은|는|이|가|도|의|에|에서|과|와|입니다|인데요)?(?!\w)')
+_GAME_WORD = re.compile(r'(?<!\w)게임')
 
 
 def translation_terms(options, source, context=()):
     terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
+    if (not terms and _direct_local_chinese(options, '韩语') and _LEAGUE.search(source)
+            and (_GAME_WORD.search(source) or any(_GAME_TOPIC.search(line) for line in (*context[-2:], source)))):
+        return (('롤', '英雄聯盟' if options.target_language == '繁体中文' else '英雄联盟'),)
     # Bare 配信できる can mean "can broadcast". 播出 does not imply a live
     # broadcast. An explicit distribution topic or room glossary takes priority.
     if (not terms and _BROADCAST_ABILITY.fullmatch(source) and direct_local_japanese(options)
@@ -108,7 +124,7 @@ def translation_terms(options, source, context=()):
     return tuple(result)
 
 
-def translation_prompt(options, context=(), terms=()):
+def translation_prompt(options, context=(), terms=(), *, source=''):
     custom = options.local_prompt if options.translation_mode == 'local' else options.api_prompt
     template = custom.strip() or (LOCAL_PROMPT if options.translation_mode == 'local' else API_PROMPT)
     prompt = template.replace('{source_language}', options.source_language).replace('{target_language}', options.target_language)
@@ -116,8 +132,11 @@ def translation_prompt(options, context=(), terms=()):
         prompt += f'\n只输出{options.target_language}译文，不输出说明或标签。/no_think'
     if terms:
         prompt += '\n术语（仅匹配原文时采用）：\n' + '\n'.join(' = '.join(term) for term in terms)
+    elif _direct_local_chinese(options, '韩语') and _GAME_TOPIC.search(source):
+        prompt += '\n这段话在谈电子游戏。请保留每个游戏名。'
     if options.translation_mode == 'local':
-        background = () if direct_local_japanese(options) else local_context(context)
+        single_source = direct_local_japanese(options) or _direct_local_chinese(options, '韩语')
+        background = () if single_source else local_context(context)
         if background:
             prompt += '\n背景原文（仅理解指代，勿翻译、续写或回抄）：\n' + '\n'.join(background)
             prompt += '\n' + CONTEXT_RULE
