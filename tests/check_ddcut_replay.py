@@ -130,6 +130,25 @@ class ReplayTests(unittest.TestCase):
         ring.close()
         self.assertEqual(ring.history()[2], 0)
 
+    def test_capture_flv_skips_fps_estimation_without_limiting_track_discovery(self):
+        from ddcut_replay.capture import Capture
+
+        for name, faster_probe in (('fixture.FLV?token=fixture', True), ('fixture.m3u8', False)):
+            with self.subTest(name=name):
+                capture = Capture(0)
+                self.addCleanup(capture.close)
+                process = Mock()
+                process.poll.return_value = 0
+                launch = Mock(return_value=process)
+                with patch.object(capture, '_read_index'):
+                    capture.start(launch, f'http://127.0.0.1:9/{name}', {})
+                args = launch.call_args.args[0]
+                input_args = args[:args.index('-i')]
+                self.assertEqual('-fpsprobesize' in input_args, faster_probe)
+                if faster_probe:
+                    self.assertEqual(input_args[input_args.index('-fpsprobesize') + 1], '0')
+                self.assertNotIn('-analyzeduration', input_args)
+                self.assertIn('0:a:0?', args)
     def test_missing_oldest_index_does_not_block_duration_eviction(self):
         from ddcut_replay.buffer import ReplayBuffer
 

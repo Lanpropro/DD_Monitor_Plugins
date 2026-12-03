@@ -9,6 +9,7 @@ import re
 from socket import SHUT_RDWR
 import subprocess
 from threading import BoundedSemaphore, Lock, Thread
+from urllib.parse import urlsplit
 import uuid
 
 from .buffer import ReplayBuffer, ReplayReadBusy
@@ -169,6 +170,10 @@ class Capture:
                    '-rw_timeout', '8000000']
         if header_lines:
             command += ['-headers', header_lines]
+        if urlsplit(url).path.lower().endswith('.flv'):
+            # The stream-copy segmenter uses input timestamps. Let FFmpeg discover both tracks
+            # without collecting extra frames for a frame-rate estimate.
+            command += ['-fpsprobesize', '0']
         command += ['-i', url, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy',
                     '-f', 'segment', '-segment_format', 'mpegts', '-segment_time', '1',
                     '-segment_format_options', 'mpegts_flags=+resend_headers+initial_discontinuity',
