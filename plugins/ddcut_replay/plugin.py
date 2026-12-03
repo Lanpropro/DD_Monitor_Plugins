@@ -32,6 +32,7 @@ class MemoryReplay(Plugin):
         self._resume_timer.setSingleShot(True)
         self._resume_timer.timeout.connect(self._resume_capture)
         self._dialog = None
+        self._portable = None
         self._pending = None
         self._window = None
         self._history_url = ''
@@ -42,6 +43,10 @@ class MemoryReplay(Plugin):
         self._timer.timeout.connect(self._tick)
 
     def on_load(self, context):
+        if not callable(getattr(context, 'begin_live_replay', None)) and callable(
+                getattr(context, 'create_workspace_player', None)):
+            from .portable import PortableContext
+            self._portable = context = PortableContext(context)
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
         saved_room = context.setting('selected_room', '')
@@ -176,6 +181,9 @@ class MemoryReplay(Plugin):
         self._stop()
         if self._dialog is not None:
             self._dialog.reject()
+        if self._portable is not None:
+            self._portable.close()
+            self._portable = None
 
     def settings(self):
         if self._dialog is not None:
