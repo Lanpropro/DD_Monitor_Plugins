@@ -34,6 +34,7 @@ class MemoryReplay(Plugin):
         self._dialog = None
         self._pending = None
         self._window = None
+        self._history_url = ''
         self._next_seek = 0
         self._pending_since = 0
         self._timer = QTimer()
@@ -94,8 +95,11 @@ class MemoryReplay(Plugin):
     def duration_options(self, parent):
         return DurationOptions(self, parent)
 
-    def apply_selection(self, tile, options):
+    def apply_options(self, options):
         self.set_duration(options.duration())
+
+    def apply_selection(self, tile, options):
+        self.apply_options(options)
         room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
         if self._selected_room != room_id:
             self._selected_room = room_id
@@ -163,6 +167,7 @@ class MemoryReplay(Plugin):
         capture, self.capture = self.capture, None
         self.lease = self.view = None
         self._window = self._pending = None
+        self._history_url = ''
         self._next_seek = 0
         self.rate = 0
         if capture is not None:
@@ -206,8 +211,8 @@ class MemoryReplay(Plugin):
     def seek(self, milliseconds):
         self._schedule(milliseconds / 1000, True)
 
-    def _schedule(self, seconds, exact):
-        self._pending = (seconds, exact)
+    def _schedule(self, seconds, exact, *, refresh=False):
+        self._pending = (seconds, exact, refresh)
         self._pending_since = time.monotonic()
         if exact:
             self._next_seek = 0
@@ -215,7 +220,9 @@ class MemoryReplay(Plugin):
     def go_live(self):
         was_in_history = self._window is not None
         self._pending = self._window = None
+        self._history_url = ''
         if was_in_history and self.lease is not None and self.capture is not None:
+            self.capture.clear_history()
             lease = self.lease
             lease.play(self.capture.live_url)
             lease.pause(False)
@@ -223,20 +230,22 @@ class MemoryReplay(Plugin):
     def _load_history(self, parts):
         url, duration = self.capture.snapshot(parts)
         self._window = (parts[0][1], parts[0][1] + duration)
+        self._history_url = url
         self.lease.play(url)
         self.lease.pause(True)
 
     def _apply_seek(self, parts, now):
         if self._pending is None or now < self._next_seek:
             return
-        target, exact = self._pending
+        target, exact, refresh = self._pending
         start, end = parts[0][1], parts[-1][2]
         if exact and target >= end - .002:
             self.go_live()
             return
         target = min(max(target, start), end - .10)
-        if (self._window is None or not (self._window[0] <= target < self._window[1] - .05)
-                or self._window[0] < start and target <= start + .25):
+        if (refresh or self._window is None or not (self._window[0] <= target < self._window[1] - .05)
+                or self.capture.history_missed(self._history_url)):
+            self._pending = (target, exact, False)
             self._load_history(parts)
         relative = max(0, min(target - self._window[0], self._window[1] - self._window[0] - .10))
         if self.lease.seek(relative, exact=exact):
@@ -271,12 +280,14 @@ class MemoryReplay(Plugin):
             position = end
             if window is not None:
                 timing = self.lease.position()
-                if timing and timing[0] is not None:
-                    position = window[0] + timing[0]
-                    if (self._pending is None and not self.view.timeline.isSliderDown()
-                            and position >= window[1] - .25):
+                elapsed = timing[0] if timing else None
+                position = window[0] + (elapsed or 0)
+                if self._pending is None and not self.view.timeline.isSliderDown() and not self.lease.tile.paused:
+                    if self.capture.history_missed(self._history_url):
+                        self._schedule(max(position, parts[0][1]), True, refresh=True)
+                    elif elapsed is not None and position >= window[1] - .25:
                         if end - window[1] > 3:
-                            self._schedule(position, True)
+                            self._schedule(position, True, refresh=True)
                         else:
                             self.go_live()
             if self.view is not None:

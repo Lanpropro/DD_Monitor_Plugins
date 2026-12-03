@@ -1,18 +1,27 @@
 """One FFmpeg upstream connection and a loopback media server."""
 from collections import OrderedDict
+from contextlib import suppress
 import csv
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import math
 import re
+from socket import SHUT_RDWR
 import subprocess
 from threading import BoundedSemaphore, Lock, Thread
 import uuid
 
-from .buffer import ReplayBuffer
+from .buffer import ReplayBuffer, ReplayReadBusy
 
 
 PART = re.compile(r'part-(\d{5,})\.ts')
 BLOCK = 64 * 1024
+
+
+@dataclass
+class Playlist:
+    body: bytes
+    missed: bool = False
 
 
 class Capture:
@@ -20,6 +29,7 @@ class Capture:
         self.buffer = ReplayBuffer(duration) if limit is None else ReplayBuffer(duration, limit)
         self._manifests = OrderedDict()
         self._lock = Lock()
+        self._reader_sockets = set()
         self._closed = False
         self._process = None
         self.token = uuid.uuid4().hex
@@ -78,36 +88,57 @@ class Capture:
                     self.send_error(503)
                     return
                 try:
+                    with collectors._lock:
+                        if collectors._closed:
+                            return
+                        collectors._reader_sockets.add(self.connection)
                     self.read_media()
                 except OSError:
                     pass
                 finally:
+                    with collectors._lock:
+                        collectors._reader_sockets.discard(self.connection)
                     readers.release()
 
             def read_media(self):
                 target = self.address('play')
-                match = PART.fullmatch(target)
+                playlist_name, _, filename = target.rpartition('/')
+                match = PART.fullmatch(filename)
                 if target == 'live.ts':
                     self.respond('video/mp2t')
                     chunks = collectors.buffer.stream()
                 elif match:
-                    number = int(match[1])
-                    length = collectors.buffer.length(number)
-                    if length is None:
-                        self.send_error(410)
-                        return
-                    self.respond('video/mp2t', length)
-                    chunks = collectors.buffer.stream(number=number)
+                    self.read_part(playlist_name, int(match[1]))
+                    return
                 else:
                     with collectors._lock:
                         playlist = collectors._manifests.get(target)
                     if playlist is None:
                         self.send_error(404)
                         return
-                    self.respond('application/vnd.apple.mpegurl', len(playlist))
-                    chunks = (playlist,)
+                    self.respond('application/vnd.apple.mpegurl', len(playlist.body))
+                    chunks = (playlist.body,)
                 for data in chunks:
                     self.wfile.write(data)
+
+            def read_part(self, playlist_name, number):
+                with collectors._lock:
+                    playlist = collectors._manifests.get(playlist_name)
+                if playlist_name and playlist is None:
+                    self.send_error(410)
+                    return
+                try:
+                    with collectors.buffer.read_part(number) as (length, chunks):
+                        self.respond('video/mp2t', length)
+                        for data in chunks:
+                            self.wfile.write(data)
+                except FileNotFoundError:
+                    if playlist is not None:
+                        with collectors._lock:
+                            playlist.missed = True
+                    self.send_error(410)
+                except ReplayReadBusy:
+                    self.send_error(503)
 
             def respond(self, content_type, length=None):
                 self.send_response(200)
@@ -162,19 +193,32 @@ class Capture:
 
     def snapshot(self, parts):
         durations = [end - start for _, start, end in parts]
+        name = f'{uuid.uuid4().hex}.m3u8'
         lines = ['#EXTM3U', '#EXT-X-VERSION:3',
                  f'#EXT-X-TARGETDURATION:{max(1, math.ceil(max(durations)))}',
                  f'#EXT-X-MEDIA-SEQUENCE:{parts[0][0]}', '#EXT-X-PLAYLIST-TYPE:VOD',
                  '#EXT-X-INDEPENDENT-SEGMENTS']
         for (number, _, _), duration in zip(parts, durations):
-            lines.extend((f'#EXTINF:{duration:.6f},', f'part-{number:05d}.ts'))
+            lines.extend((f'#EXTINF:{duration:.6f},', f'{name}/part-{number:05d}.ts'))
         lines.extend(('#EXT-X-ENDLIST', ''))
-        name = f'{uuid.uuid4().hex}.m3u8'
         with self._lock:
-            self._manifests[name] = '\n'.join(lines).encode('ascii')
+            if self._closed:
+                raise RuntimeError('回放缓存已经关闭')
+            self.buffer.set_history_open(True)
+            self._manifests[name] = Playlist('\n'.join(lines).encode('ascii'))
             while len(self._manifests) > 2:
                 self._manifests.popitem(last=False)
         return f'{self._base}/play/{name}', sum(durations)
+
+    def history_missed(self, url):
+        with self._lock:
+            playlist = self._manifests.get(url.rsplit('/', 1)[-1])
+            return playlist is not None and playlist.missed
+
+    def clear_history(self):
+        with self._lock:
+            self._manifests.clear()
+            self.buffer.set_history_open(False)
 
     def close(self):
         with self._lock:
@@ -182,7 +226,11 @@ class Capture:
                 return
             self._closed = True
             self._manifests.clear()
+            readers = tuple(self._reader_sockets)
         self.buffer.close()
+        for reader in readers:
+            with suppress(OSError):
+                reader.shutdown(SHUT_RDWR)
         if self._process is not None and self._process.poll() is None:
             self._process.kill()
         Thread(target=self._finish, name='ddcut-close', daemon=True).start()

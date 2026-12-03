@@ -1,17 +1,22 @@
 """Exercise the replay cache, settings, and real FFmpeg/libmpv loopback playback."""
 import argparse
 from contextlib import ExitStack
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 from queue import Queue
+import socket
 import subprocess
 import sys
 import tempfile
 from threading import Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = None
@@ -27,6 +32,17 @@ def wait_for(probe, description, seconds=10, pump=None):
         else:
             pump(30)
     raise AssertionError(f'Timed out: {description}')
+
+
+def publish_part(buffer, number, size, *, timing):
+    assert buffer.open_part(number)
+    while size:
+        count = min(size, 64 * 1024)
+        assert buffer.append(number, bytes(count))
+        size -= count
+    buffer.finish_part(number)
+    if timing is not None:
+        buffer.describe(number, *timing)
 
 
 class ReplayTests(unittest.TestCase):
@@ -113,6 +129,95 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(b''.join(ring.stream(number=1)), b'efgh')
         ring.close()
         self.assertEqual(ring.history()[2], 0)
+
+    def test_missing_oldest_index_does_not_block_duration_eviction(self):
+        from ddcut_replay.buffer import ReplayBuffer
+
+        ring = ReplayBuffer(duration=60, limit=1024 * 1024)
+        publish_part(ring, 0, 1024, timing=None)
+        for number in range(1, 91):
+            publish_part(ring, number, 1024, timing=(number, number + 1))
+        self.assertEqual(ring.history()[0][0], (31, 31, 32))
+        self.assertEqual(ring.history()[2], 60 * 1024)
+        ring.describe(0, 0, 1)
+        self.assertEqual(ring.history()[0][0], (31, 31, 32))
+
+    def test_retained_parts_and_inflight_reads_have_separate_bounds(self):
+        from ddcut_replay.buffer import ReplayBuffer, ReplayReadBusy
+
+        with patch('ddcut_replay.buffer.EVICTION_GRACE_BYTES', 8), \
+                patch('ddcut_replay.buffer.REPLAY_READ_BYTES', 6):
+            ring = ReplayBuffer(limit=4)
+            ring.set_history_open(True)
+            publish_part(ring, 0, 4, timing=(0, 1))
+            with ring.read_part(0) as (length, chunks), ring.read_part(0):
+                self.assertEqual((length, b''.join(chunks)), (4, b'\x00' * 4))
+                publish_part(ring, 1, 4, timing=(1, 2))
+                publish_part(ring, 2, 4, timing=(2, 3))
+                publish_part(ring, 3, 4, timing=(3, 4))
+                self.assertEqual(ring.history()[2], 4)
+                with self.assertRaises(FileNotFoundError), ring.read_part(0):
+                    self.fail('oldest retired part had to be evicted')
+                with self.assertRaises(ReplayReadBusy), ring.read_part(3):
+                    self.fail('the response reserve is full')
+            with ring.read_part(3) as (length, _chunks):
+                self.assertEqual(length, 4)
+            ring.set_history_open(False)
+            with self.assertRaises(FileNotFoundError), ring.read_part(2):
+                self.fail('returning to live must release retired parts')
+
+    def test_inflight_http_part_completes_while_ring_evicts_it(self):
+        from ddcut_replay.capture import Capture
+
+        size = 12 * 1024 * 1024
+        capture = Capture(0, limit=size)
+        self.addCleanup(capture.close)
+        publish_part(capture.buffer, 0, size, timing=(0, 1))
+        manifest, _duration = capture.snapshot(capture.buffer.history()[0])
+        with urlopen(manifest, timeout=5) as response:
+            segment = next(line for line in response.read().decode('ascii').splitlines() if not line.startswith('#'))
+        target = urlsplit(urljoin(manifest, segment))
+        connection = HTTPConnection(target.hostname, target.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.connect()
+        connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16_384)
+        connection.request('GET', target.path)
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(int(response.getheader('Content-Length')), size)
+        self.assertEqual(response.read(1), b'\x00')
+        publish_part(capture.buffer, 1, size, timing=(120, 121))
+        self.assertIsNone(capture.buffer.length(0))
+        self.assertEqual(capture.buffer.history()[2], size)
+        self.assertEqual(len(response.read()), size - 1)
+        with urlopen(urljoin(manifest, segment), timeout=5) as reread:
+            self.assertEqual(len(reread.read()), size)
+        fresh, _duration = capture.snapshot(capture.buffer.history()[0])
+        with patch.object(capture.buffer, 'EVICTION_GRACE_SECONDS', 0):
+            with self.assertRaises(HTTPError) as expired:
+                urlopen(urljoin(manifest, segment), timeout=5)
+        expired.exception.close()
+        self.assertEqual(expired.exception.code, 410)
+        self.assertTrue(capture.history_missed(manifest))
+        self.assertFalse(capture.history_missed(fresh))
+
+    def test_playlist_refresh_waits_for_seekability_without_reloading(self):
+        from ddcut_replay.plugin import MemoryReplay
+
+        replay = MemoryReplay()
+        replay.capture = Mock()
+        replay.capture.snapshot.return_value = ('http://127.0.0.1:9/fresh.m3u8', 4.0)
+        replay.capture.history_missed.return_value = False
+        replay.lease = Mock()
+        replay.lease.seek.side_effect = (False, False, True)
+        parts = ((4, 4, 6), (5, 6, 8))
+        replay._schedule(5.0, exact=True, refresh=True)
+        for _attempt in range(3):
+            replay._apply_seek(parts, time.monotonic())
+        replay.capture.snapshot.assert_called_once_with(parts)
+        replay.lease.play.assert_called_once_with('http://127.0.0.1:9/fresh.m3u8')
+        self.assertEqual(replay.lease.seek.call_count, 3)
+        self.assertIsNone(replay._pending)
 
     def test_settings_display_default_and_manual_estimate(self):
         from types import SimpleNamespace
@@ -245,6 +350,20 @@ class ReplayTests(unittest.TestCase):
         play(restored, different_slot)
         wait_for(lambda: reloaded.capture, 'persisted room starts in its new slot', pump=QTest.qWait)
         self.assertIs(reloaded.lease.tile, different_slot)
+        saved_room = dict(different_slot.room)
+        restored._stop_tile(different_slot)
+        different_slot.set_room(None)
+        restored.sidebar.replay_button.click()
+        picker = restored.wall_replay.dialog
+        self.assertEqual(picker.selected_rooms(), ())
+        duration = picker.replacement_options.options
+        duration.setCurrentIndex(duration.findData(60))
+        picker.confirm.click()
+        self.assertEqual(restored_context.setting('duration_seconds'), 60)
+        self.assertEqual(restored_context.setting('selected_room'), '1')
+        different_slot.set_room(saved_room)
+        play(restored, different_slot)
+        wait_for(lambda: reloaded.capture, 'saved room returns to the wall', pump=QTest.qWait)
         restored.sidebar.replay_button.click()
         picker = restored.wall_replay.dialog
         self.assertEqual(picker.selected_rooms(), ('1',))
@@ -259,6 +378,7 @@ class ReplayTests(unittest.TestCase):
         from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
         from ddm.plugins import PluginContext
         from ddm.recording import RecordingManager
+        from ddcut_replay.capture import Capture
         from ddcut_replay.plugin import MemoryReplay
         from selfcheck_main_notices import MainNoticesTests
 
@@ -423,14 +543,59 @@ class ReplayTests(unittest.TestCase):
                 picker = window.wall_replay.dialog
                 self.assertEqual(picker.selected_rooms(), ('1',))
                 picker.reject()
-                wait(lambda: plugin.capture is not None and plugin.capture is not capture,
-                     'capture resumes after changing decoding settings')
+                limit = 1_800_000
+                with patch('ddcut_replay.plugin.Capture', side_effect=lambda duration: Capture(duration, limit=limit)):
+                    wait(lambda: plugin.capture is not None and plugin.capture is not capture,
+                         'capture resumes after changing decoding settings')
                 restarted = plugin.capture
                 self.assertEqual(capture.buffer.history()[2], 0)
                 self.assertTrue(tile.replay_button.isChecked())
                 self.assertIsNotNone(plugin.view)
                 wait(lambda: core.path == restarted.live_url and bool(core.time_pos), 'new live source displayed')
-                wait(lambda: restarted.buffer.history()[2], 'non-empty replay buffer before exiting fullscreen')
+                slider = plugin.view.timeline
+                wait(lambda: slider.maximum() - slider.minimum() >= 4800, 'five seconds ready for eviction test')
+                initial_part = restarted.buffer.history()[0][0][0]
+                slider.setSliderDown(True)
+                slider.setSliderPosition(slider.minimum() + 350)
+                wait(lambda: core.path == plugin._history_url and core.time_pos is not None and core.pause,
+                     'preview near the oldest cached position')
+                slider.setSliderDown(False)
+                wait(lambda: not core.pause and (core.time_pos or 0) >= .4, 'replay playing near the oldest position')
+                history_url = core.path
+                history_session = player.play_session
+                initial_pts = core.time_pos
+                position, last_advance = initial_pts, time.monotonic()
+
+                def replay_crossed_eviction():
+                    nonlocal position, last_advance
+                    self.assertEqual(player.play_session, history_session)
+                    self.assertEqual(core.path, history_url)
+                    self.assertFalse(core.eof_reached)
+                    self.assertFalse(core.pause)
+                    current = core.time_pos
+                    self.assertIsNotNone(current)
+                    if current > position:
+                        position, last_advance = current, time.monotonic()
+                    self.assertLess(time.monotonic() - last_advance, 1.25)
+                    self.assertIs(plugin.capture, restarted)
+                    self.assertFalse(restarted.ended)
+                    parts, _rate, size = restarted.buffer.history()
+                    self.assertLessEqual(size, limit)
+                    return parts[0][0] >= initial_part + 2 and position >= initial_pts + 1.5
+
+                wait(replay_crossed_eviction, 'playing history across two cache evictions without a reload')
+                with urlopen(history_url, timeout=5) as response:
+                    old_segment = next(line for line in response.read().decode('ascii').splitlines()
+                                       if not line.startswith('#'))
+                with patch.object(restarted.buffer, 'EVICTION_GRACE_SECONDS', 0):
+                    restarted.buffer.set_duration(plugin.duration)
+                with self.assertRaises(HTTPError) as expired:
+                    urlopen(urljoin(history_url, old_segment), timeout=5)
+                expired.exception.close()
+                self.assertEqual(expired.exception.code, 410)
+                wait(lambda: core.path and core.path.endswith('.m3u8') and core.path != history_url
+                     and not core.pause and (core.time_pos or 0) > .1, 'expired playlist automatically resumes from retained media')
+                self.assertIs(plugin.capture, restarted)
                 with patch.object(window, '_upgrade_fullscreen_quality', return_value=False):
                     window._on_fullscreen(tile)
                 window.settings['recording_replay_enabled'] = False
@@ -440,6 +605,8 @@ class ReplayTests(unittest.TestCase):
                 self.assertIsNone(plugin.capture)
                 self.assertEqual(restarted.buffer.history(), ((), 0, 0))
                 wait(lambda: restarted.ended, 'fullscreen exit ended the FFmpeg capture process')
+                wait(lambda: restarted.buffer._reading_bytes == 0, 'fullscreen exit released active segment reads')
+                self.assertEqual(restarted.buffer._retired_bytes, 0)
                 wait(lambda: core.path == next_url and core.time_pos is not None, 'normal playback restored')
                 plugin.on_unload()
                 window.settings['recording_replay_enabled'] = True
