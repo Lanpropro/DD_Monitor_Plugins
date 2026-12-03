@@ -24,3 +24,7 @@ python tests/check_packages.py --host ../DD_Monitor_CE --plugin ddcut_replay
 ```
 
 本地合成媒体可以验证单路取流、回看寻址、回看期间缓存增长、设置选项和缓存淘汰。原版便携端使用 `tests/portable_replay_worker.py` 在隔离副本上验证 ZIP 安装、全屏、回看和恢复直播。
+
+## 来源与运行依赖
+
+插件源码沿用仓库的 LGPL-2.1 许可证，运行时使用本体提供的 Qt、libmpv 和 FFmpeg。滑块 GIF 由投稿者提供，原作者和独立许可信息待补充。
