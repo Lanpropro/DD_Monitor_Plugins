@@ -1,4 +1,4 @@
-"""Single-tile memory replay using the wall player's local-source lease."""
+"""Single-tile memory replay without replacing the live player's input."""
 from pathlib import Path
 import time
 
@@ -46,7 +46,7 @@ class MemoryReplay(Plugin):
         self.duration = normal_duration(context.setting('duration_seconds', 0))
         saved_room = context.setting('selected_room', '')
         self._selected_room = saved_room if isinstance(saved_room, str) else ''
-        required = ('begin_tile_replay', 'can_begin_tile_replay', 'replace_wall_replay',
+        required = ('begin_live_replay', 'can_begin_tile_replay', 'replace_wall_replay',
                     'start_ffmpeg', 'sync_wall_replay')
         if not all(callable(getattr(context, name, None)) for name in required):
             raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
@@ -136,13 +136,10 @@ class MemoryReplay(Plugin):
             executable = self.context.ffmpeg_executable()
             if not executable:
                 raise RuntimeError('找不到 FFmpeg')
-            lease = self.context.begin_tile_replay(tile, self._detached)
+            lease = self.context.begin_live_replay(tile, self._detached)
             capture = Capture(self.duration)
             self.lease, self.capture = lease, capture
-            lease.play(capture.live_url)
-            capture.start(self.context.start_ffmpeg, lease.url, lease.headers)
-            if tile.paused:
-                lease.pause(True)
+            lease.record(capture.start_from_player(self.context.start_ffmpeg))
             if self._expanded:
                 self._open_timeline()
             self._timer.start()
@@ -158,8 +155,6 @@ class MemoryReplay(Plugin):
 
     def _stop(self):
         if self.lease is not None:
-            if self.lease.active and self.view is not None and self.view.timeline.isSliderDown():
-                self.lease.pause(False)
             self.lease.close()
 
     def _detached(self):
@@ -222,10 +217,8 @@ class MemoryReplay(Plugin):
         self._pending = self._window = None
         self._history_url = ''
         if was_in_history and self.lease is not None and self.capture is not None:
+            self.lease.return_live()
             self.capture.clear_history()
-            lease = self.lease
-            lease.play(self.capture.live_url)
-            lease.pause(False)
 
     def _load_history(self, parts):
         url, duration = self.capture.snapshot(parts)
@@ -282,7 +275,7 @@ class MemoryReplay(Plugin):
                 timing = self.lease.position()
                 elapsed = timing[0] if timing else None
                 position = window[0] + (elapsed or 0)
-                if self._pending is None and not self.view.timeline.isSliderDown() and not self.lease.tile.paused:
+                if self._pending is None and not self.view.timeline.isSliderDown() and not self.lease.paused:
                     if self.capture.history_missed(self._history_url):
                         self._schedule(max(position, parts[0][1]), True, refresh=True)
                     elif elapsed is not None and position >= window[1] - .25:

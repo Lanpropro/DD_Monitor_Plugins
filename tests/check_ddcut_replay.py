@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+from types import SimpleNamespace
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -129,6 +130,21 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(b''.join(ring.stream(number=1)), b'efgh')
         ring.close()
         self.assertEqual(ring.history()[2], 0)
+
+    def test_packet_tap_closes_an_overrun_instead_of_blocking_the_producer(self):
+        from ddcut_replay.packet_tap import PacketTap
+
+        with patch.object(PacketTap, 'MAX_BYTES', 1024):
+            tap = PacketTap()
+            self.addCleanup(tap.close)
+            target = urlsplit(tap.url)
+            with socket.create_connection((target.hostname, target.port), timeout=3) as producer:
+                producer.sendall(bytes(4096))
+                try:
+                    self.assertEqual(producer.recv(1), b'')
+                except ConnectionResetError:
+                    pass
+                self.assertLessEqual(len(b''.join(tap.chunks())), tap.MAX_BYTES)
 
     def test_capture_flv_skips_fps_estimation_without_limiting_track_discovery(self):
         from ddcut_replay.capture import Capture
@@ -270,9 +286,14 @@ class ReplayTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         rooms = [dict(room_id=str(index), uname=f'回放测试 {index}', live=True) for index in (1, 2)]
-        self.enterContext(patch.object(TilePlayer, 'bind'))
+        def bind(player):
+            if player.player is None:
+                player.player = SimpleNamespace(command=Mock(), command_async=Mock(), terminate=Mock())
+
+        self.enterContext(patch.object(TilePlayer, 'bind', bind))
         self.enterContext(patch.object(TilePlayer, '_start_pending_media'))
-        start = self.enterContext(patch.object(Capture, 'start', autospec=True))
+        start = self.enterContext(patch.object(Capture, 'start_from_player', autospec=True,
+                                             return_value='tcp://127.0.0.1:9/replay.ts'))
 
         def play(window, tile):
             url = f"http://127.0.0.1:9/{tile.room['room_id']}"
@@ -282,7 +303,6 @@ class ReplayTests(unittest.TestCase):
         def create_window(rooms, enabled):
             window = fixture.window(rooms, offscreen=True)
             window.settings['recording_replay_enabled'] = enabled
-            self.enterContext(patch.object(window, '_upgrade_fullscreen_quality', return_value=False))
             return window
 
         def load(window):
@@ -297,6 +317,10 @@ class ReplayTests(unittest.TestCase):
         first, second = window.wall.tiles[:2]
         play(window, first)
         second_url = play(window, second)
+        second.set_quality_options([{'qn': 10000}, {'qn': 400}])
+        second.quality = 400
+        player = window.players[second]
+        playback_session = player.play_session
         context, plugin = load(window)
         dialog = SettingsDialog(window.settings, {}, window, plugin_manager=window.plugins)
         page = dialog._recording_settings_page(window.settings)
@@ -319,6 +343,9 @@ class ReplayTests(unittest.TestCase):
         window._on_fullscreen(second)
         capture = wait_for(lambda: plugin.capture, 'fullscreen capture with the switch off', pump=QTest.qWait)
         self.assertIs(plugin.lease.tile, second)
+        self.assertEqual(second.quality, 400)
+        self.assertEqual(player.play_session, playback_session)
+        self.assertEqual(player._media, second_url)
         self.assertFalse(window.settings['recording_replay_enabled'])
         self.assertEqual(context.setting('selected_room'), '1')
         self.assertFalse(second.replay_button.isHidden())
@@ -335,6 +362,8 @@ class ReplayTests(unittest.TestCase):
         self.assertIsNone(second._memory_replay_controls)
         self.assertTrue(second.replay_button.isHidden())
         self.assertEqual(window.players[second]._media, second_url)
+        self.assertEqual(player.play_session, playback_session)
+        self.assertEqual(second.quality, 400)
         self.assertEqual(capture.buffer.history(), ((), 0, 0))
         self.assertFalse(capture._manifests)
 
@@ -478,6 +507,29 @@ class ReplayTests(unittest.TestCase):
                 self.assertFalse(window.recorder.start(tile, recording=False))
                 window.wall_replay.configure({'1': 5})
                 self.assertFalse(window.wall_replay.sources)
+
+                window.settings['recording_replay_enabled'] = False
+                live_session = player.play_session
+                tile.set_quality_options([{'qn': 10000}, {'qn': 400}])
+                tile.quality = 400
+                before = core.time_pos
+                window._on_fullscreen(tile)
+                wait(lambda: plugin.capture is not None and (core.time_pos or 0) > before + .1,
+                     'fullscreen capture and live clock without reloading')
+                self.assertEqual(core.path, url)
+                self.assertEqual(player.play_session, live_session)
+                self.assertEqual(tile.quality, 400)
+                self.assertEqual(Source.requests, 1)
+                before = core.time_pos
+                window._exit_fullscreen()
+                self.assertIsNone(plugin.capture)
+                wait(lambda: (core.time_pos or 0) > before + .1, 'live clock continues after exiting fullscreen')
+                self.assertEqual(core.path, url)
+                self.assertEqual(player.play_session, live_session)
+                self.assertEqual(tile.quality, 400)
+                self.assertEqual(Source.requests, 1)
+                window.settings['recording_replay_enabled'] = True
+
                 window.sidebar.replay_button.click()
                 picker = window.wall_replay.dialog
                 self.assertIsNotNone(picker)
@@ -487,7 +539,7 @@ class ReplayTests(unittest.TestCase):
                 capture = wait(lambda: plugin.capture, 'capture starts after confirming the room')
                 self.assertIsNone(plugin.view)
                 self.assertFalse(tile.replay_button.isHidden())
-                wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'captured live output')
+                self.assertEqual(core.path, url)
                 tile.replay_button.click()
                 self.assertIsNotNone(plugin.view)
                 wait(lambda: plugin.view.timeline.maximum() >= 3000, 'closed segments and tile progress')
@@ -526,15 +578,18 @@ class ReplayTests(unittest.TestCase):
                 slider = plugin.view.timeline
                 slider.setSliderDown(True)
                 slider.setSliderPosition(slider.minimum() + 1250)
-                wait(lambda: bool(core.path and core.path.endswith('.m3u8')) and core.time_pos is not None
-                     and core.pause, 'drag previews historical video')
+                wait(lambda: tile._memory_replay_surface is not None, 'drag previews historical video')
+                history = plugin.lease._history.player
+                self.assertTrue(history.pause)
                 slider.setSliderDown(False)
-                wait(lambda: not core.pause and core.time_pos is not None and 1.15 < core.time_pos < 2.4,
+                wait(lambda: not history.pause and history.time_pos is not None and 1.15 < history.time_pos < 2.4,
                      'release seeks precisely and resumes playback')
                 wait(lambda: capture.buffer.history()[0][-1][0] > parts[-1][0],
                      'capture advanced while history played')
                 plugin.view.live.click()
-                wait(lambda: core.path == capture.live_url and core.time_pos is not None, 'return to live')
+                self.assertIsNone(tile._memory_replay_surface)
+                self.assertEqual(core.path, url)
+                self.assertEqual(player.play_session, live_session)
                 tile.replay_button.click()
                 self.assertIsNone(plugin.view)
                 self.assertIs(plugin.capture, capture)
@@ -546,7 +601,7 @@ class ReplayTests(unittest.TestCase):
                 tile.replay_button.click()
                 self.assertIsNotNone(plugin.view)
                 self.assertIs(plugin.capture, capture)
-                self.assertEqual(Source.requests, 2, 'one normal request plus one continuous replay ingest')
+                self.assertEqual(Source.requests, 1, 'both live and replay use the original upstream request')
                 self.assertIs(player.player, core)
 
                 next_url = url + '?decode-restart'
@@ -570,28 +625,30 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(capture.buffer.history()[2], 0)
                 self.assertTrue(tile.replay_button.isChecked())
                 self.assertIsNotNone(plugin.view)
-                wait(lambda: core.path == restarted.live_url and bool(core.time_pos), 'new live source displayed')
+                wait(lambda: core.path == next_url and bool(core.time_pos), 'new live source displayed')
+                live_session = player.play_session
                 slider = plugin.view.timeline
                 wait(lambda: slider.maximum() - slider.minimum() >= 4800, 'five seconds ready for eviction test')
                 initial_part = restarted.buffer.history()[0][0][0]
                 slider.setSliderDown(True)
                 slider.setSliderPosition(slider.minimum() + 350)
-                wait(lambda: core.path == plugin._history_url and core.time_pos is not None and core.pause,
-                     'preview near the oldest cached position')
+                wait(lambda: tile._memory_replay_surface is not None, 'preview near the oldest cached position')
+                preview = plugin.lease._history
+                history = preview.player
                 slider.setSliderDown(False)
-                wait(lambda: not core.pause and (core.time_pos or 0) >= .4, 'replay playing near the oldest position')
-                history_url = core.path
-                history_session = player.play_session
-                initial_pts = core.time_pos
+                wait(lambda: not history.pause and (history.time_pos or 0) >= .4, 'replay playing near the oldest position')
+                history_url = history.path
+                history_session = preview.play_session
+                initial_pts = history.time_pos
                 position, last_advance = initial_pts, time.monotonic()
 
                 def replay_crossed_eviction():
                     nonlocal position, last_advance
-                    self.assertEqual(player.play_session, history_session)
-                    self.assertEqual(core.path, history_url)
-                    self.assertFalse(core.eof_reached)
-                    self.assertFalse(core.pause)
-                    current = core.time_pos
+                    self.assertEqual(preview.play_session, history_session)
+                    self.assertEqual(history.path, history_url)
+                    self.assertFalse(history.eof_reached)
+                    self.assertFalse(history.pause)
+                    current = history.time_pos
                     self.assertIsNotNone(current)
                     if current > position:
                         position, last_advance = current, time.monotonic()
@@ -612,21 +669,25 @@ class ReplayTests(unittest.TestCase):
                     urlopen(urljoin(history_url, old_segment), timeout=5)
                 expired.exception.close()
                 self.assertEqual(expired.exception.code, 410)
-                wait(lambda: core.path and core.path.endswith('.m3u8') and core.path != history_url
-                     and not core.pause and (core.time_pos or 0) > .1, 'expired playlist automatically resumes from retained media')
+                wait(lambda: history.path and history.path.endswith('.m3u8') and history.path != history_url
+                     and not history.pause and (history.time_pos or 0) > .1, 'expired playlist automatically resumes from retained media')
                 self.assertIs(plugin.capture, restarted)
-                with patch.object(window, '_upgrade_fullscreen_quality', return_value=False):
-                    window._on_fullscreen(tile)
+                window._on_fullscreen(tile)
                 window.settings['recording_replay_enabled'] = False
                 window._sync_replay_scope()
                 self.assertIs(plugin.capture, restarted)
+                before = core.time_pos
                 window._exit_fullscreen()
                 self.assertIsNone(plugin.capture)
+                self.assertIsNone(tile._memory_replay_surface)
                 self.assertEqual(restarted.buffer.history(), ((), 0, 0))
                 wait(lambda: restarted.ended, 'fullscreen exit ended the FFmpeg capture process')
                 wait(lambda: restarted.buffer._reading_bytes == 0, 'fullscreen exit released active segment reads')
                 self.assertEqual(restarted.buffer._retired_bytes, 0)
-                wait(lambda: core.path == next_url and core.time_pos is not None, 'normal playback restored')
+                wait(lambda: core.path == next_url and (core.time_pos or 0) > before + .1,
+                     'live clock advances across exit from history')
+                self.assertEqual(player.play_session, live_session)
+                self.assertEqual(Source.requests, 2, 'only the explicit codec change reopens the upstream stream')
                 plugin.on_unload()
                 window.settings['recording_replay_enabled'] = True
                 context._clear_wall_replay_replacement()

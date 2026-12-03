@@ -199,9 +199,10 @@ class ReplayBuffer:
         with self._condition:
             self._closed = True
             self._history_open = False
-            self._parts.clear()
-            self._retired.clear()
+            detached = (self._parts, self._retired)
+            self._parts, self._retired = OrderedDict(), OrderedDict()
             self._size = 0
             self._retired_bytes = 0
             self._rate = 0
             self._condition.notify_all()
+            return detached

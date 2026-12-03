@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from .buffer import ReplayBuffer, ReplayReadBusy
+from .packet_tap import PacketTap
 
 
 PART = re.compile(r'part-(\d{5,})\.ts')
@@ -33,6 +34,8 @@ class Capture:
         self._reader_sockets = set()
         self._closed = False
         self._process = None
+        self._tap = None
+        self._start_failed = False
         self.token = uuid.uuid4().hex
         collectors = self
         readers = BoundedSemaphore(4)
@@ -108,6 +111,9 @@ class Capture:
                 if target == 'live.ts':
                     self.respond('video/mp2t')
                     chunks = collectors.buffer.stream()
+                elif target == 'packets.ts' and collectors._tap is not None:
+                    self.respond('video/mp2t')
+                    chunks = collectors._tap.chunks()
                 elif match:
                     self.read_part(playlist_name, int(match[1]))
                     return
@@ -161,16 +167,31 @@ class Capture:
 
     @property
     def ended(self):
-        return self._process is not None and self._process.poll() is not None
+        return self._start_failed or (self._process is not None and self._process.poll() is not None)
 
-    def start(self, launch, url, headers):
+    def start_from_player(self, launch):
+        tap = self._tap = PacketTap()
+
+        def start_segmenter():
+            try:
+                self.start(launch, f'{self._base}/play/packets.ts', {}, packet_input=True)
+            except (OSError, RuntimeError, ValueError):
+                self._start_failed = True
+                tap.close()
+
+        Thread(target=start_segmenter, name='ddcut-segmenter-start', daemon=True).start()
+        return tap.url
+
+    def start(self, launch, url, headers, *, packet_input=False):
         header_lines = ''.join(f'{key}: {value}\r\n' for key, value in headers.items()
                                if value and not any(c in str(key) + str(value) for c in '\r\n'))
         command = ['-nostdin', '-hide_banner', '-loglevel', 'error',
                    '-rw_timeout', '8000000']
         if header_lines:
             command += ['-headers', header_lines]
-        if urlsplit(url).path.lower().endswith('.flv'):
+        if packet_input:
+            command += ['-f', 'mpegts', '-fpsprobesize', '0']
+        elif urlsplit(url).path.lower().endswith('.flv'):
             # The stream-copy segmenter uses input timestamps. Let FFmpeg discover both tracks
             # without collecting extra frames for a frame-rate estimate.
             command += ['-fpsprobesize', '0']
@@ -179,8 +200,19 @@ class Capture:
                     '-segment_format_options', 'mpegts_flags=+resend_headers+initial_discontinuity',
                     '-flush_packets', '1', '-segment_list', 'pipe:1', '-segment_list_type', 'csv',
                     f'{self._base}/input/part-%05d.ts']
-        self._process = launch(command, stdout=subprocess.PIPE)
-        Thread(target=self._read_index, name='ddcut-index', daemon=True).start()
+        with self._lock:
+            if self._closed:
+                return
+        process = launch(command, stdout=subprocess.PIPE)
+        with self._lock:
+            if not self._closed:
+                self._process = process
+                Thread(target=self._read_index, name='ddcut-index', daemon=True).start()
+                return
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdout.close()
 
     def _read_index(self):
         with self._process.stdout as output:
@@ -232,15 +264,20 @@ class Capture:
             self._closed = True
             self._manifests.clear()
             readers = tuple(self._reader_sockets)
-        self.buffer.close()
+        detached_parts = self.buffer.close()
+        if self._tap is not None:
+            self._tap.close()
         for reader in readers:
             with suppress(OSError):
                 reader.shutdown(SHUT_RDWR)
         if self._process is not None and self._process.poll() is None:
             self._process.kill()
-        Thread(target=self._finish, name='ddcut-close', daemon=True).start()
+        Thread(target=self._finish, args=(detached_parts,), name='ddcut-close', daemon=True).start()
 
-    def _finish(self):
+    def _finish(self, detached_parts):
+        for parts in detached_parts:
+            while parts:
+                parts.popitem(last=False)
         self._server.shutdown()
         self._server.server_close()
         if self._process is not None:
