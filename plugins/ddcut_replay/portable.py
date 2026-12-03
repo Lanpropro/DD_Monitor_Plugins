@@ -5,13 +5,8 @@ import ctypes
 from functools import wraps
 import os
 import subprocess
+from threading import Lock
 from urllib.parse import urlsplit
-
-from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QPushButton, QVBoxLayout
-
-from ddm.toolbar_panel import ToolbarPanel
-from ddm.wall_replay_dialog import ReplaySelection, ReplayWallPreview
 
 from .portable_playback import PortablePlayback, replace_instance
 
@@ -21,7 +16,7 @@ class PortableContext:
         self.context = context
         self.hooks = ExitStack()
         self.plugin = None
-        self.panel_dialog = None
+        self._job_lock = Lock()
 
     def __getattr__(self, name):
         return getattr(self.context, name)
@@ -53,18 +48,11 @@ class PortableContext:
             @wraps(original_pause)
             def pause(room):
                 tile = host._sender_tile() or host._tile_of(str(room.get('room_id')))
-                lease = plugin.lease
-                if lease is None or lease.tile is not tile or not lease.toggle_pause():
+                session = plugin.session_for(tile)
+                if session is None or not session.active or not session.lease.toggle_pause():
                     original_pause(room)
 
             replace_instance(self.hooks, host.stream_playback, 'on_pause_toggled', pause)
-            signal = host.sidebar.replayRequested
-            original_choose = replay.choose
-            signal.disconnect(original_choose)
-            self.hooks.callback(signal.connect, original_choose)
-            choose = self.choose
-            signal.connect(choose)
-            self.hooks.callback(signal.disconnect, choose)
         except BaseException:
             self.hooks.close()
             raise
@@ -82,8 +70,6 @@ class PortableContext:
 
     def close(self):
         host = self.window
-        if self.panel_dialog is not None:
-            self.panel_dialog.reject()
         self.hooks.close()
         if host is not None:
             host.wall_replay._sync_buttons(())
@@ -91,8 +77,8 @@ class PortableContext:
                 host._sync_replay_scope()
 
     def _active_tile(self, tile):
-        lease = self.plugin.lease
-        return lease is not None and lease.tile is tile and lease.active
+        session = self.plugin.session_for(tile)
+        return session is not None and session.active
 
     def _rooms(self):
         return self.window.wall_replay._wall_rooms()
@@ -104,13 +90,13 @@ class PortableContext:
                                      bool(host.settings.get('recording_replay_enabled', True)))
 
     def sync_buttons(self):
-        cache = self.plugin.lease
-        active = cache is not None and cache.active
-        self.window.wall_replay._sync_buttons((cache.tile,) if active else ())
-        if active:
-            button = cache.tile.replay_button
-            text = '关闭回放时间轴' if cache.controls is not None else '回看这路直播'
-            button.setChecked(cache.controls is not None)
+        active = [session for session in self.plugin.sessions.values() if session.active]
+        self.window.wall_replay._sync_buttons(session.tile for session in active)
+        for session in active:
+            button = session.tile.replay_button
+            opened = session.lease.controls is not None
+            text = '关闭回放时间轴' if opened else '回看这路直播'
+            button.setChecked(opened)
             button.setToolTip(text)
             button.setAccessibleName(text)
 
@@ -125,8 +111,8 @@ class PortableContext:
                 and urlsplit(url).scheme in ('http', 'https'))
 
     def begin_live_replay(self, tile, detached):
-        if not self.can_begin_tile_replay(tile) or self.plugin.lease is not None:
-            raise RuntimeError('当前直播源不支持单路内存回放')
+        if not self.can_begin_tile_replay(tile):
+            raise RuntimeError('当前直播源不支持内存回放')
         return PortablePlayback(self, tile, self.window.players[tile], detached)
 
     def start_ffmpeg(self, args, *, stdout):
@@ -135,7 +121,8 @@ class PortableContext:
         executable = self.ffmpeg_executable()
         if not executable:
             raise RuntimeError('找不到 FFmpeg')
-        job = recording_process._ensure_job() if os.name == 'nt' else None
+        with self._job_lock:
+            job = recording_process._ensure_job() if os.name == 'nt' else None
         if os.name == 'nt' and not job:
             raise RuntimeError('无法创建 FFmpeg 所需的主进程作业对象')
         child = subprocess.Popen([executable, *args], stdin=subprocess.DEVNULL, stdout=stdout,
@@ -151,80 +138,3 @@ class PortableContext:
                     child.stdout.close()
             raise RuntimeError('无法将 FFmpeg 绑定到主进程，采集已停止')
         return child
-
-    def choose(self):
-        if self.panel_dialog is not None:
-            self.panel_dialog.reject()
-            return
-        host = self.window
-        sidebar = host.sidebar
-        if not sidebar.replay_button.isVisible():
-            return
-        rooms = self._rooms()
-        choices = {key: tile for key, tile in rooms.items()
-                   if self.plugin.is_selected(tile) or (tile.room.get('live') and self.plugin.supports_tile(tile))}
-        dialog = self.panel_dialog = PortableSelection(host, choices, self.plugin)
-
-        def finished(result):
-            self.panel_dialog = None
-            dialog.deleteLater()
-            if result == QDialog.Accepted:
-                room = next((key for key, button in dialog.checks.items() if button.isChecked()), '')
-                if not room and not dialog.initial_selection:
-                    self.plugin.apply_options(dialog.options)
-                else:
-                    self.plugin.apply_selection(self._rooms().get(room), dialog.options)
-
-        dialog.finished.connect(finished)
-        size = host.wall_replay.picker_size
-        panel = ToolbarPanel(dialog, host, sidebar.replay_button, below=sidebar.side == 'top',
-                             preferred_size=QSize(*size) if size else QSize(424, 420),
-                             remember_size=host.wall_replay._remember_picker_size)
-        if panel.attach():
-            dialog.show()
-            dialog.activateWindow()
-        else:
-            dialog.reject()
-
-
-class PortableSelection(QDialog):
-    """Use the native wall picker without constructing its disk-caching controls."""
-    def __init__(self, host, choices, plugin):
-        super().__init__(host)
-        self.setWindowTitle('直播回放')
-        layout = QVBoxLayout(self)
-        hint = QLabel('选择要记住回放开关的直播间。总开关关闭时仅在全屏缓存。', self)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        self.preview = ReplayWallPreview(self)
-        self.checks = {}
-        selected = {key for key, tile in choices.items() if plugin.is_selected(tile)}
-        faces = {str(item.room.get('room_id')): item.thumb.face_pixmap() for item in host.sidebar.items()}
-        ReplaySelection._add_wall_cells(self, host.wall, choices, selected, faces)
-        self.initial_selection = selected
-        if self.preview.cells:
-            layout.addWidget(self.preview)
-        for key, tile in choices.items():
-            if key in self.checks:
-                continue
-            button = QPushButton(str(tile.room.get('uname') or key), self, checkable=True)
-            button.setChecked(key in selected)
-            self.checks[key] = button
-            layout.addWidget(button)
-        if not choices:
-            layout.addWidget(QLabel('当前画面墙没有可缓存的直播', self))
-        for button in self.checks.values():
-            button.toggled.connect(lambda checked, selected=button: self._select_only(selected) if checked else None)
-        self.options = plugin.duration_options(self)
-        layout.addWidget(self.options)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
-        buttons.button(QDialogButtonBox.Ok).setText('确认')
-        buttons.button(QDialogButtonBox.Cancel).setText('取消')
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _select_only(self, selected):
-        for button in self.checks.values():
-            if button is not selected:
-                button.setChecked(False)

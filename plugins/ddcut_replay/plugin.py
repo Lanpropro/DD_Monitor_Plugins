@@ -1,22 +1,23 @@
-"""Single-tile memory replay without replacing the live player's input."""
+"""Manage per-room replay sessions without replacing any live input."""
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
-import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QLabel
 from ddm.plugins import Plugin
+from ddm.ui import ToggleSwitch
 
 if not __package__:
     __path__ = [str(Path(__file__).parent)]
     __spec__.submodule_search_locations = __path__
     __package__ = __spec__.parent
 
-from .budget import normal_duration
-from .capture import Capture
-from .controls import DurationDialog, DurationOptions, ReplayControls
+from .budget import FALLBACK_RATE, normal_duration
+from .controls import DurationDialog, DurationOptions
 from .export import export_snapshot
+from .picker import ReplayPicker
+from .session import RoomReplay
 
 
 class ReplaySettingsSignals(QObject):
@@ -29,32 +30,28 @@ class MemoryReplay(Plugin):
         super().__init__()
         self.duration = 0
         self.rate = 0
-        self.lease = None
-        self.capture = None
-        self.view = None
-        self._selected_room = ''
-        self._target_room = ''
-        self._expanded = False
-        self._resume_tile = None
+        self.fullscreen_auto = True
+        self.selected_rooms = set()
+        self.expanded = set()
+        self.sessions = {}
+        self._targets = {}
+        self._budget_streams = 0
+        self._working = False
+        self.saving = False
+        self._dialog = self._picker = self._portable = None
+        self._settings_signals = ReplaySettingsSignals()
+        self._export_results = SimpleQueue()
         self._resume_timer = QTimer()
         self._resume_timer.setSingleShot(True)
         self._resume_timer.timeout.connect(self._resume_capture)
-        self._dialog = None
-        self._portable = None
-        self._pending = None
-        self._window = None
-        self._history_url = ''
-        self._next_seek = 0
-        self._pending_since = 0
-        self._settings_signals = ReplaySettingsSignals()
-        self._export_results = SimpleQueue()
-        self._saving = False
-        self._export_timer = QTimer()
-        self._export_timer.setInterval(120)
+        self._export_timer = QTimer(interval=120)
         self._export_timer.timeout.connect(self._poll_export)
-        self._timer = QTimer()
-        self._timer.setInterval(100)
+        self._timer = QTimer(interval=100)
         self._timer.timeout.connect(self._tick)
+
+    @property
+    def stream_count(self):
+        return len(self.sessions)
 
     def on_load(self, context):
         if not callable(getattr(context, 'begin_live_replay', None)) and callable(
@@ -63,51 +60,103 @@ class MemoryReplay(Plugin):
             self._portable = context = PortableContext(context)
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
-        saved_room = context.setting('selected_room', '')
-        self._selected_room = saved_room if isinstance(saved_room, str) else ''
-        required = ('begin_live_replay', 'can_begin_tile_replay', 'replace_wall_replay',
-                    'start_ffmpeg', 'sync_wall_replay')
-        if not all(callable(getattr(context, name, None)) for name in required):
-            raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
+        self.fullscreen_auto = context.setting('fullscreen_auto', True) is not False
+        saved = context.setting('selected_rooms', None)
+        if saved is None:
+            saved = [context.setting('selected_room', '')]
+        if isinstance(saved, list):
+            self.selected_rooms = {room for room in saved if isinstance(room, str) and room}
         context.replace_wall_replay(self)
+        if context.window is not None:
+            self._picker = ReplayPicker(context.window, self)
         context.sync_wall_replay()
 
+    def session_for(self, tile):
+        return next((session for session in self.sessions.values() if session.tile is tile), None)
+
     def supports_tile(self, tile):
-        lease = self.lease
-        return (lease is not None and lease.tile is tile and lease.active
-                or self.context.can_begin_tile_replay(tile))
+        session = self.session_for(tile)
+        return (session is not None and session.active) or self.context.can_begin_tile_replay(tile)
 
     def is_selected(self, tile):
-        return bool(self._selected_room and self._selected_room == str(tile.room.get('room_id') or ''))
+        return str(tile.room.get('room_id') or '') in self.selected_rooms
 
-    def sync_capture(self, rooms, fullscreen_tile, global_enabled):
-        tile = fullscreen_tile
-        if tile is None and global_enabled:
-            # Keep the current fullscreen capture when returning to the wall.
-            tile = rooms.get(self._target_room)
-            if tile is None or not self.supports_tile(tile):
-                tile = rooms.get(self._selected_room)
-        room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
-        if room_id != self._target_room and (self.lease is None or self.lease.tile is not tile):
-            self._expanded = False
-        self._target_room = room_id
-        self._resume_timer.stop()
-        self._resume_tile = None
-        if self.lease is not None and (self.lease.tile is not tile or not self.lease.active):
-            self._stop()
-        if tile is not None and room_id and self.lease is None and tile.room.get('live') and self.supports_tile(tile):
-            self._resume_tile = tile
-            self._resume_timer.start(0)
+    def sync_capture(self, rooms, fullscreen_tile, _legacy_global_enabled):
+        candidates = {room: tile for room, tile in rooms.items() if room in self.selected_rooms}
+        active_rooms = set(self.selected_rooms)
+        if self.fullscreen_auto and fullscreen_tile is not None:
+            room = str(fullscreen_tile.room.get('room_id') or '')
+            if room:
+                candidates[room] = fullscreen_tile
+                active_rooms.add(room)
+        self.expanded.intersection_update(active_rooms)
+        self._targets = {room: tile for room, tile in candidates.items()
+                         if tile.room.get('live') and self.supports_tile(tile)}
+        for room, session in tuple(self.sessions.items()):
+            if self._targets.get(room) is not session.tile or not session.active:
+                session.close()
+        if self._targets.keys() - self.sessions.keys():
+            if not self._resume_timer.isActive():
+                self._resume_timer.start(0)
+        else:
+            self._resume_timer.stop()
 
-    def _resume_capture(self, *, interactive=False):
-        tile, self._resume_tile = self._resume_tile, None
-        if (tile is not None and self.lease is None and tile.room.get('live')
-                and str(tile.room.get('room_id') or '') == self._target_room and self.supports_tile(tile)):
-            self._start(tile, interactive=interactive)
+    def _resume_capture(self):
+        if not self._targets:
+            return
+        streams = len(self._targets)
+        self._working = True
+        try:
+            self._apply_budget(streams)
+            for room, tile in self._targets.items():
+                if room in self.sessions or not self.supports_tile(tile):
+                    continue
+                session = self.sessions[room] = RoomReplay(self, room, tile)
+                try:
+                    session.start(streams)
+                except (OSError, RuntimeError, ValueError) as error:
+                    session.close()
+                    self.context.notify(f'无法开启内存回放：{error}', rooms=(tile.room,), kind='warning')
+        finally:
+            self._working = False
+            self._apply_budget(len(self.sessions))
+        if self.sessions and not self._timer.isActive():
+            self._timer.start()
+        self._update_estimate()
+
+    def _apply_budget(self, streams, *, duration_changed=False):
+        if streams == self._budget_streams and not duration_changed:
+            return
+        self._budget_streams = streams
+        for session in self.sessions.values():
+            session.update_budget(streams)
+
+    def discard(self, session):
+        if self.sessions.get(session.room_id) is not session:
+            return
+        self.sessions.pop(session.room_id)
+        if not self._working:
+            self._apply_budget(len(self.sessions))
+            self._update_estimate()
+        if not self.sessions:
+            self._timer.stop()
+
+    def _tick(self):
+        for session in tuple(self.sessions.values()):
+            session.tick()
+        rates = [session.rate for session in self.sessions.values() if session.rate]
+        if rates:
+            rate = round((sum(rates) + (len(self.sessions) - len(rates)) * FALLBACK_RATE) / len(self.sessions))
+            if not self.rate or abs(self.rate - rate) >= self.rate * .10:
+                self._update_estimate(rate)
+
+    def _update_estimate(self, rate=None):
+        if rate is not None or not self.sessions:
+            self.rate = rate or 0
+        self._settings_signals.estimate_changed.emit()
 
     def tile_actions(self, tile):
-        if (self.lease is not None and self.lease.tile is tile) or (
-                tile.room and tile.room.get('live') and self.supports_tile(tile)):
+        if self.supports_tile(tile):
             return [('内存回放时长…', self.settings)]
         return []
 
@@ -121,104 +170,62 @@ class MemoryReplay(Plugin):
         card = page.sections.section('replay')
         card.findChild(QLabel, 'SettingsSectionTitle').setText('插件即时回放')
         grid = card.grid
-        switch = controls['replay_enabled']
         while grid.count():
-            item = grid.takeAt(0)
-            widget = item.widget()
-            if widget is not None and widget is not switch:
+            widget = grid.takeAt(0).widget()
+            if widget is not None:
                 widget.hide()
-        switch.setEnabled(True)
-        switch.setToolTip('关闭后仅在全屏缓存，退出全屏自动清空。')
-        page._field(grid, 0, '窗口模式启用即时回放', switch)
+        switch = ToggleSwitch('全屏自动临时缓存当前直播间', card)
+        switch.setChecked(self.fullscreen_auto)
+        switch.toggled.connect(self.set_fullscreen_auto)
+        page._field(grid, 0, '全屏自动临时缓存当前直播间', switch)
         options = self.duration_options(card)
         self._settings_signals.duration_changed.connect(options.sync_duration)
-        options.options.currentIndexChanged.connect(lambda _index: self.apply_options(options))
+        options.duration_edited.connect(lambda: self.apply_options(options))
         grid.addWidget(options, 1, 0, 1, 3)
-        hint = QLabel('关闭后仅在全屏缓存。回放文件保存到上方的录像目录。', card,
+        hint = QLabel('在侧栏「直播回放」多选需要持续缓存的直播间。'
+                      '仅因全屏开始的缓存会在退出全屏时清空。', card,
                       objectName='SettingsHint', wordWrap=True)
         grid.addWidget(hint, 2, 0, 1, 3)
         page.sections.refresh_section('replay')
         return None
 
+    def set_fullscreen_auto(self, enabled):
+        if self.fullscreen_auto != enabled:
+            self.fullscreen_auto = enabled
+            self.context.set_setting('fullscreen_auto', enabled)
+            self.context.sync_wall_replay()
+
     def apply_options(self, options):
         self.set_duration(options.duration())
 
     def apply_selection(self, tile, options):
+        # Compatibility with the host's original single-room provider contract.
+        room = str(tile.room.get('room_id') or '') if tile is not None else ''
+        self.apply_rooms([room] if room else [], options)
+
+    def apply_rooms(self, rooms, options):
+        selected = set(rooms)
+        if self.selected_rooms != selected:
+            self.selected_rooms = selected
+            self.context.set_setting('selected_rooms', sorted(selected))
         self.apply_options(options)
-        room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
-        if self._selected_room != room_id:
-            self._selected_room = room_id
-            self.context.set_setting('selected_room', room_id)
-        if self._target_room != room_id:
-            self._target_room = ''
         self.context.sync_wall_replay()
-        if tile is not None and self._resume_tile is tile:
-            self._resume_timer.stop()
-            self._resume_capture(interactive=True)
 
     def toggle_review(self, tile):
-        lease = self.lease
-        if lease is None or lease.tile is not tile or not lease.active:
-            return
-        if self.view is not None:
-            self._expanded = False
-            self.go_live()
-            self.view = None
-            lease.detach_controls()
-            return
-        self._expanded = True
-        self._open_timeline()
-        self._tick()
-
-    def _open_timeline(self):
-        self.view = ReplayControls(self)
-        self.lease.attach_controls(self.view)
-
-    def _start(self, tile, *, interactive):
-        capture = None
-        lease = None
-        try:
-            executable = self.context.ffmpeg_executable()
-            if not executable:
-                raise RuntimeError('找不到 FFmpeg')
-            lease = self.context.begin_live_replay(tile, self._detached)
-            capture = Capture(self.duration)
-            self.lease, self.capture = lease, capture
-            lease.record(capture.start_from_player(self.context.start_ffmpeg))
-            if self._expanded:
-                self._open_timeline()
-            self._timer.start()
-        except (OSError, RuntimeError, ValueError) as error:
-            if lease is not None:
-                lease.close()
-            if capture is not None:
-                capture.close()
-            if interactive:
-                QMessageBox.warning(self.context.window, '内存即时回放', str(error))
-            else:
-                self.context.log(f'无法开启内存即时回放：{type(error).__name__}')
-
-    def _stop(self):
-        if self.lease is not None:
-            self.lease.close()
-
-    def _detached(self):
-        self._timer.stop()
-        capture, self.capture = self.capture, None
-        self.lease = self.view = None
-        self._window = self._pending = None
-        self._history_url = ''
-        self._next_seek = 0
-        self.rate = 0
-        if capture is not None:
-            capture.close()
-        self._settings_signals.estimate_changed.emit()
+        session = self.session_for(tile)
+        if session is not None and session.active:
+            session.toggle_review()
 
     def on_unload(self):
         self._resume_timer.stop()
         self._export_timer.stop()
-        self._resume_tile = None
-        self._stop()
+        self._timer.stop()
+        self._targets.clear()
+        if self._picker is not None:
+            self._picker.close()
+            self._picker = None
+        for session in tuple(self.sessions.values()):
+            session.close()
         if self._dialog is not None:
             self._dialog.reject()
         if self._portable is not None:
@@ -245,15 +252,20 @@ class MemoryReplay(Plugin):
         if duration == self.duration:
             return
         self.duration = duration
-        self.context.set_setting('duration_seconds', self.duration)
-        if self.capture is not None:
-            self.capture.buffer.set_duration(self.duration)
+        self.context.set_setting('duration_seconds', duration)
+        self._apply_budget(len(self.sessions), duration_changed=True)
         self._settings_signals.duration_changed.emit(duration)
 
-    def save_replay(self):
-        if self._saving or self.capture is None or self.lease is None:
+    def _set_saving(self, saving):
+        self.saving = saving
+        for session in self.sessions.values():
+            if session.view is not None:
+                session.view.set_save_state(saving)
+
+    def save_replay(self, session):
+        if self.saving or not session.active or session.capture is None:
             return
-        context, room = self.context, dict(self.lease.tile.room)
+        context, room = self.context, dict(session.tile.room)
         settings = context.window.settings
         directory = str(settings.get('recording_dir') or '').strip()
         name = str(room.get('uname') or room.get('room_id') or '直播')
@@ -262,13 +274,11 @@ class MemoryReplay(Plugin):
             return
         try:
             threshold = max(0, int(settings.get('recording_min_free_mb', 2048))) * 1024 ** 2
-            snapshot = self.capture.buffer.begin_export()
+            snapshot = session.capture.buffer.begin_export()
         except (RuntimeError, TypeError, ValueError) as error:
             context.notify(str(error), rooms=(room,), kind='warning')
             return
-        self._saving = True
-        if self.view is not None:
-            self.view.set_save_state(True)
+        self._set_saving(True)
         format = settings.get('recording_format', 'mp4')
         results = self._export_results
 
@@ -293,101 +303,9 @@ class MemoryReplay(Plugin):
         except Empty:
             return
         self._export_timer.stop()
-        self._saving = False
-        if self.view is not None:
-            self.view.set_save_state(False)
+        self._set_saving(False)
         message = f'即时回放已保存：{path.name}' if path is not None else f'即时回放保存失败：{error}'
         self.context.notify(message, rooms=(room,), kind='info' if path is not None else 'warning')
-
-    def drag(self, milliseconds):
-        self._schedule(milliseconds / 1000, False)
-
-    def seek(self, milliseconds):
-        self._schedule(milliseconds / 1000, True)
-
-    def _schedule(self, seconds, exact, *, refresh=False):
-        self._pending = (seconds, exact, refresh)
-        self._pending_since = time.monotonic()
-        if exact:
-            self._next_seek = 0
-
-    def go_live(self):
-        was_in_history = self._window is not None
-        self._pending = self._window = None
-        self._history_url = ''
-        if was_in_history and self.lease is not None and self.capture is not None:
-            self.lease.return_live()
-            self.capture.clear_history()
-
-    def _load_history(self, parts):
-        url, duration = self.capture.snapshot(parts)
-        self._window = (parts[0][1], parts[0][1] + duration)
-        self._history_url = url
-        self.lease.play(url)
-        self.lease.pause(True)
-
-    def _apply_seek(self, parts, now):
-        if self._pending is None or now < self._next_seek:
-            return
-        target, exact, refresh = self._pending
-        start, end = parts[0][1], parts[-1][2]
-        if exact and target >= end - .002:
-            self.go_live()
-            return
-        target = min(max(target, start), end - .10)
-        if (refresh or self._window is None or not (self._window[0] <= target < self._window[1] - .05)
-                or self.capture.history_missed(self._history_url)):
-            self._pending = (target, exact, False)
-            self._load_history(parts)
-        relative = max(0, min(target - self._window[0], self._window[1] - self._window[0] - .10))
-        if self.lease.seek(relative, exact=exact):
-            self.lease.pause(not exact)
-            self._pending = None
-            self._next_seek = now + .10
-        elif now - self._pending_since > 8:
-            self.go_live()
-
-    def _tick(self):
-        if self.lease is None or self.capture is None:
-            return
-        if not self.lease.active:
-            self._stop()
-            return
-        if self.capture.ended:
-            self.lease.notice('内存回放采集已结束，正在恢复直播')
-            self._stop()
-            return
-        parts, rate, _ = self.capture.buffer.history()
-        if rate and (not self.rate or abs(self.rate - rate) >= self.rate * .10):
-            self.rate = rate
-            self._settings_signals.estimate_changed.emit()
-        if not parts or self.view is None:
-            return
-        now = time.monotonic()
-        try:
-            self._apply_seek(parts, now)
-            window = self._window
-            end = parts[-1][2]
-            position = end
-            if window is not None:
-                timing = self.lease.position()
-                elapsed = timing[0] if timing else None
-                position = window[0] + (elapsed or 0)
-                if self._pending is None and not self.view.timeline.isSliderDown() and not self.lease.paused:
-                    if self.capture.history_missed(self._history_url):
-                        self._schedule(max(position, parts[0][1]), True, refresh=True)
-                    elif elapsed is not None and position >= window[1] - .25:
-                        if end - window[1] > 3:
-                            self._schedule(position, True, refresh=True)
-                        else:
-                            self.go_live()
-            if self.view is not None:
-                self.view.update_window(round(parts[0][1] * 1000), round(end * 1000),
-                                        round(position * 1000), self._window is not None, saving=self._saving)
-        except (OSError, RuntimeError, ValueError):
-            if self.lease is not None:
-                self.lease.notice('内存回放连接已中断，正在恢复直播')
-            self._stop()
 
 
 plugin = MemoryReplay()

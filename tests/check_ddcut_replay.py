@@ -238,9 +238,9 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(capture.history_missed(fresh))
 
     def test_playlist_refresh_waits_for_seekability_without_reloading(self):
-        from ddcut_replay.plugin import MemoryReplay
+        from ddcut_replay.session import RoomReplay
 
-        replay = MemoryReplay()
+        replay = RoomReplay(None, "fixture", None)
         replay.capture = Mock()
         replay.capture.snapshot.return_value = ('http://127.0.0.1:9/fresh.m3u8', 4.0)
         replay.capture.history_missed.return_value = False
@@ -295,6 +295,20 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(ring._export_detached_bytes, 0)
         finally:
             snapshot.close()
+
+    def test_active_rooms_split_the_auto_media_budget(self):
+        from ddcut_replay.buffer import ReplayBuffer
+
+        with patch('ddcut_replay.buffer.MEDIA_BYTES', 6 * 1024):
+            buffers = [ReplayBuffer() for _ in range(3)]
+            for ring in buffers:
+                ring.set_duration(0, len(buffers))
+                for number in range(10):
+                    publish_part(ring, number, 1024, timing=(number, number + 1))
+                parts, _, size = ring.history()
+                self.assertEqual(size, 2 * 1024)
+                self.assertEqual([number for number, _, _ in parts], [8, 9])
+            self.assertEqual(sum(ring.history()[2] for ring in buffers), 6 * 1024)
 
     def test_settings_display_default_and_manual_estimate(self):
         from types import SimpleNamespace
@@ -368,103 +382,96 @@ class ReplayTests(unittest.TestCase):
         player = window.players[second]
         playback_session = player.play_session
         context, plugin = load(window)
+        window.plugins.plugins.append(plugin)
         dialog = SettingsDialog(window.settings, {}, window, plugin_manager=window.plugins)
         page = dialog._recording_settings_page(window.settings)
-        self.assertTrue(page.replay_enabled.isEnabled())
-        self.assertFalse(page.replay_enabled.isChecked())
-        self.assertFalse(page.replay_scope.isEnabled())
+        self.assertTrue(page.replay_enabled.isHidden())
+        self.assertTrue(page.replay_scope.isHidden())
+        self.assertTrue(plugin.fullscreen_auto)
         dialog.deleteLater()
+
+        window._on_fullscreen(second)
+        window._exit_fullscreen()
+        QTest.qWait(30)
+        start.assert_not_called()  # A fullscreen-only target disappears before the queued start.
+        plugin.set_fullscreen_auto(False)
+        window._on_fullscreen(second)
+        QTest.qWait(30)
+        start.assert_not_called()
+        window._exit_fullscreen()
+        plugin.set_fullscreen_auto(True)
+
         window.sidebar.replay_button.click()
         picker = window.wall_replay.dialog
         picker.checks['1'].click()
         picker.confirm.click()
-        QTest.qWait(30)
-        self.assertEqual(context.setting('selected_room'), '1')
-        self.assertIsNone(plugin.capture)
+        first_session = wait_for(lambda: plugin.sessions.get('1'), 'room 1 starts even with the legacy switch off',
+                                 pump=QTest.qWait)
+        first_cache = first_session.capture
+        publish_part(first_cache.buffer, 0, 1024, timing=(0, 1))
+        self.assertEqual(context.setting('selected_rooms'), ['1'])
+        self.assertEqual(set(plugin.sessions), {'1'})
 
         window._on_fullscreen(second)
-        window._exit_fullscreen()
-        QTest.qWait(30)
-        start.assert_not_called()  # Exiting before source binding cancels the queued start.
-        window._on_fullscreen(second)
-        capture = wait_for(lambda: plugin.capture, 'fullscreen capture with the switch off', pump=QTest.qWait)
-        self.assertIs(plugin.lease.tile, second)
+        second_session = wait_for(lambda: plugin.sessions.get('2'), 'fullscreen adds a temporary second capture',
+                                  pump=QTest.qWait)
+        temporary = second_session.capture
+        self.assertIs(plugin.sessions['1'].capture, first_cache)
+        self.assertEqual(first_cache.buffer._streams, 2)
+        self.assertEqual(first_cache.buffer.history()[2], 1024)
         self.assertEqual(second.quality, 400)
         self.assertEqual(player.play_session, playback_session)
         self.assertEqual(player._media, second_url)
-        self.assertFalse(window.settings['recording_replay_enabled'])
-        self.assertEqual(context.setting('selected_room'), '1')
-        self.assertFalse(second.replay_button.isHidden())
         second.replay_button.click()
-        self.assertIsNotNone(plugin.view)
-        self.assertTrue(capture.buffer.open_part(0))
-        self.assertTrue(capture.buffer.append(0, b'cached'))
-        capture.buffer.finish_part(0)
-        capture.buffer.describe(0, 0, 1)
-        capture.snapshot(capture.buffer.history()[0])
-        self.assertGreater(capture.buffer.history()[2], 0)
+        self.assertIsNotNone(second_session.view)
+        publish_part(temporary.buffer, 0, 1024, timing=(0, 1))
         window._exit_fullscreen()
-        self.assertIsNone(plugin.capture)
+        self.assertEqual(set(plugin.sessions), {'1'})
+        self.assertIs(plugin.sessions['1'].capture, first_cache)
+        self.assertEqual(first_cache.buffer._streams, 1)
+        self.assertEqual(temporary.buffer.history(), ((), 0, 0))
         self.assertIsNone(second._memory_replay_controls)
-        self.assertTrue(second.replay_button.isHidden())
-        self.assertEqual(window.players[second]._media, second_url)
         self.assertEqual(player.play_session, playback_session)
-        self.assertEqual(second.quality, 400)
-        self.assertEqual(capture.buffer.history(), ((), 0, 0))
-        self.assertFalse(capture._manifests)
 
-        window.settings['recording_replay_enabled'] = True
-        window._sync_replay_scope()
-        wait_for(lambda: plugin.capture, 'saved room restored in windowed mode', pump=QTest.qWait)
-        self.assertIs(plugin.lease.tile, first)
-        previous = plugin.capture
-        window._on_fullscreen(second)
-        fullscreen = wait_for(lambda: plugin.capture, 'fullscreen takes the single capture', pump=QTest.qWait)
-        self.assertIs(plugin.lease.tile, second)
-        self.assertEqual(previous.buffer.history(), ((), 0, 0))
-        window._exit_fullscreen()
-        self.assertIs(plugin.capture, fullscreen)
-        self.assertEqual(context.setting('selected_room'), '1')
         window.sidebar.replay_button.click()
         picker = window.wall_replay.dialog
-        self.assertIn('2', picker.checks)
-        self.assertEqual(picker.selected_rooms(), ('1',))
-        picker.reject()
+        picker.checks['2'].click()
+        self.assertEqual(set(picker.selected_rooms()), {'1', '2'})
+        picker.options.options.setCurrentIndex(picker.options.options.findData(-1))
+        picker.options.custom.setValue(32)
+        picker.confirm.click()
+        wait_for(lambda: len(plugin.sessions) == 2, 'both side-bar rooms start', pump=QTest.qWait)
+        self.assertEqual(context.setting('selected_rooms'), ['1', '2'])
+        self.assertEqual(context.setting('duration_seconds'), 32 * 60)
+        self.assertEqual(first_cache.buffer._duration, 16 * 60)
+        persistent = plugin.sessions['2'].capture
+        window._on_fullscreen(second)
+        window._exit_fullscreen()
+        self.assertIs(plugin.sessions['2'].capture, persistent)
+        self.assertIs(plugin.sessions['1'].capture, first_cache)
         plugin.on_unload()
         context._clear_wall_replay_replacement()
 
-        restored = create_window(list(reversed(rooms)), True)
-        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': context.setting('selected_room')}
+        restored = create_window(list(reversed(rooms)), False)
+        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': '1', 'fullscreen_auto': False}
         restored_context, reloaded = load(restored)
         different_slot = restored.wall.tiles[1]
         self.assertEqual(different_slot.room['room_id'], '1')
+        self.assertEqual(reloaded.selected_rooms, {'1'})
+        self.assertFalse(reloaded.fullscreen_auto)
         play(restored, restored.wall.tiles[0])
-        QTest.qWait(30)
-        self.assertIsNone(reloaded.capture)
         play(restored, different_slot)
-        wait_for(lambda: reloaded.capture, 'persisted room starts in its new slot', pump=QTest.qWait)
-        self.assertIs(reloaded.lease.tile, different_slot)
-        saved_room = dict(different_slot.room)
+        wait_for(lambda: reloaded.sessions.get('1'), 'legacy room selection follows room ID', pump=QTest.qWait)
+        self.assertIs(reloaded.sessions['1'].tile, different_slot)
         restored._stop_tile(different_slot)
         different_slot.set_room(None)
         restored.sidebar.replay_button.click()
         picker = restored.wall_replay.dialog
-        self.assertEqual(picker.selected_rooms(), ())
-        duration = picker.replacement_options.options
-        duration.setCurrentIndex(duration.findData(60))
-        picker.confirm.click()
-        self.assertEqual(restored_context.setting('duration_seconds'), 60)
-        self.assertEqual(restored_context.setting('selected_room'), '1')
-        different_slot.set_room(saved_room)
-        play(restored, different_slot)
-        wait_for(lambda: reloaded.capture, 'saved room returns to the wall', pump=QTest.qWait)
-        restored.sidebar.replay_button.click()
-        picker = restored.wall_replay.dialog
         self.assertEqual(picker.selected_rooms(), ('1',))
         picker.checks['1'].click()
         picker.confirm.click()
-        self.assertEqual(restored_context.setting('selected_room'), '')
-        self.assertIsNone(reloaded.capture)
+        self.assertEqual(restored_context.setting('selected_rooms'), [])
+        self.assertFalse(reloaded.sessions)
 
     def test_live_seek_and_return_with_one_upstream_request(self):
         from PySide6.QtCore import QPoint
@@ -560,7 +567,7 @@ class ReplayTests(unittest.TestCase):
                 tile.quality = 400
                 before = core.time_pos
                 window._on_fullscreen(tile)
-                wait(lambda: plugin.capture is not None and (core.time_pos or 0) > before + .1,
+                wait(lambda: '1' in plugin.sessions and plugin.sessions['1'].capture is not None and (core.time_pos or 0) > before + .1,
                      'fullscreen capture and live clock without reloading')
                 self.assertEqual(core.path, url)
                 self.assertEqual(player.play_session, live_session)
@@ -568,7 +575,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(Source.requests, 1)
                 before = core.time_pos
                 window._exit_fullscreen()
-                self.assertIsNone(plugin.capture)
+                self.assertNotIn('1', plugin.sessions)
                 wait(lambda: (core.time_pos or 0) > before + .1, 'live clock continues after exiting fullscreen')
                 self.assertEqual(core.path, url)
                 self.assertEqual(player.play_session, live_session)
@@ -579,37 +586,37 @@ class ReplayTests(unittest.TestCase):
                 window.sidebar.replay_button.click()
                 picker = window.wall_replay.dialog
                 self.assertIsNotNone(picker)
-                self.assertEqual(picker.replacement_options.duration(), 0)
+                self.assertEqual(picker.options.duration(), 0)
                 picker.checks['1'].click()
                 picker.confirm.click()
-                capture = wait(lambda: plugin.capture, 'capture starts after confirming the room')
-                self.assertIsNone(plugin.view)
+                capture = wait(lambda: plugin.sessions.get('1') and plugin.sessions['1'].capture, 'capture starts after confirming the room')
+                self.assertIsNone(plugin.sessions['1'].view)
                 self.assertFalse(tile.replay_button.isHidden())
                 self.assertEqual(core.path, url)
                 tile.replay_button.click()
-                self.assertIsNotNone(plugin.view)
-                wait(lambda: plugin.view.timeline.maximum() >= 3000, 'closed segments and tile progress')
-                wait(lambda: plugin.view.timeline.isVisible() and plugin.view.timeline.width() > 120,
+                self.assertIsNotNone(plugin.sessions['1'].view)
+                wait(lambda: plugin.sessions['1'].view.timeline.maximum() >= 3000, 'closed segments and tile progress')
+                wait(lambda: plugin.sessions['1'].view.timeline.isVisible() and plugin.sessions['1'].view.timeline.width() > 120,
                      'usable tile slider width while plugin replay is attached')
-                self.assertIs(plugin.view.parentWidget(), tile.bottom)
-                self.assertGreater(plugin.view.save.x(), plugin.view.live.x())
-                self.assertTrue(plugin.view.save.isEnabled())
+                self.assertIs(plugin.sessions['1'].view.parentWidget(), tile.bottom)
+                self.assertGreater(plugin.sessions['1'].view.save.x(), plugin.sessions['1'].view.live.x())
+                self.assertTrue(plugin.sessions['1'].view.save.isEnabled())
                 destination = Path(window.settings['recording_dir'])
                 window.settings['recording_format'] = 'mp4'
                 with patch.object(context, 'notify', wraps=context.notify) as notice:
-                    plugin.view.save.click()
-                    wait(lambda: not plugin._saving, 'end of replay export')
+                    plugin.sessions['1'].view.save.click()
+                    wait(lambda: not plugin.saving, 'end of replay export')
                     self.assertTrue(list(destination.glob('*.mp4')), notice.call_args)
                 saved = next(destination.glob('*.mp4'))
                 subprocess.run([str(executable), '-nostdin', '-v', 'error', '-xerror',
                                 '-i', str(saved), '-f', 'null', '-'], check=True, timeout=10)
-                self.assertIs(plugin.capture, capture)
+                self.assertIs(plugin.sessions['1'].capture, capture)
                 self.assertEqual(Source.requests, 1)
                 extension = tile._plugin_controls.widget
-                self.assertLess(plugin.view.geometry().bottom(), extension.mapTo(tile.bottom, QPoint()).y())
+                self.assertLess(plugin.sessions['1'].view.geometry().bottom(), extension.mapTo(tile.bottom, QPoint()).y())
                 self.assertTrue(tile._plugin_controls.widget.isVisible())
                 self.assertFalse(any(button.text() == '时长' for button in
-                                     plugin.view.findChildren(type(plugin.view.live))))
+                                     plugin.sessions['1'].view.findChildren(type(plugin.sessions['1'].view.live))))
                 window.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
                 tile._layout_areas()
                 self.assertTrue(tile.bottom.windowed_overlay)
@@ -617,7 +624,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertFalse(tile.bottom.controls_exposed())
                 tile.set_controls_visible(True)
                 self.assertTrue(tile.bottom.controls_exposed())
-                self.assertTrue(plugin.view.isVisible())
+                self.assertTrue(plugin.sessions['1'].view.isVisible())
                 window.settings.update(windowed_transparent_controls=False)
                 tile.setProperty('fullscreen', True)
                 tile._layout_areas()
@@ -625,7 +632,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertFalse(tile.bottom.controls_exposed())
                 tile.set_fullscreen_controls_hidden(False)
                 self.assertTrue(tile.bottom.controls_exposed())
-                self.assertTrue(plugin.view.isVisible())
+                self.assertTrue(plugin.sessions['1'].view.isVisible())
                 tile.setProperty('fullscreen', False)
                 tile._layout_areas()
                 wait(lambda: core.time_pos is not None and core.time_pos > 2.5,
@@ -634,32 +641,32 @@ class ReplayTests(unittest.TestCase):
                 self.assertFalse(capture.ended)
                 self.assertIs(window.players[tile], player)
                 self.assertIs(player.player, core)
-                slider = plugin.view.timeline
+                slider = plugin.sessions['1'].view.timeline
                 slider.setSliderDown(True)
                 slider.setSliderPosition(slider.minimum() + 1250)
                 wait(lambda: tile._memory_replay_surface is not None, 'drag previews historical video')
-                history = plugin.lease._history.player
+                history = plugin.sessions['1'].lease._history.player
                 self.assertTrue(history.pause)
                 slider.setSliderDown(False)
                 wait(lambda: not history.pause and history.time_pos is not None and 1.15 < history.time_pos < 2.4,
                      'release seeks precisely and resumes playback')
                 wait(lambda: capture.buffer.history()[0][-1][0] > parts[-1][0],
                      'capture advanced while history played')
-                plugin.view.live.click()
+                plugin.sessions['1'].view.live.click()
                 self.assertIsNone(tile._memory_replay_surface)
                 self.assertEqual(core.path, url)
                 self.assertEqual(player.play_session, live_session)
                 tile.replay_button.click()
-                self.assertIsNone(plugin.view)
-                self.assertIs(plugin.capture, capture)
+                self.assertIsNone(plugin.sessions['1'].view)
+                self.assertIs(plugin.sessions['1'].capture, capture)
                 self.assertFalse(tile.replay_button.isChecked())
                 self.assertTrue(tile._plugin_controls.widget.isVisible())
                 last_part = capture.buffer.history()[0][-1][0]
                 wait(lambda: capture.buffer.history()[0][-1][0] > last_part,
                      'capture advances with the replay timeline collapsed')
                 tile.replay_button.click()
-                self.assertIsNotNone(plugin.view)
-                self.assertIs(plugin.capture, capture)
+                self.assertIsNotNone(plugin.sessions['1'].view)
+                self.assertIs(plugin.sessions['1'].capture, capture)
                 self.assertEqual(Source.requests, 1, 'both live and replay use the original upstream request')
                 self.assertIs(player.player, core)
 
@@ -670,29 +677,29 @@ class ReplayTests(unittest.TestCase):
                 with patch.object(window, 'start_tile', side_effect=resolve_after_codec_change) as restart:
                     window._set_tile_codecs(tile, {'decode_mode': 'none'})
                     restart.assert_called_once_with(tile)
-                self.assertIsNone(plugin.capture)
+                self.assertNotIn('1', plugin.sessions)
                 self.assertTrue(window.wall_replay.is_selected(tile))
                 window.sidebar.replay_button.click()
                 picker = window.wall_replay.dialog
                 self.assertEqual(picker.selected_rooms(), ('1',))
                 picker.reject()
                 limit = 1_800_000
-                with patch('ddcut_replay.plugin.Capture', side_effect=lambda duration: Capture(duration, limit=limit)):
-                    wait(lambda: plugin.capture is not None and plugin.capture is not capture,
+                with patch('ddcut_replay.session.Capture', side_effect=lambda duration: Capture(duration, limit=limit)):
+                    wait(lambda: '1' in plugin.sessions and plugin.sessions['1'].capture is not None and plugin.sessions['1'].capture is not capture,
                          'capture resumes after changing decoding settings')
-                restarted = plugin.capture
+                restarted = plugin.sessions['1'].capture
                 self.assertEqual(capture.buffer.history()[2], 0)
                 self.assertTrue(tile.replay_button.isChecked())
-                self.assertIsNotNone(plugin.view)
+                self.assertIsNotNone(plugin.sessions['1'].view)
                 wait(lambda: core.path == next_url and bool(core.time_pos), 'new live source displayed')
                 live_session = player.play_session
-                slider = plugin.view.timeline
+                slider = plugin.sessions['1'].view.timeline
                 wait(lambda: slider.maximum() - slider.minimum() >= 4800, 'five seconds ready for eviction test')
                 initial_part = restarted.buffer.history()[0][0][0]
                 slider.setSliderDown(True)
                 slider.setSliderPosition(slider.minimum() + 350)
                 wait(lambda: tile._memory_replay_surface is not None, 'preview near the oldest cached position')
-                preview = plugin.lease._history
+                preview = plugin.sessions['1'].lease._history
                 history = preview.player
                 slider.setSliderDown(False)
                 wait(lambda: not history.pause and (history.time_pos or 0) >= .4, 'replay playing near the oldest position')
@@ -712,7 +719,7 @@ class ReplayTests(unittest.TestCase):
                     if current > position:
                         position, last_advance = current, time.monotonic()
                     self.assertLess(time.monotonic() - last_advance, 1.25)
-                    self.assertIs(plugin.capture, restarted)
+                    self.assertIs(plugin.sessions['1'].capture, restarted)
                     self.assertFalse(restarted.ended)
                     parts, _rate, size = restarted.buffer.history()
                     self.assertLessEqual(size, limit)
@@ -730,14 +737,13 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(expired.exception.code, 410)
                 wait(lambda: history.path and history.path.endswith('.m3u8') and history.path != history_url
                      and not history.pause and (history.time_pos or 0) > .1, 'expired playlist automatically resumes from retained media')
-                self.assertIs(plugin.capture, restarted)
+                self.assertIs(plugin.sessions['1'].capture, restarted)
                 window._on_fullscreen(tile)
-                window.settings['recording_replay_enabled'] = False
-                window._sync_replay_scope()
-                self.assertIs(plugin.capture, restarted)
+                plugin.apply_rooms([], SimpleNamespace(duration=lambda: plugin.duration))
+                self.assertIs(plugin.sessions['1'].capture, restarted)
                 before = core.time_pos
                 window._exit_fullscreen()
-                self.assertIsNone(plugin.capture)
+                self.assertNotIn('1', plugin.sessions)
                 self.assertIsNone(tile._memory_replay_surface)
                 self.assertEqual(restarted.buffer.history(), ((), 0, 0))
                 wait(lambda: restarted.ended, 'fullscreen exit ended the FFmpeg capture process')

@@ -12,7 +12,7 @@ import time
 import traceback
 
 from PySide6.QtCore import QEventLoop, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QSpinBox
 
 
 def exercise():
@@ -76,7 +76,8 @@ def exercise():
             if hasattr(MainWindow, name):
                 setattr(MainWindow, name, lambda *_a, **_kw: None)
         room = dict(room_id='1', uname='Local replay fixture', live=True, quality=400)
-        window = MainWindow([dict(room)], [dict(room)], layout_id='1x1',
+        rooms = [room, dict(room, room_id='2', uname='Second local fixture')]
+        window = MainWindow([dict(item) for item in rooms], [dict(item) for item in rooms], layout_id='2x2',
                             state={'plugins_enabled': ['ddcut_replay'], 'settings': {
                                 'close_behavior': 'exit', 'auto_update': False, 'recording_replay_enabled': False,
                                 'recording_dir': str(recording_dir), 'recording_format': 'mp4'}})
@@ -97,7 +98,7 @@ def exercise():
         card = page.sections.section('replay')
         assert card.findChild(QLabel, 'SettingsSectionTitle').text() == '插件即时回放'
         assert page.replay_scope.isHidden() and page.replay_max_stepper.isHidden()
-        assert page.replay_minutes_stepper.isHidden() and not page.replay_enabled.isHidden()
+        assert page.replay_minutes_stepper.isHidden() and page.replay_enabled.isHidden()
         assert page.directory.text() == str(recording_dir)
         durations = next(control for control in card.findChildren(QComboBox) if control.findData(3600) != -1)
         for duration in (1800, 3600):
@@ -118,7 +119,7 @@ def exercise():
         def assert_source():
             assert tile.actual_quality == tile.quality == 400
             assert player.player is core and player.play_session == session and core.path == url
-            assert int(tile.video.winId()) == hwnd and tile.cover.isHidden() and calls == [fixture]
+            assert int(tile.video.winId()) == hwnd and tile.cover.isHidden() and calls.count(fixture) == 1
 
         def assert_frame():
             request = player.request_video_frame()
@@ -127,36 +128,31 @@ def exercise():
             assert pixels['w'] >= 320 and len(set(pixels['data'][::2000])) > 8
             frames.append([pixels['w'], pixels['h']])
 
-        window.sidebar.replayRequested.emit()
-        picker = plugin._portable.panel_dialog
-        assert picker is not None and picker.options.options.currentData() == 0 and '1 GB' in picker.options.memory.text()
-        picker.checks['1'].setChecked(True)
-        picker.accept()
-        assert plugin._selected_room == '1' and plugin.capture is None
         window._on_fullscreen(tile)
         assert_source()
-        wait(lambda: plugin.capture and len(plugin.capture.buffer.history()[0]) >= 2, 'cached segments')
+        replay = wait(lambda: plugin.sessions.get('1'), 'temporary fullscreen capture')
+        wait(lambda: len(replay.capture.buffer.history()[0]) >= 2, 'cached segments')
         assert not tile.replay_button.isHidden()
         tile.replay_button.click()
-        slider = plugin.view.timeline
-        assert plugin.view.parentWidget() == tile.bottom
-        assert tile.bottom.height() >= plugin.view.height() * 2
+        slider = replay.view.timeline
+        assert replay.view.parentWidget() == tile.bottom
+        assert tile.bottom.height() >= replay.view.height() * 2
         wait(lambda: slider.maximum() - slider.minimum() >= 1000, 'history range')
         slider.setSliderDown(True)
         slider.setSliderPosition(slider.minimum() + 300)
-        wait(lambda: plugin.lease.showing, 'seek and reveal history')
+        wait(lambda: replay.lease.showing, 'seek and reveal history')
         slider.setSliderDown(False)
-        wait(lambda: not plugin.lease.paused, 'resume history after releasing slider')
+        wait(lambda: not replay.lease.paused, 'resume history after releasing slider')
         assert_source()
         assert player._replay_muted
         tile.pause_button.click()
-        assert plugin.lease.paused and not player.paused
+        assert replay.lease.paused and not player.paused
         previous = core.time_pos
-        cache = plugin.capture
-        assert plugin.view.save.x() > plugin.view.live.x() and plugin.view.save.isEnabled()
-        plugin.view.save.click()
+        cache = replay.capture
+        assert replay.view.save.x() > replay.view.live.x() and replay.view.save.isEnabled()
+        replay.view.save.click()
         window._exit_fullscreen()
-        assert plugin.capture is None and cache.buffer.history() == ((), 0, 0)
+        assert '1' not in plugin.sessions and cache.buffer.history() == ((), 0, 0)
         wait(lambda: cache.ended and (core.time_pos or 0) > previous + .1, 'capture stopped and live advances')
         saved = wait(lambda: list(recording_dir.glob('*.mp4')), 'MP4 save finishes after fullscreen exit')
         assert len(saved) == 1
@@ -167,19 +163,45 @@ def exercise():
         assert not player._replay_muted
         assert_source()
         assert_frame()
-        window.settings['recording_replay_enabled'] = True
-        window._sync_replay_scope()
-        wait(lambda: plugin.capture, 'remembered room resumes capture with global switch')
-        window._on_fullscreen(tile)
-        active = plugin.capture
+        second = window.wall.tiles[1]
+        second.set_quality_options([{'qn': 10000, 'desc': '原画'}, {'qn': 400, 'desc': '蓝光'}])
+        second_url = url + '?room=2'
+        window._play_on(second, second_url, quality=400, profile='app',
+                        source_codec='avc' if is_flv else 'hevc', requested_quality=400)
+        second_player = window.players[second]
+        second_session = second_player.play_session
+        window.sidebar.replayRequested.emit()
+        picker = window.wall_replay.dialog
+        assert picker is not None and picker.options.options.currentData() == 0 and '1 GB' in picker.options.memory.text()
+        picker.checks['1'].setChecked(True)
+        picker.checks['2'].setChecked(True)
+        assert set(picker.selected_rooms()) == {'1', '2'}
+        picker.options.options.setCurrentIndex(picker.options.options.findData(-1))
+        picker.options.custom.setValue(37)
+        assert '18:30' in picker.options.detail.text()
+        picker.accept()
+        wait(lambda: all(cache.capture.buffer.history()[0] for cache in plugin.sessions.values())
+             and len(plugin.sessions) == 2, 'two captures populated')
+        assert plugin.context.setting('selected_rooms') == ['1', '2'] and plugin.duration == 37 * 60
+        assert all(cache.capture.buffer._duration == 37 * 30 for cache in plugin.sessions.values())
+        assert next(spin for spin in card.findChildren(QSpinBox)
+                    if spin.accessibleName() == '自定义回放时长').value() == 37
+        windows = dict(plugin.sessions)
+        plugin.set_fullscreen_auto(False)
+        window._on_fullscreen(second)
         window._exit_fullscreen()
-        assert plugin.capture is active
+        assert plugin.sessions == windows
+        plugin.set_duration(0)
+        assert all(cache.capture.buffer._limit == 350_000_000 for cache in plugin.sessions.values())
         assert_source()
+        assert second_player.play_session == second_session and second_player.player.path == second_url
+        assert sorted(calls) == sorted((fixture, fixture + '?room=2'))
         assert_frame()
-        return {'host': str(program), 'requests': len(calls), 'fixed_quality': tile.quality,
-                'same_play_session': player.play_session == session, 'hardware_decoder': core.hwdec_current,
+        return {'host': str(program), 'requests': len(calls), 'requests_per_room': 1, 'fixed_quality': tile.quality,
+                'same_play_sessions': player.play_session == session, 'hardware_decoder': core.hwdec_current,
                 'frames': frames, 'installed_via_zip': True, 'settings_and_history': 'passed',
-                'manual_settings_minutes': [30, 60], 'saved_mp4_decoded': True}
+                'manual_settings_minutes': [30, 60], 'custom_minutes': 37, 'seconds_per_room': 1110,
+                'two_simultaneous_captures': True, 'saved_mp4_decoded': True}
 
 
 def run():

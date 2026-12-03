@@ -34,6 +34,7 @@ class ReplayBuffer:
         self._parts = OrderedDict()
         self._retired = OrderedDict()
         self._duration = duration
+        self._streams = 1
         self._fixed_limit = limit
         self._limit = MEDIA_BYTES if limit is None else limit
         self._check_memory_at = 0
@@ -92,9 +93,10 @@ class ReplayBuffer:
         self._rate = round(self._rate * .8 + rate * .2) if self._rate else rate
         self._trim()
 
-    def set_duration(self, duration):
+    def set_duration(self, duration, streams=1):
         with self._condition:
-            self._duration = duration
+            self._streams = max(1, streams)
+            self._duration = max(1, duration // self._streams) if duration else 0
             self._refresh_limit(monotonic())
             self._trim()
 
@@ -106,12 +108,12 @@ class ReplayBuffer:
             headroom = memory_headroom()
             if headroom is None:
                 _, expected = estimate(self._duration, self._rate)
-                self._limit = max(MEDIA_BYTES, expected * 3 // 2)
+                self._limit = max(MEDIA_BYTES // self._streams, expected * 3 // 2)
             else:
                 # Prefer the requested age until system memory is under pressure.
-                self._limit = max(16_000_000, self._size + headroom)
+                self._limit = max(16_000_000, self._size + headroom // self._streams)
         else:
-            self._limit = MEDIA_BYTES
+            self._limit = MEDIA_BYTES // self._streams
 
     def set_history_open(self, enabled):
         with self._condition:
@@ -158,6 +160,10 @@ class ReplayBuffer:
             return (tuple((number, part.start, part.end) for number, part in self._parts.items()
                           if part.uploaded and part.end),
                     self._rate, self._size)
+
+    def bitrate(self):
+        with self._condition:
+            return self._rate
 
     def length(self, number):
         with self._condition:

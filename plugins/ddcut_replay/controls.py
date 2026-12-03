@@ -1,9 +1,9 @@
 """Controls for the selected wall tile and the replay duration."""
-from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtCore import Qt, QSignalBlocker, Signal
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
-                               QPushButton, QSlider, QVBoxLayout, QWidget)
+                               QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
-from .budget import DURATIONS, RESERVE_BYTES, estimate
+from .budget import DURATIONS, MAX_MINUTES, RESERVE_BYTES, estimate
 
 
 def clock(seconds):
@@ -12,7 +12,7 @@ def clock(seconds):
 
 
 class ReplayControls(QWidget):
-    def __init__(self, plugin):
+    def __init__(self, session):
         super().__init__()
         bar = QHBoxLayout(self)
         bar.setContentsMargins(12, 4, 10, 4)
@@ -38,12 +38,12 @@ class ReplayControls(QWidget):
         bar.addWidget(self.time)
         bar.addWidget(self.live)
         bar.addWidget(self.save)
-        self.timeline.sliderMoved.connect(plugin.drag)
-        self.timeline.sliderReleased.connect(lambda: plugin.seek(self.timeline.sliderPosition()))
+        self.timeline.sliderMoved.connect(session.drag)
+        self.timeline.sliderReleased.connect(lambda: session.seek(self.timeline.sliderPosition()))
         self.timeline.valueChanged.connect(self._keyboard_seek)
-        self._seek = plugin.seek
-        self.live.clicked.connect(plugin.go_live)
-        self.save.clicked.connect(plugin.save_replay)
+        self._seek = session.seek
+        self.live.clicked.connect(session.go_live)
+        self.save.clicked.connect(session.save_replay)
 
     def _keyboard_seek(self, value):
         if not self.timeline.isSliderDown():
@@ -72,6 +72,8 @@ class ReplayControls(QWidget):
 
 
 class DurationOptions(QWidget):
+    duration_edited = Signal()
+
     def __init__(self, plugin, parent):
         super().__init__(parent)
         self.plugin = plugin
@@ -85,39 +87,69 @@ class DurationOptions(QWidget):
         self.options.addItem('自动（1 GB 预算）', 0)
         for duration in DURATIONS:
             self.options.addItem(f'{duration // 60} 分钟', duration)
-        self.options.setCurrentIndex(self.options.findData(plugin.duration))
+        self.options.addItem('自定义', -1)
+        self.custom = QSpinBox(self)
+        self.custom.setAccessibleName('自定义回放时长')
+        self.custom.setRange(1, MAX_MINUTES)
+        self.custom.setSuffix(' 分钟')
+        self.custom.setKeyboardTracking(False)
+        self.custom.setValue(20)
         self.memory = QLabel(self)
         self.memory.setWordWrap(True)
         self.memory.setAccessibleName('预估额外内存')
         row.addWidget(title)
         row.addWidget(self.options)
+        row.addWidget(self.custom)
         row.addWidget(self.memory, 1)
         layout.addLayout(row)
         self.detail = QLabel(self)
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
-        self.options.currentIndexChanged.connect(self.refresh)
-        self.refresh()
+        self._selection_count = None
+        self.options.currentIndexChanged.connect(self._edited)
+        self.custom.valueChanged.connect(self._edited)
+        self.sync_duration(plugin.duration)
 
     def duration(self):
-        return self.options.currentData()
+        selected = self.options.currentData()
+        return self.custom.value() * 60 if selected == -1 else selected
+
+    def _edited(self):
+        self.refresh()
+        self.duration_edited.emit()
 
     def sync_duration(self, duration):
-        with QSignalBlocker(self.options):
-            self.options.setCurrentIndex(self.options.findData(duration))
+        if self.duration() == duration:
+            self.refresh()
+            return
+        with QSignalBlocker(self.options), QSignalBlocker(self.custom):
+            index = self.options.findData(duration)
+            if index < 0:
+                self.custom.setValue(duration // 60)
+                index = self.options.findData(-1)
+            self.options.setCurrentIndex(index)
+        self.refresh()
+
+    def set_selection_count(self, count):
+        self._selection_count = count
         self.refresh()
 
     def refresh(self):
+        self.custom.setVisible(self.options.currentData() == -1)
         duration = self.duration()
         bitrate = self.plugin.rate
-        seconds, media = estimate(duration, bitrate)
+        count = self._selection_count
+        if count is None:
+            count = getattr(self.plugin, 'stream_count', 1)
+        seconds, media = estimate(duration, bitrate, count)
         total = (media + RESERVE_BYTES) // 1_000_000
         total_text = (f'{total / 1000:.2f}'.rstrip('0').rstrip('.') + ' GB'
                       if total >= 1000 else f'{total} MB')
         self.memory.setText(f'预计约 {total_text}')
         rate_text = f'当前码率约 {bitrate / 1_000_000:.1f} Mbit/s' if bitrate else '暂按 6 Mbit/s 估算'
         limit = '内存不足时会缩短实际回放。' if duration else ''
-        self.detail.setText(f'{rate_text}，约可回看 {clock(seconds)}。{limit}')
+        share = f'{count} 路时每路约 {clock(seconds)}' if count > 1 else f'单路约 {clock(seconds)}'
+        self.detail.setText(f'{rate_text}，{share}。多路共享缓存预算，路数越多，每路可回看的时间越短。{limit}')
 
 
 class DurationDialog(QDialog):

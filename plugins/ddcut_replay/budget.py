@@ -10,17 +10,20 @@ EVICTION_GRACE_BYTES = 32_000_000
 EXPORT_OVERLAP_BYTES = 32_000_000
 FALLBACK_RATE = 6_000_000
 DURATIONS = (60, 180, 300, 600, 900, 1800, 3600)
+MAX_MINUTES = 1440
 
 
 def normal_duration(value):
-    return value if type(value) is int and value in DURATIONS else 0
+    return value if type(value) is int and 0 < value <= MAX_MINUTES * 60 and value % 60 == 0 else 0
 
 
-def estimate(duration, rate):
+def estimate(duration, rate, streams=1):
     rate = rate or FALLBACK_RATE
     if duration:
-        return duration, (duration * rate + 7) // 8
-    return max(1, MEDIA_BYTES * 8 // rate), MEDIA_BYTES
+        seconds, media = duration, (duration * rate + 7) // 8
+    else:
+        seconds, media = MEDIA_BYTES * 8 // rate, MEDIA_BYTES
+    return max(1, seconds // max(1, streams)), media
 
 
 class _MemoryStatus(ctypes.Structure):
