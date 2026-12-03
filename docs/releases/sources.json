@@ -800,6 +800,15 @@
       "superseded_by": "youtube-live-v1.1"
     },
     {
+      "tag": "ddcut-replay-v0.1.0",
+      "file": "RELEASE-ddcut-replay-v0.1.0.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "231848a8d9868a7c4dd0813e70fe1c987031c371d123d6353eb9ec35a3d64a5a",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
       "tag": "tencent-video-live-v1.0",
       "file": "RELEASE-tencent-video-live-v1.0.md",
       "status": "prepared",

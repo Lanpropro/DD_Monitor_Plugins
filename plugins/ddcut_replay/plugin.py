@@ -1,0 +1,201 @@
+"""Single-tile memory replay using the wall player's local-source lease."""
+from pathlib import Path
+import time
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox
+from ddm.plugins import Plugin
+
+if not __package__:
+    __path__ = [str(Path(__file__).parent)]
+    __spec__.submodule_search_locations = __path__
+    __package__ = __spec__.parent
+
+from .budget import normal_duration
+from .capture import Capture
+from .controls import DurationDialog, ReplayControls
+
+
+class MemoryReplay(Plugin):
+    def __init__(self):
+        super().__init__()
+        self.duration = 0
+        self.rate = 0
+        self.lease = None
+        self.capture = None
+        self.view = None
+        self._dialog = None
+        self._pending = None
+        self._window = None
+        self._next_seek = 0
+        self._pending_since = 0
+        self._timer = QTimer()
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(self._tick)
+
+    def on_load(self, context):
+        self.context = context
+        self.duration = normal_duration(context.setting('duration_seconds', 0))
+        if not callable(getattr(context, 'begin_tile_replay', None)):
+            raise RuntimeError('请使用带内存回放宿主接口的 DD监控室CE 开发版')
+
+    def tile_actions(self, tile):
+        if self.lease is not None and self.lease.tile is tile:
+            return [('关闭内存即时回放', self._stop), ('内存回放时长…', self.settings)]
+        if tile.room and tile.room.get('live'):
+            return [('开启内存即时回放', lambda: self._start(tile)), ('内存回放时长…', self.settings)]
+        return []
+
+    def _start(self, tile):
+        capture = None
+        lease = None
+        try:
+            executable = self.context.ffmpeg_executable()
+            if not executable:
+                raise RuntimeError('找不到 FFmpeg')
+            lease = self.context.begin_tile_replay(tile, self._detached)
+            self._stop()
+            capture = Capture(self.duration)
+            self.lease, self.capture = lease, capture
+            lease.play(capture.live_url)
+            capture.start(executable, lease.url, lease.headers)
+            self.view = ReplayControls(self)
+            lease.attach_controls(self.view)
+            self._timer.start()
+        except (OSError, RuntimeError, ValueError) as error:
+            if lease is not None:
+                lease.close()
+            if capture is not None:
+                capture.close()
+            QMessageBox.warning(self.context.window, '内存即时回放', str(error))
+
+    def _stop(self):
+        if self.lease is not None:
+            self.lease.close()
+
+    def _detached(self):
+        self._timer.stop()
+        capture, self.capture = self.capture, None
+        self.lease = self.view = None
+        self._window = self._pending = None
+        self._next_seek = 0
+        self.rate = 0
+        if capture is not None:
+            capture.close()
+        if self._dialog is not None:
+            self._dialog.refresh()
+
+    def on_unload(self):
+        self._stop()
+        if self._dialog is not None:
+            self._dialog.reject()
+
+    def settings(self):
+        if self._dialog is not None:
+            self._dialog.raise_()
+            self._dialog.activateWindow()
+            return
+        dialog = self._dialog = DurationDialog(self, self.context.window)
+        dialog.finished.connect(self._close_settings)
+        dialog.show()
+
+    def _close_settings(self):
+        dialog, self._dialog = self._dialog, None
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def set_duration(self, value):
+        self.duration = normal_duration(value)
+        self.context.set_setting('duration_seconds', self.duration)
+        if self.capture is not None:
+            self.capture.buffer.set_duration(self.duration)
+
+    def drag(self, milliseconds):
+        self._schedule(milliseconds / 1000, False)
+
+    def seek(self, milliseconds):
+        self._schedule(milliseconds / 1000, True)
+
+    def _schedule(self, seconds, exact):
+        self._pending = (seconds, exact)
+        self._pending_since = time.monotonic()
+        if exact:
+            self._next_seek = 0
+
+    def go_live(self):
+        was_in_history = self._window is not None
+        self._pending = self._window = None
+        if was_in_history and self.lease is not None and self.capture is not None:
+            lease = self.lease
+            lease.play(self.capture.live_url)
+            lease.pause(False)
+
+    def _load_history(self, parts):
+        url, duration = self.capture.snapshot(parts)
+        self._window = (parts[0][1], parts[0][1] + duration)
+        self.lease.play(url)
+        self.lease.pause(True)
+
+    def _apply_seek(self, parts, now):
+        if self._pending is None or now < self._next_seek:
+            return
+        target, exact = self._pending
+        start, end = parts[0][1], parts[-1][2]
+        if exact and target >= end - .002:
+            self.go_live()
+            return
+        target = min(max(target, start), end - .10)
+        if (self._window is None or not (self._window[0] <= target < self._window[1] - .05)
+                or self._window[0] < start and target <= start + .25):
+            self._load_history(parts)
+        relative = max(0, min(target - self._window[0], self._window[1] - self._window[0] - .10))
+        if self.lease.seek(relative, exact=exact):
+            self.lease.pause(not exact)
+            self._pending = None
+            self._next_seek = now + .10
+        elif now - self._pending_since > 8:
+            self.go_live()
+
+    def _tick(self):
+        if self.lease is None or self.capture is None:
+            return
+        if not self.lease.active:
+            self._stop()
+            return
+        if self.capture.ended:
+            self.lease.notice('内存回放采集已结束，正在恢复直播')
+            self._stop()
+            return
+        parts, rate, _ = self.capture.buffer.history()
+        if rate and (not self.rate or abs(self.rate - rate) >= self.rate * .10):
+            self.rate = rate
+            if self._dialog is not None:
+                self._dialog.refresh()
+        if not parts:
+            return
+        now = time.monotonic()
+        try:
+            self._apply_seek(parts, now)
+            window = self._window
+            end = parts[-1][2]
+            position = end
+            if window is not None:
+                timing = self.lease.position()
+                if timing and timing[0] is not None:
+                    position = window[0] + timing[0]
+                    if (self._pending is None and not self.view.timeline.isSliderDown()
+                            and position >= window[1] - .25):
+                        if end - window[1] > 3:
+                            self._schedule(position, True)
+                        else:
+                            self.go_live()
+            if self.view is not None:
+                self.view.update_window(round(parts[0][1] * 1000), round(end * 1000),
+                                        round(position * 1000), self._window is not None)
+        except (OSError, RuntimeError, ValueError):
+            if self.lease is not None:
+                self.lease.notice('内存回放连接已中断，正在恢复直播')
+            self._stop()
+
+
+plugin = MemoryReplay()
