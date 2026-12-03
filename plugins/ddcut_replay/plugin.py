@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
-from ddm.plugins import Plugin
+from ddm.plugins import EVENT_STREAM_RESOLVED, Plugin
 
 if not __package__:
     __path__ = [str(Path(__file__).parent)]
@@ -24,6 +24,12 @@ class MemoryReplay(Plugin):
         self.lease = None
         self.capture = None
         self.view = None
+        self._selected_room = ''
+        self._expanded = False
+        self._resume_tile = None
+        self._resume_timer = QTimer()
+        self._resume_timer.setSingleShot(True)
+        self._resume_timer.timeout.connect(self._resume_capture)
         self._dialog = None
         self._pending = None
         self._window = None
@@ -44,6 +50,22 @@ class MemoryReplay(Plugin):
     def supports_tile(self, tile):
         return self.context.can_begin_tile_replay(tile)
 
+    def is_selected(self, tile):
+        return bool(self._selected_room and self._selected_room == str(tile.room.get('room_id') or ''))
+
+    def on_event(self, event, payload):
+        if event != EVENT_STREAM_RESOLVED:
+            return
+        tile = payload['tile']
+        if self.is_selected(tile) and self.lease is None:
+            self._resume_tile = tile
+            self._resume_timer.start(0)
+
+    def _resume_capture(self):
+        tile, self._resume_tile = self._resume_tile, None
+        if tile is not None and self.lease is None and self.supports_tile(tile) and self.is_selected(tile):
+            self._start(tile, quiet=True)
+
     def tile_actions(self, tile):
         if (self.lease is not None and self.lease.tile is tile) or (
                 tile.room and tile.room.get('live') and self.supports_tile(tile)):
@@ -55,9 +77,19 @@ class MemoryReplay(Plugin):
 
     def apply_selection(self, tile, options):
         self.set_duration(options.duration())
+        self._resume_timer.stop()
+        self._resume_tile = None
         if tile is None:
+            self._selected_room = ''
+            self._expanded = False
             self._stop()
-        elif self.lease is None or self.lease.tile is not tile or not self.lease.active:
+            return
+        if not self.is_selected(tile):
+            self._selected_room = str(tile.room.get('room_id') or '')
+            self._expanded = False
+        if self.lease is not None and (self.lease.tile is not tile or not self.lease.active):
+            self._stop()
+        if self.lease is None and self.supports_tile(tile):
             self._start(tile)
 
     def toggle_review(self, tile):
@@ -65,15 +97,20 @@ class MemoryReplay(Plugin):
         if lease is None or lease.tile is not tile or not lease.active:
             return
         if self.view is not None:
+            self._expanded = False
             self.go_live()
             self.view = None
             lease.detach_controls()
             return
-        self.view = ReplayControls(self)
-        lease.attach_controls(self.view)
+        self._expanded = True
+        self._open_timeline()
         self._tick()
 
-    def _start(self, tile):
+    def _open_timeline(self):
+        self.view = ReplayControls(self)
+        self.lease.attach_controls(self.view)
+
+    def _start(self, tile, *, quiet=False):
         capture = None
         lease = None
         try:
@@ -81,18 +118,22 @@ class MemoryReplay(Plugin):
             if not executable:
                 raise RuntimeError('找不到 FFmpeg')
             lease = self.context.begin_tile_replay(tile, self._detached)
-            self._stop()
             capture = Capture(self.duration)
             self.lease, self.capture = lease, capture
             lease.play(capture.live_url)
             capture.start(self.context.start_ffmpeg, lease.url, lease.headers)
+            if self._expanded:
+                self._open_timeline()
             self._timer.start()
         except (OSError, RuntimeError, ValueError) as error:
             if lease is not None:
                 lease.close()
             if capture is not None:
                 capture.close()
-            QMessageBox.warning(self.context.window, '内存即时回放', str(error))
+            if quiet:
+                self.context.log(f'无法恢复内存即时回放：{type(error).__name__}')
+            else:
+                QMessageBox.warning(self.context.window, '内存即时回放', str(error))
 
     def _stop(self):
         if self.lease is not None:
@@ -111,6 +152,8 @@ class MemoryReplay(Plugin):
             self._dialog.refresh()
 
     def on_unload(self):
+        self._resume_timer.stop()
+        self._resume_tile = None
         self._stop()
         if self._dialog is not None:
             self._dialog.reject()

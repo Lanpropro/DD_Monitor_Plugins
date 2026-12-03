@@ -133,6 +133,7 @@ class ReplayTests(unittest.TestCase):
         app.processEvents()
 
     def test_live_seek_and_return_with_one_upstream_request(self):
+        from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest
         from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
         from ddm.plugins import PluginContext
@@ -209,6 +210,7 @@ class ReplayTests(unittest.TestCase):
                     self.assertTrue(window.wall_replay.sources)
                     self.assertTrue(window.recorder.start(tile, recording=False))
                 plugin.on_load(context)
+                window.plugins.plugins.append(plugin)
                 self.assertTrue(window.wall_replay.has_replacement)
                 self.assertTrue(window.settings['recording_replay_enabled'])
                 self.assertFalse(window._replay_enabled())
@@ -232,10 +234,30 @@ class ReplayTests(unittest.TestCase):
                 wait(lambda: plugin.view.timeline.maximum() >= 3000, 'closed segments and tile progress')
                 wait(lambda: plugin.view.timeline.isVisible() and plugin.view.timeline.width() > 120,
                      'usable tile slider width while plugin replay is attached')
-                self.assertLess(plugin.view.geometry().bottom(), tile.bottom.layout_top)
+                self.assertIs(plugin.view.parentWidget(), tile.bottom)
+                extension = tile._plugin_controls.widget
+                self.assertLess(plugin.view.geometry().bottom(), extension.mapTo(tile.bottom, QPoint()).y())
                 self.assertTrue(tile._plugin_controls.widget.isVisible())
                 self.assertFalse(any(button.text() == '时长' for button in
                                      plugin.view.findChildren(type(plugin.view.live))))
+                window.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
+                tile._layout_areas()
+                self.assertTrue(tile.bottom.windowed_overlay)
+                tile.set_controls_visible(False)
+                self.assertFalse(tile.bottom.controls_exposed())
+                tile.set_controls_visible(True)
+                self.assertTrue(tile.bottom.controls_exposed())
+                self.assertTrue(plugin.view.isVisible())
+                window.settings.update(windowed_transparent_controls=False)
+                tile.setProperty('fullscreen', True)
+                tile._layout_areas()
+                tile.set_fullscreen_controls_hidden(True)
+                self.assertFalse(tile.bottom.controls_exposed())
+                tile.set_fullscreen_controls_hidden(False)
+                self.assertTrue(tile.bottom.controls_exposed())
+                self.assertTrue(plugin.view.isVisible())
+                tile.setProperty('fullscreen', False)
+                tile._layout_areas()
                 wait(lambda: core.time_pos is not None and core.time_pos > 2.5,
                      'continuous live playback across segment boundaries')
                 parts = capture.buffer.history()[0]
@@ -267,13 +289,34 @@ class ReplayTests(unittest.TestCase):
                 self.assertIs(plugin.capture, capture)
                 self.assertEqual(Source.requests, 2, 'one normal request plus one continuous replay ingest')
                 self.assertIs(player.player, core)
+
+                next_url = url + '?decode-restart'
+                def resolve_after_codec_change(target):
+                    self.assertIs(target, tile)
+                    window._play_on(tile, next_url, profile='web', source_codec='avc')
+                with patch.object(window, 'start_tile', side_effect=resolve_after_codec_change) as restart:
+                    window._set_tile_codecs(tile, {'decode_mode': 'none'})
+                    restart.assert_called_once_with(tile)
+                self.assertIsNone(plugin.capture)
+                self.assertTrue(window.wall_replay.is_selected(tile))
+                window.sidebar.replay_button.click()
+                picker = window.wall_replay.dialog
+                self.assertEqual(picker.selected_rooms(), ('1',))
+                picker.reject()
+                wait(lambda: plugin.capture is not None and plugin.capture is not capture,
+                     'capture resumes after changing decoding settings')
+                restarted = plugin.capture
+                self.assertEqual(capture.buffer.history()[2], 0)
+                self.assertTrue(tile.replay_button.isChecked())
+                self.assertIsNotNone(plugin.view)
+                wait(lambda: core.path == restarted.live_url and bool(core.time_pos), 'new live source displayed')
                 plugin.on_unload()
                 context._clear_wall_replay_replacement()
                 self.assertTrue(window._replay_enabled())
                 self.assertIsNone(player.replay_playback)
                 self.assertIsNone(tile._memory_replay_controls)
-                self.assertEqual(capture.buffer.history()[2], 0)
-                wait(lambda: core.path == url and core.time_pos is not None, 'normal playback restored')
+                self.assertEqual(restarted.buffer.history()[2], 0)
+                wait(lambda: core.path == next_url and core.time_pos is not None, 'normal playback restored')
 
 
 if __name__ == '__main__':
