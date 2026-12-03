@@ -113,7 +113,8 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(normal_duration(None), 0)
         self.assertEqual(estimate(0, 6_000_000), (933, MEDIA_BYTES))
         self.assertEqual(estimate(300, 6_000_000), (300, 225_000_000))
-        self.assertEqual(estimate(3600, 6_000_000)[0], 933)
+        self.assertEqual(estimate(1800, 6_000_000), (1800, 1_350_000_000))
+        self.assertEqual(estimate(3600, 6_000_000), (3600, 2_700_000_000))
         ring = ReplayBuffer(limit=6)
         self.assertTrue(ring.open_part(0))
         ring.describe(0, 0, 2)
@@ -254,6 +255,47 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(replay.lease.seek.call_count, 3)
         self.assertIsNone(replay._pending)
 
+    def test_manual_cache_retains_long_windows_and_restores_auto_budget(self):
+        from ddcut_replay.buffer import ReplayBuffer
+
+        with patch('ddcut_replay.buffer.MEDIA_BYTES', 128 * 1024), \
+                patch('ddcut_replay.buffer.memory_headroom', return_value=4_000_000):
+            for seconds in (1800, 3600):
+                with self.subTest(seconds=seconds):
+                    ring = ReplayBuffer(duration=seconds)
+                    end = seconds + 80
+                    for start in range(0, end, 10):
+                        publish_part(ring, start // 10, 1024, timing=(start, start + 10))
+                    parts, _, size = ring.history()
+                    self.assertEqual(parts[-1][2] - parts[0][1], seconds)
+                    self.assertGreater(size, 128 * 1024)
+                    ring.set_duration(0)
+                    self.assertLessEqual(ring.history()[2], 128 * 1024)
+
+    def test_export_snapshot_survives_eviction_and_capture_close_without_copying_media(self):
+        from io import BytesIO
+        from ddcut_replay.buffer import ReplayBuffer
+
+        ring = ReplayBuffer(limit=8)
+        for index, data in enumerate((b'aaaa', b'bbbb')):
+            self.assertTrue(ring.open_part(index))
+            self.assertTrue(ring.append(index, data))
+            ring.finish_part(index)
+            ring.describe(index, index, index + 1)
+        snapshot = ring.begin_export()
+        try:
+            with self.assertRaises(RuntimeError):
+                ring.begin_export()
+            publish_part(ring, 2, 4, timing=(2, 3))
+            self.assertEqual(ring._export_detached_bytes, 4)
+            ring.close()
+            storage = BytesIO()
+            snapshot.write_to(storage)
+            self.assertEqual(storage.getvalue(), b'aaaabbbb')
+            self.assertEqual(ring._export_detached_bytes, 0)
+        finally:
+            snapshot.close()
+
     def test_settings_display_default_and_manual_estimate(self):
         from types import SimpleNamespace
         from PySide6.QtWidgets import QApplication
@@ -269,6 +311,10 @@ class ReplayTests(unittest.TestCase):
         options.options.setCurrentIndex(options.options.findData(300))
         self.assertIn('525 MB', options.memory.text())
         self.assertIn('05:00', options.detail.text())
+        for seconds, amount, clock in ((1800, '1.65 GB', '30:00'), (3600, '3 GB', '60:00')):
+            options.options.setCurrentIndex(options.options.findData(seconds))
+            self.assertIn(amount, options.memory.text())
+            self.assertIn(clock, options.detail.text())
         dialog.close()
         app.processEvents()
 
@@ -546,6 +592,19 @@ class ReplayTests(unittest.TestCase):
                 wait(lambda: plugin.view.timeline.isVisible() and plugin.view.timeline.width() > 120,
                      'usable tile slider width while plugin replay is attached')
                 self.assertIs(plugin.view.parentWidget(), tile.bottom)
+                self.assertGreater(plugin.view.save.x(), plugin.view.live.x())
+                self.assertTrue(plugin.view.save.isEnabled())
+                destination = Path(window.settings['recording_dir'])
+                window.settings['recording_format'] = 'mp4'
+                with patch.object(context, 'notify', wraps=context.notify) as notice:
+                    plugin.view.save.click()
+                    wait(lambda: not plugin._saving, 'end of replay export')
+                    self.assertTrue(list(destination.glob('*.mp4')), notice.call_args)
+                saved = next(destination.glob('*.mp4'))
+                subprocess.run([str(executable), '-nostdin', '-v', 'error', '-xerror',
+                                '-i', str(saved), '-f', 'null', '-'], check=True, timeout=10)
+                self.assertIs(plugin.capture, capture)
+                self.assertEqual(Source.requests, 1)
                 extension = tile._plugin_controls.widget
                 self.assertLess(plugin.view.geometry().bottom(), extension.mapTo(tile.bottom, QPoint()).y())
                 self.assertTrue(tile._plugin_controls.widget.isVisible())

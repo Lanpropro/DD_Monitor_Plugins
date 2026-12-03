@@ -1,12 +1,13 @@
 """Bounded MPEG-TS segment storage shared by live and replay readers."""
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import islice
 from threading import Condition
 from time import monotonic
 
-from .budget import EVICTION_GRACE_BYTES, MEDIA_BYTES, REPLAY_READ_BYTES
+from .budget import (EVICTION_GRACE_BYTES, EXPORT_OVERLAP_BYTES, MEDIA_BYTES, REPLAY_READ_BYTES,
+                     estimate, memory_headroom)
 
 
 class ReplayReadBusy(Exception):
@@ -21,24 +22,31 @@ class Part:
     start: float = 0
     end: float = 0
     readers: int = 0
+    exporting: bool = False
+    in_ring: bool = True
 
 
 class ReplayBuffer:
     EVICTION_GRACE_SECONDS = 8
 
-    def __init__(self, duration=0, limit=MEDIA_BYTES):
+    def __init__(self, duration=0, limit=None):
         self._condition = Condition()
         self._parts = OrderedDict()
         self._retired = OrderedDict()
         self._duration = duration
-        self._limit = limit
+        self._fixed_limit = limit
+        self._limit = MEDIA_BYTES if limit is None else limit
+        self._check_memory_at = 0
         self._size = 0
         self._retired_bytes = 0
         self._reading_bytes = 0
+        self._exporting = False
+        self._export_detached_bytes = 0
         self._history_open = False
         self._closed = False
         self._ended = False
         self._rate = 0
+        self._refresh_limit(monotonic())
 
     def open_part(self, number):
         with self._condition:
@@ -50,6 +58,9 @@ class ReplayBuffer:
 
     def append(self, number, chunk):
         with self._condition:
+            now = monotonic()
+            if now >= self._check_memory_at and self._duration and self._fixed_limit is None:
+                self._refresh_limit(now)
             part = self._parts.get(number)
             if part is None or part.uploaded or part.size + len(chunk) > self._limit:
                 return False
@@ -84,7 +95,23 @@ class ReplayBuffer:
     def set_duration(self, duration):
         with self._condition:
             self._duration = duration
+            self._refresh_limit(monotonic())
             self._trim()
+
+    def _refresh_limit(self, now):
+        self._check_memory_at = now + 1
+        if self._fixed_limit is not None:
+            self._limit = self._fixed_limit
+        elif self._duration:
+            headroom = memory_headroom()
+            if headroom is None:
+                _, expected = estimate(self._duration, self._rate)
+                self._limit = max(MEDIA_BYTES, expected * 3 // 2)
+            else:
+                # Prefer the requested age until system memory is under pressure.
+                self._limit = max(16_000_000, self._size + headroom)
+        else:
+            self._limit = MEDIA_BYTES
 
     def set_history_open(self, enabled):
         with self._condition:
@@ -99,7 +126,8 @@ class ReplayBuffer:
         now = monotonic()
         while len(self._parts) > 1:
             first = next(iter(self._parts.values()))
-            if self._size <= self._limit:
+            if (self._size <= self._limit
+                    and self._size + self._export_detached_bytes <= self._limit + EXPORT_OVERLAP_BYTES):
                 if not self._duration:
                     break
                 # A later segment's start bounds an older, unindexed segment.
@@ -109,6 +137,9 @@ class ReplayBuffer:
                     break
             number, removed = self._parts.popitem(last=False)
             self._size -= removed.size
+            removed.in_ring = False
+            if removed.exporting:
+                self._export_detached_bytes += removed.size
             if self._history_open and removed.uploaded and removed.end and removed.size <= EVICTION_GRACE_BYTES:
                 self._retired[number] = (now, removed)
                 self._retired_bytes += removed.size
@@ -132,6 +163,20 @@ class ReplayBuffer:
         with self._condition:
             part = self._parts.get(number)
             return part.size if part is not None and part.uploaded else None
+
+    def begin_export(self):
+        """Snapshot complete segments by reference and release each after it is written."""
+        with self._condition:
+            if self._exporting or self._closed:
+                raise RuntimeError('回放缓存不可导出，请稍后重试')
+            parts = deque(part for part in self._parts.values() if part.uploaded and part.end)
+            if not parts:
+                raise RuntimeError('正在缓存，暂时没有可保存的视频')
+            size = sum(part.size for part in parts)
+            for part in parts:
+                part.exporting = True
+            self._exporting = True
+        return ExportSnapshot(self, parts, size)
 
     @contextmanager
     def read_part(self, number):
@@ -206,3 +251,33 @@ class ReplayBuffer:
             self._rate = 0
             self._condition.notify_all()
             return detached
+
+
+class ExportSnapshot:
+    def __init__(self, ring, parts, size):
+        self._ring = ring
+        self._parts = parts
+        self.size = size
+
+    def write_to(self, output):
+        while self._parts:
+            part = self._parts[0]
+            for chunk in part.chunks:
+                output.write(chunk)
+            self._release_first()
+
+    def _release_first(self):
+        part = self._parts.popleft()
+        with self._ring._condition:
+            if not part.in_ring:
+                self._ring._export_detached_bytes -= part.size
+            part.exporting = False
+
+    def close(self):
+        if self._ring is None:
+            return
+        while self._parts:
+            self._release_first()
+        with self._ring._condition:
+            self._ring._exporting = False
+        self._ring = None

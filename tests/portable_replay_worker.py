@@ -4,13 +4,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 import traceback
 
 from PySide6.QtCore import QEventLoop, QTimer, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel
 
 
 def exercise():
@@ -61,6 +63,7 @@ def exercise():
         raise AssertionError(stage)
 
     with ExitStack() as cleanup:
+        recording_dir = Path(cleanup.enter_context(TemporaryDirectory(prefix='ddcut-stock-export-')))
         server = ThreadingHTTPServer(('127.0.0.1', 0), Source)
         Thread(target=server.serve_forever, daemon=True).start()
         cleanup.callback(server.server_close)
@@ -75,7 +78,8 @@ def exercise():
         room = dict(room_id='1', uname='Local replay fixture', live=True, quality=400)
         window = MainWindow([dict(room)], [dict(room)], layout_id='1x1',
                             state={'plugins_enabled': ['ddcut_replay'], 'settings': {
-                                'close_behavior': 'exit', 'auto_update': False, 'recording_replay_enabled': False}})
+                                'close_behavior': 'exit', 'auto_update': False, 'recording_replay_enabled': False,
+                                'recording_dir': str(recording_dir), 'recording_format': 'mp4'}})
         cleanup.callback(window.close)
         window.setAttribute(Qt.WA_ShowWithoutActivating)
         window.setWindowFlag(Qt.WindowDoesNotAcceptFocus, True)
@@ -86,6 +90,21 @@ def exercise():
         plugin = next((item for item in window.plugins.plugins if item.context.name == 'ddcut_replay'), None)
         assert plugin is not None, window.plugins.skipped
         assert plugin._portable is not None and not window._replay_enabled()
+        settings = window._create_settings_dialog()
+        page = settings._recording_settings_page(window.settings)
+        cleanup.callback(settings.deleteLater)
+        cleanup.callback(page.deleteLater)
+        card = page.sections.section('replay')
+        assert card.findChild(QLabel, 'SettingsSectionTitle').text() == '插件即时回放'
+        assert page.replay_scope.isHidden() and page.replay_max_stepper.isHidden()
+        assert page.replay_minutes_stepper.isHidden() and not page.replay_enabled.isHidden()
+        assert page.directory.text() == str(recording_dir)
+        durations = next(control for control in card.findChildren(QComboBox) if control.findData(3600) != -1)
+        for duration in (1800, 3600):
+            durations.setCurrentIndex(durations.findData(duration))
+            assert plugin.duration == duration and plugin.context.setting('duration_seconds') == duration
+            assert any(f'{duration // 60}:00' in label.text() for label in card.findChildren(QLabel))
+        durations.setCurrentIndex(durations.findData(0))
         tile = window.wall.tiles[0]
         tile.set_quality_options([{'qn': 10000, 'desc': '原画'}, {'qn': 400, 'desc': '蓝光'}])
         url = f'http://127.0.0.1:{server.server_port}{fixture}'
@@ -134,9 +153,17 @@ def exercise():
         assert plugin.lease.paused and not player.paused
         previous = core.time_pos
         cache = plugin.capture
+        assert plugin.view.save.x() > plugin.view.live.x() and plugin.view.save.isEnabled()
+        plugin.view.save.click()
         window._exit_fullscreen()
         assert plugin.capture is None and cache.buffer.history() == ((), 0, 0)
         wait(lambda: cache.ended and (core.time_pos or 0) > previous + .1, 'capture stopped and live advances')
+        saved = wait(lambda: list(recording_dir.glob('*.mp4')), 'MP4 save finishes after fullscreen exit')
+        assert len(saved) == 1
+        subprocess.run([str(program / 'ffmpeg.exe'), '-nostdin', '-v', 'error', '-xerror',
+                        '-i', str(saved[0]), '-f', 'null', '-'], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
+                       check=True, timeout=12)
         assert not player._replay_muted
         assert_source()
         assert_frame()
@@ -151,7 +178,8 @@ def exercise():
         assert_frame()
         return {'host': str(program), 'requests': len(calls), 'fixed_quality': tile.quality,
                 'same_play_session': player.play_session == session, 'hardware_decoder': core.hwdec_current,
-                'frames': frames, 'installed_via_zip': True, 'settings_and_history': 'passed'}
+                'frames': frames, 'installed_via_zip': True, 'settings_and_history': 'passed',
+                'manual_settings_minutes': [30, 60], 'saved_mp4_decoded': True}
 
 
 def run():

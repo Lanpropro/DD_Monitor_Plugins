@@ -1,9 +1,11 @@
 """Single-tile memory replay without replacing the live player's input."""
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Thread
 import time
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QLabel, QMessageBox
 from ddm.plugins import Plugin
 
 if not __package__:
@@ -14,6 +16,12 @@ if not __package__:
 from .budget import normal_duration
 from .capture import Capture
 from .controls import DurationDialog, DurationOptions, ReplayControls
+from .export import export_snapshot
+
+
+class ReplaySettingsSignals(QObject):
+    estimate_changed = Signal()
+    duration_changed = Signal(int)
 
 
 class MemoryReplay(Plugin):
@@ -38,6 +46,12 @@ class MemoryReplay(Plugin):
         self._history_url = ''
         self._next_seek = 0
         self._pending_since = 0
+        self._settings_signals = ReplaySettingsSignals()
+        self._export_results = SimpleQueue()
+        self._saving = False
+        self._export_timer = QTimer()
+        self._export_timer.setInterval(120)
+        self._export_timer.timeout.connect(self._poll_export)
         self._timer = QTimer()
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._tick)
@@ -98,7 +112,33 @@ class MemoryReplay(Plugin):
         return []
 
     def duration_options(self, parent):
-        return DurationOptions(self, parent)
+        options = DurationOptions(self, parent)
+        self._settings_signals.estimate_changed.connect(options.refresh)
+        return options
+
+    def recording_settings_view(self, page, controls):
+        """Replace only the replay card in the host's recording settings page."""
+        card = page.sections.section('replay')
+        card.findChild(QLabel, 'SettingsSectionTitle').setText('插件即时回放')
+        grid = card.grid
+        switch = controls['replay_enabled']
+        while grid.count():
+            item = grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None and widget is not switch:
+                widget.hide()
+        switch.setEnabled(True)
+        switch.setToolTip('关闭后仅在全屏缓存，退出全屏自动清空。')
+        page._field(grid, 0, '窗口模式启用即时回放', switch)
+        options = self.duration_options(card)
+        self._settings_signals.duration_changed.connect(options.sync_duration)
+        options.options.currentIndexChanged.connect(lambda _index: self.apply_options(options))
+        grid.addWidget(options, 1, 0, 1, 3)
+        hint = QLabel('关闭后仅在全屏缓存。回放文件保存到上方的录像目录。', card,
+                      objectName='SettingsHint', wordWrap=True)
+        grid.addWidget(hint, 2, 0, 1, 3)
+        page.sections.refresh_section('replay')
+        return None
 
     def apply_options(self, options):
         self.set_duration(options.duration())
@@ -172,11 +212,11 @@ class MemoryReplay(Plugin):
         self.rate = 0
         if capture is not None:
             capture.close()
-        if self._dialog is not None:
-            self._dialog.refresh()
+        self._settings_signals.estimate_changed.emit()
 
     def on_unload(self):
         self._resume_timer.stop()
+        self._export_timer.stop()
         self._resume_tile = None
         self._stop()
         if self._dialog is not None:
@@ -191,6 +231,7 @@ class MemoryReplay(Plugin):
             self._dialog.activateWindow()
             return
         dialog = self._dialog = DurationDialog(self, self.context.window)
+        self._settings_signals.estimate_changed.connect(dialog.duration_options.refresh)
         dialog.finished.connect(self._close_settings)
         dialog.show()
 
@@ -207,6 +248,56 @@ class MemoryReplay(Plugin):
         self.context.set_setting('duration_seconds', self.duration)
         if self.capture is not None:
             self.capture.buffer.set_duration(self.duration)
+        self._settings_signals.duration_changed.emit(duration)
+
+    def save_replay(self):
+        if self._saving or self.capture is None or self.lease is None:
+            return
+        context, room = self.context, dict(self.lease.tile.room)
+        settings = context.window.settings
+        directory = str(settings.get('recording_dir') or '').strip()
+        name = str(room.get('uname') or room.get('room_id') or '直播')
+        if not directory:
+            context.notify('请先在「录制与即时回放」中设置录像保存目录', rooms=(room,), kind='warning')
+            return
+        try:
+            threshold = max(0, int(settings.get('recording_min_free_mb', 2048))) * 1024 ** 2
+            snapshot = self.capture.buffer.begin_export()
+        except (RuntimeError, TypeError, ValueError) as error:
+            context.notify(str(error), rooms=(room,), kind='warning')
+            return
+        self._saving = True
+        if self.view is not None:
+            self.view.set_save_state(True)
+        format = settings.get('recording_format', 'mp4')
+        results = self._export_results
+
+        def save():
+            try:
+                path = export_snapshot(snapshot, context.start_ffmpeg, directory, name, format, threshold)
+            except (OSError, RuntimeError, ValueError) as error:
+                results.put((room, None, str(error)))
+            else:
+                results.put((room, path, ''))
+
+        try:
+            Thread(target=save, name='ddcut-export', daemon=True).start()
+        except RuntimeError as error:
+            snapshot.close()
+            results.put((room, None, str(error)))
+        self._export_timer.start()
+
+    def _poll_export(self):
+        try:
+            room, path, error = self._export_results.get_nowait()
+        except Empty:
+            return
+        self._export_timer.stop()
+        self._saving = False
+        if self.view is not None:
+            self.view.set_save_state(False)
+        message = f'即时回放已保存：{path.name}' if path is not None else f'即时回放保存失败：{error}'
+        self.context.notify(message, rooms=(room,), kind='info' if path is not None else 'warning')
 
     def drag(self, milliseconds):
         self._schedule(milliseconds / 1000, False)
@@ -269,8 +360,7 @@ class MemoryReplay(Plugin):
         parts, rate, _ = self.capture.buffer.history()
         if rate and (not self.rate or abs(self.rate - rate) >= self.rate * .10):
             self.rate = rate
-            if self._dialog is not None:
-                self._dialog.refresh()
+            self._settings_signals.estimate_changed.emit()
         if not parts or self.view is None:
             return
         now = time.monotonic()
@@ -293,7 +383,7 @@ class MemoryReplay(Plugin):
                             self.go_live()
             if self.view is not None:
                 self.view.update_window(round(parts[0][1] * 1000), round(end * 1000),
-                                        round(position * 1000), self._window is not None)
+                                        round(position * 1000), self._window is not None, saving=self._saving)
         except (OSError, RuntimeError, ValueError):
             if self.lease is not None:
                 self.lease.notice('内存回放连接已中断，正在恢复直播')

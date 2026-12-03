@@ -29,23 +29,37 @@ class ReplayControls(QWidget):
         self.live.setMinimumWidth(58)
         self.live.setAccessibleName('回到直播最新位置')
         self.live.setDisabled(True)
+        self.save = QPushButton('保存', self)
+        self.save.setObjectName('TileCtrl')
+        self.save.setMinimumWidth(56)
+        self.save.setToolTip('把已缓存的回放保存到录像目录')
+        self.save.setDisabled(True)
         bar.addWidget(self.timeline, 1)
         bar.addWidget(self.time)
         bar.addWidget(self.live)
+        bar.addWidget(self.save)
         self.timeline.sliderMoved.connect(plugin.drag)
         self.timeline.sliderReleased.connect(lambda: plugin.seek(self.timeline.sliderPosition()))
         self.timeline.valueChanged.connect(self._keyboard_seek)
         self._seek = plugin.seek
         self.live.clicked.connect(plugin.go_live)
+        self.save.clicked.connect(plugin.save_replay)
 
     def _keyboard_seek(self, value):
         if not self.timeline.isSliderDown():
             self._seek(value)
 
-    def update_window(self, start, end, position, history):
+    def set_save_state(self, saving):
+        text = '保存中…' if saving else '保存'
+        if self.save.text() != text:
+            self.save.setText(text)
+        self.save.setEnabled(not saving and self.timeline.isEnabled())
+
+    def update_window(self, start, end, position, history, *, saving=False):
         slider = self.timeline
         self.live.setEnabled(history)
         slider.setEnabled(end > start)
+        self.set_save_state(saving)
         if slider.isSliderDown():
             delay = max(0, end - slider.sliderPosition())
         else:
@@ -88,16 +102,22 @@ class DurationOptions(QWidget):
     def duration(self):
         return self.options.currentData()
 
+    def sync_duration(self, duration):
+        with QSignalBlocker(self.options):
+            self.options.setCurrentIndex(self.options.findData(duration))
+        self.refresh()
+
     def refresh(self):
         duration = self.duration()
         bitrate = self.plugin.rate
         seconds, media = estimate(duration, bitrate)
         total = (media + RESERVE_BYTES) // 1_000_000
-        total_text = '1 GB' if total == 1000 else f'{total} MB'
+        total_text = (f'{total / 1000:.2f}'.rstrip('0').rstrip('.') + ' GB'
+                      if total >= 1000 else f'{total} MB')
         self.memory.setText(f'预计约 {total_text}')
         rate_text = f'当前码率约 {bitrate / 1_000_000:.1f} Mbit/s' if bitrate else '暂按 6 Mbit/s 估算'
-        self.detail.setText(f'{rate_text}，约可回看 {clock(seconds)}。'
-                            f'媒体缓存约 {media // 1_000_000} MB，其余为播放和临时缓冲预留。')
+        limit = '内存不足时会缩短实际回放。' if duration else ''
+        self.detail.setText(f'{rate_text}，约可回看 {clock(seconds)}。{limit}')
 
 
 class DurationDialog(QDialog):
