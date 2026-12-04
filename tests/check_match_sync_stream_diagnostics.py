@@ -293,7 +293,7 @@ def check(app, host, diagnostic, media, video):
     decoder.platform = None
     decoder.acquisition.begin(0)
     history = SimpleNamespace(lock=threading.RLock(), origin=None, append_packet=Mock(), append=Mock(),
-                              audio=SimpleNamespace(append_at=Mock()))
+                              audio=SimpleNamespace(append_at=Mock()), analysis_seconds=60)
     history.set_origin = lambda value: setattr(history, 'origin', value)
     decoder.history = history
     audio = SimpleNamespace(pts=0, time_base=1., planes=[b'\0' * 4], samples=1)
