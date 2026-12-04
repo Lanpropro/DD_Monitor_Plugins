@@ -984,7 +984,7 @@
       "file": "RELEASE-f1-play-v1.0.md",
       "status": "prepared",
       "source_kind": "repository_candidate",
-      "base_commit": "b8cc970b24bb1eae729a56fc3df028ad3aad64d6",
+      "base_commit": "7241ee1862d7fe881d06f80e492e9593f4bcee59",
       "last_edit_verified": false,
       "sha256": "0fe9f15f3ca5ca2ba9965754357426c86e600acc823c4161c11b19d4a8dfdcb6",
       "prerelease": true
