@@ -23,7 +23,7 @@
 | B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) |
 | IPTV Play | [m3u_live](m3u_live.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | 企鹅体育 | [qie_live](qie_live.md) | [qie-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
-| 腾讯视频直播 | [腾讯视频直播](tencent_video_live.md) | 待发布 |
+| 腾讯视频直播 | [腾讯视频直播](tencent_video_live.md) | [1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.0) · [1.1 发布说明草稿](../releases/RELEASE-tencent-video-live-v1.1.md) |
 
 六个独立平台的兼容与回滚见[平台独立包迁移](../development/platform-packages.md)。
 

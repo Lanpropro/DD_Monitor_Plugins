@@ -24,7 +24,7 @@
 | <img src="plugins/youtube_live/icon.png" alt="" width="20" height="20"> [YouTube直播](plugins/youtube_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | <img src="plugins/chzzk_live/icon.png" alt="" width="20" height="20"> [CHZZK直播](plugins/chzzk_live/README.md) | 公开直播播放、画质选择、弹幕观看 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
 | <img src="plugins/qie_live/icon.png" alt="" width="20" height="20"> [企鹅体育](plugins/qie_live/README.md) | 公开直播播放、固定 720p、只读弹幕 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
-| <img src="plugins/tencent_video_live/icon.png" alt="" width="20" height="20"> [腾讯视频直播](plugins/tencent_video_live/README.md) | 公开直播播放、自动画质、赛前导入 | [@Lanpropro](https://github.com/Lanpropro) | [待发布](docs/releases/RELEASE-tencent-video-live-v1.0.md) |
+| <img src="plugins/tencent_video_live/icon.png" alt="" width="20" height="20"> [腾讯视频直播](plugins/tencent_video_live/README.md) | 公开直播播放、画质选择、赛前导入 | [@Lanpropro](https://github.com/Lanpropro) | [待发布](docs/releases/RELEASE-tencent-video-live-v1.1.md) |
 
 <details>
 <summary>旧版组合包与迁移</summary>
@@ -90,7 +90,7 @@
 | 实时翻译 | `live_translate` | 1.1 |
 | IPTV Play | `m3u_live` | 1.1 |
 | 企鹅体育 | `qie_live` | 1.0 |
-| 腾讯视频直播（待发布） | `tencent_video_live` | 1.0 |
+| 腾讯视频直播（待发布） | `tencent_video_live` | 1.1 |
 | 国内直播平台（组合包） | `domestic_live` | 2.0 |
 | 海外直播平台（组合包） | `global_live` | 1.2 |
 
