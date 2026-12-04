@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "qie-live-v1.1",
+      "file": "RELEASE-qie-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "b5a4240b7a85ca6845fccc0dc28325c35ac49be7",
+      "last_edit_verified": false,
+      "sha256": "7b881f80dcf6ffd36fdd6b05b2495330f52132c470b5e1ae126bc1cd91553b89"
+    },
+    {
       "tag": "tencent-video-live-v1.1",
       "file": "RELEASE-tencent-video-live-v1.1.md",
       "status": "online",
