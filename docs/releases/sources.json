@@ -1006,6 +1006,24 @@
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/f1-play-v1.0/f1_play-1.0.zip"
         }
       ]
+    },
+    {
+      "tag": "match-sync-v2.2.1",
+      "file": "RELEASE-match-sync-v2.2.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "6be82c91a76dea0746fe37de35ec2533f9620f73",
+      "last_edit_verified": false,
+      "sha256": "ab05a1151d8e97484ed9f60cbe0bb4eeec88739cb6bd1baf62574d0cc07eb706"
+    },
+    {
+      "tag": "m3u-live-v1.2",
+      "file": "RELEASE-m3u-live-v1.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "60773809231b21e4b389c739063de87abeb3e683",
+      "last_edit_verified": false,
+      "sha256": "48892dce61a0990bb72822076a87dbac7ce0e8b37e31909b2e4af5158f962856"
     }
   ],
   "tags_without_recoverable_body": [
