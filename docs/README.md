@@ -45,6 +45,7 @@
 | 国内直播平台（虎牙 / 斗鱼 / 抖音） | 2.0 | [README](../plugins/domestic_live/README.md) |
 | 海外直播平台（Twitch / YouTube） | 1.2 | [README](../plugins/global_live/README.md) |
 | 比赛二路同步 | 2.2 | [README](../plugins/match_sync/README.md) |
+| F1 Play Preview | 1.0 | [README](../plugins/f1_play/README.md) |
 | B站直播互动 | 1.1 | [README](../plugins/bili_live/README.md) |
 | 网络代理 | 1.0 | [README](../plugins/proxy_control/README.md) |
 | 实时翻译 | 1.1 | [README](../plugins/live_translate/README.md) |
