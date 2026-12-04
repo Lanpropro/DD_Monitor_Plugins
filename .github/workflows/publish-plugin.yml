@@ -55,3 +55,14 @@ jobs:
           PY
       - name: Publish only after verification
         run: gh release edit "$RELEASE_TAG" --draft=false
+      - name: Report required release closeout
+        run: |
+          {
+            printf '## %s %s 发布收尾\n\n' "$PLUGIN_ID" "$RELEASE_TAG"
+            printf '[完整发布收尾步骤](%s/%s/blob/main/CONTRIBUTING.md#发布收尾)\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
+            printf '%s\n' \
+              '- [ ] 回下载公开 ZIP，核对官网和正式本体插件商店均可下载新版。' \
+              '- [ ] 同步已核验的正式 ZIP 到宿主 results/plugins/，确认只保留该 ID 最新版。' \
+              '- [ ] 归档同一插件被替代版本的最终正文和附件，校验 SHA-256 并提交归档。' \
+              '- [ ] 归档合入后删除旧 Release，保留 Git 标签，复核新版仍可下载。'
+          } >> "$GITHUB_STEP_SUMMARY"

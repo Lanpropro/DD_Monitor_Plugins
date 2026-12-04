@@ -79,9 +79,9 @@ python tests/check_release_upgrade.py --host ../DD_Monitor_CE
 5. 完成源码审查和人工验收，将实际发布源码集成到 `develop`、`main` 后创建独立插件标签；具体要求见[新版本发布门槛](../../CONTRIBUTING.md#新版本发布门槛)；
 6. 正式包由 `tools/verify_plugin_release.py` 读取标签 Git 对象生成并核验（使用其 `--build` 选项）；已有包使用同一检查器核验，文件须与标签源码逐字节一致；
 7. 创建草稿 Release，上传已核验 ZIP 和说明；手动运行 [Verify and publish plugin draft](../../.github/workflows/publish-plugin.yml) 重新检查实际附件，成功后才公开；失败保持草稿；
-8. 发布后核对附件和输出摘要，再同步网站数据。网站只使用已发布附件的版本、地址和 SHA-256，不用本机重新打包的哈希替代公开附件。
+8. 按[发布收尾](../../CONTRIBUTING.md#发布收尾)核验正式包、官网和商店下载，同步宿主 `results/plugins/`。归档同一插件被替代版本的最终正文与附件后，删除旧 Release，保留 Git 标签。
 
-同一 Release 不混放不同插件的 ZIP；插件版本独立，不为每次微调递增版本号。确认新 Release 的 ZIP、清单、正文与网站下载指向一致后，归档被替代版本的最终正文和来源信息，再移除该插件的旧 Release；每个插件 ID 的 GitHub Releases 只保留最新正式版，历史标签与仓库文档保留。
+同一 Release 不混放不同插件的 ZIP。版本按插件独立维护。
 
 ## 6. 文档动作
 
