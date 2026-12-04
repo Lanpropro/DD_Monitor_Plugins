@@ -15,7 +15,7 @@
 - [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
-- [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
+- [腾讯视频直播 1.1](RELEASE-tencent-video-live-v1.1.md) · 修复广告结束后的直播交接，支持官网画质选择，配套开发版可登录账号。
 
 - [0.8 热修复 1 与 B站稍后再看 1.0 联发记录](DRAFT-bili-watchlater-v1.0.md)
 
@@ -23,6 +23,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.0) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |

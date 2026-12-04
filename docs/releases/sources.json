@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "tencent-video-live-v1.1",
+      "file": "RELEASE-tencent-video-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "cad093e2dc4c655734ec6b89936b75fb7ff67dde",
+      "last_edit_verified": false,
+      "sha256": "9241e2eb1aa39728c7259f78964024306cd1925209a6e2996ac40b3b5b508e9a"
+    },
+    {
       "tag": "match-sync-v2.2",
       "file": "RELEASE-match-sync-v2.2.md",
       "status": "online",
