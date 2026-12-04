@@ -457,6 +457,18 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertIn('tools/verify_plugin_release.py', workflow)
         self.assertLess(workflow.index('tools/verify_plugin_release.py'), workflow.index('--draft=false'))
 
+    def test_publication_workflow_reports_required_closeout(self):
+        workflow = (ROOT / '.github/workflows/publish-plugin.yml').read_text(encoding='utf-8')
+        publish, closeout = workflow.split('      - name: Report required release closeout\n', 1)
+        self.assertIn('--draft=false', publish)
+        self.assertIn('GITHUB_STEP_SUMMARY', closeout)
+        self.assertIn('CONTRIBUTING.md#发布收尾', closeout)
+        guide = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
+        steps = guide.split('### 发布收尾\n', 1)[1].split('此门槛适用于后续新发布。', 1)[0]
+        for required in ('官网', '插件商店', 'results/plugins/', 'SHA-256', '全部上传附件', '保留 Git 标签'):
+            self.assertIn(required, steps)
+        self.assertLess(steps.index('归档被替代的旧版'), steps.index('删除旧 Release 并核验'))
+
     def test_global_readme_names_current_host_playback_and_test_root(self):
         guide = (ROOT / 'plugins/global_live/README.md').read_text(encoding='utf-8')
         self.assertIn('libmpv', guide)
