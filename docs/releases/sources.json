@@ -1081,7 +1081,7 @@
       "file": "RELEASE-match-sync-v2.2.1.md",
       "status": "prepared",
       "source_kind": "repository_candidate",
-      "base_commit": "6be82c91a76dea0746fe37de35ec2533f9620f73",
+      "base_commit": "2312176bf92ee23af3f5bdf8f14968c42fc3a681",
       "last_edit_verified": false,
       "sha256": "ab05a1151d8e97484ed9f60cbe0bb4eeec88739cb6bd1baf62574d0cc07eb706"
     },
