@@ -1,4 +1,4 @@
-"""Resolve the 720p HLS source published in the official public mobile room."""
+"""Resolve the HLS source published in the official public mobile room."""
 import json
 import re
 from io import BytesIO
@@ -156,7 +156,7 @@ class HlsReader:
         self._lock = Lock()
         self._buffer = bytearray()
         if not media.streams.video:
-            raise QieError('企鹅体育未返回可确认的 720p 视频')
+            raise QieError('企鹅体育未返回可解码的直播视频')
         video = media.streams.video[0]
         streams = [video, *media.streams.audio[:1]]
         packets = media.demux(streams)
@@ -168,14 +168,13 @@ class HlsReader:
                 raise QieError('企鹅体育取流已取消')
             remaining -= packet.size
             if remaining < 0 or monotonic() >= deadline:
-                raise QieError('未能在探测限额内确认企鹅体育 720p 画质')
+                raise QieError('未能在探测限额内解码企鹅体育直播视频')
             prefix.append(packet)
             if packet.stream == video and (frames := packet.decode()):
-                if (frames[0].width, frames[0].height) != (1280, 720):
-                    raise QieError('企鹅体育当前源未提供 1280×720 视频')
+                self.quality = frames[0].height
                 break
         else:
-            raise QieError('企鹅体育未返回可确认的 720p 视频')
+            raise QieError('企鹅体育未返回可解码的直播视频')
         self._packets = chain(prefix, packets)
         self._output = av.open(self, 'w', format='mpegts', buffer_size=4096,
                                options={'flush_packets': '1'})
@@ -232,7 +231,7 @@ class HlsReader:
             self._lock.release()
 
 
-def open_mobile_720p(number, cancelled, check_access):
+def open_mobile_hls(number, cancelled, check_access):
     if cancelled():
         raise QieError('企鹅体育取流已取消')
     playlist = LivePlaylist(number, cancelled, check_access)
@@ -251,7 +250,7 @@ def open_mobile_720p(number, cancelled, check_access):
         media = None
         return reader
     except (requests.RequestException, av.error.FFmpegError, OSError) as error:
-        raise QieError('企鹅体育 HLS 连接或 720p 视频探测失败') from error
+        raise QieError('企鹅体育 HLS 连接或视频探测失败') from error
     finally:
         if media is not None:
             media.close()
