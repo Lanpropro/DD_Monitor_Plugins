@@ -982,12 +982,30 @@
       "tag": "f1-play-v1.0",
       "title": "F1 Play 1.0 Preview",
       "file": "RELEASE-f1-play-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "7241ee1862d7fe881d06f80e492e9593f4bcee59",
-      "last_edit_verified": false,
+      "last_edit_verified": true,
       "sha256": "0fe9f15f3ca5ca2ba9965754357426c86e600acc823c4161c11b19d4a8dfdcb6",
-      "prerelease": true
+      "prerelease": true,
+      "release_id": 469291129,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0",
+      "raw_body_sha256": "cf8b1d62fef75aec4d9969aaa4b55c10d55c795986746cbaeef43c31d33f78b1",
+      "release_name": "F1 Play 1.0 Preview",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-04T14:41:47Z",
+      "release_published_at": "2026-12-04T14:44:44Z",
+      "release_updated_at": "2026-12-04T14:44:44Z",
+      "source_commit": "7241ee1862d7fe881d06f80e492e9593f4bcee59",
+      "assets": [
+        {
+          "id": 832577960,
+          "name": "f1_play-1.0.zip",
+          "size": 96515,
+          "sha256": "265f0111a431798f0db196c7eae78f6b2ba69d3f993c15220afa2a011f998c87",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/f1-play-v1.0/f1_play-1.0.zip"
+        }
+      ]
     }
   ],
   "tags_without_recoverable_body": [
