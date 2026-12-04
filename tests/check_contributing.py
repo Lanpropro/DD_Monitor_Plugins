@@ -12,6 +12,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_qie_and_tencent_archives_preserve_the_published_replacements(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        releases = {entry['tag']: entry for entry in entries}
+        index = (directory / 'README.md').read_text(encoding='utf-8')
+        online, archived = index.split('## 替代版本的核验归档', 1)
+        for plugin_id in ('qie_live', 'tencent_video_live'):
+            with self.subTest(plugin=plugin_id):
+                tag = plugin_id.replace('_', '-')
+                old = releases[f'{tag}-v1.0']
+                new = releases[f'{tag}-v1.1']
+                self.assertEqual(old['status'], 'archived_verified')
+                self.assertEqual(old['superseded_by'], new['tag'])
+                self.assertEqual(new['status'], 'online')
+                self.assertEqual([asset['name'] for asset in old['assets']], [f'{plugin_id}-1.0.zip'])
+                self.assertNotIn(old['file'], online)
+                row, = [line for line in archived.splitlines() if f'/tree/{old["tag"]})' in line]
+                self.assertIn(f']({old["file"]})', row)
+                self.assertIn(f']({new["file"]})', row)
+
     def test_live_translate_1_0_archive_preserves_source_and_replacement(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']

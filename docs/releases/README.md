@@ -23,7 +23,6 @@
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
 | 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
-| 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.0) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
@@ -33,7 +32,6 @@
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 网络代理 | [1.0](RELEASE-proxy-control-v1.0.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
 | 企鹅体育 | [1.1](RELEASE-qie-live-v1.1.md) | [qie-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
-| 企鹅体育 | [1.0](RELEASE-qie-live-v1.0.md) | [qie-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
 
 
 ## 替代版本的核验归档
@@ -44,6 +42,8 @@
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/tencent-video-live-v1.0) | [1.1](RELEASE-tencent-video-live-v1.1.md) |
+| 企鹅体育 | [1.0](RELEASE-qie-live-v1.0.md) | [qie-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/qie-live-v1.0) | [1.1](RELEASE-qie-live-v1.1.md) |
 | IPTV Play | [1.0](RELEASE-m3u-live-v1.0.md) | [m3u-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.0) | [1.1](RELEASE-m3u-live-v1.1.md) |
 | 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/live-translate-v1.0) | [1.1](RELEASE-live-translate-v1.1.md) |
 | B站稍后再看 | [1.1](RELEASE-bili-watchlater-v1.1.md) | [bili-watchlater-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.1) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
