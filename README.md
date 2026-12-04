@@ -85,7 +85,7 @@
 | YouTube直播 | `youtube_live` | 1.1 |
 | CHZZK直播 | `chzzk_live` | 1.0 |
 | 比赛二路同步 | `match_sync` | 2.2 |
-| F1 Play | `f1_play` | 1.0 Preview |
+| F1 Play（Preview） | `f1_play` | 1.0 |
 | B站直播互动 | `bili_live` | 1.1 |
 | B站稍后再看 | `bili_watchlater` | 1.2 |
 | 网络代理 | `proxy_control` | 1.0 |
