@@ -5,6 +5,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from inspect import signature
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt
@@ -22,6 +23,7 @@ from .media_signals import Events
 from .chat_clients import PlatformChat, Chat
 
 FRAME_TIMEOUT = 8.0
+QIE_READER_TIMEOUT = 40  # Public HLS readers can deliver 25-second segments in bursts.
 
 
 def crop_pixels(crop, image_width, image_height):
@@ -106,12 +108,12 @@ def frame_sample(frame, timestamp, crop, size, timings=None, conversions=None):
 
 
 def decode_command(executable: str, url: str, headers: dict, port: int, quality: int = 250,
-                   *, hls_retry=False, platform_kind="") -> list[str]:
+                   *, hls_retry=False, platform_kind="", reader_timeout=None) -> list[str]:
     inputs = recording.input_args(url, headers)
     if url.lower().startswith(("http://", "https://")):
         # Let the outer retry resolve a fresh address instead of looping on a broken CDN.
-        inputs = inputs[:-2] + ["-reconnect", "0", "-rw_timeout",
-                               "30000000" if hls_retry else "6000000"] + inputs[-2:]
+        timeout = reader_timeout or (30 if hls_retry else 6)
+        inputs = inputs[:-2] + ["-reconnect", "0", "-rw_timeout", str(timeout * 1_000_000)] + inputs[-2:]
         if hls_retry:
             inputs = inputs[:-2] + ["-http_persistent", "0", "-http_multiple", "1",
                                    "-seg_max_retry", "3"] + inputs[-2:]
@@ -154,7 +156,7 @@ class Decoder:
         self.crop = (0.0, 0.0, 1.0, 1.0)
         self.crop_generation = 0
         self.analysis_size = (640, 360)
-        self.region_frames = deque(maxlen=600) if self.seed.get('decorated_alignment') else None
+        self.region_frames = deque(maxlen=self.history.analysis_seconds * 10) if self.seed.get('decorated_alignment') else None
         self.cancelled = threading.Event()
         self.process = None
         self.thread = None
@@ -162,7 +164,11 @@ class Decoder:
 
     def _history(self):
         seconds, byte_limit = cache_limits(self.seed.get('replay_seconds', REPLAY_SECONDS))
-        return VideoHistory(seconds=seconds, byte_limit=byte_limit, disk_cache=True)
+        search = self.seed.get('alignment_search_seconds', 55)
+        # Keep a verification window at the far end of the extended search.
+        analysis_seconds = search + 30 if search > 55 else 60
+        return VideoHistory(seconds=seconds, byte_limit=byte_limit, disk_cache=True,
+                            analysis_seconds=analysis_seconds)
 
     def cache_video_rate(self, now):
         if self.last_frame_received and now - self.last_frame_received < FRAME_TIMEOUT:
@@ -190,7 +196,7 @@ class Decoder:
     def set_decorated_alignment(self, enabled):
         with self.lock:
             if enabled and self.region_frames is None:
-                self.region_frames = deque(maxlen=600)
+                self.region_frames = deque(maxlen=self.history.analysis_seconds * 10)
             elif not enabled:
                 self.region_frames = None
 
@@ -278,8 +284,9 @@ class Decoder:
             self.acquisition.quality(requested=self.seed['quality'])
             self.seed.pop("url", None)
             self.events.information.emit({"requested_quality": self.seed["quality"], "quality_options": options})
-        # Douyu URLs can be single-consumer and YouTube relays may still belong to the wall.
-        reuse_seed = self.platform is None or self.platform.kind not in ('douyu', 'youtube')
+        # Some wall sources are single-consumer. A Tencent URL alone also lacks
+        # the guest player's available tiers and confirmed resolution.
+        reuse_seed = self.platform is None or self.platform.kind not in ('douyu', 'youtube', 'qie', 'tencent_video')
         if attempt == 0 and self.seed.get("url") and reuse_seed:
             self.acquisition.mark('seed_address')
             self.source_url = self.seed["url"]
@@ -288,7 +295,7 @@ class Decoder:
                                           "title": self.seed.get("title") or ""})
             return self.seed["url"], dict(self.seed.get("headers") or {})
         if self.platform is not None:
-            refresh_tiers = self.platform.kind in ('douyu', 'huya')
+            refresh_tiers = self.platform.kind in ('douyu', 'huya', 'tencent_video')
             self.acquisition.phase('room_info')
             info = self.platform.room_info(self.room_id)
             self.acquisition.mark('room_info_ready')
@@ -297,14 +304,31 @@ class Decoder:
             if info:
                 self.events.information.emit(info.as_dict())
             self.acquisition.phase('play_url')
+            callbacks = {}
+            owner = self.seed.get('playback_session')
+            if owner:
+                callbacks['playback_session'] = owner
+            if self.platform.kind == 'tencent_video':
+                parameters = signature(self.platform.play_url).parameters
+                if 'cancelled' in parameters:
+                    callbacks['cancelled'] = self.cancelled.is_set
+                if 'on_ad_wait' in parameters:
+                    callbacks['on_ad_wait'] = lambda active: self.events.information.emit({'ad_waiting': active})
+                    if 'on_ad_remaining' in parameters:
+                        callbacks['on_ad_remaining'] = lambda seconds: self.events.information.emit({'ad_remaining': seconds})
+                    if 'on_ad_media' in parameters:
+                        callbacks['on_ad_media'] = lambda source: self.events.information.emit({'ad_media': source})
             try:
-                result = self._available_url(lambda quality: self.platform.play_url(self.room_id, quality), options)
+                result = self._available_url(lambda quality: self.platform.play_url(self.room_id, quality, **callbacks), options)
             except bili.Cancelled:
                 raise
             except Exception:
                 if refresh_tiers and not self.cancelled.is_set():
                     self.events.information.emit({"quality_options": self._play_quality_options(options)})
                 raise
+            finally:
+                if 'on_ad_wait' in callbacks:
+                    self.events.information.emit({'ad_waiting': False})
             self.acquisition.mark('play_url_ready')
             if self.cancelled.is_set():
                 raise bili.Cancelled()
@@ -358,8 +382,8 @@ class Decoder:
                 result = fetch(quality)
             except bili.Cancelled:
                 raise
-            except Exception:
-                if index == len(qualities) - 1:
+            except Exception as error:
+                if index == len(qualities) - 1 or getattr(error, 'live_ended', False):
                     raise
                 self.acquisition.mark('quality_fallback')
                 self.events.state.emit('当前档位取流失败，正在尝试下一档画质…')
@@ -406,10 +430,16 @@ class Decoder:
                 outcome = 'cancelled' if self.cancelled.is_set() else 'error'
                 kind = self.acquisition.error(error)
                 if outcome == 'error':
+                    if getattr(error, 'live_ended', False):
+                        outcome, retry_delay = 'live_ended', None
+                        self._report_playback_issue(str(error))
+                        return
                     if kind == 'LoginRequiredError':
                         self._report_playback_issue("当前清晰度需要有效登录。\n请检查平台登录状态，或切换清晰度。")
                     elif resolving:
-                        self._report_playback_issue("未取得当前清晰度的播放地址，正在重试。\n也可以切换清晰度。")
+                        message = getattr(error, 'user_message', None) if self.platform is not None else None
+                        detail = message.strip()[:600] if isinstance(message, str) else ''
+                        self._report_playback_issue(detail or "未取得当前清晰度的播放地址，正在重试。\n也可以切换清晰度。")
                     else:
                         self._report_playback_issue("直播流连接或解码失败，正在重试。")
             finally:
@@ -423,6 +453,7 @@ class Decoder:
         has_cached_video = False
         error_reader = None
         transport = None
+        reader_timeout = None
         hls_retry = False
         finished = threading.Event()
         timed_out = threading.Event()
@@ -434,7 +465,7 @@ class Decoder:
                     return
                 refresh = getattr(transport, "refresh_required", None)
                 if (refresh is not None and refresh.is_set() or
-                        time.monotonic() - last_frame[0] > FRAME_TIMEOUT):
+                        time.monotonic() - last_frame[0] > (reader_timeout or FRAME_TIMEOUT)):
                     timed_out.set()
                     try:
                         process.terminate()
@@ -445,23 +476,26 @@ class Decoder:
         watchdog = threading.Thread(target=watch_frames,
                                     name=f"match-sync-watchdog-{self.room_id}", daemon=True)
         try:
-            if self.platform is not None and self.platform.kind in ("twitch", "youtube"):
+            if self.platform is not None and self.platform.kind in ("twitch", "youtube", "qie"):
                 try:
                     from ddm.media_sources import take
                 except ImportError:
-                    pass  # Older hosts and plugins only use the HLS path.
+                    pass  # Older hosts resolve an upstream URL directly.
                 else:
                     transport = take(url)
-                if transport is None:
+                if transport is None and self.platform.kind in ("twitch", "youtube"):
                     from ddm.global_danmaku import request_proxy
                     from ddm.hls_proxy import HlsProxy
                     transport = HlsProxy(url, headers, request_proxy(url))
                     hls_retry = True
-                url, headers = transport.url, {}
+                if transport is not None:
+                    url, headers = transport.url, {}
+                    if self.platform.kind == "qie":
+                        reader_timeout = QIE_READER_TIMEOUT
             self.acquisition.phase('ffmpeg_start')
             process = subprocess.Popen(
                 decode_command(executable, url, headers, 0, self.seed.get("quality", 250),
-                               hls_retry=hls_retry,
+                               hls_retry=hls_retry, reader_timeout=reader_timeout,
                                platform_kind=self.platform.kind if self.platform is not None else ""),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE if self.acquisition.enabled else subprocess.DEVNULL, bufsize=0,
@@ -567,7 +601,7 @@ class Decoder:
                             self.timings.record('analysis_region_images', time.perf_counter() - started)
                             with self.lock:
                                 region_frames.append((timestamp, small, full))
-                                while region_frames and timestamp - region_frames[0][0] > 60:
+                                while region_frames and timestamp - region_frames[0][0] > self.history.analysis_seconds:
                                     region_frames.popleft()
                         sample = None
                         if pts + .0001 >= next_detail:
@@ -598,6 +632,10 @@ class Decoder:
                             started = time.perf_counter()
                             previews.submit(self, self.history, frame, pts)
                             self.timings.record('preview_submit', time.perf_counter() - started)
+                        if self.history.analysis_seconds > 60 and self.last_frame_received and has_cached_video:
+                            gap = last_frame[0] - self.last_frame_received
+                            if gap > 1:
+                                self.history.arrival_gap = max(gap, getattr(self.history, 'arrival_gap', 0.))
                         self.last_frame_received = last_frame[0]
                         self.acquisition.mark('first_cached_video')
                         if not has_cached_video:
