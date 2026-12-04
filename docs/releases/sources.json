@@ -1049,13 +1049,13 @@
     },
     {
       "tag": "f1-play-v1.0",
-      "title": "F1 Play Preview 1.0",
+      "title": "F1 Play 1.0 Preview",
       "file": "RELEASE-f1-play-v1.0.md",
       "status": "prepared",
       "source_kind": "repository_candidate",
       "base_commit": "b8cc970b24bb1eae729a56fc3df028ad3aad64d6",
       "last_edit_verified": false,
-      "sha256": "48d0f6332b82ea1ca34440c52683d51a75e7028be3194b7e0f38e470aef14e9d",
+      "sha256": "0fe9f15f3ca5ca2ba9965754357426c86e600acc823c4161c11b19d4a8dfdcb6",
       "prerelease": true
     }
   ],
