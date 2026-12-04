@@ -2,9 +2,14 @@
 
 插件 ID：`match_sync`。
 
-当前公开版本：[2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2)。
+当前公开版本：[2.2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.1)。
 
 记录规则与条目模板见[增量记录入口](README.md)。
+
+## 2.2.1（2026-12-04）
+
+- 搭配 F1 Play 1.0 Preview 支持前后各五分钟的自动画面对齐，改善精校和副路等待分片时的主画面回跳，并更新腾讯及企鹅的播放接线。
+- [发布说明](../releases/RELEASE-match-sync-v2.2.1.md)
 
 ## 待发布
 
