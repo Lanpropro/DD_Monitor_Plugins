@@ -70,6 +70,7 @@ def main():
     display_names = {'domestic_live': '国内直播平台', 'global_live': '海外直播平台', 'match_sync': '比赛二路同步', 'bili_live': 'B站直播互动', 'proxy_control': '网络代理', 'huya_live': '虎牙直播', 'douyu_live': '斗鱼直播', 'douyin_live': '抖音直播', 'twitch_live': 'Twitch直播', 'youtube_live': 'YouTube直播', 'chzzk_live': 'CHZZK直播', 'bili_watchlater': 'B站稍后再看', 'm3u_live': 'IPTV Play', 'qie_live': '企鹅体育'}
     display_names['live_translate'] = '实时翻译'
     display_names['tencent_video_live'] = '腾讯视频直播'
+    display_names['f1_play'] = 'F1 Play'
     selected = set(args.plugin or versions)
     with tempfile.TemporaryDirectory() as directory:
         manager = PluginManager(plugins_dir=directory, enabled=[])

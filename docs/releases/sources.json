@@ -1046,6 +1046,17 @@
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1/youtube_live-1.1.zip"
         }
       ]
+    },
+    {
+      "tag": "f1-play-v1.0",
+      "title": "F1 Play 1.0 Preview",
+      "file": "RELEASE-f1-play-v1.0.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "7241ee1862d7fe881d06f80e492e9593f4bcee59",
+      "last_edit_verified": false,
+      "sha256": "0fe9f15f3ca5ca2ba9965754357426c86e600acc823c4161c11b19d4a8dfdcb6",
+      "prerelease": true
     }
   ],
   "tags_without_recoverable_body": [
