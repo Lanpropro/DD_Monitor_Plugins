@@ -106,7 +106,16 @@ python -m compileall -q plugins tests tools
 
    输出路径须不存在。检查器核对标签提交是 `origin/develop` 和 `origin/main` 的祖先、清单与标签/文件名一致，以及 ZIP 每个文件与标签源码逐字节一致（含 LICENSE/NOTICE），拒绝多余文件、重复文件或超过安装限制的包。`--build` 直接读取 Git 对象，避免本机未提交内容或 CRLF 转换混入正式包；对已有包省略 `--build`。输出包含源码 SHA、大小及 ZIP SHA256。
 3. 创建**草稿 Release**，上传已核验 ZIP 和对应说明；需要兼容旧本体时同步维护 `plugin-catalog.json`。在 Actions 手动运行 [Verify and publish plugin draft](.github/workflows/publish-plugin.yml)，填写插件 ID 和标签。它会重新下载草稿中的实际 ZIP，校验通过后才公开；候选失败保持草稿。
-4. 发布后核对公开附件与输出摘要，更新发布说明和增量记录。不要在网页绕过工作流直接公开，也不要覆盖既有正式附件。GitHub 管理员仍能绕过工作流，这不是仓库权限的硬性限制。
+4. 公开后按[发布收尾](#发布收尾)验收下载、同步本机正式产物，并归档和下架被替代的旧 Release。不要在网页绕过工作流直接公开，也不要覆盖既有正式附件。GitHub 管理员仍能绕过工作流，这不是仓库权限的硬性限制。
+
+### 发布收尾
+
+由本次发布执行者在同一发布任务内完成。Actions 公开草稿后，在运行摘要查看收尾清单。
+
+1. **验收新版下载**。回下载 GitHub 公开 ZIP，与标签清单、附件大小和 SHA-256 核对。同步官网后，从官网实际下载并核对同一个包。用正式本体刷新插件商店，确认该 ID 显示新版并可通过商店下载校验。记录验证的本体版本、公开下载链接和 SHA-256，更新发布说明及增量记录。任何入口未通过时，保留旧 Release 并记录待完成项。
+2. **同步本机正式产物**。将核验过的公开 ZIP 放入宿主工作区的 `results/plugins/`，核对目录中的文件名、包内版本和 SHA-256。每个插件 ID 在此目录只留最新正式 ZIP。旧 ZIP 在同内容归档已确认后移出交付目录，归档放在 `work/release-backups/`。[本机工作区维护](https://github.com/Lanpropro/DD_Monitor_CE/blob/develop/docs/development/workspace-maintenance.md#results-写入与发布收尾)
+3. **归档被替代的旧版**。只处理同一个插件 ID 下已被本次新版替代的 Release。读取 GitHub 上最后一版正文，保留原文至 `docs/releases/RELEASE-<标签>.md`，更新[发布记录](docs/releases/README.md#替代版本的核验归档)和 `sources.json`。登记 Release ID、标题及更新时间、源码标签与提交、替代版本，以及各附件的原名、大小和 SHA-256。原始 Release JSON 和全部上传附件备份到宿主的 `work/release-backups/<批次>/<旧标签>/` 并校验。归档提交通过检查并同步到 `develop`、`main`。
+4. **删除旧 Release 并核验**。确认旧正文和附件与备份一致、官网和商店已使用新版、旧附件没有其他仍在使用的下载入口后，仅删除旧 Release 及上传附件，保留 Git 标签和源码提交。复核旧发布页和附件已下架、标签仍可查看、新版仍可下载。首发没有旧版时，完成前两项即收尾。
 
 此门槛适用于后续新发布。历史已发布版本不改标签、不替换附件；代理1.0本次只将与公开包一致的源码补入开发基线，历史来源记录保留。
 
