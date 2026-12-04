@@ -132,7 +132,7 @@ def region_samples(frames, crop):
     return samples
 
 
-def match_regions(reference, other, regions=(), expected=None, *, hint=None):
+def match_regions(reference, other, regions=(), expected=None, *, hint=None, **search_options):
     missing = Match(None, 0, '未找到可靠的共同游戏区域；不同视角需有共同动态内容')
     if len(reference) < 40 or len(other) < 40:
         return missing
@@ -150,12 +150,12 @@ def match_regions(reference, other, regions=(), expected=None, *, hint=None):
         if regions and attempt == 0 and candidate.mismatch_end is not None:
             missing = replace(missing, mismatch_end=candidate.mismatch_end)
         if candidate.lag is None:
-            candidate = match_scenes(a[::5], b[::5], focused=True, hint=hint)
+            candidate = match_scenes(a[::5], b[::5], focused=True, hint=hint, **search_options)
             candidate = refine_match(candidate, a, b, focused=True, hint=hint, verify_edges=True)
         if candidate.lag is not None and candidate.confidence >= .65:
             return replace(candidate, reason='已自动识别共同游戏区域并验证连续画面', regions=crops)
         if cv2 is not None and hint is None:
-            verified = match_region_motion(reference, other, crops, cv2)
+            verified = match_region_motion(reference, other, crops, cv2, **search_options)
             if verified is not None:
                 return verified
     return missing

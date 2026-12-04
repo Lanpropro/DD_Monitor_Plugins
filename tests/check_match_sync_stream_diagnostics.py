@@ -57,6 +57,114 @@ def check(app, host, diagnostic, media, video):
     assert diagnostic.stream_error_codes('Failed to resolve https://ssl.invalid/private?token=' + secret) == ['dns']
     assert secret not in json.dumps(first) + json.dumps(trace.snapshot())
 
+    # An official visitor ad may run for over a minute. Stop must reach the
+    # provider during resolution; a definite end from the provider is terminal.
+    tencent = SimpleNamespace(kind='tencent_video', room_info=lambda key: None,
+                              room_quality_options=lambda key: [])
+    guest = media.Decoder('tencent_video:123', {'quality': 0}, tencent)
+    waiting, countdown, ad_sources, ended = [], [], [], []
+    def observe_info(info):
+        if 'ad_waiting' in info:
+            waiting.append(info['ad_waiting'])
+        if 'ad_remaining' in info:
+            countdown.append(info['ad_remaining'])
+        if 'ad_media' in info:
+            ad_sources.append(info['ad_media'])
+    guest.events.information.connect(observe_info)
+    guest.events.playback_issue.connect(ended.append)
+    class LiveEnded(RuntimeError):
+        live_ended = True
+
+    ad_source = {'url': address, 'position': 2.5}
+    def guest_url(room, quality, *, cancelled, on_ad_wait, on_ad_remaining, on_ad_media):
+        assert cancelled == guest.cancelled.is_set and not cancelled()
+        on_ad_wait(True)
+        on_ad_media(ad_source)
+        for seconds in (24, 0, None):
+            on_ad_remaining(seconds)
+        raise LiveEnded('fixture ended')
+    tencent.play_url = guest_url
+    with patch.object(guest.cancelled, 'wait', side_effect=AssertionError('terminal room retried')), \
+            patch.object(media.recording, 'ffmpeg_path', return_value='ffmpeg'):
+        guest._run()
+    assert waiting == [True, False] and ended == ['fixture ended']
+    assert countdown == [24, 0, None] and ad_sources == [ad_source]
+    assert guest.acquisition.snapshot()['phase'] == 'live_ended'
+    def legacy_guest(room, quality, *, on_ad_wait):
+        on_ad_wait(True)
+        return address, 0, 'tencent_video'
+    tencent.play_url = legacy_guest
+    assert guest._resolve(1) == (address, {}) and waiting == [True, False, True, False]
+    tencent.play_url = lambda room, quality: (address, 0, 'tencent_video')
+    assert guest._resolve(0) == (address, {})
+
+    # Ignore queued events from the previous decoder; a secondary's ad is
+    # remembered for a main switch but must never cover the current picture.
+    sources = import_module(media.__package__ + '.source_control')
+    pictures = import_module(media.__package__ + '.picture_control')
+    main = SimpleNamespace(room_id='main', ad_waiting=False, ad_remaining=None, ad_media=None, paused=False, playback_issue='')
+    secondary = SimpleNamespace(room_id='peer', ad_waiting=False, ad_remaining=None, ad_media=None, paused=False, playback_issue='')
+    badge = SimpleNamespace(ad_waiting=False, ad_remaining=None)
+    tile = SimpleNamespace(spinner=badge, state_control=SimpleNamespace(
+        set_ad_waiting=lambda active: setattr(badge, 'ad_waiting', active),
+        set_ad_remaining=lambda seconds: setattr(badge, 'ad_remaining', seconds)), _status_detail='', _buffering=False)
+    tile.set_buffering = lambda active: setattr(tile, '_buffering', active)
+    viewer = SimpleNamespace(rows={'main': main, 'peer': secondary}, running=True, main=Mock(), picture=tile,
+                             canvas=SimpleNamespace(waiting=False, update=lambda: None))
+    viewer._valid = lambda row, worker: worker is guest
+    viewer.main.currentData.return_value = 'main'
+    viewer.sync_picture = lambda **kwargs: pictures._show_buffering(viewer, False)
+    sources._information(viewer, main, object(), {'ad_waiting': True})
+    sources._information(viewer, secondary, guest, {'ad_waiting': True})
+    sources._information(viewer, secondary, guest, {'ad_remaining': 17})
+    sources._information(viewer, secondary, guest, {'ad_media': ad_source})
+    assert secondary.ad_remaining == 17 and secondary.ad_media == ad_source and badge.ad_remaining is None and not main.ad_waiting
+    viewer.main.currentData.return_value = 'peer'
+    viewer.sync_picture()
+    assert badge.ad_waiting and tile._buffering and badge.ad_remaining == 17
+    sources._information(viewer, secondary, object(), {'ad_remaining': 99})
+    sources._information(viewer, secondary, object(), {'ad_media': None})
+    assert secondary.ad_media == ad_source
+    assert badge.ad_remaining == 17
+    sources._information(viewer, secondary, guest, {'ad_remaining': None})
+    assert badge.ad_waiting and badge.ad_remaining is None
+    sources._information(viewer, secondary, guest, {'ad_remaining': 0})
+    assert badge.ad_waiting and badge.ad_remaining == 0
+    viewer.main.currentData.return_value = 'main'
+    viewer.sync_picture()
+    assert not badge.ad_waiting and not tile._buffering and badge.ad_remaining is None
+    sources._information(viewer, secondary, guest, {'ad_waiting': False})
+    sources._information(viewer, secondary, guest, {'ad_remaining': 9})
+    sources._information(viewer, secondary, guest, {'ad_media': ad_source})
+    assert not secondary.ad_waiting and secondary.ad_remaining is None and secondary.ad_media is None
+    # Released hosts have only the boolean badge setter.
+    del tile.state_control.set_ad_remaining
+    sources._information(viewer, main, guest, {'ad_waiting': True})
+    sources._information(viewer, main, guest, {'ad_remaining': 4})
+    assert badge.ad_waiting and main.ad_remaining == 4
+    sources._information(viewer, main, guest, {'ad_waiting': False})
+    assert not badge.ad_waiting and main.ad_remaining is None
+
+    # Feed the selected live row to the host Tile; never open the preview here.
+    page = Mock(running=True, split_presentation=False)
+    active = Mock(room_id='main', paused=False, decoder=SimpleNamespace(fps=30), ad_waiting=True, ad_media=ad_source)
+    peer = Mock(room_id='peer', paused=False, decoder=SimpleNamespace(fps=30), ad_waiting=True,
+                ad_media={'url': 'https://other.invalid/ad.mp4', 'position': 1})
+    page.rows = {'main': active, 'peer': peer}
+    page.picture.room = {'room_id': 'main'}
+    page.main.currentData.return_value = 'main'
+    pictures.sync_picture(page, refresh_metadata=False)
+    page.picture.state_control.set_ad_media.assert_called_once_with(ad_source)
+    page.picture.room = {'room_id': 'peer'}
+    page.main.currentData.return_value = 'peer'
+    pictures.sync_picture(page, refresh_metadata=False)
+    page.picture.state_control.set_ad_media.assert_called_with(peer.ad_media)
+    peer.ad_media = None
+    pictures.sync_picture(page, refresh_metadata=False)
+    page.picture.state_control.set_ad_media.assert_called_with(None)
+    page.picture.state_control = SimpleNamespace()  # Old host without preview support
+    pictures.sync_picture(page, refresh_metadata=False)
+
     # Empty reads do not count as first input; the callback runs exactly once.
     calls = []
     stream = video.StreamInput(io.BytesIO(b'abcd'), lambda: calls.append(True))
@@ -94,12 +202,27 @@ def check(app, host, diagnostic, media, video):
     assert 'private.invalid' not in json.dumps(decoder.acquisition.snapshot())
 
     # The cached wall URL can still belong to a recording or a native player.
-    youtube = SimpleNamespace(kind='youtube', room_info=Mock(return_value=None),
-        play_url=Mock(return_value=(address, 10000, 'youtube')), room_quality_options=Mock(return_value=[]))
     wall_url = 'http://127.0.0.1:12345/media/wall'
-    independent = media.Decoder('fixture', {'url': wall_url, 'quality': 10000}, youtube)
-    assert independent._resolve(0) == (address, {})
-    youtube.play_url.assert_called_once_with('fixture', 10000)
+    for kind in ('youtube', 'qie', 'tencent_video'):
+        provider = SimpleNamespace(kind=kind, room_info=Mock(return_value=None),
+            play_url=Mock(return_value=(address, 10000, kind)), room_quality_options=Mock(return_value=[]))
+        independent = media.Decoder('fixture', {'url': wall_url, 'quality': 10000}, provider)
+        assert independent._resolve(0) == (address, {})
+        provider.play_url.assert_called_once_with('fixture', 10000)
+
+    # Tencent discovers its actual guest-accessible tiers while resolving.
+    # The initial highest-quality probe can legitimately return nothing.
+    tiers = [{'qn': 1080, 'desc': '1080P'}, {'qn': 720, 'desc': '720P'}]
+    tencent = SimpleNamespace(kind='tencent_video', room_info=Mock(return_value=None),
+                              room_quality_options=Mock(side_effect=[[], tiers, tiers, tiers]),
+                              play_url=Mock(side_effect=lambda room, qn: (address, 1080 if qn == 10000 else qn, 'tencent_video')))
+    for requested in (10000, 720, 1080):
+        worker = media.Decoder('fixture', {'quality': requested, 'highest_quality': requested == 10000}, tencent)
+        updates = []
+        worker.events.information.connect(updates.append)
+        assert worker._resolve(0) == (address, {})
+        assert updates[-1] == {'actual_quality': 1080 if requested == 10000 else requested, 'quality_options': tiers}
+        tencent.play_url.assert_called_with('fixture', requested)
 
     # A retry after failure to get an address must preserve the failing phase.
     def resolve_failure(_attempt):
@@ -115,6 +238,20 @@ def check(app, host, diagnostic, media, video):
     failed = decoder.acquisition.snapshot()
     assert failed['outcome'] == 'error' and failed['error_phase'] == 'play_url'
     assert failed['error_codes'] == ['http_403'] and 'resolved' not in failed['milestones_ms']
+
+    # Only the plugin's explicit UI message may replace the generic hint.
+    # The following reconnect must still reach normal capture.
+    public_error = RuntimeError(address)
+    public_error.user_message = '  腾讯视频访客播放器连接超时。  '
+    with patch.object(decoder, '_resolve', side_effect=[public_error, (address, {})]), \
+            patch.object(decoder, '_capture', return_value='eof') as capture, \
+            patch.object(decoder.cancelled, 'wait', side_effect=[False, True]) as retry, \
+            patch.object(media.recording, 'ffmpeg_path', return_value='ffmpeg'):
+        decoder._run()
+    assert decoder.events.playback_issue.emit.call_args.args == ('腾讯视频访客播放器连接超时。',)
+    assert [call.args for call in retry.call_args_list] == [(.5,), (1.,)]
+    capture.assert_called_once()
+    assert secret not in json.dumps(decoder.acquisition.snapshot())
 
     switched = media.Decoder('fixture', {'quality': 10000}, platform)
     switched.acquisition.select_quality(2000004, 2000004, 10000)
@@ -156,7 +293,7 @@ def check(app, host, diagnostic, media, video):
     decoder.platform = None
     decoder.acquisition.begin(0)
     history = SimpleNamespace(lock=threading.RLock(), origin=None, append_packet=Mock(), append=Mock(),
-                              audio=SimpleNamespace(append_at=Mock()))
+                              audio=SimpleNamespace(append_at=Mock()), analysis_seconds=60)
     history.set_origin = lambda value: setattr(history, 'origin', value)
     decoder.history = history
     audio = SimpleNamespace(pts=0, time_base=1., planes=[b'\0' * 4], samples=1)
@@ -223,9 +360,10 @@ def check(app, host, diagnostic, media, video):
         ordinary = media.decode_command('ffmpeg', url, headers, 0, platform_kind=kind)
         assert '-extension_picky' not in ordinary
 
-    # A provider-owned Matroska relay is not HLS. Keep its owner alive through
+    # Keep the provider-owned reader alive through
     # FFmpeg startup and release it even when creating the process fails.
-    for platform_kind, is_retained in (('youtube', True), ('youtube', False), ('twitch', False)):
+    for platform_kind, is_retained in (('youtube', True), ('youtube', False), ('twitch', False),
+                                       ('qie', True), ('qie', False)):
         decoder.platform = SimpleNamespace(kind=platform_kind)
         source = SimpleNamespace(url='http://127.0.0.1:12345/media/fixture', stop=Mock())
         relay = SimpleNamespace(url='http://127.0.0.1:12346/resource.m3u8', stop=Mock())
@@ -242,15 +380,42 @@ def check(app, host, diagnostic, media, video):
                 raise AssertionError('FFmpeg startup failures must reach the retry loop')
         take.assert_called_once_with(address)
         command = launch.call_args.args[0]
+        timeout = command[command.index('-rw_timeout') + 1]
         if is_retained:
             wrap.assert_not_called()
+            assert timeout == ('40000000' if platform_kind == 'qie' else '6000000')
             assert command[command.index('-i') + 1] == source.url
             assert not {'-http_persistent', '-http_multiple', '-seg_max_retry'}.intersection(command)
             source.stop.assert_called_once_with()
+        elif platform_kind == 'qie':
+            wrap.assert_not_called()
+            assert timeout == '6000000'
+            assert command[command.index('-i') + 1] == address
+            assert '-seg_max_retry' not in command
         else:
             wrap.assert_called_once_with(address, {}, '')
+            assert timeout == '30000000'
             assert command[command.index('-i') + 1] == relay.url and '-seg_max_retry' in command
             relay.stop.assert_called_once_with()
+    # The same input wait must survive a 25-second Qie segment gap, then time out.
+    decoder.platform = SimpleNamespace(kind='qie')
+    for retained, expected_polls in ((True, 2), (False, 1)):
+        terminated = threading.Event()
+        idle_process = SimpleNamespace(pid=1, stdout=io.BytesIO(), stderr=io.BytesIO(), returncode=1,
+            poll=lambda: 1 if terminated.is_set() else None, terminate=terminated.set, wait=Mock())
+        clock = Mock(side_effect=[0., 25., 41.])
+
+        def wait_for_watchdog(*_args, **_kwargs):
+            assert terminated.wait(3), 'watchdog did not stop an expired input'
+            raise OSError('fixture input closed')
+
+        with patch.object(media, 'time', SimpleNamespace(monotonic=clock)), \
+                patch.object(media_sources, 'take', return_value=source if retained else None), \
+                patch.object(media.subprocess, 'Popen', return_value=idle_process), \
+                patch.object(media.recording, '_adopt_process'), patch.object(process_control, '_kernel32', None), \
+                patch.object(media, 'av', SimpleNamespace(open=wait_for_watchdog)):
+            assert decoder._capture('ffmpeg', address, {}) == 'frame_timeout'
+        assert clock.call_count == 1 + expected_polls
     decoder.platform = None
 
     # A real pipe must be drained beyond its capacity; never persist its raw text.
@@ -308,7 +473,8 @@ def check(app, host, diagnostic, media, video):
         probe.deleteLater()
         app.processEvents()
     return dict(passed=True, startup_milestones=True, resolve_phase=True, retry_failure=True, quality_switch=True,
-                bounded_errors=True, no_raw_secrets=True, pipe_drained=True, disabled=True, media_generated=False)
+                bounded_errors=True, no_raw_secrets=True, pipe_drained=True, disabled=True, media_generated=False,
+                tencent_ad_wait=True, main_source_switch=True, terminal_live_end=True, public_retry_reason=True)
 
 
 def main():

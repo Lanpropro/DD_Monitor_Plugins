@@ -16,6 +16,7 @@ __path__ = [os.path.dirname(__file__)]
 __package__ = __name__
 
 from .viewer import Viewer
+from . import source_control
 from .diagnostics import SwitchProbe
 
 
@@ -314,6 +315,13 @@ class MatchSyncPlugin(api.Plugin):
                 self.sources[room_id] = {
                     "url": source.url, "headers": dict(source.headers), "uname": source.uname,
                     "quality": source.quality or 250, "title": source.title}
+        elif event == 'account.playback_session_changed' and payload.get('platform'):
+            kind = payload['platform']
+            for room_id in list(self.sources):
+                if getattr(self.context.manager.platform_for(room_id), 'kind', None) == kind:
+                    self.sources.pop(room_id)
+            for viewer in self.context.window.findChildren(Viewer):
+                source_control.playback_account_changed(viewer, kind)
         elif event == api.EVENT_CLOSING:
             self.on_unload()
 

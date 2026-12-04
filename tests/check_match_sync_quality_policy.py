@@ -8,6 +8,78 @@ import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import UUID
+
+
+def check_playback_sessions(viewer, module):
+    sessions, released = [], []
+
+    def resolve(room, quality, *, playback_session):
+        sessions.append((room, quality, playback_session))
+        return 'https://fixture.invalid/stream', quality, 'tencent_video', {}
+
+    platform = SimpleNamespace(kind='tencent_video', room_info=lambda _room: None,
+                               room_quality_options=lambda _room: [], play_url=resolve,
+                               release_playback_session=released.append)
+    main, peer = viewer.rows.values()
+    for row in (main, peer):
+        row.platform = platform
+        row.quality_auto = False
+    viewer.running = True
+    with patch.object(module.source_control.Decoder, 'start'), patch.object(viewer, '_start_chat'):
+        viewer._start_row(main)
+        viewer._start_row(peer)
+        main.decoder._resolve(0)
+        peer.decoder._resolve(0)
+        first, other = (row.playback_session for row in (main, peer))
+        assert first != other and all(UUID(token).version == 4 for token in (first, other))
+        assert [item[2] for item in sessions] == [first, other]
+        viewer._quality_changed(None, 720)
+        main.decoder._resolve(0)
+        main.decoder._resolve(1)
+        assert sessions[-2:] == [(main.room_id, 720, first)] * 2 and not released
+        assert 'playback_session' not in main.preferences()
+        viewer.remove_room(peer.room_id)
+        assert released == [other] and main.playback_session == first
+        viewer.stop()
+        assert released == [other, first] and main.playback_session is None
+        viewer._start_row(main)
+        assert main.playback_session != first
+        restarted = main.playback_session
+        viewer.close()
+        assert released == [other, first, restarted]
+
+
+def check_account_change(viewer, module):
+    from time import monotonic
+    from PySide6.QtGui import QImage
+
+    main, = viewer.rows.values()
+    peer = SimpleNamespace(kind='other', normalize=lambda key: key, play_url=lambda key, quality: None)
+    with patch.object(module.source_control.Decoder, 'start'), patch.object(viewer, '_start_chat'):
+        viewer.running = True
+        viewer._start_row(main)
+        assert module.source_control.add_room(viewer, 'other:3', platform=peer)
+        other = viewer.rows['other:3'].decoder
+        old = main.decoder
+        main.quality_options = [{'qn': 720, 'desc': '720P'}]
+        viewer.picture.set_quality_options(main.quality_options)
+        viewer.canvas.set_frame((1., QImage(6, 4, QImage.Format_RGB32)))
+        viewer.replay.states.append((monotonic(), {main.room_id: 0., 'other:3': 1.}))
+        viewer.replay.delay = 4.
+        module.source_control.playback_account_changed(viewer, main.platform.kind)
+        assert main.decoder is not old and old.cancelled.is_set()
+        assert not viewer.replay.active and viewer.replay.states[-1][1] == {'other:3': 1.}
+        assert viewer.canvas.image.isNull() and not main.quality_options and main.quality == 250
+        assert viewer.rows['other:3'].decoder is other and not other.cancelled.is_set()
+        viewer._pause_picture()
+        module.source_control.playback_account_changed(viewer, main.platform.kind)
+        assert main.paused and main.decoder is None and main.playback_session is None
+        viewer._pause_picture()
+        assert not main.paused and main.decoder is not None
+        viewer.stop()
+        module.source_control.playback_account_changed(viewer, main.platform.kind)
+        assert not viewer.running and main.decoder is None
 
 
 def check(app, host, module):
@@ -157,7 +229,9 @@ def check(app, host, module):
                 assert not clock_button.isHidden() and not viewer.compare.isChecked()
                 clock_button.click()
                 opened.assert_called_once()
-            return dict(passed=True, main_preserves_tier=True, provider_auto_and_retry=True,
+            check_playback_sessions(viewer, module)
+            check_account_change(viewer, module)
+            return dict(passed=True, isolated_playback_sessions=True, main_preserves_tier=True, provider_auto_and_retry=True,
                         highest_available_fallback=True, row_clock_entry=True,
                         explicit_hdr_preserved=True, matching_seed_reused=True,
                         failed_tier_in_receipt=True, no_network=True, real_messages=0)

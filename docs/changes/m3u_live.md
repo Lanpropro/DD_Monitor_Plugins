@@ -4,6 +4,11 @@
 
 插件 ID 为 `m3u_live`。当前公开基线为 [IPTV Play 1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1)。
 
+## 1.2（2026-12-04）
+
+- 央视清流预设传入专用播放标识，分片迟到后的恢复需要含对应缓冲修复的配套宿主。
+- [发布说明](../releases/RELEASE-m3u-live-v1.2.md)
+
 ## 待发布
 
 暂无。

@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from .engine import Match, match_scenes, refine_match
+from .engine import Match, TRACKING_TOLERANCE, match_scenes, refine_match
 from .playback_timing import cache_gap
+from .alignment_playhead import prepare_long_alignment
 from .regions import match_regions
 from dataclasses import replace
 from PySide6.QtCore import QObject, Signal
@@ -590,6 +591,9 @@ def analyse(viewer):
             viewer.rows[key].hint_serial = serial if ready else None
     viewer.matching = True
 
+    search_seconds = getattr(viewer, 'alignment_search_seconds', None)
+    search_options = {'max_lag': search_seconds} if search_seconds is not None else {}
+
     def calculate():
         results = {}
         for key, samples in others.items():
@@ -605,9 +609,9 @@ def analyse(viewer):
                 if not cached_regions.get(key):
                     mismatch_end = candidate.mismatch_end
                 if candidate.lag is None:
-                    candidate = match_scenes(reference_details[::4], other_details[::4], **hint_options)
+                    candidate = match_scenes(reference_details[::4], other_details[::4], **hint_options, **search_options)
             else:
-                candidate = match_scenes(reference, samples, **hint_options)
+                candidate = match_scenes(reference, samples, **hint_options, **search_options)
             if reference_details and other_details:
                 if candidate.lag is None and not candidate.candidates and key in known:
                     candidate = Match(known[key], .9, "复核已确认偏移")
@@ -640,7 +644,7 @@ def analyse(viewer):
                 if key in playback_checks:
                     reference_regions = [frame for frame in reference_regions if frame[0] <= positions[reference_id]]
                 regional = match_regions(reference_regions, region_frames[key],
-                                         cached_regions.get(key, ()), known.get(key), **hint_options)
+                                         cached_regions.get(key, ()), known.get(key), **hint_options, **search_options)
                 if cached_regions.get(key):
                     mismatch_end = regional.mismatch_end
                 if regional.lag is not None:
@@ -649,7 +653,7 @@ def analyse(viewer):
                     if peers:
                         peer = peers[0]
                         checked = match_regions(region_frames[peer], region_frames[key],
-                                                expected=regional.lag - known[peer])
+                                                expected=regional.lag - known[peer], **search_options)
                         if checked.lag is None or abs(checked.lag - (regional.lag - known[peer])) > .2:
                             regional = Match(None, 0, '共同区域的三路时间差尚未一致')
                     candidate = regional
@@ -657,6 +661,8 @@ def analyse(viewer):
             # against it. A valid alternative goes through normal admission.
             if key not in tracking_rooms or not has_picture or key in preview_rooms or candidate.refined:
                 mismatch_end = None
+            if search_seconds is not None and candidate.lag is not None and abs(candidate.lag) > search_seconds + 1e-6:
+                candidate = Match(None, 0, '匹配偏移超出自动对齐范围')
             results[key] = (replace(candidate, mismatch_end=mismatch_end)
                             if candidate.mismatch_end != mismatch_end else candidate)
         return results
@@ -736,6 +742,10 @@ def _matched(viewer, epoch, results):
             row.large_candidate = None
         main = viewer.rows.get(viewer.alignment.reference)
         if match.lag is not None and match.confidence >= .65 and main is not None and main.decoder is not None and row.decoder is not None:
+            if match.refined and not prepare_long_alignment(viewer, room_id, match.lag):
+                row.match_text = "正在积累两路连续播放所需的共同缓存"
+                row.refresh_status()
+                continue
             main_bounds, other_bounds = main.decoder.history.bounds(), row.decoder.history.bounds()
             main_shift = viewer.shifts()[main.room_id]
             if viewer.stable_reference_shift is None:
@@ -812,11 +822,22 @@ def _matched(viewer, epoch, results):
                         viewer.shift_reference = None
                     # playback_error describes the old displayed position;
                     # it is not evidence against the correction just applied.
-                    row.match_confirmed = (was_confirmed and row.user_confirmed) or match.playback_error is None or abs(match.playback_error) <= .2
+                    error = match.playback_error
+                    if (error is not None and established and buffered and getattr(viewer, 'alignment_search_seconds', None)
+                            and not row.needs_epoch_samples and room_id not in viewer.rematch_admit
+                            and abs(match.lag - previous_lag) <= TRACKING_TOLERANCE):
+                        # The verifier sampled the old displayed shift. Compare
+                        # its residual after the small correction actually applied.
+                        corrected = error - (viewer.alignment.lags[room_id] - previous_lag)
+                        error = min((error, corrected), key=abs)
+                    row.match_confirmed = (was_confirmed and row.user_confirmed) or error is None or abs(error) <= TRACKING_TOLERANCE
                     if row.user_confirmed and (not was_confirmed or row.user_confirmed_lag is None
                                                or abs(viewer.alignment.lags[room_id] - row.user_confirmed_lag) > .2):
                         row.review_alignment = True
                     if row.match_confirmed:
+                        allow_offset = getattr(viewer, 'allow_verified_offset', None)
+                        if allow_offset is not None:
+                            allow_offset(row, -viewer.alignment.lags[room_id])
                         row.awaiting_confirmation = not row.user_confirmed
                         if room_id in viewer.rematch_admit:
                             viewer.rendered_shifts.clear()
