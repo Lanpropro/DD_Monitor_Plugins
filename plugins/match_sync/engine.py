@@ -23,6 +23,9 @@ except ImportError:
 RATE = 48_000
 FPS = 30
 HISTORY_SECONDS = 60
+# Subtracting two monotonic media timestamps can put exactly 200 ms a few
+# picoseconds above the tracking boundary.
+TRACKING_TOLERANCE = .2 + 1e-8
 FRAME_BYTES_LIMIT = 96 * 1024 * 1024
 SIGNATURE_BITS = 512
 
@@ -64,7 +67,8 @@ def hint_penalty(lag, hint):
     return .03 * weight if direction * (lag - baseline) <= .05 else 0.
 
 
-def match_scenes(reference: list[Sample], other: list[Sample], *, focused=False, hint=None) -> Match:
+def match_scenes(reference: list[Sample], other: list[Sample], *, focused=False, hint=None,
+                 max_lag=HISTORY_SECONDS - 5) -> Match:
     """Positive lag means the other feed receives the same scene later."""
     if len(reference) < 8 or len(other) < 8:
         return Match(None, 0, "正在收集比赛画面")
@@ -82,7 +86,6 @@ def match_scenes(reference: list[Sample], other: list[Sample], *, focused=False,
     if bits < (8 if focused else 16) and not (focused and features_ready):
         return Match(None, 0, "框选区域变化不足；可扩大比赛区域或对照微调")
     groups = defaultdict(list)
-    appearance_distances = None
     if features_ready:
         a_features = np.frombuffer(b"".join(s.feature for s in reference), dtype=np.uint8).reshape(-1, length).astype(np.int16)
         b_features = np.frombuffer(b"".join(s.feature for s in other), dtype=np.uint8).reshape(-1, length).astype(np.int16)
@@ -90,36 +93,54 @@ def match_scenes(reference: list[Sample], other: list[Sample], *, focused=False,
             active = (np.ptp(a_features, axis=0) >= 12) & (np.ptp(b_features, axis=0) >= 12)
             if np.count_nonzero(active) < 16:
                 return Match(None, 0, "框选区域变化不足；请框选连续变化的数字并包含少量背景")
-            appearance_distances = feature_distances(a_features[:, active], b_features[:, active])
+            a_features, b_features = a_features[:, active], b_features[:, active]
         else:
             height, width = {256: (16, 16), 1536: (24, 64), 6144: (48, 128)}[length]
             a_features = a_features.reshape(-1, height, width)[:, ::height // 4, ::width // 4].reshape(-1, 16)
             b_features = b_features.reshape(-1, height, width)[:, ::height // 4, ::width // 4].reshape(-1, 16)
-            appearance_distances = feature_distances(a_features, b_features)
-    if appearance_distances is not None:
         a_bits = np.frombuffer(b"".join(s.signature.to_bytes(64, "little") for s in reference), dtype=np.uint8).reshape(-1, 64)
         b_bits = np.frombuffer(b"".join(s.signature.to_bytes(64, "little") for s in other), dtype=np.uint8).reshape(-1, 64)
         mask = np.frombuffer(dynamic.to_bytes(64, "little"), dtype=np.uint8)
-        distances = (appearance_distances if focused else
-                     np.minimum(appearance_distances, np.bitwise_count((a_bits[:, None, :] ^ b_bits[None, :, :]) & mask).sum(axis=2) / bits))
-        lags = np.array([s.time for s in other])[None, :] - np.array([s.time for s in reference])[:, None]
-        eligible = (distances <= .20) & (np.abs(lags) <= HISTORY_SECONDS - 5)
+        a_times, b_times = np.array([s.time for s in reference]), np.array([s.time for s in other])
+        a_textured, b_textured = np.array([s.texture >= 4 for s in reference]), np.array([s.texture >= 4 for s in other])
+
+    def comparisons(a0, a1, b0, b1):
+        if a0 >= a1 or b0 >= b1:
+            return
+        if not features_ready:
+            for a in reference[a0:a1]:
+                if a.texture >= 4:
+                    for b in other[b0:b1]:
+                        if b.texture >= 4 and abs(b.time - a.time) <= max_lag:
+                            yield a, b, ((a.signature ^ b.signature) & dynamic).bit_count() / bits
+            return
+        distances = feature_distances(a_features[a0:a1], b_features[b0:b1])
         if not focused:
-            eligible &= np.array([s.texture >= 4 for s in reference])[:, None]
-            eligible &= np.array([s.texture >= 4 for s in other])[None, :]
-        indices = np.nonzero(eligible)
-        comparisons = ((reference[ai], other[bi], float(distances[ai, bi])) for ai, bi in zip(*indices))
-    else:
-        comparisons = ((a, b, ((a.signature ^ b.signature) & dynamic).bit_count() / bits)
-                       for a in reference if a.texture >= 4 for b in other if b.texture >= 4)
-    for index, (a, b, distance) in enumerate(comparisons):
+            hamming = np.bitwise_count((a_bits[a0:a1, None, :] ^ b_bits[None, b0:b1, :]) & mask).sum(axis=2) / bits
+            distances = np.minimum(distances, hamming)
+        lags = b_times[None, b0:b1] - a_times[a0:a1, None]
+        eligible = (distances <= .20) & (np.abs(lags) <= max_lag)
+        if not focused:
+            eligible &= a_textured[a0:a1, None] & b_textured[None, b0:b1]
+        for ai, bi in zip(*np.nonzero(eligible)):
+            yield reference[a0+ai], other[b0+bi], float(distances[ai, bi])
+
+    windows = [(0, len(reference), 0, len(other))]
+    if max_lag > HISTORY_SECONDS - 5:
+        # Ranking uses the last eight seconds of the shared interval. At least one
+        # end of any supporting pair must therefore lie near its stream's tail.
+        at = next(i for i,s in enumerate(reference) if s.time >= reference[-1].time - 9)
+        bt = next(i for i,s in enumerate(other) if s.time >= other[-1].time - 9)
+        windows = [(at, len(reference), 0, len(other)), (0, at, bt, len(other))]
+    pairs = (pair for bounds in windows for pair in comparisons(*bounds))
+    for index, (a, b, distance) in enumerate(pairs):
         if index % 512 == 0:
             # Qt also needs the GIL to dispatch input and paint. Yield during
             # candidate-heavy background scans without dropping any evidence.
             time.sleep(0)
         if distance <= 0.20:
             lag = b.time - a.time
-            if abs(lag) <= HISTORY_SECONDS - 5:
+            if abs(lag) <= max_lag:
                 key = round(lag * 2)
                 # Overlapping buckets keep jitter at a half-second edge together.
                 pair = (a, b, distance, lag)
@@ -610,7 +631,7 @@ class Alignment:
         self.candidates[room_id] = (match.lag, count)
         if count >= 2:
             current = self.lags.get(room_id)
-            if match.refined and current is not None and abs(match.lag - current) <= .2:
+            if match.refined and current is not None and abs(match.lag - current) <= TRACKING_TOLERANCE:
                 # Small tracking jitter must stay inside the picture prefetch,
                 # rather than repeatedly seeking backwards through a full GOP.
                 self.lags[room_id] = current + max(-.025, min(.025, (match.lag - current) * .5))
