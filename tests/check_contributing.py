@@ -12,6 +12,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_match_sync_22_and_iptv_11_archives_preserve_their_replacements(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        releases = {entry['tag']: entry for entry in entries}
+        index = (directory / 'README.md').read_text(encoding='utf-8')
+        online, archived = index.split('## 替代版本的核验归档', 1)
+        for old_tag, new_tag, asset in (
+                ('match-sync-v2.2', 'match-sync-v2.2.1', 'match_sync-2.2.zip'),
+                ('m3u-live-v1.1', 'm3u-live-v1.2', 'm3u_live-1.1.zip')):
+            with self.subTest(tag=old_tag):
+                old, new = releases[old_tag], releases[new_tag]
+                self.assertEqual(old['status'], 'archived_verified')
+                self.assertEqual(old['superseded_by'], new_tag)
+                self.assertIn(new['status'], ('online', 'archived_verified'))
+                self.assertEqual([item['name'] for item in old['assets']], [asset])
+                self.assertNotIn(old['file'], online)
+                row, = [line for line in archived.splitlines() if f'/tree/{old_tag})' in line]
+                self.assertIn(f']({old["file"]})', row)
+                self.assertIn(f']({new["file"]})', row)
+
     def test_qie_and_tencent_archives_preserve_the_published_replacements(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
@@ -25,7 +45,7 @@ class ContributionGuideTests(unittest.TestCase):
                 new = releases[f'{tag}-v1.1']
                 self.assertEqual(old['status'], 'archived_verified')
                 self.assertEqual(old['superseded_by'], new['tag'])
-                self.assertEqual(new['status'], 'online')
+                self.assertIn(new['status'], ('online', 'archived_verified'))
                 self.assertEqual([asset['name'] for asset in old['assets']], [f'{plugin_id}-1.0.zip'])
                 self.assertNotIn(old['file'], online)
                 row, = [line for line in archived.splitlines() if f'/tree/{old["tag"]})' in line]
@@ -65,7 +85,8 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertEqual(prior['assets'][0]['sha256'], '47eea47377ddd9c7d42b8eeed31740e3a914c7dea1ff8d35d5fc20662c1eb73f')
         self.assertNotIn(prior['file'], online)
         self.assertIn('/tree/match-sync-v2.1', archived)
-        self.assertIn('RELEASE-match-sync-v2.2.md', online)
+        prior_row, = [line for line in archived.splitlines() if '/tree/match-sync-v2.1)' in line]
+        self.assertIn('](RELEASE-match-sync-v2.2.md)', prior_row)
         self.assertNotIn(old['file'], online)
         self.assertNotIn('RELEASE-match-sync-v1.7.0.md', online)
         self.assertIn('/tree/match-sync-v2.0.3', archived)
@@ -73,7 +94,8 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertNotIn(old['release_url'], changes)
         change_index = (ROOT / 'docs/changes/README.md').read_text(encoding='utf-8')
         match_row = next(line for line in change_index.splitlines() if '](match_sync.md)' in line)
-        self.assertIn('/releases/tag/match-sync-v2.2', match_row)
+        self.assertIn('/releases/tag/match-sync-v', match_row)
+        self.assertNotIn(old['release_url'], match_row)
 
     def test_m3u_live_1_0_archive_preserves_source_and_replacement(self):
         directory = ROOT / 'docs/releases'
@@ -83,7 +105,7 @@ class ContributionGuideTests(unittest.TestCase):
         new = releases['m3u-live-v1.1']
         self.assertEqual(old['status'], 'archived_verified')
         self.assertEqual(old['superseded_by'], new['tag'])
-        self.assertEqual(new['status'], 'online')
+        self.assertIn(new['status'], ('online', 'archived_verified'))
         self.assertEqual([asset['name'] for asset in old['assets']], ['m3u_live-1.0.zip'])
         index = (directory / 'README.md').read_text(encoding='utf-8')
         archive = index.split('## 替代版本的核验归档', 1)[1]
@@ -114,7 +136,7 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertEqual({asset['name'] for asset in old['assets']},
                          {'domestic_live-1.5.zip', 'plugin-catalog.json'})
         self.assertEqual(new['tag'], 'domestic-live-v2.0')
-        self.assertEqual(new['status'], 'online')
+        self.assertIn(new['status'], ('online', 'archived_verified'))
         self.assertEqual(new['source_commit'], '50f21ece8ebc7b6b4b7e462ad55cad20e2e7c47d')
         index = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
         online = index.split('## 当前在线发布说明', 1)[1].split('## 替代版本的核验归档', 1)[0]
