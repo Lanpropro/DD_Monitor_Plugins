@@ -72,14 +72,14 @@ def _scan(tail, history, cv2):
             for index in np.flatnonzero(scores > .3)]
 
 
-def match_region_motion(reference, other, crops, cv2):
+def match_region_motion(reference, other, crops, cv2, *, max_lag=HISTORY_SECONDS - 5):
     a, b = (_motion_history(frames, crop, cv2) for frames, crop in zip((reference, other), crops))
     if a is None or b is None:
         return None
     # Comparing each recent tail against all of its peer's history evaluates all
     # offsets with enough overlap, including repeated sequences far from a coarse guess.
     scores = _scan(a, b, cv2) + [(-lag, score) for lag, score in _scan(b, a, cv2)]
-    ranked = sorted(((score, lag) for lag, score in scores if abs(lag) <= HISTORY_SECONDS - 5), reverse=True)
+    ranked = sorted(((score, lag) for lag, score in scores if abs(lag) <= max_lag), reverse=True)
     if not ranked or ranked[0][0] < .45:
         return None
     score, lag = ranked[0]
