@@ -34,6 +34,11 @@ def main():
     tencent_release = tencent_notes.read_text(encoding="utf-8")
     assert tencent_release.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
     assert f"tencent_video_live-{tencent_version}.zip" in tencent_release
+    tencent_readme = (ROOT / "plugins/tencent_video_live/README.md").read_text(encoding="utf-8")
+    assert tencent_readme.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
+    assert f"tencent_video_live-{tencent_version}.zip" in tencent_readme
+    for index in ('docs/releases/README.md', 'docs/changes/README.md'):
+        assert tencent_notes.name in (ROOT / index).read_text(encoding='utf-8')
     iptv_version = versions["m3u_live"]
     iptv_readme = (ROOT / "plugins/m3u_live/README.md").read_text(encoding="utf-8")
     assert iptv_readme.startswith(f"# IPTV Play v{iptv_version}\n")
