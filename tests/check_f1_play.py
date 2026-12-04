@@ -995,6 +995,7 @@ def check_live(window, match, room_id, evidence, seconds, peer_id=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', type=Path, required=True)
+    parser.add_argument('--f1-archive', type=Path, help='Use the actual release ZIP')
     parser.add_argument('--match-archive', type=Path, required=True)
     parser.add_argument('--presenter-dir', type=Path, help='Verify and exercise this copy of the Windows D3D11 presenter')
     parser.add_argument('--live-source-file', type=Path)
@@ -1040,7 +1041,9 @@ def main():
         config.DATA_ROOT = images.REPO = plugins.DEFAULT_PLUGINS_DIR = directory
         config.CONFIG_PATH = str(Path(directory) / 'config.json')
         installer = plugins.PluginManager(plugins_dir=directory, enabled=[])
-        assert installer.install_zip(str(ROOT / 'dist/f1_play-0.2.zip')) == 'f1_play'
+        manifest = json.loads((ROOT / 'plugins/f1_play/plugin.json').read_text(encoding='utf-8'))
+        candidate = args.f1_archive or ROOT / 'dist' / f'f1_play-{manifest["version"]}.zip'
+        assert installer.install_zip(str(candidate.resolve())) == 'f1_play'
         assert installer.install_zip(str(args.match_archive.resolve())) == 'match_sync'
         enabled = ['f1_play', 'match_sync']
         room_id = None

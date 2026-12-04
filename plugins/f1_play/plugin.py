@@ -22,7 +22,7 @@ class F1EntryButton(QToolButton):
 
 class F1Play(Plugin):
     name = 'F1 Play'
-    version = '0.2'
+    version = '1.0'
 
     def __init__(self):
         super().__init__()
