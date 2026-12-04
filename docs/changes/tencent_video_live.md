@@ -2,7 +2,7 @@
 
 > 类型：增量记录 ｜ 状态：已发布 ｜ 适用版本：1.1 ｜ 更新：2026-12-04 ｜ 读者：插件作者、维护者
 
-插件 ID 为 `tencent_video_live`。上次公开版本为 [1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.0)。上版范围见[腾讯视频直播 v1.0](../releases/RELEASE-tencent-video-live-v1.0.md)。
+插件 ID 为 `tencent_video_live`。当前公开版本为 [1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1)。上版范围见[腾讯视频直播 v1.0](../releases/RELEASE-tencent-video-live-v1.0.md)。
 
 本次 1.1 基于已发布的 1.0，包含正片校验、官网画质选择及配套开发版的账号功能。[1.1 发布说明](../releases/RELEASE-tencent-video-live-v1.1.md)
 
