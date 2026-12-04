@@ -1,12 +1,16 @@
 # 腾讯视频直播增量记录
 
-> 类型：增量记录 ｜ 状态：待发布 ｜ 适用版本：1.1 ｜ 更新：2026-12-04 ｜ 读者：插件作者、维护者
+> 类型：增量记录 ｜ 状态：已发布 ｜ 适用版本：1.1 ｜ 更新：2026-12-04 ｜ 读者：插件作者、维护者
 
 插件 ID 为 `tencent_video_live`。上次公开版本为 [1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.0)。上版范围见[腾讯视频直播 v1.0](../releases/RELEASE-tencent-video-live-v1.0.md)。
 
 本次 1.1 基于已发布的 1.0，包含正片校验、官网画质选择及配套开发版的账号功能。[1.1 发布说明](../releases/RELEASE-tencent-video-live-v1.1.md)
 
 ## 待发布
+
+## 已发布 v1.1（2026-12-04）
+
+发布标签为 [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1)，源码提交 `cad093e2dc4c655734ec6b89936b75fb7ff67dde`。公开 ZIP 共 48,613 字节，SHA256 为 `76d2c1ee5909460cef5e94063ee8ef7e7391a835c324a48417f356ae11e5bd65`。使用 CE 1.1.1 正式版的商店校验接口回下载后，安装项可用，透明图标通过检查。
 
 ### 统一账号入口与正式宿主兼容核对
 
@@ -52,6 +56,8 @@
 - 官网访客页明确显示本场结束时，插件报告 `live_ended=True`，并在后续状态查询中将同一场标记为已下播。节目标题或开播时间更换后可重新开播，用户也可手动重试。
 - 以 CE 1.1.1 访客实测[上海交大对清华](https://v.qq.com/live/p/newtopic/377128/index.html)。主页显示广告提示约 80 秒，随后解码 960×540 HEVC 和 AAC。正片观察 60 秒，播放时间戳在 59 秒采样区间推进 59.02 秒，重连次数为 0。F1 Play 二路也在广告后显示第二节 6:15、31–25 的比赛正片。
 - [灰熊对活塞](https://v.qq.com/live/p/newtopic/376800/index.html)的静态资料仍标记直播中，实际访客播放器已显示结束。CE 1.1.1 主页约 11 秒显示已下播，F1 Play 二路约 7 秒显示本场已结束。专项回归覆盖同一场完场后至两小时的状态轮询，以及同标题节目的下一次开播。
+
+## 已发布 v1.0（2026-12-02）
 
 ### 2026-12-02｜比赛二路实播验收
 
