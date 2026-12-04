@@ -62,7 +62,7 @@
     {
       "tag": "match-sync-v2.2",
       "file": "RELEASE-match-sync-v2.2.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "last_edit_verified": true,
       "sha256": "11987e2b0484da173d1f35e1d5ae48e0bee0f4772351940d95185336fbed5a29",
@@ -84,7 +84,10 @@
           "sha256": "6a36901a332e3a28e79cb52025b274b86fcf2d3e94b237d70ebb3fc2ccdbe26c",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.2/match_sync-2.2.zip"
         }
-      ]
+      ],
+      "plugin_author": "Lanpropro",
+      "archived_at": "2026-12-04T16:11:09.850181+00:00",
+      "superseded_by": "match-sync-v2.2.1"
     },
     {
       "tag": "live-translate-v1.1",
@@ -116,7 +119,7 @@
     {
       "tag": "m3u-live-v1.1",
       "file": "RELEASE-m3u-live-v1.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "release_id": 465929190,
       "release_updated_at": "2026-12-02T07:03:23Z",
@@ -138,7 +141,10 @@
           "sha256": "0f555c22d39958e58f936c97993827b6511f6af9d3721f8abf1007cf3199fc18",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.1/m3u_live-1.1.zip"
         }
-      ]
+      ],
+      "plugin_author": "Lanpropro",
+      "archived_at": "2026-12-04T16:11:09.850181+00:00",
+      "superseded_by": "m3u-live-v1.2"
     },
     {
       "tag": "match-sync-v2.1",
