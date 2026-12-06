@@ -49,7 +49,7 @@
 | [网络代理](plugins/proxy_control/README.md) | 导入订阅与节点，按需启动代理，查看连接、测速与切换配置。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
 | <img src="plugins/live_translate/store-icon.png" alt="" width="20" height="20"> [实时翻译](plugins/live_translate/README.md) | 在直播格显示日语等多语原文和中文字幕，默认使用两套 1.7B 模型。 | [@Lanpropro](https://github.com/Lanpropro)，预览版贡献 [@Soraray](https://github.com/Soraray) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | <img src="plugins/m3u_live/icon.png" alt="" width="20" height="20"> [IPTV Play](plugins/m3u_live/README.md) | 电视预设、M3U 播放列表及 HLS 导入。需要配套宿主的通用频道接口。 | [@Lanpropro](https://github.com/Lanpropro) | [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
-| <img src="plugins/wake_guard/icon.png" alt="" width="20" height="20"> [防息屏](plugins/wake_guard/README.md) | 播放期间阻止 Windows 自动熄屏，退出后恢复系统原设置；仅 Windows 生效。 | [@Ding3L](https://github.com/Ding3L) | [v1.0](docs/releases/RELEASE-wake_guard-v1.0.md) |
+| <img src="plugins/wake_guard/icon.png" alt="" width="20" height="20"> [防熄屏](plugins/wake_guard/README.md) | 播放期间阻止 Windows 自动熄屏，退出后恢复系统原设置；仅 Windows 生效。 | [@Ding3L](https://github.com/Ding3L) | [v1.0](docs/releases/RELEASE-wake_guard-v1.0.md) |
 
 ## 安装与更新
 

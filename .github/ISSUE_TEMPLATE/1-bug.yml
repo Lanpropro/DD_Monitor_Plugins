@@ -30,7 +30,7 @@ body:
         - 腾讯视频直播
         - 网络代理
         - 实时翻译
-        - 防息屏
+        - 防熄屏
         - 多个插件或暂不确定
     validations:
       required: true

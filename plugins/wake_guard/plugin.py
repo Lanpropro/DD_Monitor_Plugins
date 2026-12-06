@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""防息屏插件
+"""防熄屏插件
 
 DD监控室运行期间阻止 Windows 自动关闭显示器或进入睡眠，
 软件退出后自动恢复系统原有的电源行为，不修改系统电源计划。
@@ -28,7 +28,7 @@ HOLD_FLAGS = ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
 class WakeGuardPlugin(api.Plugin):
     def __init__(self):
         super().__init__()
-        self.name = "防息屏"
+        self.name = "防熄屏"
         self.description = "DD监控室运行期间阻止 Windows 自动息屏或睡眠，退出后自动恢复，不改系统电源设置"
         self.version = "1.0"
         self._context = None
@@ -44,7 +44,7 @@ class WakeGuardPlugin(api.Plugin):
         self._context = context
         self._closing = False
         if not self._supported():
-            context.log("防息屏插件仅在 Windows 上生效，当前平台已跳过")
+            context.log("防熄屏插件仅在 Windows 上生效，当前平台已跳过")
             return
         host = getattr(context, "window", None)
         if host is not None:
@@ -53,7 +53,7 @@ class WakeGuardPlugin(api.Plugin):
             self._timer.timeout.connect(self._hold)
             self._timer.start()
         self._hold()
-        context.log("防息屏插件已装载：运行期间将阻止系统自动息屏/睡眠")
+        context.log("防熄屏插件已装载：运行期间将阻止系统自动息屏/睡眠")
 
     def _hold(self):
         if not self._supported() or self._closing:
@@ -65,10 +65,10 @@ class WakeGuardPlugin(api.Plugin):
             if not self._held:
                 self._held = True
                 if self._context is not None:
-                    self._context.log("防息屏：已向系统申请保持唤醒")
+                    self._context.log("防熄屏：已向系统申请保持唤醒")
         except Exception as exc:
             if self._context is not None:
-                self._context.log("防息屏：申请保持唤醒失败 " + repr(exc))
+                self._context.log("防熄屏：申请保持唤醒失败 " + repr(exc))
 
     def _release(self):
         if not self._supported():
@@ -79,10 +79,10 @@ class WakeGuardPlugin(api.Plugin):
         try:
             ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
             if self._context is not None:
-                self._context.log("防息屏：已恢复系统默认息屏行为")
+                self._context.log("防熄屏：已恢复系统默认息屏行为")
         except Exception as exc:
             if self._context is not None:
-                self._context.log("防息屏：恢复失败 " + repr(exc))
+                self._context.log("防熄屏：恢复失败 " + repr(exc))
         finally:
             self._held = False
 

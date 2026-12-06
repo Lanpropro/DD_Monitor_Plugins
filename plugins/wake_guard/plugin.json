@@ -1,6 +1,6 @@
 {
   "id": "wake_guard",
-  "name": "防息屏",
+  "name": "防熄屏",
   "description": "DD监控室运行期间阻止 Windows 自动息屏或睡眠，退出后自动恢复，不改系统电源设置",
   "version": "1.0",
   "author": "Ding3L",
