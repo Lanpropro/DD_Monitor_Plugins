@@ -2,7 +2,7 @@
 from contextlib import ExitStack
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QObject, QTimer, Qt
 from shiboken6 import isValid
 
 from ddm.video_surface import VideoSurface
@@ -36,6 +36,8 @@ class PortablePlayback:
         self.seek_future = self.seek_target = None
         self.hooks = ExitStack()
         self.bar_hooks = ExitStack()
+        connection = tile.muteToggled.connect(self._sync_history_mute)
+        self.hooks.callback(QObject.disconnect, connection)
         original_stop = player._stop_media
 
         def stop_media(*args, **kwargs):
@@ -148,6 +150,10 @@ class PortablePlayback:
         player._replay_muted = muted
         if player.player is not None and not player._released:
             player.player.command_async('set', 'mute', 'yes' if player.muted or muted else 'no')
+
+    def _sync_history_mute(self, _room, muted):
+        if self.showing:
+            self.history.set_muted(muted)
 
     def _hide_history(self):
         if self.history is not None:

@@ -855,6 +855,15 @@
       "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
     },
     {
+      "tag": "ddcut-replay-v0.2.4",
+      "file": "RELEASE-ddcut-replay-v0.2.4.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "53475827365621bc9aa54cdec05b98fc1ae2c47398d284a7df0c5a8fc2ed2659",
+      "base_commit": "234b0ff6524e08e10b2b6dbe0dece8678a9fe031"
+    },
+    {
       "tag": "tencent-video-live-v1.0",
       "file": "RELEASE-tencent-video-live-v1.0.md",
       "status": "prepared",

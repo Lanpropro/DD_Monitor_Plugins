@@ -16,6 +16,7 @@
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
 - [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
+- [更好的即时回放 0.2.4](RELEASE-ddcut-replay-v0.2.4.md) · 恢复全屏升档、独享声音及退出还原。
 - [更好的即时回放 0.2.3](RELEASE-ddcut-replay-v0.2.3.md) · 更新显示名并说明回放使用内存缓存。
 - [内存即时回放 0.2.2](RELEASE-ddcut-replay-v0.2.2.md) · 鼠标点击 GIF 滑块时取消蓝框。
 - [内存即时回放 0.2.1](RELEASE-ddcut-replay-v0.2.1.md) · 即时回放进度条使用 GIF 滑块。

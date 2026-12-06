@@ -81,7 +81,8 @@ def exercise():
         window = MainWindow([dict(item) for item in rooms], [dict(item) for item in rooms], layout_id='2x2',
                             state={'plugins_enabled': ['ddcut_replay'], 'settings': {
                                 'close_behavior': 'exit', 'auto_update': False, 'recording_replay_enabled': False,
-                                'recording_dir': str(recording_dir), 'recording_format': 'mp4'}})
+                                'recording_dir': str(recording_dir), 'recording_format': 'mp4',
+                                'fullscreen_solo_audio': True}})
         cleanup.callback(window.close)
         window.setAttribute(Qt.WA_ShowWithoutActivating)
         window.setWindowFlag(Qt.WindowDoesNotAcceptFocus, True)
@@ -108,18 +109,25 @@ def exercise():
             assert plugin.duration == duration and plugin.context.setting('duration_seconds') == duration
             assert any(f'{duration // 60}:00' in label.text() for label in card.findChildren(QLabel))
         durations.setCurrentIndex(durations.findData(0))
-        tile = window.wall.tiles[0]
-        tile.set_quality_options([{'qn': 10000, 'desc': '原画'}, {'qn': 400, 'desc': '蓝光'}])
+        tile, second = window.wall.tiles[:2]
         url = f'http://127.0.0.1:{server.server_port}{fixture}'
-        window._play_on(tile, url, quality=400, profile='app',
-                        source_codec='avc' if is_flv else 'hevc', requested_quality=400)
+        codec = 'avc' if is_flv else 'hevc'
+        for target, quality, address in ((tile, 10000, url), (second, 400, url + '?room=2')):
+            target.set_quality_options([{'qn': 10000, 'desc': '原画'}, {'qn': 400, 'desc': '蓝光'}])
+            target.set_quality(quality)
+            window._play_on(target, address, quality=quality, profile='app', source_codec=codec,
+                            requested_quality=quality)
         player = window.players[tile]
+        second_player = window.players[second]
         core = player.player
         wait(lambda: player.state == 'playing' and (core.time_pos or 0) > .1, 'initial live')
+        wait(lambda: second_player.state == 'playing', 'second initial live')
         session, hwnd = player.play_session, int(tile.video.winId())
+        tile.set_muted(True)
+        second.set_muted(False)
 
         def assert_source():
-            assert tile.actual_quality == tile.quality == 400
+            assert tile.actual_quality == tile.quality == 10000
             assert player.player is core and player.play_session == session and core.path == url
             assert int(tile.video.winId()) == hwnd and tile.cover.isHidden() and calls.count(fixture) == 1
 
@@ -132,6 +140,8 @@ def exercise():
 
         window._on_fullscreen(tile)
         assert_source()
+        assert not tile.muted and second.muted
+        wait(lambda: core.mute is False and second_player.player.mute is True, 'fullscreen isolates live audio')
         replay = wait(lambda: plugin.sessions.get('1'), 'temporary fullscreen capture')
         wait(lambda: len(replay.capture.buffer.history()[0]) >= 2, 'cached segments')
         assert not tile.replay_button.isHidden()
@@ -173,6 +183,8 @@ def exercise():
         replay.view.save.click()
         window._exit_fullscreen()
         assert '1' not in plugin.sessions and cache.buffer.history() == ((), 0, 0)
+        assert tile.muted and not second.muted
+        wait(lambda: core.mute is True and second_player.player.mute is False, 'windowed audio restored')
         wait(lambda: cache.ended and (core.time_pos or 0) > previous + .1, 'capture stopped and live advances')
         saved = wait(lambda: list(recording_dir.glob('*.mp4')), 'MP4 save finishes after fullscreen exit')
         assert len(saved) == 1
@@ -183,13 +195,6 @@ def exercise():
         assert not player._replay_muted
         assert_source()
         assert_frame()
-        second = window.wall.tiles[1]
-        second.set_quality_options([{'qn': 10000, 'desc': '原画'}, {'qn': 400, 'desc': '蓝光'}])
-        second_url = url + '?room=2'
-        window._play_on(second, second_url, quality=400, profile='app',
-                        source_codec='avc' if is_flv else 'hevc', requested_quality=400)
-        second_player = window.players[second]
-        second_session = second_player.play_session
         window.sidebar.replayRequested.emit()
         picker = window.wall_replay.dialog
         assert picker is not None and picker.options.options.currentData() == 0 and '1 GB' in picker.options.memory.text()
@@ -206,18 +211,50 @@ def exercise():
         assert all(cache.capture.buffer._duration == 37 * 30 for cache in plugin.sessions.values())
         assert next(spin for spin in card.findChildren(QSpinBox)
                     if spin.accessibleName() == '自定义回放时长').value() == 37
-        windows = dict(plugin.sessions)
+        first_session = plugin.sessions['1']
+        tile.set_muted(False)
+        second.set_muted(True)
+        tile.replay_button.click()
+        wait(lambda: first_session.view.timeline.maximum() - first_session.view.timeline.minimum() >= 1000,
+             'history in the other room')
+        first_session.seek(first_session.view.timeline.minimum() + 300)
+        wait(lambda: first_session.lease.showing, 'history is visible in room 1')
+        history = first_session.lease.history
+        first_session.lease.pause(True)
+        wait(lambda: not history.player.mute, 'history is audible before fullscreen')
+        quality_changes = []
+
+        def resolve_quality(target):
+            assert target is second
+            quality = target.quality
+            quality_changes.append(quality)
+            window._play_on(target, url + f'?room=2&quality={quality}', quality=quality,
+                            profile='app', source_codec=codec, requested_quality=quality)
+
+        window.start_tile = resolve_quality
         plugin.set_fullscreen_auto(False)
         window._on_fullscreen(second)
+        assert second.quality == second.actual_quality == 10000 and not second.muted and tile.muted
+        wait(lambda: second_player.state == 'playing' and second_player.player.mute is False
+             and history.player.mute is True, 'fullscreen isolates audio even while another room shows history')
+        wait(lambda: plugin.sessions.get('2') and plugin.sessions['2'].capture.buffer.history()[0],
+             'selected room caches the upgraded stream')
         window._exit_fullscreen()
-        assert plugin.sessions == windows
+        assert second.quality == second.actual_quality == 400 and second.muted and not tile.muted
+        wait(lambda: second_player.state == 'playing' and second_player.player.mute is True
+             and history.player.mute is False, 'windowed playback and history audio restored')
+        wait(lambda: plugin.sessions.get('2') and plugin.sessions['2'].capture.buffer.history()[0],
+             'selected room caches the restored stream')
+        assert quality_changes == [10000, 400] and plugin.sessions['1'] is first_session
         plugin.set_duration(0)
         assert all(cache.capture.buffer._limit == 350_000_000 for cache in plugin.sessions.values())
         assert_source()
-        assert second_player.play_session == second_session and second_player.player.path == second_url
-        assert sorted(calls) == sorted((fixture, fixture + '?room=2'))
+        assert second_player.player.path == url + '?room=2&quality=400'
+        assert sorted(calls) == sorted((fixture, fixture + '?room=2', fixture + '?room=2&quality=10000',
+                                        fixture + '?room=2&quality=400'))
         assert_frame()
-        return {'host': str(program), 'requests': len(calls), 'requests_per_room': 1, 'fixed_quality': tile.quality,
+        return {'host': str(program), 'requests': len(calls), 'quality_changes': quality_changes,
+                'fullscreen_solo_and_restore': True, 'history_audio_follows_solo_audio': True,
                 'same_play_sessions': player.play_session == session, 'hardware_decoder': core.hwdec_current,
                 'frames': frames, 'installed_via_zip': True, 'settings_and_history': 'passed',
                 'manual_settings_minutes': [30, 60], 'custom_minutes': 37, 'seconds_per_room': 1110,

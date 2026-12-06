@@ -29,7 +29,6 @@ class PortableContext:
         replay = host.wall_replay
         replay.shutdown()
         try:
-            replace_instance(self.hooks, host, '_upgrade_fullscreen_quality', lambda _tile: False)
             replace_instance(self.hooks, host.capture_control, 'replay_enabled', lambda: False)
             # Disable the old rolling output even while a full recording is running.
             recorder = host.recorder

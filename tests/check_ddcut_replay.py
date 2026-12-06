@@ -14,7 +14,7 @@ from threading import Thread
 from types import SimpleNamespace
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
@@ -432,6 +432,20 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(plugin.fullscreen_auto)
         dialog.deleteLater()
 
+        first.set_muted(False)
+        second.set_muted(True)
+        with patch.object(window, 'start_tile') as restart:
+            window._on_fullscreen(second)
+            self.assertEqual(second.quality, 10000)
+            self.assertTrue(window.players[first].muted)
+            self.assertFalse(player.muted)
+            window._exit_fullscreen()
+            self.assertEqual(second.quality, 400)
+            self.assertFalse(window.players[first].muted)
+            self.assertTrue(player.muted)
+            self.assertEqual(restart.call_args_list, [call(second), call(second)])
+        second.quality = second.room['quality'] = 10000
+
         window._on_fullscreen(second)
         window._exit_fullscreen()
         QTest.qWait(30)
@@ -461,7 +475,7 @@ class ReplayTests(unittest.TestCase):
         self.assertIs(plugin.sessions['1'].capture, first_cache)
         self.assertEqual(first_cache.buffer._streams, 2)
         self.assertEqual(first_cache.buffer.history()[2], 1024)
-        self.assertEqual(second.quality, 400)
+        self.assertEqual(second.quality, 10000)
         self.assertEqual(player.play_session, playback_session)
         self.assertEqual(player._media, second_url)
         second.replay_button.click()
@@ -606,14 +620,14 @@ class ReplayTests(unittest.TestCase):
                 window.settings['recording_replay_enabled'] = False
                 live_session = player.play_session
                 tile.set_quality_options([{'qn': 10000}, {'qn': 400}])
-                tile.quality = 400
+                tile.quality = 10000
                 before = core.time_pos
                 window._on_fullscreen(tile)
                 wait(lambda: '1' in plugin.sessions and plugin.sessions['1'].capture is not None and (core.time_pos or 0) > before + .1,
                      'fullscreen capture and live clock without reloading')
                 self.assertEqual(core.path, url)
                 self.assertEqual(player.play_session, live_session)
-                self.assertEqual(tile.quality, 400)
+                self.assertEqual(tile.quality, 10000)
                 self.assertEqual(Source.requests, 1)
                 before = core.time_pos
                 window._exit_fullscreen()
@@ -621,7 +635,7 @@ class ReplayTests(unittest.TestCase):
                 wait(lambda: (core.time_pos or 0) > before + .1, 'live clock continues after exiting fullscreen')
                 self.assertEqual(core.path, url)
                 self.assertEqual(player.play_session, live_session)
-                self.assertEqual(tile.quality, 400)
+                self.assertEqual(tile.quality, 10000)
                 self.assertEqual(Source.requests, 1)
                 window.settings['recording_replay_enabled'] = True
 

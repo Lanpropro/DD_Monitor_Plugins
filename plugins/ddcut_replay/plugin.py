@@ -16,6 +16,7 @@ if not __package__:
 from .budget import FALLBACK_RATE, normal_duration
 from .controls import DurationDialog, DurationOptions
 from .export import export_snapshot
+from .fullscreen import FullscreenQuality
 from .picker import ReplayPicker
 from .session import RoomReplay
 
@@ -39,6 +40,7 @@ class MemoryReplay(Plugin):
         self._working = False
         self.saving = False
         self._dialog = self._picker = self._portable = None
+        self._fullscreen_quality = None
         self._settings_signals = ReplaySettingsSignals()
         self._export_results = SimpleQueue()
         self._resume_timer = QTimer()
@@ -68,6 +70,7 @@ class MemoryReplay(Plugin):
             self.selected_rooms = {room for room in saved if isinstance(room, str) and room}
         context.replace_wall_replay(self)
         if context.window is not None:
+            self._fullscreen_quality = FullscreenQuality(context.window)
             self._picker = ReplayPicker(context.window, self)
         context.sync_wall_replay()
 
@@ -228,6 +231,9 @@ class MemoryReplay(Plugin):
             session.close()
         if self._dialog is not None:
             self._dialog.reject()
+        if self._fullscreen_quality is not None:
+            self._fullscreen_quality.close()
+            self._fullscreen_quality = None
         if self._portable is not None:
             self._portable.close()
             self._portable = None
