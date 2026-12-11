@@ -10,7 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 from types import SimpleNamespace
 import time
 import unittest
@@ -47,6 +47,46 @@ def publish_part(buffer, number, size, *, timing):
 
 
 class ReplayTests(unittest.TestCase):
+    def test_adaptive_buffer_uses_cache_starvation_and_releases_the_reserve(self):
+        from ddcut_replay.adaptive_buffer import AdaptiveBuffer
+
+        settings = {'options/cache-pause-wait': 1.0, 'options/demuxer-max-bytes': 16 * 1024**2}
+        core = SimpleNamespace(_get_property=settings.__getitem__,
+                               command=lambda action, name, value: settings.__setitem__(name, value))
+        props = {'demuxer-cache-state': {'cache-end': 10.0}, 'paused-for-cache': True}
+        set_speed = Mock()
+        player = SimpleNamespace(player=core, _prop=props.get, _released=False, paused=False,
+                                 state='connecting', _set_catchup_speed=set_speed)
+        adaptive = AdaptiveBuffer(player)
+        self.addCleanup(adaptive.close)
+        adaptive.tick(0)
+        adaptive.tick(5)
+        self.assertEqual(settings['options/cache-pause-wait'], 1.0)
+        player.state = 'playing'
+        props['paused-for-cache'] = False
+        adaptive.tick(6)
+        player.paused = True
+        props['paused-for-cache'] = True
+        adaptive.tick(7)
+        adaptive.tick(12)
+        self.assertEqual(settings['options/cache-pause-wait'], 1.0)
+        player.paused = False
+        adaptive.tick(13)
+        adaptive.tick(13.75)
+        self.assertEqual(settings['options/cache-pause-wait'], 1.5)
+        for tick in range(14, 22):
+            props['demuxer-cache-state']['cache-end'] += .5
+            adaptive.tick(tick)
+        self.assertEqual(settings['options/cache-pause-wait'], 1.5)
+        adaptive.tick(27)
+        self.assertEqual(settings['options/cache-pause-wait'], 5.0)
+        player._set_catchup_speed(1.3)
+        set_speed.assert_called_with(1.0)
+        props['paused-for-cache'] = False
+        adaptive.tick(72)
+        self.assertEqual(settings, {'options/cache-pause-wait': 1.0, 'options/demuxer-max-bytes': 16 * 1024**2})
+        self.assertIs(player._set_catchup_speed, set_speed)
+
     def test_gif_timeline_keeps_native_drag_keyboard_and_visibility(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtGui import QMovie
@@ -282,7 +322,8 @@ class ReplayTests(unittest.TestCase):
     def test_playlist_refresh_waits_for_seekability_without_reloading(self):
         from ddcut_replay.session import RoomReplay
 
-        replay = RoomReplay(None, "fixture", None)
+        replay = RoomReplay(SimpleNamespace(duration=0), "fixture", None)
+        self.addCleanup(replay.capture.close)
         replay.capture = Mock()
         replay.capture.snapshot.return_value = ('http://127.0.0.1:9/fresh.m3u8', 4.0)
         replay.capture.history_missed.return_value = False
@@ -430,6 +471,15 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(page.replay_enabled.isHidden())
         self.assertTrue(page.replay_scope.isHidden())
         self.assertTrue(plugin.fullscreen_auto)
+        from ddm.ui import ToggleSwitch
+        adaptive = next(switch for switch in page.findChildren(ToggleSwitch)
+                        if switch.accessibleName() == '卡顿时自适应直播缓冲')
+        self.assertFalse(adaptive.isChecked())
+        adaptive.click()
+        self.assertIs(context.setting('adaptive_buffer'), True)
+        self.assertTrue(plugin.adaptive_buffer)
+        adaptive.click()
+        self.assertIs(context.setting('adaptive_buffer'), False)
         dialog.deleteLater()
 
         first.set_muted(False)
@@ -509,12 +559,14 @@ class ReplayTests(unittest.TestCase):
         context._clear_wall_replay_replacement()
 
         restored = create_window(list(reversed(rooms)), False)
-        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': '1', 'fullscreen_auto': False}
+        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': '1', 'fullscreen_auto': False,
+                                                            'adaptive_buffer': True}
         restored_context, reloaded = load(restored)
         different_slot = restored.wall.tiles[1]
         self.assertEqual(different_slot.room['room_id'], '1')
         self.assertEqual(reloaded.selected_rooms, {'1'})
         self.assertFalse(reloaded.fullscreen_auto)
+        self.assertTrue(reloaded.adaptive_buffer)
         play(restored, restored.wall.tiles[0])
         play(restored, different_slot)
         wait_for(lambda: reloaded.sessions.get('1'), 'legacy room selection follows room ID', pump=QTest.qWait)
@@ -535,7 +587,6 @@ class ReplayTests(unittest.TestCase):
         from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
         from ddm.plugins import PluginContext
         from ddm.recording import RecordingManager
-        from ddcut_replay.capture import Capture
         from ddcut_replay.plugin import MemoryReplay
         from selfcheck_main_notices import MainNoticesTests
 
@@ -545,10 +596,13 @@ class ReplayTests(unittest.TestCase):
             subprocess.run([str(executable), '-nostdin', '-hide_banner', '-loglevel', 'error',
                             '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30',
                             '-f', 'lavfi', '-i', 'sine=frequency=440',
-                            '-t', '18', '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1',
+                            '-t', '36', '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1',
                             '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M',
                             '-x264-params', 'nal-hrd=cbr', '-g', '30', '-sc_threshold', '0',
                             '-c:a', 'aac', str(path)], check=True, timeout=20)
+
+            feed = Event()
+            feed.set()
 
             class Source(BaseHTTPRequestHandler):
                 requests = 0
@@ -564,6 +618,8 @@ class ReplayTests(unittest.TestCase):
                     with path.open('rb') as media:
                         try:
                             while block := media.read(16 * 1024):
+                                if not feed.wait(12):
+                                    return
                                 self.wfile.write(block)
                                 time.sleep(.05)
                         except OSError:
@@ -574,6 +630,7 @@ class ReplayTests(unittest.TestCase):
             Thread(target=server.serve_forever, daemon=True).start()
             cleanup.callback(server.server_close)
             cleanup.callback(server.shutdown)
+            cleanup.callback(feed.set)
             MainNoticesTests.setUpClass()
             fixture = MainNoticesTests()
             cleanup.callback(fixture.doCleanups)
@@ -726,6 +783,41 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(Source.requests, 1, 'both live and replay use the original upstream request')
                 self.assertIs(player.player, core)
 
+                replay = plugin.sessions['1']
+                plugin.set_adaptive_buffer(True)
+                wait(lambda: player.state == 'playing' and replay._adaptive is not None,
+                     'adaptive buffering observes normal playback')
+                refill_option = 'options/cache-pause-wait'
+                base_refill = core._get_property(refill_option)
+                source = capture._input
+                with patch.object(player, '_buffer_limit', 20):
+                    feed.clear()
+                    try:
+                        wait(lambda: core._get_property(refill_option) > base_refill,
+                             'a live cache underrun increases the player refill target')
+                        QTest.qWait(10500)  # Outlast the former FFmpeg and segment upload timeouts.
+                        self.assertLessEqual(core._get_property(refill_option), base_refill + 4)
+                        self.assertIs(capture._input, source)
+                        self.assertFalse(capture.ended)
+                        self.assertIs(replay.capture, capture)
+                        self.assertEqual(Source.requests, 1)
+                    finally:
+                        feed.set()
+                    wait(lambda: not player._prop('paused-for-cache', True) and player.state == 'playing',
+                         'live playback resumes after the temporary upstream stall')
+                plugin.set_adaptive_buffer(False)
+                self.assertEqual(core._get_property(refill_option), base_refill)
+
+                before_recovery = capture.buffer.history()[0]
+                lease = replay.lease
+                source.process.kill()
+                wait(lambda: capture.buffer.discontinuities(number for number, _, _ in capture.buffer.history()[0]),
+                     'FFmpeg restarts and appends new segments after an unexpected exit')
+                self.assertIs(replay.lease, lease)
+                self.assertIs(replay.capture, capture)
+                self.assertEqual(capture.buffer.history()[0][:len(before_recovery)], before_recovery)
+                self.assertEqual(Source.requests, 1)
+
                 next_url = url + '?decode-restart'
                 def resolve_after_codec_change(target):
                     self.assertIs(target, tile)
@@ -733,21 +825,43 @@ class ReplayTests(unittest.TestCase):
                 with patch.object(window, 'start_tile', side_effect=resolve_after_codec_change) as restart:
                     window._set_tile_codecs(tile, {'decode_mode': 'none'})
                     restart.assert_called_once_with(tile)
-                self.assertNotIn('1', plugin.sessions)
+                saved_parts = capture.buffer.history()[0]
+                self.assertTrue(saved_parts)
+                self.assertIs(plugin.sessions['1'], replay)
                 self.assertTrue(window.wall_replay.is_selected(tile))
                 window.sidebar.replay_button.click()
                 picker = window.wall_replay.dialog
                 self.assertEqual(picker.selected_rooms(), ('1',))
                 picker.reject()
-                limit = 1_800_000
-                with patch('ddcut_replay.session.Capture', side_effect=lambda duration: Capture(duration, limit=limit)):
-                    wait(lambda: '1' in plugin.sessions and plugin.sessions['1'].capture is not None and plugin.sessions['1'].capture is not capture,
-                         'capture resumes after changing decoding settings')
-                restarted = plugin.sessions['1'].capture
-                self.assertEqual(capture.buffer.history()[2], 0)
+                wait(lambda: replay.active and replay.view is not None
+                     and capture.buffer.history()[0][-1][2] > saved_parts[-1][2] + 1,
+                     'live reload reuses the same timeline and appends new segments')
+                parts = capture.buffer.history()[0]
+                self.assertEqual(parts[:len(saved_parts)], saved_parts)
+                self.assertIs(replay.capture, capture)
                 self.assertTrue(tile.replay_button.isChecked())
-                self.assertIsNotNone(plugin.sessions['1'].view)
                 wait(lambda: core.path == next_url and bool(core.time_pos), 'new live source displayed')
+                history_url, _ = capture.snapshot(parts)
+                with urlopen(history_url, timeout=5) as response:
+                    self.assertGreaterEqual(response.read().count(b'#EXT-X-DISCONTINUITY'), 2)
+                capture.clear_history()
+                boundary = saved_parts[-1][2]
+                replay.seek(round((boundary - .65) * 1000))
+                wait(lambda: tile._memory_replay_surface is not None, 'history before the live reload')
+                wait(lambda: replay._review_position and replay._review_position[0] > boundary + .2,
+                     'history plays across the reload boundary')
+                replay.go_live()
+                with patch.object(context, 'notify', wraps=context.notify) as notice:
+                    replay.view.save.click()
+                    wait(lambda: not plugin.saving, 'export across capture restarts')
+                    files = set(destination.glob('*.mp4')) - {saved}
+                    self.assertEqual(len(files), 1, notice.call_args)
+                subprocess.run([str(executable), '-nostdin', '-v', 'error', '-xerror',
+                                '-i', str(files.pop()), '-f', 'null', '-'], check=True, timeout=10)
+                limit = 1_800_000
+                restarted = capture
+                restarted.buffer._fixed_limit = limit
+                restarted.buffer.set_duration(plugin.duration)
                 live_session = player.play_session
                 slider = plugin.sessions['1'].view.timeline
                 wait(lambda: slider.maximum() - slider.minimum() >= 4800, 'five seconds ready for eviction test')

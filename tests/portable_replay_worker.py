@@ -20,6 +20,7 @@ def exercise():
     from ddm import theme
     from ddm.app import MainWindow
     from ddm.plugins import PluginManager
+    from ddm.ui import ToggleSwitch
 
     program = Path(sys.executable).resolve().parent
     plugin_dir = program / 'plugins_user'
@@ -103,6 +104,13 @@ def exercise():
         assert page.replay_scope.isHidden() and page.replay_max_stepper.isHidden()
         assert page.replay_minutes_stepper.isHidden() and page.replay_enabled.isHidden()
         assert page.directory.text() == str(recording_dir)
+        adaptive = next(control for control in card.findChildren(ToggleSwitch)
+                        if control.accessibleName() == '卡顿时自适应直播缓冲')
+        assert not adaptive.isChecked()
+        adaptive.click()
+        assert plugin.adaptive_buffer and plugin.context.setting('adaptive_buffer') is True
+        adaptive.click()
+        assert not plugin.adaptive_buffer
         durations = next(control for control in card.findChildren(QComboBox) if control.findData(3600) != -1)
         for duration in (1800, 3600):
             durations.setCurrentIndex(durations.findData(duration))
@@ -233,18 +241,24 @@ def exercise():
 
         window.start_tile = resolve_quality
         plugin.set_fullscreen_auto(False)
+        second_cache = plugin.sessions['2'].capture
+        previous_parts = second_cache.buffer.history()[0]
         window._on_fullscreen(second)
         assert second.quality == second.actual_quality == 10000 and not second.muted and tile.muted
         wait(lambda: second_player.state == 'playing' and second_player.player.mute is False
              and history.player.mute is True, 'fullscreen isolates audio even while another room shows history')
-        wait(lambda: plugin.sessions.get('2') and plugin.sessions['2'].capture.buffer.history()[0],
+        wait(lambda: second_cache.buffer.history()[0][-1][0] > previous_parts[-1][0],
              'selected room caches the upgraded stream')
+        assert second_cache.buffer.history()[0][:len(previous_parts)] == previous_parts
+        previous_parts = second_cache.buffer.history()[0]
         window._exit_fullscreen()
         assert second.quality == second.actual_quality == 400 and second.muted and not tile.muted
         wait(lambda: second_player.state == 'playing' and second_player.player.mute is True
              and history.player.mute is False, 'windowed playback and history audio restored')
-        wait(lambda: plugin.sessions.get('2') and plugin.sessions['2'].capture.buffer.history()[0],
+        wait(lambda: second_cache.buffer.history()[0][-1][0] > previous_parts[-1][0],
              'selected room caches the restored stream')
+        assert plugin.sessions['2'].capture is second_cache
+        assert second_cache.buffer.history()[0][:len(previous_parts)] == previous_parts
         assert quality_changes == [10000, 400] and plugin.sessions['1'] is first_session
         plugin.set_duration(0)
         assert all(cache.capture.buffer._limit == 350_000_000 for cache in plugin.sessions.values())
@@ -257,6 +271,7 @@ def exercise():
                 'fullscreen_solo_and_restore': True, 'history_audio_follows_solo_audio': True,
                 'same_play_sessions': player.play_session == session, 'hardware_decoder': core.hwdec_current,
                 'frames': frames, 'installed_via_zip': True, 'settings_and_history': 'passed',
+                'history_retained_across_quality_reload': True, 'adaptive_switch_tested': True,
                 'manual_settings_minutes': [30, 60], 'custom_minutes': 37, 'seconds_per_room': 1110,
                 'two_simultaneous_captures': True, 'saved_mp4_decoded': True}
 

@@ -3,6 +3,7 @@ from collections import deque
 from contextlib import suppress
 import socket
 from threading import Condition, Thread
+from time import monotonic
 
 
 class PacketTap:
@@ -26,7 +27,8 @@ class PacketTap:
         Thread(target=self._receive, name='ddcut-packet-tap', daemon=True).start()
 
     def _accept(self):
-        while not self._closed:
+        deadline = monotonic() + 15
+        while not self._closed and monotonic() < deadline:
             try:
                 return self._listener.accept()[0]
             except socket.timeout:

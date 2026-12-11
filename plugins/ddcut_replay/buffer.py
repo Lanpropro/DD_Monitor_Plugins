@@ -16,6 +16,7 @@ class ReplayReadBusy(Exception):
 
 @dataclass
 class Part:
+    source: int = 0
     chunks: list = field(default_factory=list)
     size: int = 0
     uploaded: bool = False
@@ -47,13 +48,14 @@ class ReplayBuffer:
         self._closed = False
         self._ended = False
         self._rate = 0
+        self.end_time = 0
         self._refresh_limit(monotonic())
 
-    def open_part(self, number):
+    def open_part(self, number, *, source=0):
         with self._condition:
             if self._closed or number in self._parts:
                 return False
-            self._parts[number] = Part()
+            self._parts[number] = Part(source=source)
             self._condition.notify_all()
             return True
 
@@ -89,6 +91,7 @@ class ReplayBuffer:
                 self._published(part)
 
     def _published(self, part):
+        self.end_time = max(self.end_time, part.end)
         rate = round(8 * part.size / (part.end - part.start))
         self._rate = round(self._rate * .8 + rate * .2) if self._rate else rate
         self._trim()
@@ -160,6 +163,28 @@ class ReplayBuffer:
             return (tuple((number, part.start, part.end) for number, part in self._parts.items()
                           if part.uploaded and part.end),
                     self._rate, self._size)
+
+    def discard_incomplete(self):
+        with self._condition:
+            for number, part in tuple(self._parts.items()):
+                if not (part.uploaded and part.end):
+                    del self._parts[number]
+                    self._size -= part.size
+            self._condition.notify_all()
+
+    def discontinuities(self, numbers):
+        with self._condition:
+            result = set()
+            previous = None
+            for number in numbers:
+                part = self._parts.get(number)
+                if part is None and number in self._retired:
+                    _, part = self._retired[number]
+                if part is not None:
+                    if previous is not None and part.source != previous:
+                        result.add(number)
+                    previous = part.source
+            return result
 
     def bitrate(self):
         with self._condition:

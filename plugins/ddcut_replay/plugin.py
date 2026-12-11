@@ -32,6 +32,7 @@ class MemoryReplay(Plugin):
         self.duration = 0
         self.rate = 0
         self.fullscreen_auto = True
+        self.adaptive_buffer = False
         self.selected_rooms = set()
         self.expanded = set()
         self.sessions = {}
@@ -63,6 +64,7 @@ class MemoryReplay(Plugin):
         self.context = context
         self.duration = normal_duration(context.setting('duration_seconds', 0))
         self.fullscreen_auto = context.setting('fullscreen_auto', True) is not False
+        self.adaptive_buffer = context.setting('adaptive_buffer', False) is True
         saved = context.setting('selected_rooms', None)
         if saved is None:
             saved = [context.setting('selected_room', '')]
@@ -93,12 +95,14 @@ class MemoryReplay(Plugin):
                 candidates[room] = fullscreen_tile
                 active_rooms.add(room)
         self.expanded.intersection_update(active_rooms)
-        self._targets = {room: tile for room, tile in candidates.items()
-                         if tile.room.get('live') and self.supports_tile(tile)}
+        self._targets = candidates
         for room, session in tuple(self.sessions.items()):
-            if self._targets.get(room) is not session.tile or not session.active:
+            if (tile := self._targets.get(room)) is None:
                 session.close()
-        if self._targets.keys() - self.sessions.keys():
+            else:
+                session.retarget(tile)
+        if any(room not in self.sessions and tile.room.get('live') and self.supports_tile(tile)
+               for room, tile in candidates.items()):
             if not self._resume_timer.isActive():
                 self._resume_timer.start(0)
         else:
@@ -107,22 +111,23 @@ class MemoryReplay(Plugin):
     def _resume_capture(self):
         if not self._targets:
             return
-        streams = len(self._targets)
         self._working = True
         try:
-            self._apply_budget(streams)
+            created = []
             for room, tile in self._targets.items():
-                if room in self.sessions or not self.supports_tile(tile):
+                if room in self.sessions or not tile.room.get('live') or not self.supports_tile(tile):
                     continue
-                session = self.sessions[room] = RoomReplay(self, room, tile)
                 try:
-                    session.start(streams)
+                    session = self.sessions[room] = RoomReplay(self, room, tile)
                 except (OSError, RuntimeError, ValueError) as error:
-                    session.close()
                     self.context.notify(f'无法开启内存回放：{error}', rooms=(tile.room,), kind='warning')
+                else:
+                    created.append(session)
+            self._apply_budget(len(self.sessions))
+            for session in created:
+                session.tick()
         finally:
             self._working = False
-            self._apply_budget(len(self.sessions))
         if self.sessions and not self._timer.isActive():
             self._timer.start()
         self._update_estimate()
@@ -181,14 +186,19 @@ class MemoryReplay(Plugin):
         switch.setChecked(self.fullscreen_auto)
         switch.toggled.connect(self.set_fullscreen_auto)
         page._field(grid, 0, '全屏自动临时缓存当前直播间', switch)
+        adaptive = ToggleSwitch('卡顿时自适应直播缓冲', card)
+        adaptive.setChecked(self.adaptive_buffer)
+        adaptive.toggled.connect(self.set_adaptive_buffer)
+        page._field(grid, 1, '卡顿时自适应直播缓冲', adaptive)
         options = self.duration_options(card)
         self._settings_signals.duration_changed.connect(options.sync_duration)
         options.duration_edited.connect(lambda: self.apply_options(options))
-        grid.addWidget(options, 1, 0, 1, 3)
+        grid.addWidget(options, 2, 0, 1, 3)
         hint = QLabel('回放使用内存缓存。在侧栏「直播回放」多选需要持续缓存的直播间。'
-                      '仅因全屏开始的缓存会在退出全屏时清空。', card,
+                      '全屏临时缓存会在退出全屏时清空。'
+                      '自适应缓冲会在缓存中的直播发生卡顿时增加少量直播延迟。', card,
                       objectName='SettingsHint', wordWrap=True)
-        grid.addWidget(hint, 2, 0, 1, 3)
+        grid.addWidget(hint, 3, 0, 1, 3)
         page.sections.refresh_section('replay')
         return None
 
@@ -197,6 +207,14 @@ class MemoryReplay(Plugin):
             self.fullscreen_auto = enabled
             self.context.set_setting('fullscreen_auto', enabled)
             self.context.sync_wall_replay()
+
+    def set_adaptive_buffer(self, enabled):
+        if self.adaptive_buffer != enabled:
+            self.adaptive_buffer = enabled
+            self.context.set_setting('adaptive_buffer', enabled)
+            if not enabled:
+                for session in self.sessions.values():
+                    session.disable_adaptive_buffer()
 
     def apply_options(self, options):
         self.set_duration(options.duration())
