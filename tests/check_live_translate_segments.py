@@ -91,6 +91,83 @@ class SpeechPipelineTests(unittest.TestCase):
         self.translator = SimpleNamespace(run=Mock(return_value=('译文', '')), reset=Mock())
         return SpeechPipeline(Options(), np, Mock(), object(), threading.Lock(), self.translator)
 
+    def finish_after_draft(self, pipeline, draft, size=32000, start=0, final_size=None):
+        pipeline.segments.remember(np.ones(size))
+        first, = pipeline.segments.accept(start, np.ones(size), finished=False, now=0)
+        with patch('recognition.recognize', return_value=draft):
+            pipeline.process(first, lambda: True)
+        vad = pipeline.vad
+        vad.empty.side_effect = [False, True]
+        vad.is_speech_detected.return_value = False
+        vad.front = SimpleNamespace(start=start, samples=np.ones(final_size or size))
+        with patch('speech_pipeline.time.monotonic', return_value=1):
+            return pipeline.feed(np.ones(512))
+
+    def test_recent_korean_connective_keeps_one_utterance_across_a_brief_pause(self):
+        pipeline = self.make_pipeline()
+        pipeline.options = Options(source_language='韩语')
+        self.assertEqual(self.finish_after_draft(pipeline, '비가 많이 오는데.'), [])
+        pipeline.translator.run.assert_not_called()
+        self.assertEqual(pipeline.segments.poll(1.99), [])
+        final, = pipeline.segments.accept(44000, np.ones(24000), finished=True, now=1.99)
+        self.assertEqual((final.start, len(final.samples), final.reason), (0, 68000, 'pause'))
+        self.assertEqual(final.segment_id, pipeline.cached[0][0])
+        self.assertTrue(final.final)
+        with patch('recognition.recognize', return_value='비가 많이 오는데 우산 있나요?'):
+            result = pipeline.process(final, lambda: True)
+        pipeline.translator.run.assert_called_once_with('비가 많이 오는데 우산 있나요?')
+        self.assertEqual(result['audio_seconds'], 4.25)
+        self.assertEqual(pipeline.segments.poll(4), [])
+
+    def test_korean_continuation_has_a_deadline_even_if_vad_retracts_or_extends(self):
+        for delta in (-2000, 0, 2000):
+            pipeline = self.make_pipeline()
+            pipeline.options = Options(source_language='Korean')
+            end = 32000 + delta
+            self.assertEqual(self.finish_after_draft(pipeline, '어떻게 하는지.', final_size=end), [])
+            final, = pipeline.segments.poll(2)
+            self.assertTrue(final.final)
+            self.assertEqual((final.reason, len(final.samples)), ('hold_limit', end))
+            self.assertEqual(pipeline.segments.poll(3), [])
+
+    def test_complete_stale_long_and_non_korean_drafts_do_not_defer_a_pause(self):
+        for language, draft, size, end in (
+            ('韩语', '언제 오는데?', 32000, 32000),
+            ('韩语', '바로 갈게요.', 32000, 32000),
+            ('韩语', '가려고.', 32000, 48000),
+            ('韩语', '가려고.', 64000, 64000),
+            ('日语', '가려고.', 32000, 32000),
+        ):
+            with self.subTest(language=language, draft=draft, end=end):
+                pipeline = self.make_pipeline()
+                pipeline.options = Options(source_language=language)
+                final, = self.finish_after_draft(pipeline, draft, size=size, final_size=end)
+                self.assertEqual(final.reason, 'pause')
+                self.assertTrue(final.final)
+
+    def test_short_answer_after_a_connector_does_not_reuse_the_previous_draft(self):
+        pipeline = self.make_pipeline()
+        pipeline.options = Options(source_language='韩语')
+        self.assertEqual(self.finish_after_draft(pipeline, '오늘 가는데.'), [])
+        self.assertEqual(pipeline.segments.accept(38000, np.ones(4500), finished=False, now=1.6), [])
+        pipeline.vad.empty.side_effect = [False, True]
+        pipeline.vad.front = SimpleNamespace(start=38000, samples=np.ones(3200))
+        with patch('speech_pipeline.time.monotonic', return_value=1.95):
+            final, = pipeline.feed(np.ones(512))
+        self.assertEqual((final.reason, len(final.samples)), ('pause', 41200))
+        self.assertEqual(pipeline.segments.poll(3), [])
+
+    def test_deferred_korean_speech_does_not_cross_reset_or_long_gap(self):
+        for reset in (False, True):
+            pipeline = self.make_pipeline()
+            pipeline.options = Options(source_language='韩语')
+            self.assertEqual(self.finish_after_draft(pipeline, '시작하려고.'), [])
+            if reset:
+                pipeline.reset()
+            jobs = pipeline.segments.accept(49000, np.ones(24000), finished=True, now=1.8)
+            self.assertEqual([job.reason for job in jobs], ['pause'] if reset else ['gap', 'pause'])
+            self.assertEqual(len(jobs[-1].samples), 24000)
+
     def test_capped_korean_decode_includes_quiet_pcm_without_changing_cut_or_other_languages(self):
         for language in ('韩语', '日语'):
             pipeline = self.make_pipeline()
