@@ -140,7 +140,8 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: not session.core.mute)
         QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(13, round(hover.volume.height() * .7)))
         wait_for(lambda: 0 < session.core.volume < 50 and round(session.core.volume) == hover.volume.value())
-        assert hover.volume_label.text() == f'{hover.volume.value()}%'
+        assert hover.volume_label.text() == str(hover.volume.value())
+        assert hover.volume_panel.width() == hover.mute.width()
         assert hover.chat.isEnabled() and hover.heat.isEnabled()
         hover.chat.click()
         hover.heat.click()

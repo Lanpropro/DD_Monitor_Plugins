@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QModelIndex, Qt
 from PySide6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                               QListWidgetItem, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ddm import theme
 from ddm.search import matches_query
@@ -38,41 +38,33 @@ def action(text, callback, box):
     return button
 
 
+def metric_row(card, title, icon):
+    card.setAccessibleName(title)
+    card.setMinimumHeight(59)
+    card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    row = QHBoxLayout(card)
+    row.setContentsMargins(12, 5, 12, 5)
+    row.setSpacing(12)
+    row.addWidget(ShortcutIcon(icon))
+    labels = QVBoxLayout()
+    labels.setSpacing(1)
+    caption = ElidedLabel(title)
+    caption.setObjectName('SettingsHint')
+    labels.addWidget(caption)
+    value = QLabel('—', objectName='replayOverviewValue')
+    labels.addWidget(value)
+    row.addLayout(labels, 1)
+    return row, value
+
+
 class OverviewMetric(ActionButton):
     def __init__(self, material, title, icon, opened):
         super().__init__()
         self.material = material
         material.cards.append(self)
         self.setObjectName('replayOverviewMetric')
-        self.setAccessibleName(title)
         self.clicked.connect(opened)
-        self.setMinimumHeight(59)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(12, 5, 12, 5)
-        row.setSpacing(12)
-        row.addWidget(ShortcutIcon(icon))
-        labels = QVBoxLayout()
-        labels.setSpacing(1)
-        caption = ElidedLabel(title)
-        caption.setObjectName('SettingsHint')
-        labels.addWidget(caption)
-        self.value = QLabel('—', objectName='replayOverviewValue')
-        labels.addWidget(self.value)
-        row.addLayout(labels, 1)
-        self.capacity = None
-        if icon == 'disk':
-            detail = QVBoxLayout()
-            detail.setSpacing(6)
-            self.capacity = ElidedLabel()
-            self.capacity.setObjectName('SettingsHint')
-            self.capacity.setAlignment(Qt.AlignRight)
-            detail.addWidget(self.capacity)
-            self.progress = SettingsProgressBar()
-            self.progress.setAccessibleName('录制磁盘已使用比例')
-            detail.addWidget(self.progress)
-            row.addLayout(detail, 1)
-            self.progress.hide()
+        row, self.value = metric_row(self, title, icon)
         row.addWidget(HintLabel('›'))
         for child in self.findChildren(QWidget):
             child.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -81,13 +73,29 @@ class OverviewMetric(ActionButton):
         self.material.paint(self, highlighted=self.underMouse() or self.hasFocus())
         super().paintEvent(event)
 
+
+class DiskMetric(OverviewCard):
+    def __init__(self, material):
+        super().__init__(material)
+        row, self.value = metric_row(self, '录制磁盘剩余', 'disk')
+        detail = QVBoxLayout()
+        detail.setSpacing(6)
+        self.capacity = ElidedLabel()
+        self.capacity.setObjectName('SettingsHint')
+        self.capacity.setAlignment(Qt.AlignRight)
+        detail.addWidget(self.capacity)
+        self.progress = SettingsProgressBar()
+        self.progress.setAccessibleName('录制磁盘已使用比例')
+        detail.addWidget(self.progress)
+        row.addLayout(detail, 1)
+        self.progress.hide()
+
     def set_disk(self, disk):
         self.value.setText(human_size(disk['free']) if disk else '—')
         self.capacity.setText('总容量 ' + human_size(disk['total']) if disk else '')
         self.progress.setVisible(bool(disk and disk['total']))
         if disk and disk['total']:
             self.progress.setValue(round(100 * (disk['total'] - disk['free']) / disk['total']))
-            self.progress.setToolTip(f"{self.progress.value()}% 已用 · {self.capacity.text()}")
 
 
 class RecordingHome(QScrollArea):
@@ -135,14 +143,14 @@ class RecordingHome(QScrollArea):
         self.metrics.setSpacing(8)
         self.recording_panel = RecordingPanel(view.open_recording_task)
         self.recording_panel.recording_settings.clicked.connect(lambda: view.open_plugin_settings(recording=True))
-        self.tiles = [OverviewMetric(self.card_material, *item) for item in (
-            ('正在录制', 'record', lambda: self.recording_panel.scroll_to('recording')),
-            ('正在监控', 'monitor', lambda: self.recording_panel.scroll_to('monitoring')),
-            ('录制磁盘剩余', 'disk', self.show_disk),
-            ('已索引素材占用', 'archive', lambda: view.browse_library('archive')),
-            ('录像已知时长', 'clock', lambda: view.browse_library('archive')),
-            ('已生成切片', 'cut', lambda: view.browse_library('clip')),
-        )]
+        self.tiles = [
+            OverviewMetric(self.card_material, '正在录制', 'record', lambda: self.recording_panel.scroll_to('recording')),
+            OverviewMetric(self.card_material, '正在监控', 'monitor', lambda: self.recording_panel.scroll_to('monitoring')),
+            DiskMetric(self.card_material),
+            OverviewMetric(self.card_material, '已索引素材占用', 'archive', lambda: view.browse_library('archive')),
+            OverviewMetric(self.card_material, '录像已知时长', 'clock', lambda: view.browse_library('archive')),
+            OverviewMetric(self.card_material, '已生成切片', 'cut', lambda: view.browse_library('clip')),
+        ]
         self.stats_panel.hide()
         box.addWidget(self.stats_panel)
 
@@ -155,12 +163,10 @@ class RecordingHome(QScrollArea):
         self.middle.setSpacing(14)
         sources, source_box = section(self.card_material)
         source_box.addWidget(self.recording_panel, 1)
-        self.disk_button = ActionButton()
-        self.disk_button.setObjectName('replayHomeDisk')
-        self.disk_button.setAccessibleName('查看录制磁盘容量')
-        self.disk_button.setFixedHeight(34)
-        self.disk_button.clicked.connect(self.show_disk)
-        disk_row = QHBoxLayout(self.disk_button)
+        self.disk_status = QFrame(objectName='replayHomeDisk')
+        self.disk_status.setAccessibleName('录制磁盘容量')
+        self.disk_status.setFixedHeight(34)
+        disk_row = QHBoxLayout(self.disk_status)
         disk_row.setContentsMargins(0, 0, 4, 0)
         disk_row.setSpacing(7)
         disk_row.addWidget(ShortcutIcon('disk', surface=False))
@@ -171,9 +177,7 @@ class RecordingHome(QScrollArea):
         disk_row.addWidget(self.disk_bar, 1)
         self.remaining = HintLabel('正在统计')
         disk_row.addWidget(self.remaining)
-        for child in self.disk_button.findChildren(QWidget):
-            child.setAttribute(Qt.WA_TransparentForMouseEvents)
-        source_box.addWidget(self.disk_button)
+        source_box.addWidget(self.disk_status)
         self.middle.addWidget(sources, 1)
         shortcuts, shortcuts_box = section(self.card_material)
         function_header = QHBoxLayout()
@@ -213,7 +217,6 @@ class RecordingHome(QScrollArea):
         heading.addWidget(self.search_toggle)
         self.assets = RecentMediaGrid(max_columns=5)
         self.hover_preview = RecentPreview(self, preview.source_url)
-        self.verticalScrollBar().valueChanged.connect(self.hover_preview.stop)
         self.grid_button, self.list_button = view_buttons(heading, self.assets)
         for control in (self.grid_button, self.list_button):
             control.clicked.connect(self.hover_preview.stop)
@@ -252,7 +255,6 @@ class RecordingHome(QScrollArea):
         self.assets_by_path = {}
         self.signature = []
         self.placement = None
-        self.disk = None
         self.apply_overview_appearance()
         self.set_watch_visible(self.watch_visible)
         theme.signals().changed.connect(self.apply_overview_appearance)
@@ -273,11 +275,10 @@ class RecordingHome(QScrollArea):
         material, opacity, self.position = overview_appearance(self.view.hub.preferences)
         self.card_material.set_material(material, opacity)
         control_style = overview_controls_style(material) + f"""
-            QPushButton#replayHomeDisk {{
+            QFrame#replayHomeDisk {{
                 background: transparent; border: none; border-top: 1px solid {theme.BORDER};
                 border-radius: 0; padding: 0;
             }}
-            QPushButton#replayHomeDisk:hover, QPushButton#replayHomeDisk:focus {{border-top-color: {theme.ACCENT};}}
             #replayDashboard QPushButton[homeLink="true"] {{
                 background: transparent; color: {theme.TEXT2}; padding: 0 4px; border: none;
             }}
@@ -451,15 +452,9 @@ class RecordingHome(QScrollArea):
         groups = stats['categories']
         size = sum(group['bytes'] for key, group in groups.items() if key != 'buffer')
         duration = sum(groups.get(key, {}).get('duration', 0) for key in ('recording', 'cache'))
-        self.disk = stats['disk']
-        self.tiles[2].set_disk(self.disk)
+        disk = stats['disk']
+        self.tiles[2].set_disk(disk)
         self.remaining.setText('剩余 ' + self.tiles[2].value.text())
-        self.disk_bar.setValue(self.tiles[2].progress.value() if self.disk and self.disk['total'] else 0)
+        self.disk_bar.setValue(self.tiles[2].progress.value() if disk and disk['total'] else 0)
         self.tiles[3].value.setText(human_size(size))
         self.tiles[4].value.setText(timecode(duration))
-
-    def show_disk(self):
-        disk = self.disk
-        text = (f"可用 {human_size(disk['free'])} · 总容量 {human_size(disk['total'])}"
-                if disk else '录制磁盘的空间信息暂不可用。')
-        QMessageBox.information(self, '录制磁盘', text)

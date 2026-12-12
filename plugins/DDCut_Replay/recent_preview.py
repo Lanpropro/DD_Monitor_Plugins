@@ -6,7 +6,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.ui import SettingsSlider, continuous_path
@@ -210,14 +210,19 @@ class RecentPreview(QWidget):
         self.volume_panel = QFrame(grid.viewport(), objectName='replayHoverVolume')
         self.volume_panel.hide()
         self.volume_panel.setStyleSheet('''
-            #replayHoverVolume {background:rgba(10,13,19,235); border-radius:8px;}
+            #replayHoverVolume {background:transparent; border:none;}
             #replayHoverVolume QLabel {color:white; font-size:12px; font-weight:600; background:transparent;}
         ''')
         column = QVBoxLayout(self.volume_panel)
-        column.setContentsMargins(5, 5, 5, 7)
+        column.setContentsMargins(0, 5, 0, 7)
         column.setSpacing(4)
         self.volume_label = QLabel()
         self.volume_label.setAlignment(Qt.AlignCenter)
+        shadow = QGraphicsDropShadowEffect(self.volume_label)
+        shadow.setOffset(0, 1)
+        shadow.setBlurRadius(3)
+        shadow.setColor(Qt.black)
+        self.volume_label.setGraphicsEffect(shadow)
         column.addWidget(self.volume_label)
         self.volume = HoverSlider(orientation=Qt.Vertical)
         self.volume.setAccessibleName('悬停预览音量')
@@ -226,7 +231,7 @@ class RecentPreview(QWidget):
         self.volume.setFocusPolicy(Qt.NoFocus)
         self.volume.valueChanged.connect(self.set_volume)
         self.volume.releasedAt.connect(self.release)
-        self.volume.setFixedWidth(26)
+        self.volume.setFixedWidth(self.mute.width())
         column.addWidget(self.volume, 1, Qt.AlignHCenter)
         self.hide_volume = QTimer(self, interval=140, singleShot=True)
         self.hide_volume.timeout.connect(self.volume_panel.hide)
@@ -235,10 +240,19 @@ class RecentPreview(QWidget):
         self.setMouseTracking(True)
         grid.setMouseTracking(True)
         grid.viewport().installEventFilter(self)
-        grid.verticalScrollBar().valueChanged.connect(self.stop)
+        self.outer = home.viewport()
+        self.outer.installEventFilter(self)
+        grid.verticalScrollBar().valueChanged.connect(self.follow_scroll)
+        home.verticalScrollBar().valueChanged.connect(self.follow_scroll)
 
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind == QEvent.Wheel:
+            # The grid can hand off scrolling to the overview at either edge.
+            self.pointer = event.globalPosition().toPoint()
+            return False
+        if watched is self.outer:
+            return False
         if watched is self.mute or watched is self.volume_panel:
             if kind == QEvent.Enter:
                 self.hide_volume.stop()
@@ -248,6 +262,7 @@ class RecentPreview(QWidget):
                 self.hide_volume.start()
             return False
         if kind == QEvent.MouseMove and not event.buttons():
+            self.pointer = event.globalPosition().toPoint()
             point = event.position().toPoint()
             if self.volume_panel.isVisible() and self.volume_panel.geometry().contains(point):
                 return False
@@ -260,11 +275,39 @@ class RecentPreview(QWidget):
                     self.delay.start()
         elif kind == QEvent.ToolTip and self.isVisible() and self.geometry().contains(event.pos()):
             return True
-        elif kind in (QEvent.Hide, QEvent.Resize, QEvent.WindowDeactivate, QEvent.Wheel):
+        elif kind in (QEvent.Hide, QEvent.Resize, QEvent.WindowDeactivate):
             self.stop()
         elif kind == QEvent.Leave and not (self.slider.isSliderDown() or self.volume.isSliderDown()):
             self.stop()
         return False
+
+    def place(self, item):
+        card = self.grid.itemWidget(item)
+        cover = card.image
+        rect = QRect(cover.mapTo(self.grid.viewport(), QPoint()), cover.size())
+        self.setGeometry(rect)
+        # Clip the controls with the cover instead of docking them to the viewport.
+        if self.grid.list_mode:
+            self.controls.setGeometry(card.geometry().right() - card.list_controls_width - 5,
+                                      rect.center().y() - 15, card.list_controls_width, 30)
+        else:
+            self.controls.setGeometry(rect.left() + 4, rect.bottom() - 33, rect.width() - 8, 30)
+        return rect
+
+    def follow_scroll(self):
+        if not self.session:
+            self.stop()
+            return
+        viewport = self.grid.viewport()
+        point = viewport.mapFromGlobal(self.pointer)
+        item = self.grid.itemAt(point)
+        if (not item or item.data(Qt.UserRole) != self.path
+                or not viewport.visibleRegion().contains(point)):
+            self.stop()
+            return
+        rect = self.place(item)
+        if not rect.contains(point) and not self.controls.geometry().contains(point):
+            self.stop()
 
     def start(self):
         viewport = self.grid.viewport()
@@ -273,21 +316,10 @@ class RecentPreview(QWidget):
         if not item or item.isHidden() or not viewport.isVisible():
             self.stop()
             return
-        card = self.grid.itemWidget(item)
-        cover = card.image
-        rect = QRect(cover.mapTo(viewport, cover.rect().topLeft()), cover.size())
-        # The overview itself also scrolls on short windows.
-        visible = rect.intersected(viewport.visibleRegion().boundingRect())
-        if visible.height() < (40 if self.grid.list_mode else 50) or visible.width() < 80:
+        rect = self.place(item)
+        if not viewport.visibleRegion().intersects(rect):
             self.stop()
             return
-        self.setGeometry(rect)
-        self.bottom = visible.bottom() - rect.top()
-        if self.grid.list_mode:
-            self.controls.setGeometry(card.geometry().right() - card.list_controls_width - 5,
-                                      visible.center().y() - 15, card.list_controls_width, 30)
-        else:
-            self.controls.setGeometry(visible.left() + 4, visible.bottom() - 33, visible.width() - 8, 30)
         self.elapsed.setVisible(self.controls.width() >= 270)
         self.slider.setValue(0)
         self.entry = self.home.assets_by_path[self.path]
@@ -368,12 +400,11 @@ class RecentPreview(QWidget):
     def show_volume(self):
         viewport = self.grid.viewport()
         bounds = viewport.visibleRegion().boundingRect()
-        center = self.mute.mapTo(viewport, self.mute.rect().center())
+        left = self.mute.mapTo(viewport, QPoint()).x()
         top, bottom = self.controls.y(), self.controls.geometry().bottom() + 1
         above, below = top - bounds.top(), bounds.bottom() + 1 - bottom
         height = min(120, max(above, below))
-        x = max(bounds.left(), min(center.x() - 24, bounds.right() - 47))
-        self.volume_panel.setGeometry(x, top - height if above >= height else bottom, 48, height)
+        self.volume_panel.setGeometry(left, top - height if above >= height else bottom, self.mute.width(), height)
         self.volume_panel.show()
         self.volume_panel.raise_()
 
@@ -390,7 +421,7 @@ class RecentPreview(QWidget):
         self.update_sound()
 
     def update_sound(self):
-        self.volume_label.setText(f'{self.volume.value()}%')
+        self.volume_label.setNum(self.volume.value())
         muted = self.session.muted
         label = '开启预览声音' if muted else '预览静音'
         self.mute.setAccessibleName(label)
@@ -429,7 +460,7 @@ class RecentPreview(QWidget):
             stamp = self.session.position - self.entry.get('danmaku_offset', 0)
             for layer, x, y in self.scene.layers_at(stamp):
                 painter.drawImage(x, y, layer)
-        shadow = QLinearGradient(0, self.bottom - 68, 0, self.bottom)
+        shadow = QLinearGradient(0, self.height() - 68, 0, self.height())
         shadow.setColorAt(0, Qt.transparent)
         shadow.setColorAt(1, QColor(0, 0, 0, 230))
-        painter.fillRect(0, self.bottom - 68, self.width(), 69, shadow)
+        painter.fillRect(0, self.height() - 68, self.width(), 68, shadow)
