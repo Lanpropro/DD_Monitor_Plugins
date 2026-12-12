@@ -52,7 +52,10 @@ def check(app, output):
                              multi_recorder=None, replay_preview_ratio=.2)
     match = Highlight(150, 'match', 89, 3, 2, 4.2)
     reaction = Highlight(150, 'reaction', 71, 1, 1, 0)
-    timeline.highlights.markers.extend([Highlight(99, 'match', 80, 1, 1, 0), match, reaction])
+    single = Highlight(125, 'kill', 0, 0, 0, 0, kills=1)
+    multiple = Highlight(150, 'kill', 0, 0, 0, 0, kills=3)
+    close = Highlight(154, 'kill', 0, 0, 0, 0, kills=1)
+    timeline.highlights.markers.extend([Highlight(99, 'match', 80, 1, 1, 0), single, multiple, match, reaction, close])
     with patch.object(replay, 'time', monotonic=lambda: 200), patch.object(QToolTip, 'showText') as tooltip:
         bar = replay.ReplayBar(viewer)
         slider = bar.slider
@@ -61,7 +64,7 @@ def check(app, output):
         bar.refresh(force=True)
         app.processEvents()
         assert slider.isEnabled() and slider.width() > 200
-        assert [marker for x, marker in slider.marker_points()] == [match, reaction]
+        assert [marker for x, marker in slider.marker_points()] == [single, multiple, match, reaction, close]
 
         def move(pos, button=Qt.NoButton):
             app.sendEvent(slider, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(slider.mapToGlobal(pos)),
@@ -71,13 +74,18 @@ def check(app, output):
             picture.status_label.resize(width, 48)
             bar.refresh(force=True)
             app.processEvents()
-            x, _ = next(slider.marker_points())
-            top, bottom = QPoint(x, 3), QPoint(x, 9)
+            points = {marker: x for x, marker in slider.marker_points()}
+            x = points[multiple]
+            top, middle, bottom = QPoint(x, 3), QPoint(x, 6), QPoint(x, 9)
             assert slider.marker_at(top) == match and slider.marker_at(bottom) == reaction
+            assert slider.marker_at(middle) == multiple
+            assert slider.marker_at(QPoint(points[close], 6)) == close
             image = slider.grab()
             scale = image.devicePixelRatio()
             pixels = image.toImage()
-            assert pixels.pixelColor(round(x * scale), round(3 * scale)).red() > 210
+            assert pixels.pixelColor(round(x * scale), round(2 * scale)).red() > 210
+            pink = pixels.pixelColor(round(x * scale), round(5 * scale))
+            assert pink.red() > 210 and pink.blue() > 110 and pink.green() < 150
             assert pixels.pixelColor(round(x * scale), round(9 * scale)).green() > 180
             if output:
                 output.mkdir(parents=True, exist_ok=True)
@@ -88,14 +96,25 @@ def check(app, output):
             assert preview.call_args.args[0] == 150 and '主播反应' in tooltip.call_args.args[1]
             move(top)
             assert '比赛高光' in tooltip.call_args.args[1] and '4.2 倍' in tooltip.call_args.args[1]
+            move(QPoint(points[single], 6))
+            assert preview.call_args.args[0] == 125 and tooltip.call_args.args[1].splitlines()[0] == '击杀候选'
+            move(middle)
+            assert preview.call_args.args[0] == 150
+            assert tooltip.call_args.args[1].splitlines() == ['连续击杀候选 · 3 次', '点击提前最多 8 秒回看']
             move(QPoint(4, 3))
-            assert bar.hover_marker is None and dismiss.called and preview.call_count == 2
+            assert bar.hover_marker is None and dismiss.called and preview.call_count == 4
             viewer.seek_replay.assert_not_called()
             QTest.mouseClick(slider, Qt.LeftButton, pos=top)
             viewer.seek_replay.assert_called_once_with(142)
             viewer.seek_replay.reset_mock()
+            QTest.mouseClick(slider, Qt.LeftButton, pos=QPoint(points[single], 6))
+            viewer.seek_replay.assert_called_once_with(117)
+            viewer.seek_replay.reset_mock()
             viewer.multi_recorder = object()
-            timeline.highlights.markers.remove(reaction)
+            QTest.mouseClick(slider, Qt.LeftButton, pos=middle)
+            assert '录制中' in tooltip.call_args.args[1]
+            viewer.seek_replay.assert_not_called()
+            timeline.highlights.markers[:] = [match]
             bar.refresh(force=True)
             assert slider.marker_at(bottom) == match
             QTest.mouseClick(slider, Qt.LeftButton, pos=bottom)
@@ -118,7 +137,7 @@ def check(app, output):
         bar.preview.stop()
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
-    return dict(passed=True, narrow=True, simultaneous=True, hover=True, preroll=8,
+    return dict(passed=True, narrow=True, simultaneous=True, kill_candidates=True, hover=True, preroll=8,
                 recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 

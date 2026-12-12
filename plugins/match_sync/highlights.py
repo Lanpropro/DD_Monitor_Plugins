@@ -1,4 +1,5 @@
 """Live group highlights. Keep only short, anonymous per-source statistics."""
+from bisect import insort
 from collections import deque
 from dataclasses import asdict, dataclass
 from math import sqrt
@@ -14,6 +15,7 @@ class Highlight:
     rooms: int
     voices: int
     chat_ratio: float
+    kills: int = 0
 
 
 def _level(pcm):
@@ -93,6 +95,7 @@ class HighlightDetector:
         self.sources = {}
         self.tick = self.cluster_start = float('-inf')
         self.main = None
+        self.last_kill = self.last_signal = None
         self.samples = self.messages = 0
 
     def snapshot(self):
@@ -114,6 +117,7 @@ class HighlightDetector:
             self.main = primary
             self.sources.clear()
             self.cluster_start = float('-inf')
+            self.last_kill = self.last_signal = None
         while self.markers and self.markers[0].stamp < now - viewer.replay.seconds:
             self.markers.pop(0)
         active = {key: row.decoder.history for key, row in viewer.rows.items()
@@ -123,6 +127,11 @@ class HighlightDetector:
             active.clear()
         for key in self.sources.keys() - active.keys():
             del self.sources[key]
+        if primary in active:
+            previews = getattr(viewer.rows[primary].decoder, 'preview_frames', None)
+            if previews is not None:
+                for age in previews.take_kills(active[primary], clock + shifts[primary]):
+                    self._kill(now - age)
         signals = []
         for key, history in active.items():
             target = clock + shifts[key]
@@ -138,6 +147,16 @@ class HighlightDetector:
                 signals.append((source, *signal))
         if signals:
             self._detect(now, signals)
+
+    def _kill(self, stamp):
+        previous = self.last_kill
+        count = 1
+        if previous is not None and 0 <= stamp - previous.stamp <= 3:
+            self.markers.remove(previous)
+            count = previous.kills + 1
+            stamp = previous.stamp
+        self.last_kill = Highlight(stamp, 'kill', 0, 1, 0, 0, count)
+        insort(self.markers, self.last_kill, key=lambda marker: marker.stamp)
 
     def _detect(self, now, signals):
         voices = []
@@ -164,14 +183,15 @@ class HighlightDetector:
         # A sequence of close peaks must not move a later event back to the
         # start of a whole round. Only upgrade the initial reaction briefly.
         age = now - self.cluster_start
-        if self.markers and age < 4:
-            previous = self.markers[-1]
+        if self.last_signal is not None and age < 4:
+            previous = self.last_signal
             if (previous.kind == 'match', previous.score) >= (kind == 'match', score):
                 return
             stamp = previous.stamp
-            self.markers.pop()
-        elif self.markers and age < 12:
+            self.markers.remove(previous)
+        elif age < 12:
             return
         else:
             self.cluster_start = now
-        self.markers.append(Highlight(stamp, kind, score, rooms, len(voices), ratio))
+        self.last_signal = Highlight(stamp, kind, score, rooms, len(voices), ratio)
+        insort(self.markers, self.last_signal, key=lambda marker: marker.stamp)

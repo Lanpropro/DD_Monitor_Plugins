@@ -180,10 +180,10 @@ class TimelineSlider(QSlider):
     def marker_at(self, pos):
         # Select by lane for overlapping events. A lone marker gets the full
         # track height to avoid seeking beside its edge during recording.
-        match = pos.y() < self.height() / 2
+        centers = {'match': 1.5, 'kill': 5.5, 'reaction': 9.5}
         nearby = [(abs(pos.x() - x), marker) for x, marker in self.marker_points() if abs(pos.x() - x) <= 5]
         if nearby:
-            return min(nearby, key=lambda item: ((item[1].kind == 'match') != match, item[0]))[1]
+            return min(nearby, key=lambda item: (abs(centers[item[1].kind] - pos.y()), item[0]))[1]
         return None
 
     def paintEvent(self, event):
@@ -193,14 +193,21 @@ class TimelineSlider(QSlider):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(QColor('#20232b'), 1))
+        kills = []
         for x, marker in self.marker_points():
-            if marker.kind == 'match':
+            if marker.kind == 'kill':
+                kills.append(x)
+            elif marker.kind == 'match':
                 painter.setBrush(QColor('#ffb443'))
                 painter.drawPolygon(QPolygonF([QPointF(x, .5), QPointF(x + 4, 3.5),
                                               QPointF(x, 6.5), QPointF(x - 4, 3.5)]))
             else:
                 painter.setBrush(QColor('#58e2dc'))
                 painter.drawEllipse(QPointF(x, 8.5), 3, 3)
+        # Paint the middle lane last, even if the other candidates arrived later.
+        painter.setBrush(QColor('#ff659c'))
+        for x in kills:
+            painter.drawPolygon(QPolygonF([QPointF(x - 4, 4), QPointF(x + 4, 4), QPointF(x, 8.5)]))
 
     def position_value(self, event):
         return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
@@ -427,16 +434,20 @@ class ReplayBar(QWidget):
         if marker is None:
             return
         self.hover_marker = marker
-        title = '比赛高光候选' if marker.kind == 'match' else '主播反应候选'
+        if marker.kind == 'kill':
+            title = '击杀候选' if marker.kills == 1 else f'连续击杀候选 · {marker.kills} 次'
+            hint = title
+        else:
+            title = '比赛高光候选' if marker.kind == 'match' else '主播反应候选'
+            evidence = [f'{marker.rooms} 路响应']
+            if marker.voices:
+                evidence.append(f'{marker.voices} 路音量突增')
+            if marker.chat_ratio:
+                evidence.append(f'弹幕峰值 {marker.chat_ratio:.1f} 倍')
+            hint = f'{title} · 评分 {marker.score}\n{" · ".join(evidence)}'
         self.preview.show_target(marker.stamp, f'{title}  {self.format_time(marker.stamp - self.window_start)}')
-        evidence = [f'{marker.rooms} 路响应']
-        if marker.voices:
-            evidence.append(f'{marker.voices} 路音量突增')
-        if marker.chat_ratio:
-            evidence.append(f'弹幕峰值 {marker.chat_ratio:.1f} 倍')
         action = '录制中，仅可预览' if self.viewer.multi_recorder is not None else '点击提前最多 8 秒回看'
-        QToolTip.showText(self.slider.mapToGlobal(pos),
-                          f'{title} · 评分 {marker.score}\n{" · ".join(evidence)}\n{action}', self.slider)
+        QToolTip.showText(self.slider.mapToGlobal(pos), f'{hint}\n{action}', self.slider)
 
     def begin_drag(self):
         self.clear_marker_preview()

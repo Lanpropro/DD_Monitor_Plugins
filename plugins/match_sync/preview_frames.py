@@ -8,6 +8,7 @@ from PySide6.QtCore import QByteArray, QBuffer, QIODevice
 from PySide6.QtGui import QImage
 
 from .diagnostics import StageTimings
+from .kill_feed import KillFeed, hud_state
 from .replay_cache import CACHE_SECONDS
 from .video import image_from_frame
 
@@ -27,6 +28,7 @@ class PreviewFrames:
         self.generation = 0
         self.next_pts = None
         self.frames = deque()
+        self.kills = KillFeed()
         self.archived = {}
         self.byte_size = self.produced = self.dropped = 0
         self.thread_cpu_s = 0.
@@ -50,6 +52,7 @@ class PreviewFrames:
         self.generation += 1
         self.pending = self.next_pts = None
         self.frames = deque()
+        self.kills = KillFeed()
 
     def _reconnect(self, history):
         retained = {id(segment) for segment in getattr(history, 'retained', ())}
@@ -100,6 +103,8 @@ class PreviewFrames:
                 continue
             generation, pts, frame = work
             work_started = time.perf_counter()
+            state = hud_state(frame)
+            self.timings.record('kill_feed', time.perf_counter() - work_started)
             image = image_from_frame(frame, self.timings, width=240)
             data = QByteArray()
             buffer = QBuffer(data)
@@ -110,7 +115,10 @@ class PreviewFrames:
             self.timings.record('preview_jpeg_encode', time.perf_counter() - started)
             encoded = bytes(data)
             with self.lock:
-                if saved and generation == self.generation and not self.cancelled.is_set():
+                current = generation == self.generation and not self.cancelled.is_set()
+                if current:
+                    self.kills.observe(pts, state)
+                if saved and current:
                     self.frames.append((pts, encoded))
                     self.byte_size += len(encoded)
                     self.produced += 1
@@ -130,6 +138,23 @@ class PreviewFrames:
             self.thread_cpu_s = time.thread_time() - cpu
             work = frame = image = data = encoded = buffer = None
             self.cancelled.wait(max(0, .125 - (time.perf_counter() - work_started)))
+
+    def take_kills(self, history, target):
+        if history.origin is None or not self.lock.acquire(blocking=False):
+            return ()
+        try:
+            if history is not self.history:
+                return ()
+            pts = target - history.origin
+            events = self.kills.events
+            ages = []
+            while events and events[0] <= pts:
+                age = pts - events.popleft()
+                if age <= 2:
+                    ages.append(age)
+            return ages
+        finally:
+            self.lock.release()
 
     def get(self, history, frame):
         if not self.lock.acquire(blocking=False):
