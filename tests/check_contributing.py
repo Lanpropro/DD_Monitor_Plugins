@@ -364,6 +364,16 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertIn(f'https://github.com/Lanpropro/DD_Monitor_Plugins/commit/{entry["source_commit"]}', notes)
         self.assertIn('0.8 热修复 1', notes)
 
+    def test_douyin_11_notes_link_the_released_source_and_explain_compatibility(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        entry = next(item for item in entries if item['tag'] == 'douyin-live-v1.1')
+        notes = (directory / entry['file']).read_text(encoding='utf-8')
+        self.assertIn(f'https://github.com/Lanpropro/DD_Monitor_Plugins/commit/{entry["source_commit"]}', notes)
+        self.assertIn(entry['assets'][0]['name'], notes)
+        self.assertIn('等待开播确认房间', notes)
+        self.assertIn('1.1.2', notes)
+
     def test_release_archive_sources_match_saved_bodies(self):
         directory = ROOT / 'docs/releases'
         sources = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))
