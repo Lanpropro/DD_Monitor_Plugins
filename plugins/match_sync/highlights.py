@@ -1,7 +1,7 @@
-"""Live group highlights. Keep only short, anonymous per-source statistics."""
+"""Live group highlights and local replay markers with broadcast nameplates."""
 from bisect import insort
 from collections import deque
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import sqrt
 
 from .engine import RATE, audioop
@@ -20,6 +20,7 @@ class Highlight:
     outcome: str = ''
     kill_teams: int = 0
     credits: tuple = ()
+    players: tuple = field(default=(), repr=False)
 
 
 def _level(pcm):
@@ -107,7 +108,8 @@ class HighlightDetector:
 
     def snapshot(self):
         return dict(sources=len(self.sources), samples=self.samples, messages=self.messages,
-                    total=len(self.markers), markers=[asdict(m) for m in self.markers[-12:]])
+                    total=len(self.markers), markers=[
+                        {k: v for k, v in vars(m).items() if k != 'players'} for m in self.markers[-12:]])
 
     def chat(self, stamp, room, event):
         source = self.sources.get(room)
@@ -176,7 +178,8 @@ class HighlightDetector:
             stamp = previous.stamp
         if stamp < cutoff:
             return
-        marker = Highlight(stamp, 'clutch', 0, 1, 0, 0, opponents=event.opponents, outcome=event.outcome)
+        marker = Highlight(stamp, 'clutch', 0, 1, 0, 0, opponents=event.opponents, outcome=event.outcome,
+                           players=event.players)
         self.last_clutches[event.opponents] = key, marker
         insort(self.markers, marker, key=lambda m: m.stamp)
 
@@ -192,7 +195,7 @@ class HighlightDetector:
             self.kill_round = current
             self.uncredited.clear()
             self.last_kill = Highlight(stamp, 'kill', 0, 1, 0, 0, 1, kill_teams=team)
-        if team:
+        if event is not None:
             self.uncredited.append((event.pts, team))
         insort(self.markers, self.last_kill, key=lambda marker: marker.stamp)
 
@@ -201,6 +204,8 @@ class HighlightDetector:
         # the current group, never an older group or a different decoder.
         marker = self.last_kill
         key = event.start, 1 if event.slot <= 5 else 2
+        if key not in self.uncredited:
+            key = event.start, 0  # 1v1 camera without a visible roster
         if (self.kill_round != (id(history), event.round_id)
                 or key not in self.uncredited or marker not in self.markers):
             return
@@ -209,7 +214,8 @@ class HighlightDetector:
         count = credits.get(event.slot, (0, 0))[0]
         credits[event.slot] = count + 1, event.total
         updated = tuple((slot, *values) for slot, values in sorted(credits.items()))
-        self.last_kill = replace(marker, credits=updated)
+        players = {p[0]: p for p in marker.players + event.players}
+        self.last_kill = replace(marker, credits=updated, players=tuple(players.values()))
         self.markers[self.markers.index(marker)] = self.last_kill
 
     def _detect(self, now, signals):

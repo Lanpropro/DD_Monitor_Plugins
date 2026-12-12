@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from .engine import np
-from .round_kills import RoundKills, read_badges
+from .round_kills import RoundKills, extra_badges, read_badges
+from .player_names import read_players
 
 
 class HudState(NamedTuple):
@@ -13,9 +14,10 @@ class HudState(NamedTuple):
     blue_side: int | None = None  # 0 left, 1 right
     winner: int | None = None  # 0 blue, 1 orange
     badges: tuple = ()  # (1-based player slot, round total)
+    players: tuple = ()  # (slot, width, height, alpha mask)
 
 
-def hud_state(frame):
+def hud_state(frame, tracker=None):
     if (np is None or frame.format.name not in ('yuv420p', 'yuvj420p')
             or frame.width < 640 or abs(frame.width / frame.height - 16 / 9) > .03):
         return None
@@ -34,6 +36,7 @@ def hud_state(frame):
         delta = u[rows, cols].astype(np.int16) - v[rows, cols]
         return (delta > threshold).mean(), (delta < -threshold).mean()
 
+    extra = extra_badges(y, scale, colors, tracker.scores if tracker else None)
     # The round announcement temporarily replaces both scores with a red
     # banner. Require its neutral lower edge to reject full-screen red cuts.
     a, b = colors(822, 46, 908, 114), colors(1012, 46, 1098, 114)
@@ -53,10 +56,10 @@ def hud_state(frame):
         if (title > 160).mean() < .35 or (title < 75).mean() < .25:
             return None
         if blue > orange:
-            return HudState(winner=0)
+            return HudState(winner=0, badges=extra)
         cross = np.s_[round(14 * scale):round(40 * scale), round(330 * scale):round(355 * scale)]
         if ((u[cross] < 109) & (v[cross].astype(np.int16) - u[cross] > 32)).mean() > .1:
-            return HudState(winner=1)
+            return HudState(winner=1, badges=extra)
         return None
     # Require the full-width name cards. The director's replay uses compact
     # portraits, and a low-HP player can have red instead of white digits.
@@ -81,7 +84,11 @@ def hud_state(frame):
         if min(blue, orange) > .005 and (panel < 88).mean() > .48:
             feed += 1
     roster = alive | names if names.bit_count() >= 2 else None
-    return HudState(roster, feed, blue_side, badges=read_badges(y, scale, colors, roster))
+    badges = read_badges(y, scale, colors, roster)
+    if extra:
+        badges += tuple(item for item in extra if not (roster or 0) & (1 << (item[0] - 1)))
+    players = read_players(y, scale, roster, tracker.players if tracker else ())
+    return HudState(roster, feed, blue_side, badges=badges, players=players)
 
 
 class GameEvent(NamedTuple):
@@ -94,6 +101,7 @@ class GameEvent(NamedTuple):
     slot: int = 0
     total: int = 0
     round_id: int = 0
+    players: tuple = ()
 
 
 @dataclass
@@ -105,6 +113,8 @@ class _Clutch:
     marked: bool = False
     ended: bool = False
     duel_start: float | None = None
+    slots: tuple = ()
+    duel_slots: tuple = ()
 
 
 def _counts(roster):
@@ -122,25 +132,49 @@ class KillFeed:
         self.duel_rows = None
         self.clutch = self.blue_side = self.winner = None
         self.last_hud = float('-inf')
-        self.round_id = 0
+        self.round_id = -1
+        self._new_round()
+
+    def _new_round(self):
+        self.round_id += 1
+        self.round_ended = False
         self.scores = RoundKills()
+        self.players = {}
+        self.candidates = {}
+
+    def _lineup(self, side):
+        # Keep the original solo player first even when the duel is on
+        # the opposite side of the scoreboard. Neutral duels read left first.
+        slots = [i + 1 for i in range(10) if self.roster & (1 << i)]
+        if side == 1:
+            slots = slots[-1:] + slots[:-1]
+        return tuple(slots)
+
+    def _names(self, slots):
+        if not any(slot in self.players for slot in slots):
+            return ()
+        return tuple(self.players.get(slot, (slot, 0, 0, b'')) for slot in slots)
 
     def _mark(self, pts, outcome=''):
         clutch = self.clutch
         if not clutch.marked or outcome:
-            self.events.append(GameEvent(pts, 'clutch', clutch.opponents, clutch.start, outcome))
+            self.events.append(GameEvent(pts, 'clutch', clutch.opponents, clutch.start, outcome,
+                                         players=self._names(clutch.slots)))
             clutch.marked = True
         if clutch.duel_start is not None:
-            self.events.append(GameEvent(pts, 'clutch', 1, clutch.duel_start, outcome))
+            self.events.append(GameEvent(pts, 'clutch', 1, clutch.duel_start, outcome,
+                                         players=self._names(clutch.duel_slots)))
 
     def _duel(self, pts, start, before):
         if self.clutch is None:
             side = before.index(1) if min(before) == 1 and max(before) > 1 else None
-            self.clutch = _Clutch(start, side, 1)
+            self.clutch = _Clutch(start, side, 1, slots=self._lineup(side))
         elif self.clutch.ended or self.clutch.opponents == 1 or self.clutch.duel_start is not None:
             return
         else:
             self.clutch.duel_start = start
+            self.clutch.duel_slots = self._lineup(self.clutch.side)
+        self.scores.duel = self._lineup(None)
         self._mark(pts)
 
     def _advance(self, pts, replies=0, ended_at=None):
@@ -162,14 +196,28 @@ class KillFeed:
         gap = self.last is None or not 0 < pts - self.last <= .75
         if gap or (state is not None and pts - self.last_hud > 6):
             if self.last is not None:
-                self.round_id += 1
+                self._new_round()
             self.clutch = self.blue_side = self.winner = None
-            self.scores = RoundKills()
+        elif self.round_ended and state is not None and state.winner is None:
+            self._new_round()
+        # Store only stable, tightly cropped lettering. Once captured, it
+        # survives red elimination animations and the two-camera 1v1 view.
+        current = {}
+        for tag in state.players if state is not None else ():
+            slot = tag[0]
+            if slot in self.players:
+                continue
+            if self.candidates.get(slot) == tag[1:3]:
+                self.players[slot] = tag
+                self.scores.visible_since[slot] = pts
+            else:
+                current[slot] = tag[1:3]
+        self.candidates = current
         self._observe_roster(pts, state, gap)
         badges = state.badges if state is not None else ()
         for start, slot, total in self.scores.observe(pts, badges):
             self.events.append(GameEvent(pts, 'credit', start=start, slot=slot, total=total,
-                                         round_id=self.round_id))
+                                         round_id=self.round_id, players=self._names((slot,))))
 
     def _observe_roster(self, pts, state, gap):
         previous_pts = self.last
@@ -181,9 +229,8 @@ class KillFeed:
             self.winner = None
             return
         if state.winner is not None:
-            if self.winner is None:
-                self.round_id += 1
-                self.scores = RoundKills()
+            # Keep the previous round through the banner for late grey cards.
+            self.round_ended = True
             # The last elimination need not win the round. Require two
             # consecutive result frames before settling a side's attempt.
             if self.winner == state.winner and self.clutch:
@@ -210,6 +257,7 @@ class KillFeed:
             # The animated camera transition briefly looks like fresh cards.
             if feed > self.duel_rows:
                 self.events.append(GameEvent(pts, 'kill', round_id=self.round_id))
+                self.scores.deaths.append((pts, 0))
                 self.previous = self.duel_rows = None
                 self._advance(pts, ended_at=pts)
             else:
@@ -227,8 +275,7 @@ class KillFeed:
             return
         if alive == self.previous == 0b11111_11111:
             if self.roster != alive or any(self.scores.totals.values()):
-                self.round_id += 1
-                self.scores = RoundKills()
+                self._new_round()
             self.roster = alive
             self.clutch = None
         self.scores.baseline(alive & self.previous)
@@ -248,6 +295,7 @@ class KillFeed:
                 team = 2 if i < 5 else 1
                 self.events.append(GameEvent(first, 'kill', team=team, round_id=self.round_id))
                 self.scores.deaths.append((first, team))
+                self.scores.fallen[i + 1] = first
                 self.roster &= ~bit
                 last_kill = first if last_kill is None else max(first, last_kill)
         # Keep the original 1vN when it reaches a duel. Joining mid-duel
@@ -260,7 +308,8 @@ class KillFeed:
               and state.blue_side is not None and not self.pending):
             self._duel(pts, previous_pts, previous_counts)
         elif last_kill is not None and min(previous_counts) > 1 and min(remaining) == 1:
-            self.clutch = _Clutch(last_kill, remaining.index(1), max(remaining))
+            side = remaining.index(1)
+            self.clutch = _Clutch(last_kill, side, max(remaining), slots=self._lineup(side))
         elif self.clutch:
             replies = 0
             if self.clutch.side is not None:

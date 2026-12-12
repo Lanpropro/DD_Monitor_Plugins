@@ -506,7 +506,8 @@ class ReplayBar(QWidget):
             if marker.chat_ratio:
                 evidence.append(f'弹幕峰值 {marker.chat_ratio:.1f} 倍')
             hint = f'{title} · 评分 {marker.score}\n{" · ".join(evidence)}'
-        self.preview.show_target(marker.stamp, f'{title}  {self.format_time(marker.stamp - self.window_start)}')
+        caption = f'{title}  {self.format_time(marker.stamp - self.window_start)}'
+        self.preview.show_target(marker.stamp, caption, marker=marker)
         action = '录制中，仅可预览' if self.viewer.multi_recorder is not None else '点击提前最多 8 秒回看'
         QToolTip.showText(self.slider.mapToGlobal(pos), f'{hint}\n{action}', self.slider)
 
