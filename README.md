@@ -67,6 +67,10 @@
 
 ## 开发与贡献
 
+[社区插件与作者反馈](community/README.md) · [创建独立插件](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate) · [申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)
+
+社区插件由作者在自己的仓库维护。功能异常和建议请点对应的「反馈问题」，下载、安装和商店问题请在本仓库反馈。
+
 [文档中心](docs/README.md) · [插件开发指南](docs/development/README.md) · [开发与贡献](CONTRIBUTING.md) · [增量更新](docs/changes/README.md) · [发布记录](docs/releases/README.md) · [仓库目录](docs/repository-layout.md) · [展示网站](WEBSITE.md)
 
 插件源码位于 `plugins/<ID>/`。欢迎通过 [Issue](https://github.com/Lanpropro/DD_Monitor_Plugins/issues) 反馈问题，或提交 Pull Request 贡献新插件。反馈时附上插件及本体版本、操作步骤和实际结果。
