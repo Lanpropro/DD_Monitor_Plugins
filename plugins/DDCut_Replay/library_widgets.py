@@ -17,6 +17,9 @@ from .timeline import timecode
 from .library_data import human_size
 
 
+RECENT_LIST_COVER = QSize(128, 72)
+
+
 class MediaTool(NavigationButton):
     def _paint_icon(self, painter):
         painter.setPen(QPen(icon_color(self), 1.6, Qt.SolidLine, Qt.RoundCap))
@@ -214,7 +217,10 @@ class MediaCard(QWidget):
         if self.preview_only:
             caption = QVBoxLayout()
             caption.setSpacing(3)
-            caption.addWidget(self.title)
+            self.title_row = QHBoxLayout()
+            self.title_row.addWidget(self.title, 1)
+            caption.addLayout(self.title_row)
+            self.author_row = author
             caption.addLayout(author)
             box.addLayout(caption)
             author.setSpacing(6)
@@ -308,11 +314,21 @@ class MediaCard(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self.list_mode:
+            if self.preview_only:
+                self.place_timestamp()
+            return
         width = max(1, self.width() - 2 * self.layout().contentsMargins().left())
-        height = 54 if self.list_mode else round(width * 9 / 16)
+        height = round(width * 9 / 16)
         if self.image.height() != height:
             self.image.setFixedHeight(height)
             self.layout().activate()
+
+    def place_timestamp(self):
+        # Narrow list rows need the second line for the author and hover controls.
+        row = self.title_row if self.list_mode and self.width() < 465 else self.author_row
+        if row.indexOf(self.file_info) < 0:
+            row.addWidget(self.file_info)
 
     def set_list_mode(self, enabled):
         if self.list_mode == enabled:
@@ -320,12 +336,16 @@ class MediaCard(QWidget):
         self.list_mode = enabled
         self.layout().setDirection(QBoxLayout.LeftToRight if enabled else QBoxLayout.TopToBottom)
         self.image.setSizePolicy(QSizePolicy.Fixed if enabled else QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.image.setMinimumWidth(96 if enabled else 0)
-        self.image.setMaximumWidth(96 if enabled else 16777215)
-        self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
+        if enabled:
+            self.image.setFixedSize(RECENT_LIST_COVER if self.preview_only else QSize(96, 54))
+        else:
+            self.image.setMinimumWidth(0)
+            self.image.setMaximumWidth(16777215)
+            self.image.setFixedHeight(round((self.width() - 10) * 9 / 16))
         self.layout().setStretch(1, int(enabled))
         if self.preview_only:
             self.list_controls.setVisible(enabled)
+            self.place_timestamp()
         else:
             self.layout().setStretch(2, int(enabled))
 
@@ -395,7 +415,9 @@ class RecentMediaGrid(MediaGrid):
 
     def card_height(self, width):
         label = self.fontMetrics().height()
-        return max(66, label + 45) if self.list_mode else round((width - 10) * 9 / 16) + 22 + 2 * max(20, label)
+        if self.list_mode:
+            return max(RECENT_LIST_COVER.height() + 12, label + 45)
+        return round((width - 10) * 9 / 16) + 22 + 2 * max(20, label)
 
     def reflow(self):
         super().reflow()
