@@ -202,9 +202,38 @@ class RecordingHome(QScrollArea):
         self.watch.timeline.bind_seek_shortcuts(view.keyboard)
         self.lower.addWidget(self.watch, 2)
 
-        heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('最近素材'))
+        heading = self.recent_heading = QHBoxLayout()
+        self.recent_title = TitleLabel('最近素材')
+        heading.addWidget(self.recent_title)
         heading.addStretch()
+        self.filters = QWidget()
+        filters = QHBoxLayout(self.filters)
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.setSpacing(4)
+        filters.addStretch()
+        self.calendar = action('录播日历', lambda: view.browse_library('archive', calendar=True), filters)
+        self.calendar.setProperty('homeLink', True)
+        self.calendar.setAccessibleName('录播日历')
+        self.calendar.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.kind = SelectControl()
+        self.kind.setAccessibleName('最近素材类型')
+        for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
+                           ('replay', '即时重放'), ('local', '本地视频')):
+            self.kind.addItem(label, key)
+        filters.addWidget(self.kind)
+        self.search = QLineEdit()
+        self.search.setAccessibleName('搜索最近素材')
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedHeight(theme.CONTROL_HEIGHT)
+        self.search.setMaximumWidth(260)
+        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        filters.addWidget(self.search, 1)
+        self.filters.hide()
+        heading.addWidget(self.filters, 1)
+        self.search_toggle = MediaTool('搜索和筛选最近素材', 'search')
+        self.search_toggle.setCheckable(True)
+        self.search_toggle.toggled.connect(self.toggle_filters)
+        heading.addWidget(self.search_toggle)
         self.show_watch = NavigationButton('显示快捷回看', 'layout')
         self.show_watch.clicked.connect(lambda: view.set_home_watch_visible(True))
         heading.addWidget(self.show_watch)
@@ -212,9 +241,6 @@ class RecordingHome(QScrollArea):
         self.stats_toggle.setCheckable(True)
         self.stats_toggle.toggled.connect(self.stats_panel.setVisible)
         heading.addWidget(self.stats_toggle)
-        self.search_toggle = MediaTool('搜索和筛选最近素材', 'search')
-        self.search_toggle.setCheckable(True)
-        heading.addWidget(self.search_toggle)
         self.assets = RecentMediaGrid(max_columns=5)
         self.hover_preview = RecentPreview(self, preview.source_url)
         self.grid_button, self.list_button = view_buttons(heading, self.assets)
@@ -223,26 +249,6 @@ class RecordingHome(QScrollArea):
         self.archive = action('全部素材  ›', lambda: view.browse_library('archive'), heading)
         self.archive.setAccessibleName('全部素材')
         box.addLayout(heading)
-        self.filters = QWidget()
-        filters = QHBoxLayout(self.filters)
-        filters.setContentsMargins(0, 0, 0, 0)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText('搜索标题、主播或文件名')
-        self.search.setAccessibleName('搜索最近素材')
-        self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(0)
-        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        filters.addWidget(self.search, 1)
-        self.kind = SelectControl()
-        self.kind.setAccessibleName('最近素材类型')
-        for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
-                           ('replay', '即时重放'), ('local', '本地视频')):
-            self.kind.addItem(label, key)
-        filters.addWidget(self.kind)
-        action('录播日历', lambda: view.browse_library('archive', calendar=True), filters)
-        self.filters.hide()
-        self.search_toggle.toggled.connect(self.toggle_filters)
-        box.addWidget(self.filters)
         self.assets.setAccessibleName('最近素材，单击载入到快捷回看')
         self.assets.setMinimumSize(0, 195)
         self.assets.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -265,11 +271,24 @@ class RecordingHome(QScrollArea):
 
     def toggle_filters(self, visible):
         self.filters.setVisible(visible)
+        self.fit_search()
         if visible:
             self.search.setFocus()
         else:
             self.search.clear()
             self.kind.setCurrentIndex(0)
+
+    def fit_search(self):
+        width = self.viewport().width()
+        self.recent_title.setVisible(width >= 680 or not self.search_toggle.isChecked())
+        compact, tiny = width < 560, width < 430
+        self.recent_heading.setSpacing(2 if tiny else 4 if compact else 8)
+        self.calendar.setText('日历' if compact else '录播日历')
+        self.archive.setText('›' if tiny else '全部' if compact else '全部素材  ›')
+        self.kind.setMaximumWidth(84 if tiny else self.kind.sizeHint().width())
+        self.search.setPlaceholderText('搜索' if width < 750 else '搜索标题、主播或文件名')
+        for button in (self.search_toggle, self.show_watch, self.stats_toggle, self.grid_button, self.list_button):
+            button.setFixedWidth(24 if tiny else 26 if compact else 34)
 
     def apply_overview_appearance(self, *_):
         material, opacity, self.position = overview_appearance(self.view.hub.preferences)
@@ -289,6 +308,7 @@ class RecordingHome(QScrollArea):
         self.fit()
 
     def fit(self):
+        self.fit_search()
         width = self.viewport().width()
         wide = width >= 810
         placement = (3 if width >= 650 else 2, wide, self.position, self.watch_visible)

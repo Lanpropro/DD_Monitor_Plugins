@@ -6,7 +6,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.ui import SettingsSlider, continuous_path
@@ -172,7 +172,7 @@ class RecentPreview(QWidget):
         self.delay.timeout.connect(self.start)
         self.refresh = QTimer(self, interval=33)
         self.refresh.timeout.connect(self.tick)
-        # In list view the controls sit at the end of the row, outside its tiny cover.
+        # List controls share the metadata row, outside the thumbnail.
         self.controls = QFrame(grid.viewport(), objectName='replayHoverControls')
         self.controls.hide()
         self.controls.setStyleSheet('''
@@ -207,23 +207,16 @@ class RecentPreview(QWidget):
             button.setCheckable(True)
             button.toggled.connect(self.request_chat)
         self.mute.clicked.connect(self.toggle_sound)
-        self.volume_panel = QFrame(grid.viewport(), objectName='replayHoverVolume')
+        self.volume_panel = QFrame(grid.viewport(), objectName='TileVolumePopup')
         self.volume_panel.hide()
+        # Keep all three digits inside the speaker's 26 px footprint at larger UI font sizes.
         self.volume_panel.setStyleSheet('''
-            #replayHoverVolume {background:transparent; border:none;}
-            #replayHoverVolume QLabel {color:white; font-size:12px; font-weight:600; background:transparent;}
+            #TileVolumePopup {padding:0;}
+            #TileVolumePopup QLabel {font-size:12px; font-weight:600;}
         ''')
         column = QVBoxLayout(self.volume_panel)
-        column.setContentsMargins(0, 5, 0, 7)
-        column.setSpacing(4)
-        self.volume_label = QLabel()
-        self.volume_label.setAlignment(Qt.AlignCenter)
-        shadow = QGraphicsDropShadowEffect(self.volume_label)
-        shadow.setOffset(0, 1)
-        shadow.setBlurRadius(3)
-        shadow.setColor(Qt.black)
-        self.volume_label.setGraphicsEffect(shadow)
-        column.addWidget(self.volume_label)
+        column.setContentsMargins(0, 6, 0, 4)
+        column.setSpacing(2)
         self.volume = HoverSlider(orientation=Qt.Vertical)
         self.volume.setAccessibleName('悬停预览音量')
         self.volume.setRange(0, 100)
@@ -231,8 +224,11 @@ class RecentPreview(QWidget):
         self.volume.setFocusPolicy(Qt.NoFocus)
         self.volume.valueChanged.connect(self.set_volume)
         self.volume.releasedAt.connect(self.release)
-        self.volume.setFixedWidth(self.mute.width())
+        self.volume.setFixedWidth(20)
         column.addWidget(self.volume, 1, Qt.AlignHCenter)
+        self.volume_label = QLabel()
+        self.volume_label.setAlignment(Qt.AlignCenter)
+        column.addWidget(self.volume_label)
         self.hide_volume = QTimer(self, interval=140, singleShot=True)
         self.hide_volume.timeout.connect(self.volume_panel.hide)
         self.mute.installEventFilter(self)
@@ -288,8 +284,8 @@ class RecentPreview(QWidget):
         self.setGeometry(rect)
         # Clip the controls with the cover instead of docking them to the viewport.
         if self.grid.list_mode:
-            self.controls.setGeometry(card.geometry().right() - card.list_controls_width - 5,
-                                      rect.center().y() - 15, card.list_controls_width, 30)
+            slot = card.list_controls
+            self.controls.setGeometry(QRect(slot.mapTo(self.grid.viewport(), QPoint()), slot.size()))
         else:
             self.controls.setGeometry(rect.left() + 4, rect.bottom() - 33, rect.width() - 8, 30)
         return rect

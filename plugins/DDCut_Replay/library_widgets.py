@@ -192,8 +192,6 @@ class MediaCover(QWidget):
 
 
 class MediaCard(QWidget):
-    list_controls_width = 224
-
     def __init__(self, entry, opened, folder=None, menu=None):
         super().__init__()
         self.preview_only = folder is None
@@ -246,6 +244,13 @@ class MediaCard(QWidget):
             self.file_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.file_info.setAccessibleName('录制时间 ' + self.stamp)
             author.addWidget(label, 1)
+            # Reserve the active row's transport between the author and timestamp.
+            self.list_controls = QWidget()
+            self.list_controls.setFixedHeight(30)
+            self.list_controls.setMinimumWidth(128)
+            self.list_controls.setMaximumWidth(224)
+            self.list_controls.hide()
+            author.addWidget(self.list_controls, 3)
             author.addWidget(self.file_info)
         else:
             info = QVBoxLayout()
@@ -320,8 +325,7 @@ class MediaCard(QWidget):
         self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
         self.layout().setStretch(1, int(enabled))
         if self.preview_only:
-            # Leave room beside the caption so hovering never covers the timestamp.
-            self.layout().setContentsMargins(5, 5, 5 + (self.list_controls_width + 10 if enabled else 0), 5)
+            self.list_controls.setVisible(enabled)
         else:
             self.layout().setStretch(2, int(enabled))
 
@@ -348,7 +352,8 @@ class MediaGrid(QListWidget):
     def reflow(self):
         # In IconMode a cell ending exactly on the viewport edge wraps to a new row.
         available = self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 1
-        columns = 1 if self.list_mode else min(self.max_columns, max(1, available // self.column_width))
+        target = self.list_column_width if self.list_mode else self.column_width
+        columns = min(self.max_columns, max(1, available // target)) if target else 1
         gap = QSize(10, 8) if self.list_mode else self.card_gap
         width = max(24, available // columns - gap.width())
         size = QSize(width, self.card_height(width))
@@ -363,6 +368,7 @@ class MediaGrid(QListWidget):
                 card.set_list_mode(self.list_mode)
 
     column_width = 246
+    list_column_width = None
     card_gap = QSize(10, 8)
 
     def card_height(self, width):
@@ -372,6 +378,7 @@ class MediaGrid(QListWidget):
 
 class RecentMediaGrid(MediaGrid):
     column_width = 244
+    list_column_width = 550
     card_gap = QSize(22, 22)
 
     def __init__(self, max_columns=5):
@@ -387,7 +394,8 @@ class RecentMediaGrid(MediaGrid):
             self.scrollToItem(self.currentItem())
 
     def card_height(self, width):
-        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 22 + 2 * max(20, self.fontMetrics().height())
+        label = self.fontMetrics().height()
+        return max(66, label + 45) if self.list_mode else round((width - 10) * 9 / 16) + 22 + 2 * max(20, label)
 
     def reflow(self):
         super().reflow()
