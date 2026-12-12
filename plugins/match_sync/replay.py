@@ -12,7 +12,7 @@ from .engine import RATE
 from .highlights import HighlightDetector
 from .panels import ConsoleIconButton
 from .replay_cache import REPLAY_SECONDS
-from .replay_preview import ReplayPreview
+from .replay_preview import ReplayPreview, match_color
 
 
 RECONNECT_GAP_SECONDS = 5.0
@@ -247,7 +247,7 @@ class TimelineSlider(QSlider):
             elif marker.kind == 'kill':
                 kills.append(x)
             elif marker.kind == 'match':
-                painter.setBrush(QColor('#ffb443'))
+                painter.setBrush(match_color(marker))
                 painter.drawPolygon(QPolygonF([QPointF(x, .5), QPointF(x + 4, 3.5),
                                               QPointF(x, 6.5), QPointF(x - 4, 3.5)]))
             else:
@@ -499,13 +499,25 @@ class ReplayBar(QWidget):
         elif marker.kind == 'kill':
             title, hint = _kill_description(marker)
         else:
-            title = '比赛高光候选' if marker.kind == 'match' else '主播反应候选'
-            evidence = [f'{marker.rooms} 路响应']
+            if marker.kind == 'match':
+                title = '比赛高光' if marker.featured else '比赛高光候选'
+            else:
+                title = '主播反应候选'
+            if marker.reason:
+                title += f' · {marker.reason}'
+            evidence = [f'{marker.rooms} 路响应'] if marker.rooms else []
+            if marker.reason and marker.opponents and marker.kills:
+                evidence.append(f'独守方在残局中完成 {marker.kills} 次击杀')
             if marker.voices:
                 evidence.append(f'{marker.voices} 路音量突增')
             if marker.chat_ratio:
                 evidence.append(f'弹幕峰值 {marker.chat_ratio:.1f} 倍')
-            hint = f'{title} · 评分 {marker.score}\n{" · ".join(evidence)}'
+            hint = f'{title} · 评分 {marker.score}'
+            if evidence:
+                hint += '\n' + ' · '.join(evidence)
+            if marker.reason:
+                level = '高光' if marker.featured else '候选'
+                title = f'{level} · {marker.reason} · {marker.score} 分'
         caption = f'{title}  {self.format_time(marker.stamp - self.window_start)}'
         self.preview.show_target(marker.stamp, caption, marker=marker)
         action = '录制中，仅可预览' if self.viewer.multi_recorder is not None else '点击提前最多 8 秒回看'
@@ -641,7 +653,7 @@ class ReplayBar(QWidget):
                 if hovered is not None:
                     marker = self.slider.marker_at(self.hover_pos)
                     if marker != hovered:
-                        if (marker and marker.kind == hovered.kind and marker.kind in ('clutch', 'kill')
+                        if (marker and marker.kind == hovered.kind and marker.kind in ('clutch', 'kill', 'match')
                                 and marker.stamp == hovered.stamp):
                             self.hover_highlight(self.hover_pos)
                         else:

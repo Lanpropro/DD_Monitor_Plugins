@@ -102,6 +102,7 @@ class GameEvent(NamedTuple):
     total: int = 0
     round_id: int = 0
     players: tuple = ()
+    duel_slots: tuple = ()
 
 
 @dataclass
@@ -157,13 +158,16 @@ class KillFeed:
 
     def _mark(self, pts, outcome=''):
         clutch = self.clutch
+        solo = clutch.slots[0] if clutch.side is not None else 0
         if not clutch.marked or outcome:
             self.events.append(GameEvent(pts, 'clutch', clutch.opponents, clutch.start, outcome,
-                                         players=self._names(clutch.slots)))
+                                         slot=solo, round_id=self.round_id, players=self._names(clutch.slots),
+                                         duel_slots=clutch.slots if clutch.opponents == 1 else ()))
             clutch.marked = True
         if clutch.duel_start is not None:
             self.events.append(GameEvent(pts, 'clutch', 1, clutch.duel_start, outcome,
-                                         players=self._names(clutch.duel_slots)))
+                                         slot=solo, round_id=self.round_id, players=self._names(clutch.duel_slots),
+                                         duel_slots=clutch.duel_slots))
 
     def _duel(self, pts, start, before):
         if self.clutch is None:

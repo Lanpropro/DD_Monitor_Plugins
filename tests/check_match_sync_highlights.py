@@ -18,7 +18,133 @@ class Feed:
         return struct.pack('<hh', self.level, -self.level) * frames
 
 
+def event_scoring():
+    from plugins.match_sync.kill_feed import GameEvent
+
+    a, b = object(), object()
+    voice = SimpleNamespace(levels=[0, 1, 3, 2, 1, 0, 3, 0])
+    other = SimpleNamespace(levels=[0, 3, 2, 1, 2, 3, 0, 1])
+    cheers = [(voice, True, 0, False, False, 4.6), (other, True, 0, False, False, 3.2)]
+    players = tuple((slot, 1, 1, bytes([slot])) for slot in (7, 1, 4))
+
+    def hit(t, slot, total, rnd=1, history=a):
+        team = 1 if slot <= 5 else 2
+        d._kill(t, GameEvent(t, 'kill', team=team, round_id=rnd), history)
+        event = GameEvent(t + .2, 'credit', start=t, slot=slot, total=total, round_id=rnd,
+                          players=((slot, 1, 1, bytes([slot])),))
+        d._credit(event, history)
+        d._credit(event, history)  # A duplicate must not inflate the score.
+
+    def finish(n, outcome, start=10, end=24, solo=7, rnd=1):
+        event = GameEvent(end, 'clutch', n, start, outcome, slot=solo,
+                          round_id=rnd, players=players[:n + 1], duel_slots=(7, 1) if n == 1 else ())
+        d._clutch(event, a, end, d.cutoff)
+
+    def matches():
+        return [m for m in d.markers if m.kind == 'match']
+
+    # 01: four eliminations by two different players. 02 and 07: one
+    # voice with chat activity, or one voice alone. No match promotion.
+    d = HighlightDetector()
+    for args in [(1, 7, 1), (2, 10, 1), (3, 10, 2), (3.8, 7, 2)]:
+        hit(*args)
+    d._detect(5, cheers[:1])
+    d._detect(7, [(voice, True, 0, False, False, 4.), (None, False, 4, False, False, 0.)])
+    assert not matches() and d.last_kill.kills == 4
+    d._detect(8, cheers)
+    assert not matches() and d.markers[-1].kind == 'reaction'
+
+    # Do not label a round total of three spread across separate groups.
+    d = HighlightDetector()
+    hit(1, 1, 1)
+    hit(9, 1, 2)
+    hit(14, 1, 3)
+    assert not matches()
+    hit(21, 1, 4)
+    fourth, = matches()
+    assert fourth.featured and fourth.reason == '回合四杀' and fourth.stamp == 21
+    hit(31, 1, 5)
+    fifth, = matches()
+    assert fifth.featured and fifth.reason == '回合五杀' and fifth.stamp == 31
+    assert len([m for m in d.markers if m.kind == 'kill']) == 5
+
+    d = HighlightDetector()
+    for i in range(3):
+        hit(1 + i, 1, i + 1)
+    triple, = matches()
+    assert triple.reason == '个人三杀' and not triple.featured and triple.credits == ((1, 3, 3),)
+    d._detect(4, cheers)
+    boosted, = matches()
+    assert boosted.featured and boosted.voices == 2 and boosted.stamp == 1
+    assert len([m for m in d.markers if m.kind == 'reaction']) == 1
+
+    # Fast 1v4 to 1v1, then a loss. The triple and the original attempt
+    # share a single highlight, but both clutch start points stay selectable.
+    d = HighlightDetector()
+    finish(4, '', end=11)
+    for i in range(3):
+        hit(11 + i, 7, i + 1)
+    finish(1, '', start=13, end=13.25)
+    finish(4, 'lost', end=15)
+    finish(1, 'lost', start=13, end=15)
+    loss, = matches()
+    assert loss.reason == '1v4 惜败' and not loss.featured and loss.stamp == 10
+    assert [(m.stamp, m.outcome) for m in d.markers if m.kind == 'clutch'] == [(10, 'lost'), (13, 'lost')]
+
+    # 06: the first duel kill and the last are more than three seconds
+    # apart. Retain the failed attempt, anchored near the actual exchange.
+    d = HighlightDetector()
+    finish(2, '', start=24.73, end=29.8)
+    d._detect(66.31, cheers)
+    hit(66.73, 7, 1)
+    finish(1, '', start=66.73, end=66.87)
+    hit(70.87, 7, 2)
+    finish(2, 'lost', start=24.73, end=75.67)
+    finish(1, 'lost', start=66.73, end=75.67)
+    loss, = matches()
+    assert loss.featured and loss.score == 94 and loss.reason == '1v2 惜败'
+    assert loss.stamp == 66.73 and loss.outcome == 'lost'
+    assert [m.stamp for m in d.markers if m.kind == 'kill'] == [66.73, 70.87]
+    for n in (1, 2, 3, 4, 5):
+        d = HighlightDetector()
+        finish(n, 'won')
+        if n == 1:
+            assert not matches()
+        else:
+            win, = matches()
+            assert win.reason == f'1v{n} 翻盘' and win.featured == (n >= 3)
+    # The duel decision uses the two competitors, even when neither
+    # nameplate was readable. No double count for a late confirmed result.
+    d = HighlightDetector()
+    hit(5, 1, 2)
+    hit(10, 7, 3)
+    hit(15, 1, 3)
+    event = GameEvent(19, 'clutch', 1, 10, 'right', round_id=1, duel_slots=(1, 7))
+    d._clutch(event, a, 19, 0)
+    duel, = matches()
+    assert duel.reason == '1v1 决胜' and not duel.featured
+    d._detect(20, cheers)
+    assert len(matches()) == 1 and matches()[0].featured
+    # Echoes, switches and previous rounds cannot promote new plays.
+    d = HighlightDetector()
+    finish(2, '')
+    d._detect(24.25, [cheers[0], cheers[0]])
+    finish(2, 'won', end=25)
+    assert not matches()[0].featured
+    d._detect(35, cheers)
+    assert not matches()[0].featured
+    hit(37, 7, 1, 2)
+    hit(38, 7, 2, 2)
+    hit(39, 7, 3, 2, b)
+    assert len(matches()) == 1
+    d.cutoff = 42
+    d.markers.clear()
+    finish(4, 'won', start=11, end=44)
+    assert not d.markers
+
+
 def main():
+    event_scoring()
     detector = HighlightDetector()
     a, b = Feed(), Feed()
     rows = {key: SimpleNamespace(decoder=SimpleNamespace(history=feed), paused=False, sync_state='已同步')

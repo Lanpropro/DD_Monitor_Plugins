@@ -257,6 +257,50 @@ def check(app, output):
                     assert len(drawn) == 6
                     for rect, _ in drawn:
                         assert preview_card.rect().contains(rect.toAlignedRect()) and rect.height() >= 13
+                # Scored match markers share the player layouts and refresh
+                # while the pointer stays still. A quiet round has no rooms.
+                candidate = replace(crowded, kind='match', score=89, outcome='', reason='残局交锋')
+                timeline.highlights.markers[:] = [candidate, multiple, clutch, reaction]
+                bar.refresh(force=True)
+                move(top)
+                assert preview_card.caption == '候选 · 残局交锋 · 89 分  00:50'
+                assert tooltip.call_args.args[1].splitlines() == ['比赛高光候选 · 残局交锋 · 评分 89', '点击提前最多 8 秒回看']
+                before = preview_card.geometry()
+                orange = slider.grab().toImage().pixelColor(column, round(2 * scale))
+                featured = replace(candidate, score=90, outcome='won', reason='1v5 翻盘')
+                timeline.highlights.markers[0] = featured
+                bar.refresh(force=True)
+                assert preview_card.geometry() == before and preview_card.marker == featured
+                assert preview_card.caption == '高光 · 1v5 翻盘 · 90 分  00:50'
+                assert tooltip.call_args.args[1].splitlines()[0] == '比赛高光 · 1v5 翻盘 · 评分 90'
+                gold = slider.grab().toImage().pixelColor(column, round(2 * scale))
+                assert gold.green() > orange.green() + 20
+                # A high signal score alone does not turn a candidate gold.
+                signal = replace(match, stamp=175, score=94)
+                timeline.highlights.markers.append(signal)
+                bar.refresh(force=True)
+                sx = next(px for px, event in slider.marker_points() if event == signal)
+                assert slider.grab().toImage().pixelColor(int(sx * scale), round(2 * scale)).green() < gold.green() - 20
+                if output:
+                    assert picture.status_label.grab().save(str(output / f'scoring-{width}.png'))
+                drawn = []
+                with patch.object(replay_preview, '_paint_name', collect_names):
+                    preview_card.grab()
+                    assert len(drawn) == 6
+                personal = replace(match, reason='回合四杀', score=98, credits=((2, 4, 4),), kills=4, players=(mask,))
+                timeline.highlights.markers[0] = personal
+                bar.refresh(force=True)
+                assert '3 路响应 · 2 路音量突增 · 弹幕峰值 4.2 倍' in tooltip.call_args.args[1]
+                assert preview_card.caption == '高光 · 回合四杀 · 98 分  00:50'
+                drawn = []
+                with patch.object(replay_preview, '_paint_name', collect_names):
+                    preview_card.grab()
+                    assert [player for _, player in drawn] == [mask]
+                timeline.highlights.markers[0] = replace(personal, players=())
+                bar.refresh(force=True)
+                assert not preview_card.player_height and preview_card.width() >= 220
+                assert picture.video.rect().contains(preview_card.geometry())
+                preview_card.grab()
                 preview_card.show_target(150, '00:50 / 01:40')
                 assert preview_card.marker is None and not preview_card.player_height
                 assert preview_card.geometry() == replay_preview.preview_geometry(width, picture.video.height(), .1)
@@ -300,12 +344,13 @@ def check(app, output):
                 QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
                 assert '录制中' in tooltip.call_args.args[1]
                 viewer.seek_replay.assert_not_called()
-            timeline.highlights.markers[:] = [match]
-            bar.refresh(force=True)
-            assert slider.marker_at(bottom) == match
-            QTest.mouseClick(slider, Qt.LeftButton, pos=bottom)
-            assert '录制中' in tooltip.call_args.args[1]
-            viewer.seek_replay.assert_not_called()
+            for marker in (match, featured):
+                timeline.highlights.markers[:] = [marker]
+                bar.refresh(force=True)
+                assert slider.marker_at(bottom) == marker
+                QTest.mouseClick(slider, Qt.LeftButton, pos=bottom)
+                assert '录制中' in tooltip.call_args.args[1]
+                viewer.seek_replay.assert_not_called()
             viewer.return_live.assert_not_called()
             viewer.multi_recorder = None
             QTest.mousePress(slider, Qt.LeftButton, pos=top)
@@ -324,7 +369,8 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                clutch_results=True, duels=True, multikills=True, player_preview=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, duels=True, multikills=True, player_preview=True, event_scoring=True,
+                recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():

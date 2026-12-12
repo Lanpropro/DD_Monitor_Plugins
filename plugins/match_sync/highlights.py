@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from math import sqrt
 
 from .engine import RATE, audioop
+from .event_scoring import RoundScoring
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,11 @@ class Highlight:
     kill_teams: int = 0
     credits: tuple = ()
     players: tuple = field(default=(), repr=False)
+    reason: str = ''
+
+    @property
+    def featured(self):
+        return self.kind == 'match' and bool(self.reason) and self.score >= 90
 
 
 def _level(pcm):
@@ -101,6 +107,8 @@ class HighlightDetector:
         self.tick = self.cluster_start = float('-inf')
         self.main = None
         self.last_clutches = {}
+        self.round = None
+        self.cutoff = float('-inf')
         self.kill_round = None
         self.uncredited = []
         self.last_kill = self.last_signal = None
@@ -125,10 +133,12 @@ class HighlightDetector:
         if primary != self.main:
             self.main = primary
             self.last_clutches.clear()
+            self.round = None
             self.sources.clear()
             self.cluster_start = float('-inf')
             self.last_kill = self.last_signal = None
-        while self.markers and self.markers[0].stamp < now - viewer.replay.seconds:
+        self.cutoff = now - viewer.replay.seconds
+        while self.markers and self.markers[0].stamp < self.cutoff:
             self.markers.pop(0)
         active = {key: row.decoder.history for key, row in viewer.rows.items()
                   if row.decoder is not None and not row.paused and row.sync_state == '已同步'
@@ -138,6 +148,10 @@ class HighlightDetector:
         for key in self.sources.keys() - active.keys():
             del self.sources[key]
         if primary in active:
+            if self.round is not None and self.round.key[0] != id(active[primary]):
+                self.round = None
+                self.last_signal = None
+                self.cluster_start = float('-inf')
             previews = getattr(viewer.rows[primary].decoder, 'preview_frames', None)
             if previews is not None:
                 for age, event in previews.take_events(active[primary], clock + shifts[primary]):
@@ -163,10 +177,34 @@ class HighlightDetector:
         if signals:
             self._detect(now, signals)
 
+    def _game(self, event, history, stamp):
+        key = id(history), event.round_id
+        if self.round is None or self.round.key != key:
+            self.round = RoundScoring(key)
+        self.round.latest = max(self.round.latest, stamp)
+        # A reaction can lead the first confirmed elimination by a few seconds.
+        signal = self.last_signal
+        if signal and signal.kind == 'match' and abs(signal.stamp - stamp) <= 4 and signal in self.markers:
+            self.last_signal = replace(signal, kind='reaction')
+            self.markers[self.markers.index(signal)] = self.last_signal
+            if signal.voices >= 2:
+                self.round.cheers.append(self.last_signal)
+
+    def _score(self):
+        picks = [m for m in self.round.picks() if m.stamp >= self.cutoff]
+        if picks == self.round.shown:
+            return
+        for old in self.round.shown:
+            if old in self.markers:
+                self.markers.remove(old)
+        for mark in picks:
+            insort(self.markers, mark, key=lambda m: m.stamp)
+        self.round.shown = picks
+
     def _clutch(self, event, history, confirmed, cutoff):
         # The preview queue releases the event on confirmation, but replay
         # starts at the first 1vN. Keep that position if playback delay drifts.
-        key = id(history), event.start
+        key = id(history), event.round_id, event.start
         stamp = confirmed - (event.pts - event.start)
         # 1vN and its 1v1 can both receive the same round result.
         last = self.last_clutches.get(event.opponents)
@@ -182,6 +220,9 @@ class HighlightDetector:
                            players=event.players)
         self.last_clutches[event.opponents] = key, marker
         insort(self.markers, marker, key=lambda m: m.stamp)
+        self._game(event, history, confirmed)
+        self.round.clutch(event, marker, confirmed)
+        self._score()
 
     def _kill(self, stamp, event=None, history=None):
         previous = self.last_kill
@@ -196,6 +237,7 @@ class HighlightDetector:
             self.uncredited.clear()
             self.last_kill = Highlight(stamp, 'kill', 0, 1, 0, 0, 1, kill_teams=team)
         if event is not None:
+            self._game(event, history, stamp)
             self.uncredited.append((event.pts, team))
         insort(self.markers, self.last_kill, key=lambda marker: marker.stamp)
 
@@ -217,6 +259,9 @@ class HighlightDetector:
         players = {p[0]: p for p in marker.players + event.players}
         self.last_kill = replace(marker, credits=updated, players=tuple(players.values()))
         self.markers[self.markers.index(marker)] = self.last_kill
+        if self.round and self.round.key == self.kill_round:
+            self.round.credit(event, self.last_kill)
+            self._score()
 
     def _detect(self, now, signals):
         voices = []
@@ -241,9 +286,18 @@ class HighlightDetector:
             kind = 'reaction'
         else:
             return
+        # Keep the generic signal classifier for other broadcasts. During
+        # detected play the game decides highlights. Voices keep their lane.
+        in_game = self.round is not None and now - self.round.latest <= 60
+        if in_game:
+            kind = 'reaction'
         score = min(100, 40 + 20 * (rooms >= 2) + 10 * hot + 10 * match
                     + int(min(20, ratio * 3)) + int(min(25, strength * 5)))
         stamp = now - (1 if voices else 3)
+        if in_game and len(voices) >= 2:
+            cheer = Highlight(stamp, kind, score, rooms, len(voices), ratio)
+            self.round.cheers.append(cheer)
+            self._score()
         # A sequence of close peaks must not move a later event back to the
         # start of a whole round. Only upgrade the initial reaction briefly.
         age = now - self.cluster_start
