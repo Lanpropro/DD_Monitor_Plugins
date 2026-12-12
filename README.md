@@ -84,7 +84,7 @@
 | --- | --- | --- |
 | 虎牙直播 | `huya_live` | 1.0 |
 | 斗鱼直播 | `douyu_live` | 1.0 |
-| 抖音直播 | `douyin_live` | 1.0 |
+| 抖音直播 | `douyin_live` | 1.1 |
 | Twitch直播 | `twitch_live` | 1.0 |
 | YouTube直播 | `youtube_live` | 1.1 |
 | CHZZK直播 | `chzzk_live` | 1.0 |
