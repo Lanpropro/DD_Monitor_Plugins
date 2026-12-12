@@ -40,12 +40,42 @@ class PreferenceTests(unittest.TestCase):
 
     def test_new_defaults_and_prefetch_dependency(self):
         values = read_preferences(None)
+        self.assertEqual(values['hold_speed'], 3.)
+        for invalid in (True, 0, '2.5', [], 8):
+            self.assertEqual(read_preferences(context(dict(hold_speed=invalid)))['hold_speed'], 3.)
         self.assertTrue(values['auto_play'])
         self.assertTrue(values['video_preview'])
         self.assertTrue(values['remember_state'])
         self.assertFalse(values['prefetch_next'])
         self.assertFalse(read_preferences(context(dict(prefetch_next=True, autoplay=False)))['prefetch_next'])
         self.assertTrue(read_preferences(context(dict(prefetch_next=True, autoplay=True)))['prefetch_next'])
+
+    def test_tile_and_open_settings_share_hold_speed_without_resetting_other_settings(self):
+        values = {}
+        page = self.page(values)
+        plugin = plugin_module.BiliWatchLaterPlugin()
+        plugin.context = page.context
+        plugin.page = page
+        plugin.presentation.set_hold_speed(2.5)
+        page._open_settings()
+        dialog = page._settings_dialog
+        self.assertEqual(dialog.hold_speed.currentData(), 2.5)
+        dialog.hold_speed.setCurrentIndex(dialog.hold_speed.findData(4.0))
+        self.assertEqual(read_preferences(plugin.context)['hold_speed'], 4.)
+        plugin.presentation.set_hold_speed(1.75)
+        self.assertEqual(dialog.hold_speed.currentData(), 1.75)
+        dialog.auto_play.setChecked(False)
+        self.assertEqual(read_preferences(plugin.context)['hold_speed'], 1.75)
+        self.assertFalse(read_preferences(plugin.context)['auto_play'])
+
+    def test_gallery_shutdown_disconnects_count_provider_from_renderer(self):
+        import warnings
+        page = self.page()
+        self.assertIsNotNone(page._danmaku_provider())
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            page.shutdown()
+        self.assertIsNone(page._danmaku)
 
     def test_settings_disable_and_clear_prefetch_when_continuation_is_off(self):
         page = self.page()

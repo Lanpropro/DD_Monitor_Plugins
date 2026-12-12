@@ -455,7 +455,10 @@ class BottomBarLayoutTests(unittest.TestCase):
         self.controls = TileControls(self.tile)
         self.tile._plugin_controls = self.controls
         self.controls.add('bili_watchlater', 'progress', self.plugin._make_progress_control, 61, 0)
-        self.controls.add('bili_watchlater', 'subtitle', self.plugin._make_subtitle_control, 59, 1)
+        self.controls.add('bili_watchlater', 'speed', self.plugin.presentation.make_speed_control, 59, 1)
+        self.controls.add('bili_watchlater', 'subtitle', self.plugin._make_subtitle_control, 58, 2)
+        self.speed = self.plugin.presentation._speed_controls[id(self.tile)]['widget']
+        self.speed.show()
         self.progress = self.plugin._bar_progress[id(self.tile)]['widget']
         self.subtitle = self.plugin._subtitle_controls[id(self.tile)]['widget']
         self.progress.show()
@@ -467,6 +470,63 @@ class BottomBarLayoutTests(unittest.TestCase):
         self.tile.close()
         self.tile.deleteLater()
         APP.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_bottom_speed_menu_locks_playback_and_ignores_replaced_video(self):
+        from PySide6.QtWidgets import QMenu
+        from ddm.widgets import DanmakuToggleButton
+        self.assertIsInstance(self.subtitle, DanmakuToggleButton)
+        self.assertEqual(self.subtitle.objectName(), self.tile.danmaku_button.objectName())
+        self.assertEqual(self.subtitle.height(), self.tile.danmaku_button.height())
+        binding = SimpleNamespace(state='playing', speed=1., subtitle_on=False, _sub_pending=False)
+        with patch.object(self.plugin, '_binding_for_tile', return_value=binding) as current, \
+                patch.object(self.plugin.input, 'set_speed', side_effect=lambda b, speed: setattr(b, 'speed', speed)), \
+                patch.object(QMenu, 'popup'):
+            self.speed.click()
+            menu = self.speed.findChild(QMenu)
+            self.assertEqual([a.text() for a in menu.actions() if a.isChecked()], ['1×'])
+            next(a for a in menu.actions() if a.text() == '1.75×').trigger()
+            self.assertEqual((binding.speed, self.speed.text()), (1.75, '1.75×'))
+            current.return_value = None
+            next(a for a in menu.actions() if a.text() == '2×').trigger()
+            self.assertEqual(binding.speed, 1.75)
+
+    def test_speed_menu_without_host_popup_state(self):
+        from PySide6.QtWidgets import QMenu
+        binding = SimpleNamespace(state='playing', speed=1.)
+        with patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
+                patch.object(self.speed, 'set_popup_open', None, create=True), \
+                patch.object(QMenu, 'popup') as popup:
+            self.plugin.presentation.show_speed_menu(self.tile)
+            popup.assert_called_once()
+            self.speed.findChild(QMenu).aboutToHide.emit()
+
+    def test_both_speed_menus_use_host_glass_and_follow_live_settings(self):
+        from ddm import ui
+        if not hasattr(ui, 'PlaybackSettingsMenu'):
+            self.skipTest('host does not have a material menu')
+        from ddm.playback_material import refresh_plugin_popups
+        from PySide6.QtWidgets import QMenu
+        owner = SimpleNamespace(settings={'settings_glass_enabled': True, 'settings_glass_opacity': 25})
+        binding = SimpleNamespace(state='playing', speed=1., qualities=[], quality=0)
+        with patch.object(self.plugin, '_host_window', return_value=owner), \
+                patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
+                patch('ddm.playback_material.apply_blur', return_value=True):
+            self.speed.click()
+            menu = self.speed.findChild(QMenu)
+            self.assertIsInstance(menu, ui.PlaybackSettingsMenu)
+            self.assertEqual(menu.property('settings_glass_opacity'), 25)
+            owner.settings['settings_glass_opacity'] = 81
+            refresh_plugin_popups(owner)
+            self.assertEqual(menu.property('settings_glass_opacity'), 81)
+            owner.settings['settings_glass_enabled'] = False
+            refresh_plugin_popups(owner)
+            self.assertIsNone(menu.property('settings_glass_opacity'))
+            menu.close()
+            with patch.object(QMenu, 'exec', autospec=True):
+                self.plugin._show_vod_tile_menu(self.tile, QPoint())
+            speed_submenu = next(menu for menu in self.tile.findChildren(QMenu)
+                                 if menu.title() == '长按倍速')
+            self.assertIsInstance(speed_submenu, ui.PlaybackSettingsMenu)
 
     def test_progress_and_subtitle_share_allocated_width_without_overlap(self):
         for width in (520, 800, 1100, 520):
@@ -481,9 +541,12 @@ class BottomBarLayoutTests(unittest.TestCase):
                 if not self.progress.parentWidget().isHidden():
                     self.assertTrue(self.progress.rect().contains(self.progress.duration_label.geometry()))
                     right = self.progress.duration_label.mapTo(self.controls.widget, QPoint(self.progress.duration_label.width(), 0)).x()
-                    subtitle_left = self.subtitle.mapTo(self.controls.widget, QPoint()).x()
-                    if not self.subtitle.parentWidget().isHidden():
-                        self.assertLessEqual(right, subtitle_left)
+                    for button in (self.speed, self.subtitle):
+                        if not button.parentWidget().isHidden():
+                            left = button.mapTo(self.controls.widget, QPoint()).x()
+                            self.assertLessEqual(right, left)
+                            right = left + button.width()
+                            self.assertLessEqual(right, self.controls.widget.width())
 
     def test_progress_width_declares_both_clocks_and_seek_handle(self):
         entry = next(entry for entry in self.controls.entries if entry.key == 'progress')

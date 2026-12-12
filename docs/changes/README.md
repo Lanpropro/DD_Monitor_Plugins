@@ -21,7 +21,7 @@
 | YouTube 直播 | [youtube_live](youtube_live.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | Twitch 直播 | [twitch_live](twitch_live.md) | [twitch-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
 | CHZZK 直播 | [chzzk_live](chzzk_live.md) | [chzzk-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
-| B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) |
+| B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
 | IPTV Play | [m3u_live](m3u_live.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
 | 企鹅体育 | [qie_live](qie_live.md) · [1.1 发布说明](../releases/RELEASE-qie-live-v1.1.md) | [qie-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
 | 腾讯视频直播 | [腾讯视频直播](tencent_video_live.md) · [1.1 发布说明](../releases/RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |

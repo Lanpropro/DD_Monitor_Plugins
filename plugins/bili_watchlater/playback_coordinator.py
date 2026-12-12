@@ -4,8 +4,10 @@ import bisect
 import os
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
+from .audio_watch import DashAudioWatch
 from .custom_grid import sync_visibility
 from .motion_trace import measure
+from .subtitle_position import SubtitlePosition
 from .playback_binding import VodBinding as _VodBinding, _as_int, _video_page_url
 
 class PlaybackCoordinator:
@@ -151,19 +153,30 @@ class PlaybackCoordinator:
         self.owner._log("subtitle fetch failed type=" + type(error).__name__)
 
     def apply_subtitle(self, binding, player) -> None:
-        if not binding.subtitle_on or not binding.subtitles or binding.subtitle_loaded:
+        if not binding.subtitle_on or not binding.subtitles:
             return
-        label, path = binding.subtitles[0]
-        if self.mpv_command(player, "sub-add", path, "select", str(label)):
+        if not binding.subtitle_loaded:
+            label, path = binding.subtitles[0]
+            if not self.mpv_command(player, "sub-add", path, "select", str(label)):
+                binding.subtitle_on = False
+                self.owner._sync_subtitle_control(binding.tile)
+                self.owner._notify_warning("当前播放器无法加载字幕。")
+                return
             binding.subtitle_loaded = True
             try:
                 player._set("sub-visibility", True)
+                # libass uses the outline color for each line's box. Match the
+                # host caption's 65% backdrop without touching the next file.
+                player._set("file-local-options/sub-border-style", "opaque-box")
+                player._set("file-local-options/sub-outline-color", "#A6000000")
+                player._set("file-local-options/sub-outline-size", 4)
+                player._set("file-local-options/sub-line-spacing", 12)
             except Exception:
                 pass
-        else:
-            binding.subtitle_on = False
-            self.owner._sync_subtitle_control(binding.tile)
-            self.owner._notify_warning("当前播放器无法加载字幕。")
+        position = binding.subtitle_position
+        if position is None or position.tile is not binding.tile or position.player is not player:
+            binding.subtitle_position = SubtitlePosition(binding, player)
+        binding.subtitle_position.sync()
 
     @staticmethod
     def unlink_paths(paths) -> None:
@@ -181,12 +194,16 @@ class PlaybackCoordinator:
                 or binding._sub_pending):
             return
         binding.subtitle_on = not binding.subtitle_on
+        if not binding.subtitle_on:
+            binding.subtitle_position = None
         if binding.subtitle_on and not binding.subtitles:
             self.start_subtitle_fetch(binding, self.cookie_snapshot())
         player = self.owner._host_player(tile)
         if player is not None and binding.subtitle_loaded:
             try:
                 player._set("sub-visibility", binding.subtitle_on)
+                if binding.subtitle_on:
+                    self.apply_subtitle(binding, player)
             except Exception:
                 pass
         self.owner._sync_subtitle_control(tile)
@@ -335,6 +352,7 @@ class PlaybackCoordinator:
         self.cancel_cell_requests(cell)
         from .workers import VodResolveRequest
 
+        quality_change = qn is not None and binding.state in ("playing", "paused")
         if qn is None:
             qn = int(binding.quality or 0)
         self.vod_seq += 1
@@ -353,6 +371,7 @@ class PlaybackCoordinator:
             "bvid": binding.bvid,
             "generation": generation,
             "start": float(start),
+            "quality_change": quality_change,
             "qn": int(qn),
             "previous_state": previous_state,
             "expected_room": str(room.get("room_id") or ""),
@@ -485,7 +504,16 @@ class PlaybackCoordinator:
         binding = self.bindings.get(ctx["bvid"])
         if binding is None or binding.request_id != request_id:
             return
-        self.inject_playback(binding, stream, float(ctx.get("start", 0.0)))
+        start = float(ctx.get("start", 0.0))
+        if ctx.get("quality_change") and not binding.pending_seek:
+            # The old file keeps advancing until the new quality is ready. Never
+            # carry this clock into a replay or the next part.
+            player = self.owner._host_player(tile)
+            if player is not None:
+                position = player._prop("time-pos", None)
+                if isinstance(position, (int, float)) and position >= 0:
+                    start = float(position)
+        self.inject_playback(binding, stream, start)
 
     def on_vod_failed(self, request_id, generation, error) -> None:
         if self.owner._shutting_down:
@@ -500,7 +528,8 @@ class PlaybackCoordinator:
         if not isinstance(message, str) or not message.strip():
             message = "取流失败，请用浏览器打开该视频"
         if ctx.get("previous_state") in ("playing", "paused") and self.owner._host_player(binding.tile):
-            binding.state = ctx["previous_state"]
+            binding.state = "paused" if binding.resume_paused else "playing"
+            binding.resume_paused = False
             self.owner._apply_tile_chrome(binding)
             self.owner._sync_fullscreen_state(binding.tile)
             self.owner._notify_warning("画质切换失败，保留原画质继续播放。")
@@ -639,12 +668,15 @@ class PlaybackCoordinator:
             binding.pending_seek = start
         binding.stream = stream
         self.prepare_audio(binding, getattr(player, 'play_session', None))
+        self.owner.input.cancel_hold(binding, restore=False)
+        binding.speed_pending = binding.speed != 1.0
         binding._trace_tick = binding._trace_count = 0
         binding._trace_paused = None
         binding.cid = _as_int(getattr(stream, "cid", 0)) or binding.cid
         if binding.danmaku is None and not binding.dm_pending:
             self.start_danmaku_fetch(binding, self.cookie_snapshot())
         binding.subtitle_loaded = False
+        binding.subtitle_position = None
         # 需求：：接口给的可选档位进绑定，右键「画质」菜单用。
         try:
             from .vod_stream import qualities_from_stream
@@ -658,14 +690,17 @@ class PlaybackCoordinator:
         self.owner._apply_tile_chrome(binding)
         binding.state = "paused" if binding.resume_paused else "playing"
         binding.progress = start
-        # v1.0 任务 3：左上角立刻换成「N/总数」，不留一个空洞。
+        # 新视频或分 P 启用时同步同看人数。
         self.owner._sync_position_badge(binding)
         self.owner._sync_subtitle_control(tile)
         # stateChanged 连接卫生：同一播放器重注入（清晰度切换/续播）先断
         # 旧 lambda，避免重复回调累积。播放器实例被重建（拖格回退 release
         # 后新建）时不对旧对象断连——libpyside 会刷 Failed to disconnect
         # 警告；旧实例销毁时连接自然消失。
-        slot = lambda state, b=binding: self.on_host_player_state(b, state)
+        def slot(state):
+            if self.owner._host_player(binding.tile) is player:
+                self.on_host_player_state(binding, state)
+
         try:
             if (binding._state_slot is not None
                     and binding._state_player is player):
@@ -719,13 +754,23 @@ class PlaybackCoordinator:
         binding.audio_attempts = 0
         audio_url = getattr(binding.stream, 'audio_url', '') if getattr(binding.stream, 'is_dash', False) else ''
         binding.pending_audio = audio_url.strip() if isinstance(audio_url, str) else ''
+        binding.audio_watch = DashAudioWatch() if binding.pending_audio else None
 
     def on_host_player_state(self, binding, state: str) -> None:
         """只观察宿主播放器状态，绝不回写宿主（宿主自己的槽已接好）。"""
-        if self.owner._shutting_down or binding.state not in ("playing", "paused"):
+        if self.owner._shutting_down:
             return
-        if state != "error":
+        if (state == 'playing' and binding.state == 'error'
+                and binding.eof_recovery_part == binding.part):
+            binding.state = 'playing'
+            if binding.card is not None:
+                binding.card.hide()
             return
+        if state != "error" or binding.state not in ("playing", "paused"):
+            return
+        if binding.eof_recovery_part == binding.part:
+            # A live-room retry would replace the VOD while the new source is opening.
+            self.cancel_host_retries(binding.tile)
         player = self.owner._host_player(binding.tile)
         try:
             if player is not None and player._prop("eof-reached", False):
@@ -813,24 +858,33 @@ class PlaybackCoordinator:
             # 少数 mpv 构建不认组合 flag 时退回普通 relative。
             if (self.mpv_command(player, "seek", delta, "relative+exact")
                     or self.mpv_command(player, "seek", delta, "relative")):
-                binding.progress = local_target
-                binding.pending_seek = 0.0
-                binding.seek_issued = False
+                self._finish_manual_seek(binding, local_target, delta > 0)
                 return
         # 没有裸 mpv command 的替身播放器：_mpv_command 的 _set 兜底只认
         # 绝对秒数，所以按本地进度做一次绝对跳。
-        self.seek_binding(binding, local_target)
+        if self.mpv_command(player, "seek", local_target, "absolute"):
+            self._finish_manual_seek(binding, local_target, delta > 0)
 
     def seek_binding(self, binding, seconds: float) -> None:
         player = self.owner._player_for_binding(binding)
         if player is None:
             return
         target = max(0.0, float(seconds))
+        # Compare a drag with the actual paused frame, not the previous timer
+        # sample. During startup the slider still represents the saved position.
+        current = binding.pending_seek or binding.progress
+        if not binding.pending_seek and callable(getattr(player, "_prop", None)):
+            current = player._prop("time-pos", current)
         if self.mpv_command(player, "seek", target, "absolute"):
-            # 立即回写进度：节拍器下一拍前滑杆/时间显示不闪回。
-            binding.progress = target
-            binding.pending_seek = 0.0
-            binding.seek_issued = False
+            self._finish_manual_seek(binding, target, target > current)
+
+    def _finish_manual_seek(self, binding, target, forward):
+        # 立即回写进度：节拍器下一拍前滑杆/时间显示不闪回。
+        binding.progress = target
+        binding.pending_seek = 0.0
+        binding.seek_issued = False
+        if forward:
+            self.owner.input.resume_for_forward(binding)
 
     def retry_binding(self, binding) -> None:
         if self.owner._shutting_down or binding.state == "resolving":
@@ -850,6 +904,7 @@ class PlaybackCoordinator:
             binding.card.hide()
         binding.dm_cursor = 0
         binding.dm_last_pos = 0.0
+        binding.eof_recovery_part = None
         self.start_resolution(binding, start=0.0)
 
     def open_binding_browser(self, binding) -> None:
@@ -944,6 +999,7 @@ class PlaybackCoordinator:
 
     def cancel_binding_media(self, binding) -> None:
         """Invalidate a binding's subtitle/danmaku deliveries before replacing it."""
+        binding.subtitle_position = None
         if self.next_prefetch is not None:
             self.next_prefetch.drop(id(binding))
         for name in ('warm_lease', 'pending_warm_lease'):
@@ -968,6 +1024,7 @@ class PlaybackCoordinator:
         时，格子现在归宿主：停掉新播放器或把旧房间 set_room 回去，都会
         吃掉用户刚拖入的直播。这里只做插件侧清理。
         """
+        self.owner.input.cancel_hold(binding, restore=False)
         if self.bindings.get(binding.bvid) is binding:
             self.bindings.pop(binding.bvid, None)
         self.owner._sync_order_wall_marks()
@@ -1128,6 +1185,7 @@ class PlaybackCoordinator:
         """
         if binding.state == 'ended':
             return
+        self.owner.input.cancel_hold(binding)
         binding.state = "ended"
         binding.ended = True
         binding.pending_seek = 0.0
@@ -1305,9 +1363,16 @@ class PlaybackCoordinator:
         position = prop("time-pos", None)
         position = float(position) if position is not None else None
         loaded = duration > 0 or position is not None
+        session = getattr(player, 'play_session', None)
+        if session and binding.audio_session is not None and session != binding.audio_session:
+            self.prepare_audio(binding, session)
+            binding.subtitle_loaded = False
+            binding.subtitle_position = None
+            self.owner.input.cancel_hold(binding, restore=False)
+            binding.speed_pending = binding.speed != 1.0
         if loaded:
             self.apply_subtitle(binding, player)
-        if loaded and binding.resume_paused:
+        if loaded and binding.resume_paused and binding.state != "resolving":
             binding.resume_paused = False
             try:
                 tile.set_paused(True)
@@ -1315,21 +1380,11 @@ class PlaybackCoordinator:
                 binding.state = "paused"
             except Exception:
                 pass
-        # The host can reload the same player after a decoder fallback. Each
-        # load discards the previous file's external tracks.
-        session = getattr(player, 'play_session', None)
-        if session and binding.audio_session is not None and session != binding.audio_session:
-            self.prepare_audio(binding, session)
+        if loaded and binding.speed_pending:
+            self.owner.input.apply_speed(binding, player)
         # DASH 音轨只能在文件加载后挂（v1.0 实际运行环境证据）。
         if binding.pending_audio and loaded:
-            if self.mpv_command(
-                player, "audio-add", binding.pending_audio, "select"
-            ):
-                binding.pending_audio = ""
-            else:
-                binding.audio_attempts += 1
-                if binding.audio_attempts >= 3:
-                    binding.pending_audio = ""  # 有画无声胜过没画
+            binding.audio_watch.attach(binding, player, self.owner._notify_warning)
         # Keep the saved time until the asynchronous restore seek is observed.
         seeking = bool(prop('seeking', False))
         if binding.pending_seek > 0 and loaded:
@@ -1343,8 +1398,19 @@ class PlaybackCoordinator:
                     binding.pending_seek = 0.0
                     self.owner._notify_warning('恢复进度定位失败，可手动拖动进度条。')
         position_ready = position is not None and not binding.pending_seek and not seeking
-        # EOF：走宿主暂停 API 让 watchdog 安静，再上结束卡。
-        if binding.state == "playing" and bool(prop("eof-reached", False)):
+        if (binding.state == "playing" and not binding.pending_seek and not seeking
+                and bool(prop("eof-reached", False))):
+            if position_ready and max(duration, binding.duration) - position > 5.0:
+                # mpv also signals EOF when the source cuts off before the part ends.
+                binding.progress = position
+                self.cancel_host_retries(tile)
+                if binding.eof_recovery_part == binding.part:
+                    self.show_card_error(binding, "视频提前中断，可从当前位置重试")
+                else:
+                    binding.eof_recovery_part = binding.part
+                    binding.state = 'error'  # Retrying cannot fall back to the ended stream.
+                    self.retry_binding(binding)
+                return
             self.enter_ended(binding, tile, player)
         # 宿主暂停按钮/快捷键改了 tile.paused → 同步绑定状态。
         try:
@@ -1352,9 +1418,14 @@ class PlaybackCoordinator:
         except Exception:
             paused = False
         if binding.state == "playing" and paused:
+            self.owner.input.cancel_hold(binding)
             binding.state = "paused"
         elif binding.state == "paused" and not paused:
             binding.state = "playing"
+        if binding.audio_watch is not None:
+            monitor = binding.state == 'playing' and position_ready and not binding.pending_audio
+            binding.audio_watch.sample(player, position if monitor else None,
+                                       duration or binding.duration, self.owner._notify_warning)
         # The host watchdog returns early while paused, so it cannot acknowledge
         # a frame loaded in that state. Clear startup feedback only for a real
         # configured video frame; metadata alone does not prove readiness.
@@ -1373,7 +1444,7 @@ class PlaybackCoordinator:
         self.maybe_prefetch(binding)
         self.owner._sync_fullscreen_state(tile)
         self.owner._sync_subtitle_control(tile)
-        # v1.0 任务 3/8：列表刷新/删除后序号与总数要跟着变。
+        # 复用宿主左上角徽章展示同看人数。
         self.owner._sync_position_badge(binding)
         entry = self.owner._bar_progress.get(id(tile))
         if entry is not None and entry.get("visible"):

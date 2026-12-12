@@ -36,25 +36,32 @@ class NavigationTests(unittest.TestCase):
             self.assertTrue(page.testAttribute(Qt.WA_TranslucentBackground))
             self.assertTrue(page.window_header.breadcrumb.isHidden())
             handle = page.winId()
-            for open_panel, field in ((page._open_settings, '_settings_dialog'),
-                                      (lambda: page._select_item(self.item), '_placement_picker')):
-                open_panel()
-                panel = getattr(page, field)
-                self.assertFalse(panel.isWindow())
-                self.assertTrue(page.window_header.breadcrumb.isVisible())
-                self.assertIn('稍后再看  ›  ', page.window_header.breadcrumb.text())
-                self.assertIs(panel.window(), page)
-                self.assertEqual(page.winId(), handle)
-                self.assertIs(page.navigation.currentWidget(), panel)
-                self.assertFalse(page.browser_view.isVisible())
-                self.assertFalse(page._refresh_shortcut.isEnabled())
-                page._schedule_visible_covers()
-                self.assertFalse(page._cover_scroll_timer.isActive())
-                panel.reject()
-                self.assertIs(page.navigation.currentWidget(), page.browser_view)
-                self.assertTrue(page.window_header.breadcrumb.isHidden())
-                self.assertEqual(page.winId(), handle)
-                self.assertTrue(page._refresh_shortcut.isEnabled())
+            page._open_settings()
+            settings = page._settings_dialog
+            self.assertFalse(settings.isWindow())
+            self.assertIs(settings.window(), page)
+            self.assertTrue(page.window_header.breadcrumb.isVisible())
+            self.assertIs(page.navigation.currentWidget(), settings)
+            self.assertFalse(page.browser_view.isVisible())
+            self.assertFalse(page._refresh_shortcut.isEnabled())
+            page._schedule_visible_covers()
+            self.assertFalse(page._cover_scroll_timer.isActive())
+            settings.reject()
+
+            page.stack.setCurrentWidget(page.grid_scroll)
+            page._select_item(self.item)
+            picker = page._placement_picker
+            APP.processEvents()
+            self.assertIs(picker.window(), page)
+            self.assertTrue(picker.isVisible())
+            self.assertIs(page.navigation.currentWidget(), page.browser_view)
+            self.assertTrue(page.grid_scroll.isVisible())
+            self.assertGreater(page.grid_scroll.viewport().height(), 0)
+            self.assertTrue(page.window_header.breadcrumb.isHidden())
+            self.assertTrue(page._refresh_shortcut.isEnabled())
+            self.assertEqual(page.winId(), handle)
+            picker.reject()
+            self.assertIsNone(page._placement_picker)
 
     def test_back_and_escape_keep_autosaved_settings_without_closing_browser(self):
         with self.shown():
@@ -65,8 +72,9 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(self.values, dict(autoplay=True))
             self.assertTrue(self.page.isVisible())
             self.page._select_item(self.item)
-            self.page.window_header.back.setFocus()
-            QTest.keyClick(self.page.window_header.back, Qt.Key_Escape)
+            choice = self.page._placement_picker.map.buttons[5]
+            choice.setFocus()
+            QTest.keyClick(choice, Qt.Key_Escape)
             self.assertIsNone(self.page._placement_picker)
             self.handler.assert_not_called()
             self.assertFalse(self.page.window_header.back.isVisible())
@@ -97,6 +105,162 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(bar.value(), value)
             self.assertEqual(page._visible_anchor_key(), key)
 
+    def test_fold_header_keeps_filters_position_and_inline_placement(self):
+        page = self.page
+        page._items = [models.WatchLaterItem(aid=i+1, bvid=f'fixture{i}', title=f'视频{i}',
+                                           view_count=0, danmaku_count=0) for i in range(30)]
+        page._loaded_once = True
+        with self.shown():
+            page.search.setText('视频')
+            page._search_timer.stop()
+            page.sort_combo.setCurrentIndex(1)
+            APP.processEvents()
+            self.assertTrue(page.grid_widget.autoFillBackground())
+            self.assertEqual(page.grid_widget.palette().window().color().name(), background_color())
+            bar = page.grid_scroll.verticalScrollBar()
+            bar.setValue(bar.maximum() // 2)
+            anchor = page._visible_anchor_key()
+            height = page.grid_scroll.viewport().height()
+            fold = page.window_header.fold
+            QTest.mouseClick(fold, Qt.LeftButton)
+            APP.processEvents()
+            self.assertGreater(page.grid_scroll.viewport().height(), height + 90)
+            self.assertFalse(page.search.isVisible())
+            self.assertTrue(page.filter_tabs.isVisible())
+            self.assertFalse(page.layout_hint.isVisible())
+            self.assertEqual(page._visible_anchor_key(), anchor)
+            page.set_pick_target('第 3 格')
+            self.assertTrue(page.pick_banner.isVisible())
+            page.set_pick_target(None)
+            page._select_item(page._cards[0].item)
+            self.assertTrue(page._placement_picker.isVisible())
+            page._cancel_placement()
+            self.assertFalse(page.layout_hint.isVisible())
+            page._open_settings()
+            self.assertFalse(fold.isVisible())
+            page._back_to_browser()
+            self.assertTrue(fold.isVisible())
+            self.assertFalse(page.search.isVisible())
+            QTest.mouseClick(fold, Qt.LeftButton)
+            APP.processEvents()
+            self.assertEqual(page.grid_scroll.viewport().height(), height)
+            self.assertTrue(page.search.isVisible())
+            self.assertTrue(page.layout_hint.isVisible())
+            self.assertEqual(page.search.text(), '视频')
+            self.assertEqual(page.sort_combo.currentIndex(), 1)
+            self.assertEqual(page._visible_anchor_key(), anchor)
+
+    def test_folded_title_controls_share_state_and_fit_at_minimum_width(self):
+        page = self.page
+        page._items = [self.item]
+        page._loaded_once = True
+        page._has_session = True
+        with self.shown():
+            page.resize(720, 520)
+            page.window_header.fold.click()
+            APP.processEvents()
+            widgets = (page.window_header.breadcrumb, page.filter_tabs, page.fab_refresh,
+                       page.settings_button, page.window_header.fold, page.window_header.maximize,
+                       page.window_header.close_button)
+            right = 0
+            for widget in widgets:
+                self.assertTrue(widget.isVisible())
+                self.assertTrue(page.window_header.isAncestorOf(widget))
+                left = widget.mapTo(page, QPoint()).x()
+                self.assertGreaterEqual(left, right)
+                right = left + widget.width()
+            self.assertLessEqual(right, 720)
+            page.filter_tabs.buttons[models.FILTER_UNFINISHED].click()
+            self.assertEqual(page.filter_combo.currentData(), models.FILTER_UNFINISHED)
+            states = []
+            page.refreshing_changed.connect(states.append)
+            page._set_refreshing(True)
+            self.assertFalse(page.fab_refresh.isEnabled())
+            page._set_refreshing(False)
+            self.assertEqual(states[-2:], [True, False])
+            page.fab_refresh.click()
+            page._load.assert_called_with(manual=True)
+            page.settings_button.click()
+            self.assertIsNotNone(page._settings_dialog)
+            self.assertFalse(page.filter_tabs.isVisible())
+            page._back_to_browser()
+            self.assertTrue(page.settings_button.isVisible())
+            page.window_header.fold.click()
+            APP.processEvents()
+            self.assertEqual(page.filter_tabs.value(), models.FILTER_UNFINISHED)
+            for widget in (page.filter_tabs, page.fab_refresh, page.settings_button):
+                self.assertTrue(page.browser_toolbar.isAncestorOf(widget))
+                self.assertTrue(widget.isVisible())
+
+    def test_sidebar_sort_notifications_exclude_search_and_watch_filters(self):
+        page = self.page
+        orders = []
+        page.sort_changed.connect(lambda: orders.append(page.sort_combo.currentIndex()))
+        page.filter_tabs.buttons[models.FILTER_UNFINISHED].click()
+        page.search.setText('测试')
+        self.assertFalse(orders)
+        page.sort_combo.setCurrentIndex(1)
+        self.assertEqual(orders, [1])
+        page._clear_filters()
+        page._clear_filters()
+        self.assertEqual(orders, [1, 0])
+
+    def test_map_covers_only_its_own_thumbnail_without_moving_gallery(self):
+        page = self.page
+        page._items = [models.WatchLaterItem(aid=i+1, bvid=f'fixture{i}', title=f'视频{i}',
+                                           view_count=0, danmaku_count=0) for i in range(24)]
+        page._loaded_once = True
+        with self.shown():
+            for mode in ('grid', 'list'):
+                page._on_view_mode_changed(mode)
+                APP.processEvents()
+                cards = page._cards if mode == 'grid' else page._rows
+                scroll = page._active_scroll()
+                card = cards[1]
+                before = (scroll.geometry(), scroll.verticalScrollBar().value(), card.geometry(),
+                          card.cover.mapTo(page, QPoint()))
+                QTest.mouseClick(card.play_button, Qt.LeftButton)
+                APP.processEvents()
+                picker = page._placement_picker
+                self.assertIs(picker.parentWidget(), card.cover)
+                self.assertTrue(picker.isVisible())
+                self.assertEqual(picker.geometry(), card.cover.rect())
+                self.assertEqual(before, (scroll.geometry(), scroll.verticalScrollBar().value(),
+                                          card.geometry(), card.cover.mapTo(page, QPoint())))
+                self.assertFalse(picker.map.buttons[3].isEnabled())
+                QTest.mouseClick(page.search, Qt.LeftButton)
+                self.assertIsNone(page._placement_picker)
+                self.assertIsNone(page._selected_key)
+                self.handler.assert_not_called()
+                QTest.mouseClick(card.cover, Qt.LeftButton)
+                choice = page._placement_picker.map.buttons[5]
+                QTest.keyClick(choice, Qt.Key_Escape)
+                self.assertIsNone(page._placement_picker)
+                QTest.mouseClick(card.play_button, Qt.LeftButton)
+                QTest.mouseClick(cards[0].play_button, Qt.LeftButton)
+                self.assertIs(page._placement_picker.parentWidget(), cards[0].cover)
+                QTest.mouseClick(page._placement_picker.map.buttons[5], Qt.LeftButton)
+                self.handler.assert_called_once_with(cards[0].item, self.tiles[5])
+                self.handler.reset_mock()
+
+    def test_placement_tracks_resized_cover_and_closes_when_filtered_out(self):
+        page = self.page
+        page._items = [self.item]
+        page._loaded_once = True
+        with self.shown():
+            card = page._cards[0]
+            QTest.mouseClick(card.cover, Qt.LeftButton)
+            page.resize(720, 520)
+            page._fit_grid()
+            APP.processEvents()
+            self.assertEqual(page._placement_picker.geometry(), card.cover.rect())
+            page.search.setText('不匹配')
+            page._search_timer.stop()
+            page._render(reset_scroll=True)
+            APP.processEvents()
+            self.assertIsNone(page._placement_picker)
+            self.handler.assert_not_called()
+
     def test_opening_other_detail_releases_previous_and_never_places(self):
         with self.shown():
             self.page._open_settings()
@@ -104,7 +268,7 @@ class NavigationTests(unittest.TestCase):
             self.page._select_item(self.item)
             self.assertTrue(old._finished)
             self.assertIsNone(self.page._settings_dialog)
-            self.assertEqual(self.page.navigation.count(), 3)
+            self.assertEqual(self.page.navigation.count(), 2)
             self.page._open_settings()
             self.assertIsNone(self.page._placement_picker)
             self.assertEqual(self.page.navigation.count(), 2)
@@ -141,12 +305,15 @@ class NavigationTests(unittest.TestCase):
             for mode in ('dark', 'light'):
                 theme.apply(mode)
                 self.assertEqual(background_color(), BASE_COLORS[theme.is_light()]['background'])
+                self.assertTrue(self.page.grid_widget.autoFillBackground())
+                self.assertEqual(self.page.grid_widget.palette().window().color().name(), background_color())
                 self.assertEqual(card_color(), BASE_COLORS[theme.is_light()]['card'])
                 self.page._open_settings()
                 panel = self.page._settings_dialog
                 self.assertTrue(panel.window().property('settingsGlassContent'))
                 self.assertEqual(len(panel.findChildren(SettingsSurface)), 3)
-                self.assertEqual(len(panel.findChildren(QFrame, 'WatchLaterSettingsDivider')), 9)
+                self.assertEqual(panel.hold_speed.currentData(), 3.)
+                self.assertEqual(len(panel.findChildren(QFrame, 'WatchLaterSettingsDivider')), 10)
                 panel.reject()
         finally:
             theme.apply('light' if original else 'dark')
@@ -206,13 +373,13 @@ class NavigationTests(unittest.TestCase):
         self.page._geometry_settings = SimpleNamespace(value=lambda key:store.get(key),
             setValue=lambda key,value:store.__setitem__(key,value))
         with self.shown():
-            self.page.resize(850, 610)
+            self.page.resize(740, 540)
             APP.processEvents()
             self.page._save_geometry_now()
             self.page.resize(980, 700)
             from ddm_plugin_bili_watchlater.page import WatchLaterPage
             self.assertTrue(WatchLaterPage._apply_saved_geometry(self.page))
-            self.assertEqual((self.page.width(), self.page.height()), (850, 610))
+            self.assertEqual((self.page.width(), self.page.height()), (740, 540))
 
     def test_delete_starts_directly_without_leaving_browser(self):
         self.page._has_session = self.page._has_csrf = True
@@ -239,13 +406,18 @@ class NavigationTests(unittest.TestCase):
             self.page.resize(720, 520)
             APP.processEvents()
             self.assertEqual(self.page.width(), 720)
-            for open_panel in (self.page._open_settings, lambda: self.page._select_item(self.item)):
+            self.page.stack.setCurrentWidget(self.page.list_scroll)
+            for open_panel, field in ((self.page._open_settings, '_settings_dialog'),
+                                      (lambda: self.page._select_item(self.item), '_placement_picker')):
                 open_panel()
                 APP.processEvents()
                 self.assertEqual(self.page.width(), 720)
                 self.assertEqual(self.page.height(), 520)
-                panel = self.page._inline_panel
+                panel = getattr(self.page, field)
                 self.assertLessEqual(panel.width(), 720)
+                if field == '_placement_picker':
+                    self.assertTrue(self.page.list_scroll.isVisible())
+                    self.assertGreater(self.page.list_scroll.viewport().height(), 0)
                 self.page._back_to_browser()
 
     def test_settings_trace_is_bounded_and_contains_only_numeric_timings(self):

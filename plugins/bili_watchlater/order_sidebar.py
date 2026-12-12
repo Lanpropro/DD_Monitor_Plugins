@@ -1,9 +1,10 @@
 """Virtualized large cards: one drag works both inside the queue and on wall tiles."""
 from PySide6.QtCore import QMimeData, QPersistentModelIndex, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QLabel, QListView, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QListView, QMenu,
                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 from ddm import motion, theme
+from ddm.ui import BarIconButton
 from .models import VOD_MIME, format_duration
 from .card_presentation import avatar_thumbnail, draw_finished_icon
 from .gallery_controls import relative_font
@@ -18,7 +19,8 @@ ORDER_MIME = 'application/x-bili-watchlater-order'
 
 class OrderDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
-        return QSize(160, max(100, round((self.parent().viewport().width()-12)*9/16))+12)
+        # 按列表宽度计算，避免滚动条出现后行高变小，又立即隐藏滚动条。
+        return QSize(160, max(100, round((self.parent().width()-12)*9/16))+12)
 
     def paint(self, painter, option, index):
         view = self.parent()
@@ -125,6 +127,7 @@ class OrderList(QListView):
         self.doubleClicked.connect(lambda row: self.chosen.emit(row.data(Qt.UserRole)))
         self.verticalScrollBar().valueChanged.connect(self.request_covers)
         self.cover_timer = QTimer(self)
+        self._visible_image_urls = None
         self.cover_timer.setSingleShot(True)
         self.cover_timer.setInterval(80)
         self.cover_timer.timeout.connect(self.load_covers)
@@ -359,6 +362,7 @@ class OrderList(QListView):
         self.drop_y = y
 
     def request_covers(self, *_):
+        self._visible_image_urls = None
         if self.isVisible():
             self.cover_timer.start()
 
@@ -379,7 +383,9 @@ class OrderList(QListView):
         for row in self.visible_items():
             covers.append(row.data(Qt.UserRole).cover_url)
             avatars.append(avatar_thumbnail(row.data(Qt.UserRole).owner_face))
-        return [url for url in covers+avatars if url]
+        urls = [url for url in covers+avatars if url]
+        self._visible_image_urls = None if self.avoidance.active else set(urls)
+        return urls
 
     def visible_items(self):
         if self.avoidance.active:
@@ -401,6 +407,10 @@ class OrderList(QListView):
     @measure('image_callback')
     def cover_ready(self, url):
         if self.isVisible():
+            # 画廊共用同一下载器。仅在侧栏可见范围变化后或拖动时重新检查。
+            if (not self.avoidance.active and self._visible_image_urls is not None
+                    and url not in self._visible_image_urls):
+                return
             for row in self.visible_items():
                 item = row.data(Qt.UserRole)
                 if url in (item.cover_url, avatar_thumbnail(item.owner_face)):
@@ -449,10 +459,21 @@ class OrderSidebar(QWidget):
         self.page, self.order = page, order
         box = QVBoxLayout(self)
         box.setContentsMargins(0,0,0,0)
-        hint = QLabel('双击播放 · 拖动排序或拖入格子', self)
-        hint.setWordWrap(True)
-        hint.setObjectName('SectionLabel')
-        box.addWidget(hint)
+        header = QHBoxLayout()
+        self.hint = QLabel(self)
+        self.hint.setWordWrap(True)
+        self.hint.setObjectName('SectionLabel')
+        header.addWidget(self.hint, 1)
+        self.sync_button = BarIconButton('恢复同步', 'sort', self)
+        self.sync_button.set_icon_mode(True)
+        self.sync_button.setObjectName('IconButton')
+        self.sync_button.setAccessibleName('恢复同步')
+        self.sync_button.setFixedSize(26, 26)
+        self.sync_button.setToolTip('恢复同步，取消手动排序并跟随稍后再看页面的排序')
+        self.sync_button.clicked.connect(self.follow_gallery)
+        self.sync_button.hide()
+        header.addWidget(self.sync_button)
+        box.addLayout(header)
         self.status = QLabel(self)
         self.status.setWordWrap(True)
         box.addWidget(self.status)
@@ -470,6 +491,8 @@ class OrderSidebar(QWidget):
         self.list.items_replaced.connect(lambda: self.set_filter(self.query))
 
     def refresh(self):
+        self.hint.setText('手动排序' if self.order.manual else '双击播放 · 拖动排序或拖入格子')
+        self.sync_button.setVisible(self.order.manual)
         items = self.order.snapshot()
         self.list.replace(items)
         empty = ('没有未看完的视频；可在设置中选择包含已看完内容。'
@@ -478,6 +501,11 @@ class OrderSidebar(QWidget):
                  '列表为空；打开稍后再看页面可刷新或登录。')
         self.status.setText('' if items else empty)
         self.status.setVisible(not items)
+
+    def follow_gallery(self):
+        if self.order.follow_gallery():
+            self.refresh()
+            self.order_changed.emit()
 
     def reorder(self, key, before):
         if self.order.move(key, before):
@@ -500,8 +528,7 @@ class OrderSidebar(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh()
-        if not self.page._cache_fresh():
-            self.page.refresh_from_wall()
+        self.page.refresh_from_wall()
         self.list.request_covers()
 
     def hideEvent(self, event):
@@ -533,3 +560,7 @@ class DeferredOrderSidebar(QWidget):
         self.query = text
         if self.content is not None:
             self.content.set_filter(text)
+
+    def request_refresh(self):
+        if self.content is not None:
+            self.content.page.refresh_from_wall()
