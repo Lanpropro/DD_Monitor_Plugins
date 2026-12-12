@@ -17,6 +17,7 @@ class Highlight:
     chat_ratio: float
     kills: int = 0
     opponents: int = 0
+    outcome: str = ''
 
 
 def _level(pcm):
@@ -96,6 +97,7 @@ class HighlightDetector:
         self.sources = {}
         self.tick = self.cluster_start = float('-inf')
         self.main = None
+        self.last_clutch = None
         self.last_kill = self.last_signal = None
         self.samples = self.messages = 0
 
@@ -116,6 +118,7 @@ class HighlightDetector:
         primary = viewer.alignment.reference
         if primary != self.main:
             self.main = primary
+            self.last_clutch = None
             self.sources.clear()
             self.cluster_start = float('-inf')
             self.last_kill = self.last_signal = None
@@ -135,8 +138,7 @@ class HighlightDetector:
                     if event.kind == 'kill':
                         self._kill(now - age)
                     elif event.kind == 'clutch':
-                        marker = Highlight(now - age, 'clutch', 0, 1, 0, 0, opponents=event.opponents)
-                        insort(self.markers, marker, key=lambda m: m.stamp)
+                        self._clutch(event, active[primary], now - age, now - viewer.replay.seconds)
         signals = []
         for key, history in active.items():
             target = clock + shifts[key]
@@ -152,6 +154,23 @@ class HighlightDetector:
                 signals.append((source, *signal))
         if signals:
             self._detect(now, signals)
+
+    def _clutch(self, event, history, confirmed, cutoff):
+        # The preview queue releases the event on confirmation, but replay
+        # starts at the first 1vN. Keep that position if playback delay drifts.
+        key = id(history), event.start
+        stamp = confirmed - (event.pts - event.start)
+        if self.last_clutch and self.last_clutch[0] == key:
+            previous = self.last_clutch[1]
+            if previous not in self.markers:
+                return
+            self.markers.remove(previous)
+            stamp = previous.stamp
+        if stamp < cutoff:
+            return
+        marker = Highlight(stamp, 'clutch', 0, 1, 0, 0, opponents=event.opponents, outcome=event.outcome)
+        self.last_clutch = key, marker
+        insort(self.markers, marker, key=lambda m: m.stamp)
 
     def _kill(self, stamp):
         previous = self.last_kill

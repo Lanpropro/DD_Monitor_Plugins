@@ -196,7 +196,7 @@ class TimelineSlider(QSlider):
         kills, clutches = [], []
         for x, marker in self.marker_points():
             if marker.kind == 'clutch':
-                clutches.append(x)
+                clutches.append((x, marker.outcome))
             elif marker.kind == 'kill':
                 kills.append(x)
             elif marker.kind == 'match':
@@ -211,8 +211,11 @@ class TimelineSlider(QSlider):
         for x in kills:
             painter.drawPolygon(QPolygonF([QPointF(x - 4, 4), QPointF(x + 4, 4), QPointF(x, 8.5)]))
         painter.setBrush(QColor('#c19aff'))
-        for x in clutches:
+        for x, outcome in clutches:
             painter.drawRoundedRect(QRectF(x - 4, 6.5, 8, 3), 1, 1)
+            if outcome:
+                color = '#60e694' if outcome == 'won' else '#ff836e'
+                painter.fillRect(QRectF(x, 7, 3.5, 2), QColor(color))
 
     def position_value(self, event):
         return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
@@ -441,7 +444,10 @@ class ReplayBar(QWidget):
         self.hover_marker = marker
         if marker.kind == 'clutch':
             title = f'残局 · 1v{marker.opponents}'
-            hint = title
+            result = {'won': '获胜', 'lost': '失败'}.get(marker.outcome)
+            if result:
+                title += f' · {result}'
+            hint = title if result else f'{title}\n胜负未确认'
         elif marker.kind == 'kill':
             title = f'击杀 · {marker.kills} 次'
             hint = title
@@ -583,8 +589,14 @@ class ReplayBar(QWidget):
             if markers != self.slider.markers:
                 self.slider.markers = markers
                 self.slider.update()
-                if self.hover_marker is not None and self.slider.marker_at(self.hover_pos) != self.hover_marker:
-                    self.clear_marker_preview()
+                hovered = self.hover_marker
+                if hovered is not None:
+                    marker = self.slider.marker_at(self.hover_pos)
+                    if marker != hovered:
+                        if marker and marker.kind == hovered.kind == 'clutch' and marker.stamp == hovered.stamp:
+                            self.hover_highlight(self.hover_pos)
+                        else:
+                            self.clear_marker_preview()
         if not self.time_edit.hasFocus() and not self.slider.isSliderDown():
             self.time_edit.setText(self.format_time(current))
         self.middle_tick.setText(self.format_time(duration / 2))
