@@ -1,5 +1,5 @@
 """Settings for the recording workspace overview and quick playback."""
-from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt
+from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QSpinBox, QVBoxLayout, QWidget)
 
@@ -17,7 +17,7 @@ from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
 from .settings_groups import SettingsGroups, SettingsStepper, settings_choice, settings_row, settings_toggle
 from .settings_island_follow import NativeIslandFollow
-from .settings_navigation import SettingsIsland, SettingsRail
+from .settings_navigation import SettingsIndex, SettingsIsland, SettingsRail
 from .shortcut_settings import ShortcutSettings
 
 
@@ -31,7 +31,7 @@ class HomeSettings(SettingsWindow):
         self.view = view
         self.setWindowTitle('录制与切片 · 插件设置')
         self.setMinimumSize(646, 470)
-        self.resize(866, 740)
+        self.resize(960, 740)
         self.layout().setContentsMargins(0, 8, 8, 8)
         self.window_header.row.setContentsMargins(24, 6, 24, 6)
         pages = self.body_layout
@@ -73,7 +73,7 @@ class HomeSettings(SettingsWindow):
         self.visible.toggled.connect(view.set_home_watch_visible)
         settings_row(playback, '显示快捷回看', '关闭后，素材库使用总览下方的空间。', self.visible)
         self.placement = settings_choice(POSITIONS, placement)
-        settings_row(playback, '素材库与快捷回看', '换位后保留当前素材和回看进度。', self.placement)
+        settings_row(playback, '录制动态与快捷回看', '换位后保留当前素材和回看进度。', self.placement)
         self.sample = QWidget()
         self.sample_material = OverviewCardMaterial(view.owner.context, self.sample)
         self.sample.setStyleSheet('#replayHomeSection {background: transparent;}')
@@ -84,7 +84,7 @@ class HomeSettings(SettingsWindow):
         sample_box.addLayout(self.sample_columns)
         self.sample_library = OverviewCard(self.sample_material)
         self.sample_watch = OverviewCard(self.sample_material)
-        for card, title, width in ((self.sample_library, '素材库', 4), (self.sample_watch, '快捷回看', 7)):
+        for card, title, width in ((self.sample_library, '录制动态', 4), (self.sample_watch, '快捷回看', 7)):
             card_box = QVBoxLayout(card)
             card_box.setContentsMargins(8, 8, 8, 8)
             card_box.addWidget(HintLabel(title))
@@ -191,12 +191,16 @@ class HomeSettings(SettingsWindow):
                                        ('快捷键', ICONS['shortcuts'], None))),
         )
         self.last_subpage = [0] * len(self.catalog)
+        self.directory = SettingsIndex(self.catalog)
+        pages.insertWidget(0, self.directory)
+        self.directory.currentItemChanged.connect(self.select_page)
         self.navigation.fill(self.catalog)
         self.navigation_island.sync_size()
         self.navigation.currentRowChanged.connect(self.show_category)
         self.subnavigation.currentRowChanged.connect(self.show_subpage)
         self.navigation.setCurrentRow(1)
-        self.subnavigation.setFocus()
+        self.sync_navigation_layout()
+        (self.directory if self.grouped else self.subnavigation).setFocus()
         self.material.currentIndexChanged.connect(self.save_appearance)
         self.opacity.valueChanged.connect(self.save_appearance)
         self.placement.currentIndexChanged.connect(self.save_appearance)
@@ -260,6 +264,30 @@ class HomeSettings(SettingsWindow):
         button.clicked.connect(open_page)
         return page
 
+    def select_page(self, item):
+        if item is not None and item.data(Qt.UserRole) is not None:
+            category, section = item.data(Qt.UserRole)
+            self.last_subpage[category] = section
+            self.navigation.setCurrentRow(category)
+            self.subnavigation.setCurrentRow(section)
+
+    @property
+    def grouped(self):
+        return self.width() >= 810
+
+    def sync_navigation_layout(self):
+        self.subnavigation.setVisible(not self.grouped)
+        self.directory.setVisible(self.grouped)
+        self.sync_title()
+
+    def sync_title(self):
+        category = self.navigation.currentRow()
+        section = self.subnavigation.currentRow()
+        if min(section, category) >= 0:
+            title, _, entries = self.catalog[category]
+            text = '插件设置' if self.grouped else f'插件设置  ›  {title}  ›  {entries[section][0]}'
+            self.window_header.breadcrumb.setText(text)
+
     def show_category(self, index):
         if index < 0:
             return
@@ -272,8 +300,7 @@ class HomeSettings(SettingsWindow):
         if index < 0:
             return
         category = self.navigation.currentRow()
-        title, _, entries = self.catalog[category]
-        subpage, _, widget = entries[index]
+        subpage, _, widget = self.catalog[category][2][index]
         self.last_subpage[category] = index
         if category == 0:
             if self.recording_options is None:
@@ -288,7 +315,20 @@ class HomeSettings(SettingsWindow):
                 self.settings_pages.addWidget(self.shortcut_options)
             widget = self.shortcut_options
         self.settings_pages.show_page(self.settings_pages.indexOf(widget), animate=bool(QApplication.mouseButtons()))
-        self.window_header.breadcrumb.setText(f'插件设置  ›  {title}  ›  {subpage}')
+        with QSignalBlocker(self.directory):
+            self.directory.setCurrentItem(self.directory.pages[category, index])
+        self.sync_title()
+
+    def show_shortcuts(self, section):
+        self.navigation.setCurrentRow(3)
+        self.subnavigation.setCurrentRow(2)
+        group = '封面制作' if section == 'cover' else '剪辑工程'
+        page = self.shortcut_options
+        heading = page.headings[group]
+
+        def reveal():
+            page.verticalScrollBar().setValue(heading.mapTo(page.widget(), QPoint()).y() - 10)
+        QTimer.singleShot(0, page, reveal)
 
     def show_preview_layout(self):
         self.navigation.setCurrentRow(2)
@@ -356,7 +396,8 @@ class HomeSettings(SettingsWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, 'navigation_island'):
+        if hasattr(self, 'directory'):
+            self.sync_navigation_layout()
             self.sync_navigation_island()
 
     def moveEvent(self, event):
@@ -400,7 +441,7 @@ class HomeSettings(SettingsWindow):
         if frame.intersects(area):
             x = max(x, area.left())
         island.move(x, frame.top() + self.island_vertical_offset())
-        visible = self.isVisible() and not self.isMinimized()
+        visible = not self.grouped and self.isVisible() and not self.isMinimized()
         if visible != island.isVisible():
             island.setVisible(visible)
 
@@ -453,6 +494,7 @@ class HomeSettings(SettingsWindow):
 
     def apply_theme(self, *_):
         self.setProperty('appearanceLight', theme.is_light())
+        self.directory.apply_theme()
         self.navigation.refresh_icons()
         self.subnavigation.refresh_icons()
         self.navigation_island.update()

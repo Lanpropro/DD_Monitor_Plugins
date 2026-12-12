@@ -160,9 +160,9 @@ class CoverTests(unittest.TestCase):
         host = QMainWindow()
         ui.theme.apply('dark')
         host.setStyleSheet(ui.theme.qss())
-        host.setAttribute(Qt.WA_ShowWithoutActivating if args.native else Qt.WA_DontShowOnScreen)
-        if args.native:
-            host.move(-30000, -30000)
+        # A Windows combo box refuses to open if its owner is entirely above the
+        # desktop. Keep the native Qt hierarchy in bounds without surfacing it.
+        host.setAttribute(Qt.WA_DontShowOnScreen)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=hub,
             service=SimpleNamespace(sources=lambda: [], options=lambda: {'ffmpeg': ffmpeg}),
             preview_server=SimpleNamespace(source_url=lambda path: path))
@@ -175,16 +175,22 @@ class CoverTests(unittest.TestCase):
             doc = project.ProjectDocument(self.root/'cover-ui.ddcut.json', data)
             doc.save()
             view.open_project_document(doc)
-            view.open_cover()
+            QTest.mouseClick(view.project_editor.cover_button, Qt.LeftButton)
+            app.processEvents()
             editor = view.cover_editor
             self.assertIs(view.library_review.currentWidget(), editor)
             self.assertFalse(editor.isWindow())
+            self.assertTrue(editor.return_project.isVisible())
+            self.assertEqual(editor.back_button.accessibleName(), '返回剪辑工程')
+            self.assertTrue(editor.task_button.isVisible() and editor.task_button.settings_button.isVisible())
+            self.assertIs(editor.task_button.parentWidget(), editor.export_button.parentWidget())
             style = view.project_editor.text_style
             for control in (editor.format, editor.ratios, editor.presets, editor.align, style.align, style.presets):
                 self.assertIsInstance(control, SelectControl)
                 self.assertEqual(control.height(), ui.theme.CONTROL_HEIGHT)
             style.set_values({'align': 'right'})
             self.assertEqual(style.values()['align'], 'right')
+            editor.format.view().window().setAttribute(Qt.WA_DontShowOnScreen)
             editor.format.showPopup()
             self.assertEqual(editor.format.view().window().objectName(), 'SelectPopup')
             self.assertTrue(editor.format.view().window().isVisible())
@@ -240,6 +246,7 @@ class CoverTests(unittest.TestCase):
             editor.history(False)
             editor.zoom.setValue(200)
             editor.zoom.editingFinished.emit()
+            self.assertEqual(editor.zoom_slider.value(), 200)
             actual = canvas.area()[0]
             background_point = QPoint(round(actual.left()+15), round(actual.bottom()-15))
             QTest.mousePress(canvas, Qt.LeftButton, pos=background_point)
@@ -268,12 +275,24 @@ class CoverTests(unittest.TestCase):
             self.assertTrue(editor.lower_layer.isEnabled())
             editor.fields['rotation'].setValue(35)
             editor.apply_fields()
-            for size in ((920, 600), (1440, 900)):
+            for size in ((800, 600), (920, 600), (1440, 900)):
                 host.resize(*size)
                 app.processEvents()
                 self.assertEqual((host.width(), host.height()), size)
                 self.assertTrue(editor.export_button.isVisible())
+                self.assertGreaterEqual(editor.ratios.width(), editor.ratios.sizeHint().width())
+                for n in range(editor.ratios.count()):
+                    label = editor.ratios.itemText(n)
+                    self.assertEqual(editor.ratios.fontMetrics().elidedText(
+                        label, Qt.ElideRight, editor.ratios.width()-46), label)
+                self.assertLess(editor.ratios.geometry().right(), editor.sync.x())
                 self.assertTrue(editor.rect().contains(editor.export_button.mapTo(editor, editor.export_button.rect().bottomRight())))
+                self.assertLess(editor.back_button.mapTo(editor, QPoint()).x(), editor.canvas.mapTo(editor, QPoint()).x())
+                self.assertLess(editor.canvas.mapTo(editor, editor.canvas.rect().topRight()).x(),
+                                editor.task_button.mapTo(editor, QPoint()).x())
+                self.assertLess(editor.task_button.y(), editor.export_button.y())
+                if args.screenshots and size[0] == 800:
+                    host.grab().save(str(args.screenshots/'cover-narrow.png'))
             if args.screenshots:
                 host.grab().save(str(args.screenshots/'cover-editor-ui.png'))
             target = self.root/'ui.cover.v1.png'
@@ -285,7 +304,7 @@ class CoverTests(unittest.TestCase):
             self.assertEqual(Path(job.result['images']['wide']).name, 'ui.cover.v1-16x9.png')
             self.assertEqual(Path(job.result['images']['home']).name, 'ui.cover.v1-4x3.png')
             cover_path = editor.document.path
-            editor.leave()
+            QTest.mouseClick(editor.back_button, Qt.LeftButton)
             self.assertIs(view.library_review.currentWidget(), view.project_editor)
             view.open_cover()
             self.assertEqual(view.cover_editor.document.path, cover_path)

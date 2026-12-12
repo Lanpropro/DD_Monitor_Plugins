@@ -29,6 +29,12 @@ def category_icon(path, normal, selected):
 class RailDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
         self.initStyleOption(option, index)
+        if not index.flags() & Qt.ItemIsSelectable:
+            painter.save()
+            painter.setPen(theme.qcolor(theme.TEXT3))
+            painter.drawText(option.rect.adjusted(11, 4, 0, 0), Qt.AlignVCenter, option.text)
+            painter.restore()
+            return
         selected = bool(option.state & QStyle.State_Selected)
         hovered = bool(option.state & QStyle.State_MouseOver)
         rect = QRectF(option.rect).adjusted(1, 0, -1, 0)
@@ -37,7 +43,8 @@ class RailDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.Antialiasing)
         if selected or hovered:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(theme.qcolor(theme.TEXT1 if selected else theme.CONTENT_HOVER))
+            fill = theme.ACCENT_SOFT if rail.property('grouped') else theme.TEXT1
+            painter.setBrush(theme.qcolor(fill if selected else theme.CONTENT_HOVER))
             radius = rect.height() / 2 if rail.primary else 8
             painter.drawRoundedRect(rect, radius, radius)
         icon_x = rect.left() + 12
@@ -47,12 +54,49 @@ class RailDelegate(QStyledItemDelegate):
         icon_rect = QRectF(icon_x, rect.center().y() - 9, 18, 18).toRect()
         option.icon.paint(painter, icon_rect, mode=QIcon.Selected if selected else QIcon.Normal)
         painter.setFont(option.font)
-        painter.setPen(theme.qcolor(theme.BG if selected else theme.TEXT1))
+        ink = theme.ACCENT if rail.property('grouped') else theme.BG
+        painter.setPen(theme.qcolor(ink if selected else theme.TEXT1))
         if rail.primary:
             painter.setClipRect(rect)
             painter.setOpacity(rail.expansion)
         painter.drawText(rect.adjusted(37, 0, -5, 0), Qt.AlignVCenter, option.text)
         painter.restore()
+
+
+class SettingsIndex(QListWidget):
+    """Wide layout. Navigation and page construction stay in HomeSettings."""
+    primary = False
+
+    def __init__(self, catalog):
+        super().__init__()
+        self.setAccessibleName('插件设置目录')
+        self.setProperty('customItemSurface', True)
+        self.setProperty('grouped', True)
+        self.setItemDelegate(RailDelegate(self))
+        self.setMouseTracking(True)
+        self.setFixedWidth(156)
+        self.setSpacing(3)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.pages = {}
+        for category, (title, _, entries) in enumerate(catalog):
+            heading = QListWidgetItem(title, self)
+            heading.setSizeHint(QSize(0, 32))
+            heading.setFlags(Qt.NoItemFlags)
+            for section, (label, glyph, _) in enumerate(entries):
+                item = QListWidgetItem(label, self)
+                item.setData(Qt.UserRole, (category, section))
+                item.setData(Qt.UserRole + 1, glyph)
+                item.setSizeHint(QSize(0, 42))
+                self.pages[category, section] = item
+
+    def apply_theme(self):
+        card = theme.CONTENT if theme.is_light() else '#25292f'
+        self.setStyleSheet(f'QListWidget {{background:{card}; border:1px solid {theme.BORDER};'
+                           'border-radius:10px; padding:6px; font-size:14px; outline:none;}')
+        self.viewport().setAutoFillBackground(False)
+        for item in self.pages.values():
+            item.setIcon(category_icon(item.data(Qt.UserRole + 1), theme.TEXT2, theme.ACCENT))
 
 
 class SettingsRail(QListWidget):

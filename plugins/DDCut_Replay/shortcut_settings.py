@@ -56,8 +56,9 @@ class ShortcutSettings(SettingsGroups):
         self.body.addWidget(self.feedback)
         self.feedback.hide()
         self.edits = {}
+        self.headings = {}
         for group, keys in GROUPS:
-            _, rows = self.group(group, '')
+            self.headings[group], rows = self.group(group, '')
             for key, title, default in keys:
                 edit = QKeySequenceEdit(bindings.sequence(key))
                 edit.setMaximumSequenceLength(1)

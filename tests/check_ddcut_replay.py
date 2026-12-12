@@ -55,6 +55,26 @@ def wait_job(job):
 
 
 class RecordingOverviewStatusTests(unittest.TestCase):
+    def test_paused_title_overlay_is_uploaded_only_on_changes_and_cleared_for_playback(self):
+        overlay_type = sys.modules['ddcut_test_plugin.home_overlay'].HomeOverlay
+        player = Mock()
+        preview = SimpleNamespace(core=player, width=lambda: 800, height=lambda: 400,
+                                  devicePixelRatioF=lambda: 1.5, font=APP.font, starting_playback=lambda: False)
+        overlay = overlay_type(preview)
+        entry = dict(title='本地片段', path='test.mp4', room=dict(uname='本地测试'))
+        overlay.update(entry, True)
+        overlay.update(entry, True)
+        uploads = player.overlay_add.call_args_list
+        self.assertEqual([call.args[0] for call in uploads], [58, 59])
+        self.assertEqual(uploads[0].args[6], 1200)
+        self.assertEqual(uploads[0].args[2] + uploads[0].args[7], 600)
+        preview.width = lambda: 640
+        overlay.update(entry, True)
+        self.assertEqual(player.overlay_add.call_count, 4)
+        overlay.update(entry, False)
+        overlay.update(entry, False)
+        self.assertEqual([call.args[0] for call in player.overlay_remove.call_args_list], [58, 59])
+
     def test_recent_media_scrolls_by_lines_and_honors_pixel_deltas(self):
         widgets = sys.modules['ddcut_test_plugin.library_widgets']
         grid = widgets.RecentMediaGrid(max_columns=2)
@@ -472,10 +492,10 @@ class DDCutReplayTests(unittest.TestCase):
         view.setParent(host, Qt.Widget)
         home = view.home
         def positions():
-            controls = (*home.tiles, home.shortcuts, home.watch, home.watch.timeline, home.watch.play)
+            controls = (home.title, home.shortcuts, home.watch, home.watch.timeline, home.watch.play)
             return [(w.mapTo(home, QPoint()), w.size()) for w in controls]
         try:
-            for width in (1500, 940, 620, 1500):
+            for width in (1500, 940, 824, 620, 1500):
                 with self.subTest(width=width):
                     view.hide()
                     view.resize(width, host.height())
@@ -483,8 +503,22 @@ class DDCutReplayTests(unittest.TestCase):
                     opening = positions()
                     QTest.qWait(40)
                     self.assertEqual(opening, positions())
+                    self.assertFalse(home.stats_panel.isVisible())
+                    self.assertEqual(home.horizontalScrollBar().maximum(), 0)
+                    self.assertTrue(home.recording_panel.recording_settings.isVisible())
+                    self.assertEqual(home.import_button.height(), 36)
+                    self.assertEqual(home.new_project.height(), 36)
+                    for shortcut in home.shortcuts.buttons:
+                        self.assertGreaterEqual(shortcut.label.width(), shortcut.label.sizeHint().width())
+                    if home.viewport().width() >= 810:
+                        self.assertLess(home.watch.x(), home.activities.x())
+                    play = home.watch.play.mapTo(home.watch, home.watch.play.rect().center())
+                    self.assertAlmostEqual(play.x(), home.watch.surface.geometry().center().x(), delta=1)
+                    home.stats_toggle.click()
+                    APP.processEvents()
                     columns = 3 if home.viewport().width() >= 650 else 2
                     self.assertEqual(sum(tile.y() == home.tiles[0].y() for tile in home.tiles), columns)
+                    home.stats_toggle.click()
         finally:
             view.close()
             host.close()
@@ -511,7 +545,7 @@ class DDCutReplayTests(unittest.TestCase):
         host.setCentralWidget(view)
         host.resize(2048, 1152)
         self.assertEqual([action.accessibleName() for action in view.shortcuts.buttons],
-                         ['素材预览', '剪辑工程', '封面制作', '外部输入', '后台任务'])
+                         ['素材预览', '剪辑工程', '封面制作', '外部输入'])
         self.assertFalse(any(action.text() == '返回画面墙' for action in view.findChildren(QPushButton)))
         for action in (view.open_button, view.review_tasks, view.review_project):
             self.assertIsInstance(action, ui.ActionButton)
@@ -530,7 +564,8 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual([selector.itemData(i) for i in range(selector.count())], values)
         self.assertEqual(view.review_project.objectName(), 'PrimaryButton')
         self.assertEqual(view.review_project.text(), '新建工程')
-        self.assertFalse(view.export_button.text())
+        self.assertEqual(view.export_button.text(), '生成切片')
+        self.assertFalse(view.export_button.icon().isNull())
         self.assertEqual(view.export_button.accessibleName(), '生成切片…')
         self.assertEqual(view.export_button.cursor().shape(), Qt.PointingHandCursor)
         self.assertEqual(view.tabs.objectName(), 'PluginTabs')
@@ -543,7 +578,12 @@ class DDCutReplayTests(unittest.TestCase):
             view.show_home()
             panel = view.recording_panel
             self.assertFalse(view.home.import_button.text())
-            self.assertEqual(view.home.import_button.accessibleName(), '导入录像')
+            self.assertEqual(view.home.import_button.accessibleName(), '导入素材')
+            self.assertFalse(panel.recording_settings.isVisible())
+            self.assertEqual(view.home.task_button.accessibleName(), '后台任务')
+            self.assertLess(view.home.task_button.x(), view.home.plugin_settings.x())
+            self.assertLess(view.home.plugin_settings.x(), view.home.import_button.x())
+            self.assertLess(view.home.import_button.x(), view.home.new_project.x())
             with patch.object(ui.QFileDialog, 'getOpenFileName', return_value=('', '')) as pick:
                 QTest.mouseClick(view.home.import_button, Qt.LeftButton)
                 pick.assert_called_once()
@@ -553,30 +593,34 @@ class DDCutReplayTests(unittest.TestCase):
                 APP.processEvents()
                 self.assertEqual(view.category.value(), 'archive')
                 self.assertEqual(panel.count.text(), '6 项录制 · 2 项监控')
-                self.assertEqual(len(panel.rows), 4)
+                self.assertEqual(len(panel.rows), 2)
                 self.assertTrue(panel.more.isVisible())
-                self.assertEqual(len({row.y() for row in panel.rows}), 1)
+                self.assertLess(panel.rows[0].y(), panel.rows[1].y())
                 self.assertTrue(panel.rows[1].action.accessibleName().startswith('回看'))
                 self.assertTrue(panel.rows[0].action.accessibleName().startswith('回看'))
-                self.assertIsNone(panel.rows[-1].action)
-                status = panel.rows[-1].findChild(ui.QLabel, 'replayOverviewStatus')
+                panel.all_button.click()
+                monitor = panel.dialog_rows[-2]
+                self.assertIsNone(monitor.action)
+                status = monitor.status
                 self.assertEqual(status.text(), '直播中')
                 badge = status.grab().toImage()
                 self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor('#48549a'))
                 self.assertTrue(panel.rows[0].elapsed.isVisible())
                 self.assertRegex(panel.rows[0].elapsed.text(), r'^00:02:\d{2}$')
                 self.assertTrue(panel.rows[0].rect().contains(panel.rows[0].elapsed.geometry()))
-                self.assertTrue(panel.rows[-1].elapsed.isHidden())
-                self.assertLessEqual(max(row.height() for row in panel.rows), 44)
-                self.assertLessEqual(max(row.width() for row in panel.rows), 222)
-                self.assertEqual(panel.more.count.text(), '+4')
+                self.assertTrue(monitor.elapsed.isHidden())
+                panel.dialog.close()
+                self.assertLessEqual(max(row.height() for row in panel.rows), 48)
+                self.assertGreater(panel.rows[0].width(), 222)
+                self.assertEqual(panel.more.count.text(), '+6')
                 self.assertEqual(len(panel.more.stack.findChildren(ui.QLabel)), 3)
                 self.assertGreater(panel.more.width(), panel.more.stack.width())
                 self.assertTrue(panel.more.rect().contains(panel.more.count.geometry().bottomRight()))
                 self.assertIs(view.library_review.currentWidget(), view.home)
                 self.assertFalse(view.filters.isVisible())
                 self.assertEqual([tile.value.text() for tile in view.home.tiles[:2]], ['6 项', '2 项'])
-                self.assertTrue(view.header_title.isVisible())
+                self.assertTrue(view.home.title.isVisible())
+                self.assertLess(view.shortcuts.buttons[0].y(), view.shortcuts.buttons[2].y())
                 self.assertTrue(all(action.isVisible() and action.height() >= 50 for action in view.shortcuts.buttons))
                 icons = [tile.layout().itemAt(0).widget() for tile in view.home.tiles]
                 accent = ui.theme.qcolor(ui.theme.ACCENT).getRgb()[:3]
@@ -625,9 +669,9 @@ class DDCutReplayTests(unittest.TestCase):
                     details.assert_not_called()
                 review.assert_called_once_with(view.active_sources['1'])
             self.assertEqual(len(view.active_sources), 6)
-            view.shortcuts.buttons[-1].click()
+            view.home.task_button.click()
             self.assertTrue(view.task_panel.isVisible())
-            view.shortcuts.buttons[-1].click()
+            view.home.task_button.click()
             self.assertFalse(view.task_panel.isVisible())
             view.resize(920, 600)
             APP.processEvents()
@@ -656,7 +700,9 @@ class DDCutReplayTests(unittest.TestCase):
         try:
             home.set_entries(entries, set(), {})
             APP.processEvents()
-            anchor = grid.item(7)
+            # Keep the first visible card fixed when later columns wrap to the next row.
+            anchor = next(grid.item(i) for i in range(grid.count())
+                          if grid.visualItemRect(grid.item(i)).top() > grid.visualItemRect(grid.item(0)).top())
             card = grid.itemWidget(anchor)
             grid.scrollToItem(anchor, grid.ScrollHint.PositionAtTop)
             bar = grid.verticalScrollBar()
@@ -742,7 +788,8 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual([home.assets.itemWidget(home.assets.item(i)).title.text() for i in range(3)],
                              ['缺失录像', '录制 4', '录制 3'])
             self.assertGreater(home.assets.itemWidget(home.assets.item(0)).image.height(), 100)
-            self.assertEqual(home.archive.text(), '全部录像 6 项')
+            self.assertEqual(home.archive.toolTip(), '全部录像 6 项')
+            self.assertEqual(home.disk_bar.value(), home.tiles[2].progress.value())
             self.assertEqual(home.tiles[5].value.text(), '1 项')
             self.assertNotEqual(home.tiles[2].value.text(), '—')
             self.assertNotEqual(home.tiles[3].value.text(), '—')
@@ -751,22 +798,39 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertFalse(home.watch.ready)
             self.assertIsNone(home.watch.preview.core)
             self.assertEqual(home.watch.surface.currentWidget(), home.watch.placeholder)
-            for control in (home.watch.play, home.watch.mute, home.watch.full, home.watch.marks,
+            self.assertIn('进入预览', home.watch.full.text())
+            self.assertTrue(home.watch.tools.isHidden())
+            home.watch.more.click()
+            self.assertTrue(home.watch.tools.isVisible())
+            home.watch.more.click()
+            self.assertTrue(home.watch.tools.isHidden())
+            for control in (home.watch.play, home.watch.mute, home.watch.marks,
                             home.watch.in_point, home.watch.out_point, home.watch.chat, home.watch.heat):
                 self.assertEqual(control.text(), '')
                 self.assertTrue(control.accessibleName())
-            width_before = home.assets.width()
+            height_before = home.assets.height()
             home.watch.hide_button.click()
             APP.processEvents()
             self.assertFalse(home.watch.isVisible())
             self.assertTrue(home.show_watch.isVisible())
-            self.assertEqual(home.assets.max_columns, 4)
-            self.assertGreater(home.assets.width(), width_before * 2)
+            self.assertEqual(home.assets.max_columns, 5)
+            self.assertGreater(home.assets.height(), height_before)
+            first = home.assets.item(0)
+            home.list_button.click()
+            APP.processEvents()
+            self.assertEqual(home.assets.itemWidget(first).image.height(), 54)
+            self.assertTrue(home.list_button.isChecked())
+            home.grid_button.click()
+            APP.processEvents()
+            self.assertGreater(home.assets.itemWidget(first).image.height(), 100)
+            self.assertIs(home.assets.item(0), first)
             self.assertFalse(reopened.preferences['home_watch_visible'])
             with patch.object(view, 'load_entry') as load:
                 QTest.mouseClick(home.shortcuts.buttons[0], Qt.LeftButton)
                 load.assert_called_once_with(home.watch.entry, start=home.watch.position, paused=True)
             self.assertFalse(home.watch.isVisible())
+            home.search_toggle.click()
+            self.assertTrue(home.filters.isVisible())
             home.search.setFocus()
             QTest.keyClicks(home.search, 'recording-4')
             self.assertEqual(home.search.text(), 'recording-4')
@@ -792,6 +856,12 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertEqual(settings.subnavigation.currentItem().text(), '快捷回看')
             self.assertTrue(settings.placement.isVisible())
             self.assertTrue(settings.volume.isVisible())
+            self.assertTrue(settings.directory.isVisible())
+            self.assertFalse(settings.navigation_island.isVisible())
+            self.assertEqual(len(settings.directory.pages), 9)
+            self.assertEqual(settings.window_header.breadcrumb.text(), '插件设置')
+            settings.resize(760, 610)
+            APP.processEvents()
             self.assertEqual(settings.window_header.breadcrumb.text(), '插件设置  ›  总览  ›  快捷回看')
             settings.navigation.setCurrentRow(3)
             self.assertEqual(settings.subnavigation.currentItem().text(), '独立窗口')
@@ -876,7 +946,7 @@ class DDCutReplayTests(unittest.TestCase):
             APP.processEvents()
             self.assertEqual(home.horizontalScrollBar().maximum(), 0)
             self.assertGreater(home.assets.verticalScrollBar().maximum(), 0)
-            self.assertTrue(home.assets.geometry().width() < home.watch.geometry().width())
+            self.assertGreaterEqual(home.assets.width(), home.watch.width())
         finally:
             view.close()
             host.close()
@@ -981,16 +1051,16 @@ class DDCutReplayTests(unittest.TestCase):
                 APP.processEvents()
                 assets = view.review_assets
                 self.assertTrue(assets.isVisible() and view.review_player.isVisible() and view.inspector.isVisible())
-                self.assertGreaterEqual(assets.width(), 270)
+                self.assertGreaterEqual(assets.width(), assets.minimumWidth())
                 cards = [assets.list.itemWidget(assets.list.item(index)) for index in range(assets.list.count())]
                 self.assertEqual({(card.thumbnail.width(), card.thumbnail.height()) for card in cards}, {(72, 41)})
                 for card in cards:
                     self.assertAlmostEqual(card.thumbnail.x(), card.layout().contentsRect().left(), delta=1)
                     self.assertGreater(card.title.mapTo(card, QPoint()).x(), card.thumbnail.geometry().right())
                     self.assertGreater(card.title.width(), 0)
-                    self.assertGreater(card.kind.x(), card.title.geometry().right())
-                    self.assertGreater(card.recorded_at.y(), card.kind.geometry().bottom())
-                    self.assertEqual(card.recorded_at.geometry().right(), card.kind.geometry().right())
+                    self.assertGreater(card.kind.y(), card.thumbnail.geometry().bottom())
+                    self.assertGreater(card.recorded_at.y(), card.title.geometry().bottom())
+                    self.assertEqual(card.recorded_at.x(), card.title.x())
                 card = assets.list.itemWidget(assets.list.currentItem())
                 self.assertTrue(card.property('active') and card.avatar.isVisible())
                 self.assertEqual(card.author_name.text(), '本地主播')
@@ -998,8 +1068,7 @@ class DDCutReplayTests(unittest.TestCase):
                                    card.title.mapTo(card, card.title.rect().bottomLeft()).y())
                 self.assertGreater(card.title.font().pixelSize(), card.author_name.font().pixelSize())
                 self.assertEqual(card.recorded_at.text(), datetime.fromtimestamp(first['created_at']).strftime('%m-%d %H:%M'))
-                self.assertGreater(assets.kind.x(), assets.category.geometry().right())
-                self.assertLess(abs(assets.kind.geometry().center().y() - assets.category.geometry().center().y()), 5)
+                self.assertGreater(assets.kind.y(), assets.category.geometry().bottom())
                 self.assertFalse(card.avatar.pixmap().isNull())
                 self.assertFalse(view.review_avatar.pixmap().isNull())
                 self.assertEqual(view.review_date.text(), datetime.fromtimestamp(first['created_at']).strftime('%Y-%m-%d %H:%M:%S'))
@@ -1058,8 +1127,10 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(view.review_zoom_out.isEnabled())
                 view.review_zoom_fit.click()
                 self.assertEqual(view.timeline.zoom, 1)
-                self.assertEqual(view.review_back.text(), '首页')
-                self.assertTrue(view.review_home_link.isHidden())
+                self.assertEqual(view.review_back.accessibleName(), '返回总览')
+                self.assertIs(view.review_back.parentWidget(), assets)
+                self.assertTrue(view.inspector.isAncestorOf(view.review_tasks))
+                self.assertTrue(view.inspector.isAncestorOf(view.review_settings))
                 view.timeline.setFocus()
                 with patch.object(view.preview, 'position', return_value=.5):
                     QTest.keyClick(view.timeline, Qt.Key_M)
@@ -1231,6 +1302,8 @@ class DDCutReplayTests(unittest.TestCase):
                     self.assertEqual((restore.text(), restore.accessibleName(), restore.toolTip()),
                                      ('', '展开' + name, '展开' + name))
                     self.assertIs(restore.parentWidget(), view.review_player)
+                    action = view.review_back if key == 'materials' else view.review_tasks
+                    self.assertTrue(view.review_player.isAncestorOf(action) and action.isVisible())
                     if key == 'materials':
                         self.assertLess(restore.geometry().right(), view.review_title.x())
                     else:
@@ -1273,7 +1346,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertFalse(assets.isVisible())
                 QTest.mouseClick(view.review_restore['materials'], Qt.LeftButton)
                 self.assertTrue(assets.isVisible() and view.review_player.isHidden())
-                self.assertIs(view.review_restore['inspector'].parentWidget(), view.review_header.parentWidget())
+                self.assertIs(view.review_restore['inspector'].parentWidget(), assets)
+                self.assertTrue(assets.isAncestorOf(view.review_tasks) and view.review_tasks.isVisible())
                 self.assertIs(view.review_playback.parentWidget(), layout.widget(1))
                 self.assertTrue(view.review_playback.isVisible())
                 assets.category.setValue('archive')
@@ -1326,7 +1400,7 @@ class DDCutReplayTests(unittest.TestCase):
                 host.setStyleSheet(ui.theme.qss())
                 APP.processEvents()
                 rectangles = [view.library.visualItemRect(view.library.item(i)) for i in range(6)]
-                self.assertEqual(len({r.x() for r in rectangles}), 4)
+                self.assertEqual(len({r.x() for r in rectangles}), 5)
                 self.assertLessEqual(max(r.right() for r in rectangles), view.library.viewport().width())
                 card = view.library.itemWidget(view.library.item(0))
                 self.assertFalse(card.image.pixmap().isNull())
@@ -1361,8 +1435,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(view.listing.isHidden())
                 self.assertTrue(view.filters.isHidden())
                 self.assertTrue(view.inspector.isVisible())
-                self.assertEqual(view.review_back.text(), '录像库')
-                self.assertTrue(view.review_home_link.isVisible())
+                self.assertEqual(view.review_back.accessibleName(), '返回素材库')
+                self.assertTrue(view.review_library_button.isVisible())
                 self.assertGreater(view.preview.width(), view.review_panel.width() * .5)
                 self.assertLess(view.timeline.heat_track().bottom(), view.timeline.track().top())
                 self.assertLess(view.timeline.track().bottom(), view.timeline.audio_track().top())

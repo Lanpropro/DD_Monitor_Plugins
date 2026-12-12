@@ -37,10 +37,14 @@ class Job:
     future: object = None
     lease: str = ''
     delivered: bool = False
+    dismissed: bool = False
+    retry: object = None
 
     def record(self):
         data = {key: getattr(self, key) for key in
                 ('id', 'title', 'kind', 'state', 'progress', 'message', 'output')}
+        if self.dismissed:
+            data['dismissed'] = True
         if self.kind in {'export', 'library_delete'} and self.result:
             data['result'] = self.result
         return data
@@ -434,7 +438,7 @@ class TaskHub:
         self.entries = saved.get('entries', [])
         for data in saved.get('jobs', [])[-100:]:
             job = Job(title=data['title'], kind=data['kind'])
-            for key in ('id', 'state', 'progress', 'message', 'output', 'result'):
+            for key in ('id', 'state', 'progress', 'message', 'output', 'result', 'dismissed'):
                 if key in data:
                     setattr(job, key, data[key])
             if job.state in ACTIVE:
@@ -501,6 +505,10 @@ class TaskHub:
         if self.closed:
             raise RuntimeError('任务服务已停止')
         job = Job(title=title, kind=kind, lease=lease)
+        if kind == 'export' and not lease:
+            # Only in-session exports have reusable inputs. Never replay delete, recording or leased jobs.
+            from copy import deepcopy
+            job.retry = (function, deepcopy(args), deepcopy(kwargs))
         self.jobs.append(job)
         self.save()
 
@@ -509,6 +517,7 @@ class TaskHub:
                 check_cancel(job)
                 job.state = 'running'
                 job.result = function(job, *args, **kwargs)
+                job.retry = None
                 job.progress, job.state = 1, 'done'
             except Cancelled:
                 job.state = 'cancelled'
@@ -518,6 +527,15 @@ class TaskHub:
 
         job.future = self.pool.submit(execute)
         return job
+
+    def retry_export(self, job):
+        if job.kind != 'export' or not job.retry or job.state not in ('cancelled', 'failed') or job.result:
+            raise ValueError('请重新选择导出范围和文件名')
+        function, args, kwargs = job.retry
+        replacement = self.submit(job.title, job.kind, function, *args, **kwargs)
+        job.dismissed, job.retry = True, None
+        self.save()
+        return replacement
 
     def cancel(self, job):
         if job.state in ACTIVE:

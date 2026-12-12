@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QMessageBox)
 
 from ddm import theme
-from ddm.playback_controls import DanmakuSettingsButton
+from .page_controls import add_page_actions, add_page_back, page_style
+from .task_panel import TaskPanel
 from ddm.search import matches_query
 from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import SelectControl, ActionButton, AnimatedMenu, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
@@ -25,7 +26,7 @@ from .library_widgets import LibraryHeader, MediaCard, MediaGrid, date_range, me
 from .home_dashboard import RecordingHome
 from .home_review import HomeReview
 from .review_library import ReviewAvatar, ReviewLibrary
-from .review_layout import (PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs, ReviewLayout,
+from .review_layout import (install_review_navigation, fit_review_navigation, PANE_NAMES, WIDE_REVIEW, PlaybackRateSlider, ReviewInspectorTabs, ReviewLayout,
                             ReviewPlaybackBar, ReviewScreen, ReviewSurface, inspector_page)
 from .review_timeline import ReviewTimeline
 from .shortcut_bindings import ShortcutBindings
@@ -41,6 +42,8 @@ from .chat import ChatReader, trim_events, write_json, write_ass
 from .chat_render import ReplayChat
 from .replay_diagnostics import replay_trace
 from .chat_model import ChatDelegate, ChatModel
+
+PROJECT_LOADING = '正在读取来源文件信息…'
 
 STATES = {'idle': '未录制', 'recording': '录制中', 'buffering': '缓存中',
           'monitoring': '监控中', 'preparing': '准备录制',
@@ -229,27 +232,13 @@ class Workspace(QWidget):
         self.setWindowTitle('DDCut Replay · 录制与切片')
         self.selection_playing = False
         self.task_signature = None
+        self.task_buttons = []
         self.setObjectName('replayWorkspace')
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.apply_workspace_stylesheet()
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 12, 16, 10)
+        root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(10)
-        self.header = QHBoxLayout()
-        self.header_title = QLabel('录制与切片')
-        self.header_title.setObjectName('replayWorkspaceTitle')
-        self.header.addWidget(self.header_title, 1)
-        self.header_actions = QWidget()
-        actions = QHBoxLayout(self.header_actions)
-        actions.setContentsMargins(0, 0, 0, 0)
-        button('录制设置', self.settings, actions)
-        self.task_button = button('后台任务', self.toggle_tasks, actions)
-        self.projects_button = button('剪辑工程', self.show_projects, actions)
-        button('封面制作', self.open_cover, actions)
-        button('外部输入', self.show_inputs, actions)
-        self.task_button.setCheckable(True)
-        self.header.addWidget(self.header_actions)
-        root.addLayout(self.header)
         self.content = QSplitter(Qt.Horizontal)
         root.addWidget(self.content, 1)
         self.tabs = QTabWidget()
@@ -263,12 +252,11 @@ class Workspace(QWidget):
         self.rtmp_page = RtmpPage(self)
         self.library_review.addWidget(self.rtmp_page)
         self.build_tasks()
-        self.library_review.currentChanged.connect(self.update_workspace_header)
+        self.library_review.currentChanged.connect(self.task_panel.hide)
         self.library_review.currentChanged.connect(self.cancel_pending_review)
         self.library_review.currentChanged.connect(self.leave_home_review)
         self.library_review.currentChanged.connect(self.leave_review_audio)
         self.library_review.currentChanged.connect(lambda _index: self.review_source_changed.emit())
-        self.update_workspace_header()
         self.content.setStretchFactor(0, 1)
         self.status = QLabel()
         self.status.setObjectName('replayStatus')
@@ -304,8 +292,8 @@ class Workspace(QWidget):
     def apply_workspace_stylesheet(self):
         # Buttons, tabs, hints, inputs and marker lists use the host's components.
         # Media cards, the task table and time input need styles absent from host QSS.
-        panel = theme.CONTENT
-        stage = theme.BG
+        panel = theme.CONTENT if theme.is_light() else '#25292f'
+        stage = theme.BG if theme.is_light() else '#191c21'
         # Match the host Tile backdrop; tint the surface, never its controls.
         tint = theme.qcolor(theme.BG)
         backdrop = f'rgba({tint.red()}, {tint.green()}, {tint.blue()}, 0.84)'
@@ -488,7 +476,7 @@ class Workspace(QWidget):
             }}
             #replayWorkspace #replayStatus {{color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;}}
             #replayWorkspace #replayTasks {{background: {theme.CONTENT}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;}}
-        ''')
+        ''' + page_style())
 
     def apply_control_palette(self):
         from PySide6.QtGui import QPalette
@@ -500,13 +488,16 @@ class Workspace(QWidget):
 
         # The host's light-mode primary-button rule otherwise makes disabled
         # labels white on the disabled white background.
+        from .settings_navigation import category_icon
+        cut = '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 12 12M8 16 20 4"/>'
+        self.export_button.setIcon(category_icon(cut, theme.TEXT1, theme.TEXT1))
         for primary in (self.open_button, self.review_project):
             primary.setStyleSheet(f'QPushButton#PrimaryButton[updateAction="true"]:disabled {{color: {theme.TEXT3};}}')
 
     def page(self, name):
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         self.tabs.addTab(page, name)
         return page, layout
@@ -527,6 +518,7 @@ class Workspace(QWidget):
         home_preview.setMinimumSize(0, 0)
         self.home = RecordingHome(self, home_preview)
         self.library_review.addWidget(self.home)
+        self.task_button = self.home.task_button
         self.recording_panel = self.home.recording_panel
         self.shortcuts = self.home.shortcuts
         self.review_origin = self.home
@@ -535,10 +527,7 @@ class Workspace(QWidget):
         list_box = QVBoxLayout(self.listing)
         list_box.setContentsMargins(0, 0, 0, 0)
         self.library_review.addWidget(self.listing)
-        navigation = QHBoxLayout()
-        button('← 首页', self.show_home, navigation)
-        navigation.addStretch()
-        list_box.addLayout(navigation)
+        self.filters.install_navigation(self)
         list_box.addWidget(self.filters)
         self.library_stack = QStackedWidget()
         history = QWidget()
@@ -602,30 +591,6 @@ class Workspace(QWidget):
         layout.setSpacing(8)
         self.library_review.addWidget(self.review_panel)
         self.review_panel.hide()
-        header = QWidget(objectName='replayReviewHeader')
-        self.review_header = row = QHBoxLayout(header)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(5)
-        self.review_home_link = button('首页', self.show_home, row)
-        self.review_home_link.setProperty('breadcrumb', True)
-        self.review_home_separator = QLabel('›', objectName='SettingsHint')
-        row.addWidget(self.review_home_separator)
-        self.review_home_link.hide()
-        self.review_home_separator.hide()
-        self.review_back = button('首页', self.return_from_review, row)
-        self.review_back.setProperty('breadcrumb', True)
-        row.addWidget(QLabel('›', objectName='SettingsHint'))
-        heading = ElidedLabel('素材预览')
-        heading.setObjectName('SettingsBreadcrumb')
-        row.addWidget(heading, 1)
-        self.review_tasks = button('后台任务', self.toggle_tasks, row)
-        self.review_tasks.setCheckable(True)
-        self.review_settings = DanmakuSettingsButton()
-        self.review_settings.setAccessibleName('插件设置')
-        self.review_settings.setToolTip('插件设置')
-        self.review_settings.clicked.connect(lambda: self.open_plugin_settings(preview=True))
-        row.addWidget(self.review_settings)
-        layout.addWidget(header)
         self.review_layout = ReviewLayout(self.hub.preferences, lambda: self.guard(self.hub.save))
         layout.addWidget(self.review_layout, 1)
         self.review_assets = ReviewLibrary()
@@ -761,6 +726,7 @@ class Workspace(QWidget):
         self.inspector_minimize = HomeReview.add_button(inspector_header, '最小化片段检查器', 'collapse',
                                                         lambda: self.toggle_editor(False))
         inspector_layout.addLayout(inspector_header)
+        install_review_navigation(self, inspector_header)
         self.tools = tools = QTabWidget()
         tools.setObjectName('PluginTabs')
         tools.setTabBar(ReviewInspectorTabs())
@@ -770,7 +736,13 @@ class Workspace(QWidget):
         inspector_box = QVBoxLayout(inspector)
         inspector_box.setContentsMargins(4, 10, 4, 10)
         inspector_box.setSpacing(8)
-        inspector_box.addWidget(QLabel('编辑选区', objectName='SectionLabel'))
+        row = QHBoxLayout()
+        row.addWidget(QLabel('编辑选区', objectName='SectionLabel'), 1)
+        self.new_range_button = HomeReview.add_button(row, '新建选区', 'plus', self.add_range)
+        self.new_range_button.setEnabled(False)
+        self.apply_range_button = HomeReview.add_button(row, '保存修改', 'save_range', self.apply_range)
+        self.apply_range_button.setEnabled(False)
+        inspector_box.addLayout(row)
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         self.inpoint, self.outpoint = TimeInput(), TimeInput()
@@ -781,22 +753,15 @@ class Workspace(QWidget):
             spin.setKeyboardTracking(True)
             spin.valueChanged.connect(lambda _value, index=index: self.review_input_changed(index))
             row = QHBoxLayout()
+            row.addWidget(QLabel(label, objectName='SettingsHint'))
+            row.addWidget(spin, 1)
             HomeReview.add_button(row, f'用播放位置设置{label}（{key}）', icon,
                                   lambda _checked=False, index=index: self.set_review_point(index))
-            row.addWidget(spin, 1)
             form.addRow(row)
         inspector_box.addLayout(form)
         self.selection_label = QLabel('尚未选择素材', objectName='SettingsHint')
         self.selection_label.setWordWrap(True)
         inspector_box.addWidget(self.selection_label)
-        row = QHBoxLayout()
-        row.addStretch()
-        self.new_range_button = HomeReview.add_button(row, '新建选区', 'plus', self.add_range)
-        self.new_range_button.setEnabled(False)
-        self.apply_range_button = HomeReview.add_button(row, '保存修改', 'save_range', self.apply_range)
-        self.apply_range_button.setEnabled(False)
-        inspector_box.addLayout(row)
-
         inspector_box.addSpacing(6)
         range_header = QHBoxLayout()
         range_header.addWidget(QLabel('已保存选区', objectName='SectionLabel'), 1)
@@ -816,15 +781,19 @@ class Workspace(QWidget):
         self.range_list.itemChanged.connect(self.range_toggled)
         self.range_list.hide()
         inspector_box.addWidget(self.range_list)
-        self.ranges_all = QCheckBox('启用全部选区')
+        inspector_box.addStretch()
+        summary = QHBoxLayout()
+        self.ranges_all = QCheckBox('全部启用')
         self.ranges_all.setMinimumHeight(26)
         self.ranges_all.clicked.connect(self.toggle_all_ranges)
         self.ranges_all.hide()
-        inspector_box.addWidget(self.ranges_all)
+        summary.addWidget(self.ranges_all)
         self.range_summary = QLabel(objectName='SettingsHint')
         self.range_summary.setWordWrap(True)
         self.range_summary.hide()
-        inspector_box.addWidget(self.range_summary)
+        self.range_summary.setAlignment(Qt.AlignVCenter | Qt.AlignRight)
+        summary.addWidget(self.range_summary, 1)
+        inspector_box.addLayout(summary)
         self.cut_export = ReviewExport(self)
         self.export_scope = self.cut_export.scope
         self.mode = self.cut_export.mode
@@ -836,18 +805,19 @@ class Workspace(QWidget):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.encoding.changed.connect(self.save_encoding_options)
         self.burn_chat.toggled.connect(self.save_burn_options)
-        inspector_box.addStretch()
         self.inspector_scroll = inspector_page(inspector)
         tools.addTab(self.inspector_scroll, '选区')
         inspector_actions = QHBoxLayout()
-        self.export_button = HomeReview.add_button(inspector_actions, '生成切片…', 'cut', self.open_cut_export)
+        self.export_button = button('生成切片', self.open_cut_export, inspector_actions)
+        self.export_button.setAccessibleName('生成切片…')
         self.export_button.setEnabled(False)
         self.review_project = button('新建工程', self.project_from_ranges, inspector_actions)
         self.review_project.setObjectName('PrimaryButton')
         self.review_project.setProperty('updateAction', True)
         self.review_project.setToolTip('用已启用选区新建工程')
         self.review_project.setEnabled(False)
-        inspector_actions.setStretch(1, 1)
+        inspector_actions.setStretch(0, 3)
+        inspector_actions.setStretch(1, 4)
         inspector_layout.addLayout(inspector_actions)
         chat_page = QWidget()
         chat_box = QVBoxLayout(chat_page)
@@ -916,40 +886,64 @@ class Workspace(QWidget):
         middle.setFocusPolicy(Qt.StrongFocus)
 
     def build_projects(self):
+        from .project_cards import ProjectGrid
+        from .library_widgets import MediaTool
+
         self.project_page = QWidget()
         box = QVBoxLayout(self.project_page)
-        box.setContentsMargins(0, 0, 0, 0)
+        box.setContentsMargins(12, 10, 12, 10)
+        box.setSpacing(14)
         row = QHBoxLayout()
-        title = QLabel('剪辑工程')
-        title.setObjectName('SettingsTitle')
-        row.addWidget(title)
-        self.project_search = QLineEdit()
-        self.project_search.setPlaceholderText('搜索工程标题或备注')
-        self.project_search.textChanged.connect(self.filter_projects)
-        row.addWidget(self.project_search, 1)
-        button('新建工程', self.new_project, row)
-        button('打开工程文件', self.import_project, row)
-        button('← 首页', self.show_home, row)
+        self.add_page_back(row, self.show_home)
+        row.addWidget(QLabel('工程列表', objectName='replayPageTitle'))
+        self.project_count = QLabel(objectName='SettingsHint')
+        row.addWidget(self.project_count)
+        row.addStretch()
+        self.add_page_actions(row, section='projects')
+        button('打开工程文件', self.import_project, row).setProperty('workflowAction', True)
+        button('＋  新建工程', self.new_project, row).setObjectName('PrimaryButton')
         box.addLayout(row)
-        hint = QLabel('工程引用外部文件；在编辑器中编排片段、图文、画中画与音频。素材由外部软件管理。')
-        hint.setObjectName('SettingsHint')
-        hint.setWordWrap(True)
-        box.addWidget(hint)
+        tools = QHBoxLayout()
+        self.open_project_button = button('打开工程', self.open_project_selection, tools)
+        self.delete_project_button = button('删除工程文件', self.delete_project, tools)
+        tools.addStretch()
+        self.project_search = QLineEdit()
+        self.project_search.setMaximumWidth(240)
+        self.project_search.setPlaceholderText('搜索工程标题或备注')
+        self.project_search.setClearButtonEnabled(True)
+        self.project_search.textChanged.connect(self.filter_projects)
+        tools.addWidget(self.project_search, 1)
+        self.project_grid_button = NavigationButton('网格视图', 'functions')
+        self.project_list_button = MediaTool('列表视图', 'list')
+        for control in (self.project_grid_button, self.project_list_button):
+            control.setFixedSize(32, 32)
+            control.setCheckable(True)
+            tools.addWidget(control)
+        box.addLayout(tools)
         self.project_list = table(['工程', '最近编辑', '时长', '片段', '备注'])
         self.project_list.setAccessibleName('剪辑工程列表')
         self.project_list.setIconSize(QSize(72, 40))
-        self.project_list.itemActivated.connect(lambda *_: self.open_project_selection())
-        box.addWidget(self.project_list, 1)
-        row = QHBoxLayout()
-        self.open_project_button = button('打开工程', self.open_project_selection, row)
-        self.delete_project_button = button('删除工程文件', self.delete_project, row)
+        self.project_grid = ProjectGrid(self.project_list)
+        self.project_views = QStackedWidget()
+        for control in (self.project_grid, self.project_list):
+            self.project_views.addWidget(control)
+            control.activated.connect(lambda *_: self.open_project_selection())
+        self.project_empty = QLabel('暂无工程', objectName='SettingsHint', alignment=Qt.AlignCenter)
+        box.addWidget(self.project_views, 1)
+        box.addWidget(self.project_empty, 1)
+        self.project_grid_button.clicked.connect(lambda: self.set_project_view(False))
+        self.project_list_button.clicked.connect(lambda: self.set_project_view(True))
+        self.set_project_view(False)
         self.project_list.itemSelectionChanged.connect(self.sync_project_actions)
         self.sync_project_actions()
-        row.addStretch()
-        box.addLayout(row)
         self.library_review.addWidget(self.project_page)
         self.project_editor = None
         self.cover_editor = None
+
+    def set_project_view(self, as_list):
+        self.project_grid_button.setChecked(not as_list)
+        self.project_list_button.setChecked(as_list)
+        self.project_views.setCurrentWidget(self.project_list if as_list else self.project_grid)
 
     def open_cover(self):
         if self.library_review.currentWidget() is self.cover_editor:
@@ -1050,23 +1044,36 @@ class Workspace(QWidget):
         from .project import duration
         self.project_list.clear()
         for path, data in self.project_rows():
+            clips = data['clips'] + [row for row in data['layers'] if row['kind'] == 'video']
             item = QTreeWidgetItem([data['title'], datetime.fromtimestamp(data.get('updated_at', 0)).strftime('%Y-%m-%d %H:%M'),
-                                   timecode(duration(data)), str(len(data['clips'])), data.get('note', '')])
+                                   timecode(duration(data)), str(len(clips)), data.get('note', '')])
             item.setData(0, Qt.UserRole, str(path))
-            item.setToolTip(0, str(path))
-            if data['clips']:
-                source = data['media'][data['clips'][0]['source']]
-                cover = source.get('cover_path')
+            render = data['render']
+            item.setData(0, Qt.UserRole+1, f"{render['width']} × {render['height']}")
+            item.setData(0, Qt.UserRole+2, f'{len(clips)} 个视频片段' if clips else '剪辑工程')
+            item.setToolTip(0, data['title'] + '\n' + str(path))
+            for clip in sorted(clips, key=lambda row: row.get('at', 0)):
+                source = data['media'][clip['source']]
+                cover = source.get('cover_path') or (source.get('room') or {}).get('cover_path')
                 if cover and Path(cover).is_file():
                     item.setIcon(0, QIcon(cover))
+                    break
             self.project_list.addTopLevelItem(item)
         self.filter_projects()
 
     def filter_projects(self, *_):
         query = self.project_search.text()
+        count = 0
         for index in range(self.project_list.topLevelItemCount()):
             item = self.project_list.topLevelItem(index)
-            item.setHidden(not matches_query(item.text(0) + ' ' + item.text(4), query))
+            show = matches_query(item.text(0) + ' ' + item.text(4), query)
+            self.project_grid.setRowHidden(index, not show)
+            item.setHidden(not show)
+            count += show
+        self.project_count.setText(f'{count} 项')
+        self.project_empty.setText('没有匹配的工程' if query else '暂无工程，点击右上角新建或打开工程文件。')
+        self.project_empty.setVisible(not count)
+        self.project_views.setVisible(bool(count))
         current = self.project_list.currentItem()
         if current and current.isHidden():
             self.project_list.setCurrentItem(None)
@@ -1078,6 +1085,8 @@ class Workspace(QWidget):
 
     def sync_project_actions(self):
         selected = self.selected_project() is not None
+        self.open_project_button.setVisible(selected)
+        self.delete_project_button.setVisible(selected)
         self.open_project_button.setEnabled(selected)
         self.delete_project_button.setEnabled(selected)
 
@@ -1157,7 +1166,7 @@ class Workspace(QWidget):
             return {**info, **source, 'type': 'video', 'has_audio': info['has_audio']}
         job = self.hub.submit('从选区创建工程', 'project_source', inspect)
         self.pending_project = job, ranges
-        self.report('正在读取来源文件信息…')
+        self.report(PROJECT_LOADING)
 
     def finish_project_source(self):
         if not self.pending_project or not self.pending_project[0].future.done():
@@ -1168,6 +1177,8 @@ class Workspace(QWidget):
         if job.state != 'done':
             self.report(job.message)
             return
+        if self.status.text() == PROJECT_LOADING:
+            self.report('')
         info = job.result
         data = new_project(info.get('title', '录像')+' · 剪辑工程', free_tracks=True)
         data['media'][info['path']] = info
@@ -1177,62 +1188,42 @@ class Workspace(QWidget):
         document.save()
         self.open_project_document(document)
 
+    add_page_back = staticmethod(add_page_back)
+    add_page_actions = add_page_actions
+
     def build_tasks(self):
-        # A shared side pane resizes the native video surface instead of covering it.
-        self.task_panel = QFrame()
-        self.task_panel.setObjectName('replayTasks')
-        self.task_panel.setMinimumWidth(270)
-        self.task_panel.setFrameShape(QFrame.StyledPanel)
-        layout = QVBoxLayout(self.task_panel)
-        row = QHBoxLayout()
-        row.addWidget(QLabel('后台任务'), 1)
-        button('关闭', lambda: self.toggle_tasks(False), row)
-        layout.addLayout(row)
-        note = QLabel('关闭面板或返回画面墙，任务仍会继续。')
-        note.setObjectName('SettingsHint')
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        self.tasks = table(['任务', '状态', '进度', '结果/说明'])
-        layout.addWidget(self.tasks, 1)
-        self.cancel_task_button = button('取消所选任务', self.cancel_task, layout)
-        self.open_result_button = button('打开成品所在位置', self.open_result, layout)
-        self.tasks.itemSelectionChanged.connect(self.sync_task_actions)
+        self.task_panel = TaskPanel(self)
+        self.tasks = self.task_panel.tree
+        self.cancel_task_button = self.task_panel.cancel
+        self.open_result_button = self.task_panel.open_result
+        self.task_panel.closed.connect(self.reset_task_buttons)
         self.sync_task_actions()
-        self.content.addWidget(self.task_panel)
-        self.task_panel.hide()
+
+    def reset_task_buttons(self):
+        for control in self.task_buttons:
+            control.setChecked(False)
 
     def toggle_tasks(self, checked=None):
         if checked is None:
             checked = self.task_panel.isHidden()
-        self.task_panel.setVisible(checked)
-        self.task_button.setChecked(checked)
-        self.review_tasks.setChecked(checked)
-        if self.project_editor is not None:
-            self.project_editor.task_button.setChecked(checked)
-        if checked:
-            self.refresh_tasks()
-            self.content.setSizes([max(480, self.width() - 350), 320])
-        self.fit_review()
+        if not checked:
+            self.task_panel.hide()
+            return
+        self.refresh_tasks()
+        anchor = next((item for item in self.task_buttons if item.isVisible()), None)
+        if anchor:
+            anchor.setChecked(True)
+        self.task_panel.present(anchor)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.fit_workspace_header()
         if hasattr(self, 'task_panel'):
+            self.task_panel.hide()
             self.update_media_layout()
 
-    def update_workspace_header(self):
-        page = self.library_review.currentWidget()
-        editing = page in (self.review_panel, self.project_editor)
-        self.header_title.setVisible(not editing)
-        self.header_actions.setVisible(not editing and page not in (self.listing, self.home))
-        for action in self.header_actions.findChildren(QPushButton, options=Qt.FindDirectChildrenOnly):
-            action.setVisible(page is not self.review_panel or action is self.task_button)
-        self.fit_workspace_header()
-
-    def fit_workspace_header(self):
-        available = self.contentsRect().width() - self.layout().contentsMargins().left() - self.layout().contentsMargins().right()
-        required = self.header_title.sizeHint().width() + self.header_actions.sizeHint().width() + self.header.spacing()
-        self.header.setDirection(QHBoxLayout.TopToBottom if available < required else QHBoxLayout.LeftToRight)
+    def hideEvent(self, event):
+        self.task_panel.hide()
+        super().hideEvent(event)
 
     def show_home(self):
         from_review = self.library_review.currentWidget() is self.review_panel
@@ -1410,7 +1401,7 @@ class Workspace(QWidget):
         if self.preview is self.home.watch.preview and self.current:
             self.sync_chat_layers()
 
-    def open_plugin_settings(self, *, preview=False, recording=False, preview_chat=False):
+    def open_plugin_settings(self, *, preview=False, recording=False, preview_chat=False, shortcuts=''):
         from .home_settings import HomeSettings
         dialog = next((item for item in self.findChildren(HomeSettings) if item.isVisible()), None)
         if dialog is None:
@@ -1420,7 +1411,9 @@ class Workspace(QWidget):
         else:
             dialog.raise_()
             dialog.activateWindow()
-        if preview_chat:
+        if shortcuts:
+            dialog.show_shortcuts(shortcuts)
+        elif preview_chat:
             dialog.show_preview_chat()
         elif preview:
             dialog.show_preview_layout()
@@ -1546,16 +1539,8 @@ class Workspace(QWidget):
     def fit_review(self):
         if self.library_review.currentWidget() is not self.review_panel:
             return
-        materials, player, inspector = self.review_layout.fit(self.review_panel.width(), not self.task_panel.isHidden())
-        titlebar = self.review_identity if player else self.review_header
-        for key, expanded in (('materials', materials), ('inspector', inspector)):
-            control = self.review_restore[key]
-            if control.parentWidget() is not titlebar.parentWidget():
-                if player:
-                    titlebar.insertWidget(0 if key == 'materials' else titlebar.count(), control)
-                else:
-                    titlebar.insertWidget(titlebar.indexOf(self.review_tasks), control)
-            control.setVisible(not expanded)
+        materials, player, inspector = self.review_layout.fit(self.review_panel.width(), False)
+        fit_review_navigation(self, materials, player, inspector)
         self.tools.setVisible(inspector)
         self.review_playback.alignment_timer.start()
 
@@ -2238,10 +2223,6 @@ class Workspace(QWidget):
         page = self.library_review.currentWidget()
         if page is not self.review_panel:
             self.review_origin = self.listing if page is self.listing else self.home
-        from_library = self.review_origin is self.listing
-        self.review_home_link.setVisible(from_library)
-        self.review_home_separator.setVisible(from_library)
-        self.review_back.setText('录像库' if from_library else '首页')
         self.tabs.setCurrentWidget(self.library_page)
         self.library_review.setCurrentWidget(self.review_panel)
         self.filters.hide()
@@ -2384,7 +2365,7 @@ class Workspace(QWidget):
             label = f'当前 {clock(start)} → {clock(end)}' if selected >= 0 else '请设置入点和出点'
         self.selection_label.setText(label)
         self.selection_label.setVisible(changed or selected < 0)
-        self.range_summary.setText(f'已启用 {len(active)}/{len(ranges)} 段 · 合计 {total:.3f} 秒')
+        self.range_summary.setText(f'{len(active)}/{len(ranges)} 段 · {clock(total)}')
         self.range_summary.setVisible(bool(ranges))
         self.heat_results.sync_saved(ranges)
         self.remove_range_button.setEnabled(selected >= 0)
@@ -2898,28 +2879,12 @@ class Workspace(QWidget):
     def refresh_tasks(self):
         self.guard(self.finish_project_source)
         active = sum(job.state in ACTIVE for job in self.hub.jobs)
-        self.task_button.setText(f'后台任务 ({active})' if active else '后台任务')
-        self.review_tasks.setText(self.task_button.text())
-        signature = [(job.id, job.state, job.progress, job.output, job.message) for job in self.hub.jobs]
-        if signature == self.task_signature:
-            return
-        self.task_signature = signature
-        scroll = self.tasks.verticalScrollBar().value()
-        selected = self.tasks.currentItem()
-        selected_id = selected.data(0, Qt.UserRole) if selected else ''
-        self.tasks.clear()
-        for job in reversed(self.hub.jobs):
-            progress = f'{int(job.progress*100)}%' if job.kind == 'export' or job.state == 'done' else '—'
-            item = QTreeWidgetItem([job.title, STATES.get(job.state, job.state), progress, job.output or job.message])
-            item.setData(0, Qt.UserRole, job.id)
-            results = job.result.get('outputs', [job.result]) if isinstance(job.result, dict) else []
-            encoders = sorted({row['encoder'] for row in results if row.get('encoder')})
-            item.setToolTip(3, job.message+('\n编码器：'+', '.join(encoders) if encoders else ''))
-            self.tasks.addTopLevelItem(item)
-            if job.id == selected_id:
-                self.tasks.setCurrentItem(item)
-        self.tasks.verticalScrollBar().setValue(scroll)
-        self.sync_task_actions()
+        for control in self.task_buttons:
+            control.set_pending(active)
+        signature = [(job.id, job.state, job.progress, job.output, job.message, job.dismissed) for job in self.hub.jobs]
+        if signature != self.task_signature:
+            self.task_signature = signature
+            self.task_panel.sync(self.hub.jobs, STATES)
 
     def selected_job(self):
         selection = self.tasks.selectedItems()
@@ -2930,6 +2895,9 @@ class Workspace(QWidget):
         job = self.selected_job()
         self.cancel_task_button.setEnabled(bool(job and job.state in ('queued', 'running')))
         self.open_result_button.setEnabled(bool(job and job.state == 'done' and job.output and Path(job.output).is_file()))
+
+        self.cancel_task_button.setVisible(self.cancel_task_button.isEnabled())
+        self.open_result_button.setVisible(self.open_result_button.isEnabled())
 
     def cancel_task(self):
         job = self.selected_job()
@@ -2951,6 +2919,7 @@ class Workspace(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def closeEvent(self, event):
+        self.task_panel.hide()
         self.review_audio.stop()
         from .home_settings import HomeSettings
         for dialog in self.findChildren(HomeSettings):

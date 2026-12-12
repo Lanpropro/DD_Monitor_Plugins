@@ -7,7 +7,7 @@ from ddm import theme
 
 
 MATERIALS = (('跟随本体', 'follow'), ('毛玻璃', 'glass'), ('纯色', 'solid'))
-POSITIONS = (('素材库在左', 'library'), ('快捷回看在左', 'watch'))
+POSITIONS = (('录制动态在左', 'library'), ('快捷回看在左', 'watch'))
 
 
 def overview_appearance(preferences):
@@ -16,7 +16,7 @@ def overview_appearance(preferences):
     opacity = preferences.get('home_glass_opacity', 65)
     return (material if material in ('glass', 'solid') else 'follow',
             max(0, min(100, opacity)) if type(opacity) is int else 65,
-            'watch' if placement == 'watch' else 'library')
+            'library' if placement == 'library' else 'watch')
 
 
 def overview_controls_style(material):
@@ -101,7 +101,7 @@ class OverviewCardMaterial(QObject):
             painter.drawImage(QRectF((width - iw) / 2 - offset.x(), (height - ih) / 2 - offset.y(),
                                      iw, ih), self.image)
             painter.setClipping(False)
-        tint = theme.qcolor(theme.CONTENT_HOVER if highlighted else theme.CONTENT)
+        tint = theme.qcolor(theme.CONTENT_HOVER if highlighted else theme.CONTENT if theme.is_light() else '#25292f')
         if glass:
             tint.setAlpha(round(255 * self.opacity / 100))
         elif self.material == 'solid':

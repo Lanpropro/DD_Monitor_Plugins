@@ -2,7 +2,7 @@
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QWidget
 from ddm import theme
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
@@ -16,6 +16,12 @@ HEADER_WIDTH = 84
 RULER_HEIGHT = 30
 ROW_HEIGHT = 54
 CUT_SNAP_DISTANCE = 8
+DARK_TRACKS = {
+    'video': ('#18516b', '#2a7896'),
+    'audio': ('#19414b', '#27676d'),
+    'subtitle': ('#704e37', '#936446'),
+    'graphic': ('#554b7a', '#74679c'),
+}
 TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200)
 
 
@@ -145,7 +151,9 @@ class ProjectTimeline(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.fillRect(event.rect(), theme.qcolor(theme.BG))
+        base = theme.qcolor(theme.BG if theme.is_light() else '#101216')
+        alternate = theme.qcolor(theme.CONTENT if theme.is_light() else '#15171b')
+        painter.fillRect(event.rect(), base)
         if self.project is None:
             return
         visible = self.visible_window()
@@ -157,10 +165,9 @@ class ProjectTimeline(QWidget):
         painter.setClipRect(lanes)
         for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
             y = self.row_top(index)
-            painter.fillRect(QRectF(lanes.left(), y, lanes.width(), ROW_HEIGHT),
-                             theme.qcolor(theme.CONTENT if index % 2 else theme.BG))
-            painter.setPen(theme.qcolor(theme.BORDER))
-            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(lanes.right(), y + ROW_HEIGHT))
+            painter.fillRect(QRectF(lanes.left(), y, lanes.width(), ROW_HEIGHT), alternate if index % 2 else base)
+            painter.setPen(theme.qcolor(theme.BORDER if theme.is_light() else '#202429'))
+            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT - 1), QPointF(lanes.right(), y + ROW_HEIGHT - 1))
         painter.setClipRect(canvas)
         selection = self.box_selection() if self.selection_box is not None else self.selection
         for item, start, end, rect, main in self.blocks:
@@ -195,7 +202,7 @@ class ProjectTimeline(QWidget):
 
     def paint_headers(self, painter, lanes, left):
         headers = QRectF(lanes.left(), lanes.top(), HEADER_WIDTH, lanes.height())
-        painter.fillRect(headers, theme.qcolor(theme.CONTENT_HOVER))
+        painter.fillRect(headers, theme.qcolor(theme.CONTENT_HOVER if theme.is_light() else '#30353c'))
         painter.save()
         painter.setClipRect(headers)
         names = {'main': '主视频', 'subtitle': '字幕', 'visual_new': '+ 画面', 'audio_new': '+ 音频'}
@@ -205,7 +212,13 @@ class ProjectTimeline(QWidget):
             color = theme.ACCENT if kind.endswith('_new') else theme.TEXT1 if kind == 'main' else theme.TEXT2
             painter.setPen(theme.qcolor(color))
             label = names.get(kind) or ('音频 ' if kind == 'audio' else '视频 ') + str(track)
-            painter.drawText(QRectF(lanes.left() + 10, y, HEADER_WIDTH - 12, ROW_HEIGHT), Qt.AlignVCenter, label)
+            offset = 10
+            if kind in ('audio', 'visual'):
+                icon = 'music' if kind == 'audio' else 'film'
+                ProjectToolButton.draw_icon(painter, icon, theme.qcolor(color),
+                                            QRectF(lanes.left()+6, y+(ROW_HEIGHT-14)/2, 14, 14))
+                offset = 24
+            painter.drawText(QRectF(lanes.left()+offset, y, HEADER_WIDTH-offset, ROW_HEIGHT), Qt.AlignVCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
         painter.restore()
@@ -215,10 +228,11 @@ class ProjectTimeline(QWidget):
     def paint_ruler(self, painter, visible, left):
         top = visible.top()
         bottom = top + RULER_HEIGHT
-        painter.fillRect(QRectF(visible.left(), top, visible.width(), RULER_HEIGHT), theme.qcolor(theme.CONTENT_HOVER))
+        painter.fillRect(QRectF(visible.left(), top, visible.width(), RULER_HEIGHT),
+                         theme.qcolor(theme.CONTENT_HOVER if theme.is_light() else '#373c44'))
         painter.setPen(theme.qcolor(theme.TEXT2))
         painter.drawText(QRectF(visible.left() + 10, top, HEADER_WIDTH - 12, RULER_HEIGHT),
-                         Qt.AlignVCenter, '轨道')
+                         Qt.AlignVCenter, '时间轴')
         painter.save()
         painter.setClipRect(QRectF(left, top, visible.right() - left, RULER_HEIGHT))
         metrics = painter.fontMetrics()
@@ -227,7 +241,7 @@ class ProjectTimeline(QWidget):
                      TICK_INTERVALS[-1])
         minor = major / 5
         first = max(0, ceil(self.seconds(left) / minor - 1e-8))
-        last = floor(self.seconds(visible.right()) / minor)
+        last = floor(min(self.seconds(visible.right()), self.length or 10) / minor + 1e-8)
         for tick in range(first, last + 1):
             stamp = tick * minor
             x = self.x(stamp)
@@ -248,8 +262,16 @@ class ProjectTimeline(QWidget):
         info = self.project['media'].get(item.get('source'), {})
         kind = 'main' if main else item['kind']
         color = theme.ACCENT if kind in ('main', 'video') else theme.SUCCESS if kind == 'audio' else '#936cd5'
-        painter.setBrush(theme.qcolor(theme.mix(theme.CONTENT, color, .34 if selected else .21)))
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG), 2 if selected else 1))
+        if theme.is_light():
+            fill = theme.qcolor(theme.mix(theme.CONTENT, color, .34 if selected else .21))
+            edge = theme.qcolor(theme.ACCENT if selected else theme.BORDER_STRONG)
+        else:
+            key = 'video' if main else kind
+            background, border = DARK_TRACKS.get(key, DARK_TRACKS['graphic'])
+            fill = QColor(background).lighter(120 if selected else 100)
+            edge = QColor('#28d9ff' if selected else border)
+        painter.setBrush(fill)
+        painter.setPen(QPen(edge, 2 if selected else 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
         peaks = self.waveforms.get(item.get('source')) or info.get('peaks', [])
         if peaks and not dragging and (kind == 'audio' or not self.project.get('free_tracks')):
@@ -265,9 +287,15 @@ class ProjectTimeline(QWidget):
                 first = max(0, floor((lane.left() - origin) / pixels))
                 last = min(len(peaks), ceil((lane.right() - origin) / pixels))
                 painter.setClipRect(lane)
+                bars = theme.qcolor(theme.ACCENT)
+                if not theme.is_light():
+                    bars = QLinearGradient(0, 0, 2, 0)
+                    bars.setSpread(QLinearGradient.RepeatSpread)
+                    bars.setColorAt(0, QColor('#32aec2'))
+                    bars.setColorAt(.5, QColor('#32aec2'))
+                    bars.setColorAt(1, fill)
                 painter.fillPath(audio_waveform_path(peaks, lane, first, last,
-                                                    lambda index: origin + index * pixels),
-                                 theme.qcolor(theme.ACCENT))
+                                                    lambda index: origin + index * pixels), bars)
             else:
                 painter.setPen(wave)
                 for x in range(round(max(rect.left(), canvas.left())), round(min(rect.right(), canvas.right())), 3):

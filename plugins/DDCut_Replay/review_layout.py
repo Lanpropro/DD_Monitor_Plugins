@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSlider, QSplitt
 
 from ddm import theme
 from ddm.playback_badges import PauseIndicator
+from ddm.sidebar_navigation import NavigationButton
 
 PRESETS = {
     'standard': ('标准', .19, .20, .27),
@@ -14,6 +15,50 @@ PRESETS = {
 WIDE_REVIEW = 990
 PANE_NAMES = {'materials': '素材列表', 'player': '画面', 'inspector': '片段检查器'}
 DEFAULT_ORDER = tuple(PANE_NAMES)
+
+
+def dock_control(row, widget, index):
+    """Move one live control between the side panel and preview toolbar."""
+    if row.indexOf(widget) < 0:
+        row.insertWidget(index, widget)
+        widget.show()
+
+
+def install_review_navigation(view, inspector_header):
+    assets = view.review_assets
+    view.review_back = view.add_page_back(assets.heading, view.return_from_review)
+    assets.heading.insertWidget(0, view.review_back)
+    view.review_library_button = NavigationButton('打开素材库', 'open_folder')
+    view.review_library_button.clicked.connect(view.show_library)
+    assets.heading.insertWidget(assets.heading.indexOf(assets.minimize), view.review_library_button)
+    view.review_page_actions = QWidget()
+    actions = QHBoxLayout(view.review_page_actions)
+    actions.setContentsMargins(0, 0, 0, 0)
+    actions.setSpacing(2)
+    view.review_tasks = view.add_page_actions(actions, section='preview')
+    view.review_settings = view.review_tasks.settings_button
+    view.review_inspector_header = inspector_header
+    inspector_header.setSpacing(3)
+    inspector_header.insertWidget(inspector_header.indexOf(view.inspector_minimize), view.review_page_actions)
+    view.review_identity.setSpacing(4)
+
+
+def fit_review_navigation(view, materials, player, inspector):
+    left, right = view.review_assets.heading, view.review_inspector_header
+    # On very small hosts a single panel can replace the player entirely.
+    header = view.review_identity if player else left if materials else right
+    dock_control(left if materials else header, view.review_back, 0)
+    back_label = '返回素材库' if view.review_origin is view.listing else '返回总览'
+    view.review_back.setAccessibleName(back_label)
+    view.review_back.setToolTip(back_label)
+    for key, expanded in (('materials', materials), ('inspector', inspector)):
+        control = view.review_restore[key]
+        if not expanded:
+            dock_control(header, control, 1 if key == 'materials' else header.count())
+        control.setVisible(not expanded)
+    target = right if inspector else header
+    end = view.inspector_minimize if inspector else view.review_restore['inspector']
+    dock_control(target, view.review_page_actions, target.indexOf(end))
 
 
 class ReviewSurface(QWidget):
@@ -354,8 +399,8 @@ class ReviewLayout(QSplitter):
             self.widgets['inspector'].setVisible(inspector)
             self.widgets['player'].setVisible(player)
             lr, rr, br = self.proportions()
-            widths = {'materials': max(270, round(width * lr)) if media else 0,
-                      'inspector': max(300, round(width * rr)) if inspector else 0}
+            widths = {'materials': max(self.widgets['materials'].minimumWidth(), round(width * lr)) if media else 0,
+                      'inspector': max(self.widgets['inspector'].minimumWidth(), round(width * rr)) if inspector else 0}
             widths['player'] = max(1, width - sum(widths.values())) if player else 0
             self.upper.setSizes([widths[key] for key in order])
             if previous is None:

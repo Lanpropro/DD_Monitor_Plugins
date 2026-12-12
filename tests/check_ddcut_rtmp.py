@@ -67,18 +67,24 @@ class RtmpTests(unittest.TestCase):
     def test_new_input_selects_its_credentials_and_only_available_actions(self):
         from ddcut_ranges_test.rtmp_page import RtmpPage
         from ddm.ui import ActionButton
+        from ddm.sidebar_navigation import NavigationButton
         workspace = SimpleNamespace(owner=SimpleNamespace(inputs=self.inputs), guard=lambda callback: callback(), show_home=lambda: None)
+        workspace.add_page_back = workspace.add_page_actions = lambda *a, **kw: None
         page = RtmpPage(workspace)
         try:
             page.refresh()
             self.assertFalse(any(button.isEnabled() for button in page.room_actions.values()))
             add = next(button for button in page.findChildren(ActionButton) if button.text() == '添加输入')
-            copy = next(button for button in page.findChildren(ActionButton) if button.accessibleName() == '复制推流密钥')
+            copy = next(button for button in page.findChildren(NavigationButton) if button.accessibleName() == '复制推流密钥')
             self.assertFalse(copy.isEnabled())
             self.assertFalse(add.isEnabled())
+            self.assertTrue(page.creation.isHidden())
             for name in ('第一路', '第二路'):
+                page.new_input.click()
+                self.assertFalse(page.creation.isHidden())
                 page.name.setText(name)
                 add.click()
+                self.assertTrue(page.creation.isHidden())
                 definition = self.inputs.definitions[-1]
                 self.assertEqual(page.current(), definition['id'])
                 self.assertIn(str(definition['port']), page.address.text())
@@ -89,7 +95,10 @@ class RtmpTests(unittest.TestCase):
             page.room_actions['停用'].click()
             self.assertTrue(page.room_actions['启用'].isEnabled())
             self.assertFalse(page.room_actions['停用'].isEnabled())
+            page.reveal.click()
+            self.assertEqual(page.key.echoMode(), QLineEdit.Normal)
             page.list.setCurrentItem(page.list.topLevelItem(0))
+            self.assertEqual(page.key.echoMode(), QLineEdit.Password)
             self.assertEqual(page.key.text(), self.inputs.definitions[0]['key'])
             self.assertTrue(page.room_actions['停用'].isEnabled())
         finally:

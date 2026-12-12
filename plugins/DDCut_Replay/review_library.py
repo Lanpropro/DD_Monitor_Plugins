@@ -32,7 +32,7 @@ class ReviewAvatar(QLabel):
 
 
 class ReviewMaterialCard(QFrame):
-    def __init__(self, title, name, status, duration, artwork, room, stamp, *, live):
+    def __init__(self, title, name, status, duration, artwork, room, stamp, *, live, recording=False):
         super().__init__(objectName='replayMaterialCard')
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         row = QHBoxLayout(self)
@@ -41,7 +41,10 @@ class ReviewMaterialCard(QFrame):
         self.thumbnail = MediaCover(picture(artwork, 'cover_path', room), '', duration)
         self.thumbnail.setFixedSize(72, 41)
         self.thumbnail.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        row.addWidget(self.thumbnail)
+        preview = QVBoxLayout()
+        preview.setSpacing(3)
+        preview.addWidget(self.thumbnail)
+        row.addLayout(preview)
         details = QWidget()
         details.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         labels = QGridLayout(details)
@@ -68,10 +71,14 @@ class ReviewMaterialCard(QFrame):
         author.setVisible(bool(name))
         self.kind = QLabel(status, objectName='replayMaterialKind')
         self.kind.setProperty('live', live)
-        labels.addWidget(self.kind, 0, 1, Qt.AlignRight)
         self.recorded_at = QLabel(stamp)
         self.recorded_at.setObjectName('replayMaterialRecordedAt')
-        labels.addWidget(self.recorded_at, 1, 1, Qt.AlignRight)
+        if recording:
+            preview.addWidget(self.kind, 0, Qt.AlignHCenter)
+            labels.addWidget(self.recorded_at, 2, 0)
+        else:
+            labels.addWidget(self.kind, 0, 1, Qt.AlignRight)
+            labels.addWidget(self.recorded_at, 1, 1, Qt.AlignRight)
         row.addWidget(details, 1)
 
     def set_active(self, active):
@@ -89,14 +96,16 @@ class ReviewLibrary(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName('replayLibrarySidebar')
-        self.setMinimumWidth(270)
+        self.setMinimumWidth(230)
         self.entries = {'archive': (), 'live': ()}
         self.scroll = {}
         self.shown_kind = 'archive'
         self.playing = ('', '')
         box = QVBoxLayout(self)
-        box.setContentsMargins(10, 10, 10, 10)
-        heading = QHBoxLayout()
+        box.setContentsMargins(10, 6, 10, 10)
+        box.setSpacing(7)
+        self.heading = heading = QHBoxLayout()
+        heading.setSpacing(3)
         heading.addWidget(TitleLabel('素材列表'), 1)
         self.count = HintLabel()
         heading.addWidget(self.count)
@@ -110,12 +119,14 @@ class ReviewLibrary(QFrame):
         self.search.textChanged.connect(self.filter)
         box.addWidget(self.search)
         self.category = SegmentedControl([('archive', '历史记录'), ('live', '正在录制')], 'archive')
+        self.category.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.category.setAccessibleName('回看素材分类')
         self.category.valueChanged.connect(self.render)
-        filters = QHBoxLayout()
+        self.filters = filters = QHBoxLayout()
         filters.setSpacing(5)
         filters.addWidget(self.category, 1)
         self.kind = SelectControl()
+        self.kind.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.kind.setAccessibleName('素材类型')
         for label in ('全部类型', '原版录像', '切片素材', '即时重放', '本地视频'):
             self.kind.addItem(label, label if label != '全部类型' else '')
@@ -137,6 +148,11 @@ class ReviewLibrary(QFrame):
         self.empty.setAlignment(Qt.AlignCenter)
         box.addWidget(self.empty, 1)
         self.filter()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.filters.setDirection(QHBoxLayout.TopToBottom if self.width() < 296 else QHBoxLayout.LeftToRight)
+        self.count.setVisible(self.width() >= 250)
 
     def set_entries(self, archive, live):
         entries = {'archive': tuple(self.describe(row['path'], row, False) for row in archive),
@@ -174,10 +190,10 @@ class ReviewLibrary(QFrame):
             details = tuple(filter(None, (title, name, status, duration, date)))
             item.setData(Qt.AccessibleTextRole, ' · '.join(details))
             item.setToolTip('\n'.join(details))
-            item.setSizeHint(QSize(0, 64))
             self.list.addItem(item)
             card = ReviewMaterialCard(title, name, status, duration, artwork, room, stamp,
-                                      live=self.shown_kind == 'live')
+                                      live=self.shown_kind == 'live', recording=True)
+            item.setSizeHint(QSize(0, max(78, card.sizeHint().height())))
             self.list.setItemWidget(item, card)
         self.filter()
         self.list.doItemsLayout()

@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert paused_frame.pixelColor(20, 20) != paused_frame.pixelColor(280, 20)
         quick.hide_button.click()
         assert quick.preview.core is None and quick.isHidden()
-        assert view.home.assets.max_columns == 4
+        assert view.home.assets.max_columns == 5
         assert view.home.show_watch.isVisible()
         view.home.show_watch.click()
         wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
@@ -333,8 +333,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert visited == [view.project_editor]
         assert not quick.ready and quick.preview.core is None
         assert document.path.is_file()
-        assert [(clip['source'], clip['start'], clip['end']) for clip in document.data['clips']] == [(str(other), start, end)]
+        assert document.data['free_tracks']
+        videos = [item for item in document.data['layers'] if item['kind'] == 'video']
+        assert [(item['source'], item['in'], item['duration']) for item in videos] == [(str(other), start, end-start)]
         view.project_editor.leave()
+        assert view.project_views.currentWidget() is view.project_grid
+        assert view.project_list.topLevelItem(0).text(3) == '1'
         view.show_home()
         view.home.archive.click()
         view.category.setValue('archive')
@@ -366,9 +370,12 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         wait_for(lambda: not view.selection_playing and view.preview.core.pause)
         assert abs(view.preview.position() - 2) < .12
         original_core = view.preview.core
+        original_geometry = (view.preview.geometry(), view.inspector.geometry(), view.timeline.geometry())
         view.toggle_tasks(True)
         app.processEvents()
         assert view.task_panel.isVisible() and view.preview.core is original_core
+        assert view.task_panel.isWindow() and view.tools.isVisible()
+        assert (view.preview.geometry(), view.inspector.geometry(), view.timeline.geometry()) == original_geometry
         view.tabs.setCurrentWidget(view.library_page)
         app.processEvents()
         assert view.task_panel.isVisible()
@@ -388,7 +395,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
                 window.grab().save(str(args.screenshots / f'ddcut-software-{mode}.png'))
                 view.toggle_tasks(True)
                 app.processEvents()
-                window.grab().save(str(args.screenshots / f'ddcut-software-tasks-{mode}.png'))
+                view.task_panel.grab().save(str(args.screenshots / f'ddcut-software-tasks-{mode}.png'))
                 view.toggle_tasks(False)
                 view.tabs.setCurrentWidget(view.library_page)
                 app.processEvents()
@@ -429,7 +436,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
             view.tabs.setCurrentWidget(view.library_page)
             app.processEvents()
             row = view.recording_panel.rows[0]
-            assert row.action.accessibleName().startswith('回看') and row.height() <= 44
+            assert row.action.accessibleName().startswith('回看') and row.height() <= 48
             if args.screenshots:
                 from ddm import theme
                 for mode in ('dark', 'light'):

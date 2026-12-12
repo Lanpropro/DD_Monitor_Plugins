@@ -8,6 +8,7 @@ import check_ddcut_projects as fixtures
 from check_ddcut_projects import app, project, engine, media, ffmpeg
 from check_ddcut_realtime import RealtimeTests
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
 
 encoding = importlib.import_module('ddcut_ranges_test.encoding')
 hardware = importlib.import_module('ddcut_ranges_test.hardware_encoding')
@@ -97,6 +98,10 @@ class HardwareTests(unittest.TestCase):
     def test_qt_controls_persistence_history_and_task_encoder_details(self):
         data,_,_=self.document()
         with self.editor(data,'hardware-ui') as (editor,view,host,hub):
+            tabs=editor.right_tabs.tabBar()
+            self.assertEqual(tabs.tabText(2),'工程')
+            QTest.mouseClick(tabs,Qt.LeftButton,pos=tabs.tabRect(2).center())
+            self.assertTrue(editor.encoding.backend.isVisible())
             self.assertEqual(editor.encoding.value()['backend'],'auto')
             revision=editor.document.revision
             editor.encoding.backend.setCurrentIndex(editor.encoding.backend.findData('software'))
@@ -109,6 +114,11 @@ class HardwareTests(unittest.TestCase):
             host.resize(920,600)
             app.processEvents()
             self.assertTrue(editor.encoding.backend.isVisible())
+            panel=editor.right_tabs.currentWidget()
+            panel.ensureWidgetVisible(editor.encoding.backend)
+            app.processEvents()
+            self.assertTrue(panel.viewport().rect().contains(
+                editor.encoding.backend.mapTo(panel.viewport(),editor.encoding.backend.rect().center())))
             job=media.Job('encoder history','export',state='done',result={'encoder':'h264_nvenc','output':'sample.mp4'})
             hub.jobs.append(job)
             view.refresh_tasks()

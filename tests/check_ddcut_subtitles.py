@@ -187,18 +187,19 @@ assert not any(name.startswith('PySide6') for name in sys.modules)
             self.assertEqual(panel.text.toPlainText(), '手动打轴\n第二行')
             panel.end.setValue(1.5)
             panel.apply()
-            stamp = {button.text(): button for button in panel.findChildren(QPushButton)}
+            stamp = {button.accessibleName(): button for button in panel.findChildren(QPushButton)}
             editor.position = .75
-            stamp['当前时间作入点'].click()
+            QTest.mouseClick(stamp['以播放头设置入点'], Qt.LeftButton)
             self.assertAlmostEqual(captions.placed_cues(doc.data)[0][1], .75)
-            self.assertIn('0.750', panel.rows.topLevelItem(0).text(0))
+            self.assertEqual(panel.rows.topLevelItem(0).toolTip(0), '00:00:00.750')
+            self.assertEqual(panel.start.value(), .75)
             editor.position = 2
-            stamp['当前时间作入点'].click()
+            QTest.mouseClick(stamp['以播放头设置入点'], Qt.LeftButton)
             self.assertIn('出点必须晚于入点', editor.status.text())
             self.assertEqual(panel.start.value(), 2)
             self.assertAlmostEqual(captions.placed_cues(doc.data)[0][1], .75)
             editor.position = 2.5
-            stamp['当前时间作出点'].click()
+            QTest.mouseClick(stamp['以播放头设置出点'], Qt.LeftButton)
             self.assertEqual(captions.placed_cues(doc.data)[0][1:], (2, 2.5))
             panel.start.setValue(.5)
             panel.end.setValue(1.5)

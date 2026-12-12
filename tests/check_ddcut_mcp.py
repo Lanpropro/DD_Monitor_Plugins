@@ -268,6 +268,10 @@ class WorkspaceMcpTests(unittest.TestCase):
         self.assertEqual(dispatch({'op': 'state'})['position'], 1.5)
         with self.assertRaisesRegex(ValueError, 'no-dismissible-overlay'):
             dispatch({'op': 'page', 'page': 'dismiss'})
+        dispatch({'op': 'page', 'page': 'tasks'})
+        self.assertTrue(dispatch({'op': 'state'})['tasks'])
+        dispatch({'op': 'page', 'page': 'close_tasks'})
+        self.assertFalse(dispatch({'op': 'state'})['tasks'])
         dispatch({'op': 'press', 'button': 'chat_options'})
         self.assertEqual(dispatch({'op': 'state'})['blocking'], 'popup')
         dispatch({'op': 'page', 'page': 'dismiss'})
@@ -287,6 +291,10 @@ class WorkspaceMcpTests(unittest.TestCase):
         self.host.show()
         dispatch({'op': 'page', 'page': 'settings'})
         settings = self.view.findChild(QDialog, 'replayPluginSettings')
+        self.assertTrue(settings.directory.isVisible())
+        dispatch({'op':'settings_section', 'category': 2, 'section': 0})
+        self.assertEqual(settings.directory.currentItem().text(), '素材预览')
+        settings.resize(760, 620)
         settings.move(160, 10)
         APP.processEvents()
         controls = {row['label']: row['rect'] for row in dispatch({'op': 'controls'})}

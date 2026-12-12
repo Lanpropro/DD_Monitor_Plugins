@@ -9,7 +9,6 @@ from ddm.ui import ActionButton, HintLabel, SelectControl, TitleLabel
 from .emoji_stickers import EMOJI
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 from .graphic_text import draw_text
-from .project_tools import ProjectToolButton
 
 MEDIA_SUFFIXES = frozenset('.mp4 .mkv .mov .ts .flv .webm .m3u8 .mp3 .wav .flac .m4a .aac .ogg .opus .png .jpg .jpeg .webp .gif'.split())
 STICKER_MIME = 'application/x-ddcut-emoji-sticker'
@@ -140,19 +139,14 @@ def text_preset_values(preset):
 
 
 class AssetTabs(QTabBar):
-    ICONS = {'素材': 'film', '音频': 'music', '文字': 'text', '贴纸': 'smile',
-             '字幕': 'captions', '素材库': 'folder'}
-
     def __init__(self):
         super().__init__()
-        self.setShape(QTabBar.Shape.RoundedWest)
-        self.setExpanding(False)
+        self.setExpanding(True)
         self.setUsesScrollButtons(False)
         self.setDrawBase(False)
-        self.setFixedWidth(48)
 
     def tabSizeHint(self, index):
-        return QSize(48, 43)
+        return QSize(self.fontMetrics().horizontalAdvance(self.tabText(index)) + 8, 32)
 
     def minimumTabSizeHint(self, index):
         return self.tabSizeHint(index)
@@ -162,22 +156,19 @@ class AssetTabs(QTabBar):
         painter.setRenderHint(QPainter.Antialiasing)
         palette = self.palette()
         font = self.font()
-        font.setPixelSize(12)
+        font.setPixelSize(13)
         painter.setFont(font)
         for index in range(self.count()):
-            rect = QRectF(self.tabRect(index)).adjusted(2, 1, -2, -1)
+            rect = QRectF(self.tabRect(index)).adjusted(1, 1, -1, -1)
             selected = index == self.currentIndex()
             color = palette.color(QPalette.Highlight if selected else QPalette.WindowText)
-            if selected:
-                fill = palette.color(QPalette.Highlight)
-                fill.setAlpha(46)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(fill)
-                painter.drawRoundedRect(rect, 6, 6)
-            ProjectToolButton.draw_icon(painter, self.ICONS[self.tabText(index)], color,
-                                        QRectF(rect.center().x()-9, rect.top()+4, 18, 18))
+            fill = palette.color(QPalette.Highlight if selected else QPalette.WindowText)
+            fill.setAlpha(46 if selected else 11)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(fill)
+            painter.drawRoundedRect(rect, 5, 5)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(0, 22, 0, -2), Qt.AlignCenter, self.tabText(index))
+            painter.drawText(rect, Qt.AlignCenter, self.tabText(index))
         if self.hasFocus():
             rect = QRectF(self.tabRect(self.currentIndex())).adjusted(2, 2, -2, -2)
             painter.setPen(palette.color(QPalette.Highlight))

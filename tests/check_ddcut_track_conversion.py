@@ -148,7 +148,8 @@ class TrackTests(unittest.TestCase):
             for mode in ('dark', 'light'):
                 ui.theme.apply(mode)
                 picture = scroll.viewport().grab().toImage()
-                self.assertEqual(picture.pixelColor(2, 2), ui.theme.qcolor(ui.theme.CONTENT_HOVER))
+                ruler = ui.theme.CONTENT_HOVER if mode == 'light' else '#373c44'
+                self.assertEqual(picture.pixelColor(2, 2), ui.theme.qcolor(ruler))
         finally:
             scroll.close()
             scroll.deleteLater()

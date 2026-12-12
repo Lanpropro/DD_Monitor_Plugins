@@ -3,16 +3,61 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QSize
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QSizePolicy, QStyle, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QSizePolicy, QVBoxLayout, QWidget
 
 from ddm import images
+from ddm.dock_feedback import icon_color
 from ddm.follow_folders import PLATFORM_NAMES
 from ddm.room_artwork import add_platform_logos, room_platform
+from ddm.sidebar_navigation import NavigationButton
 from ddm import theme
 from ddm.ui import ActionButton, ElidedLabel, HintLabel, SegmentedControl, TitleLabel, circular_pixmap, continuous_path
 from .timeline import timecode
 from .library_data import human_size
+
+
+class MediaTool(NavigationButton):
+    def _paint_icon(self, painter):
+        painter.setPen(QPen(icon_color(self), 1.6, Qt.SolidLine, Qt.RoundCap))
+        painter.setBrush(Qt.NoBrush)
+        if self.kind == 'search':
+            painter.drawEllipse(-7, -7, 11, 11)
+            painter.drawLine(3, 3, 7, 7)
+        elif self.kind == 'play':
+            painter.drawLine(-4, -6, 6, 0)
+            painter.drawLine(6, 0, -4, 6)
+            painter.drawLine(-4, 6, -4, -6)
+        else:
+            for y in (-5, 0, 5):
+                painter.drawLine(-7, y, -6, y)
+                painter.drawLine(-2, y, 7, y)
+
+
+def view_buttons(layout, grid):
+    cards = NavigationButton('网格视图', 'functions')
+    rows = MediaTool('列表视图', 'list')
+    for control in (cards, rows):
+        control.setCheckable(True)
+        layout.addWidget(control)
+    cards.setChecked(True)
+
+    def switch(list_mode):
+        cards.setChecked(not list_mode)
+        rows.setChecked(list_mode)
+        grid.list_mode = list_mode
+        grid.reflow()
+
+    cards.clicked.connect(lambda: switch(False))
+    rows.clicked.connect(lambda: switch(True))
+    return cards, rows
+
+
+def size_header_action(button, width=110):
+    # Host button rules otherwise add their vertical padding to the fixed height.
+    button.setFixedWidth(width)
+    button.setStyleSheet('QPushButton {padding:0; border-radius:7px; border:1px solid transparent;'
+                         ' min-height:34px; max-height:34px;}')
 
 
 class LibraryHeader(QWidget):
@@ -22,25 +67,62 @@ class LibraryHeader(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         heading = QHBoxLayout()
-        heading.addWidget(TitleLabel('历史记录'))
+        self.heading = heading
+        heading.addWidget(QLabel('素材库', objectName='replayPageTitle'))
         self.count = HintLabel()
         heading.addWidget(self.count)
         heading.addStretch()
+        self.import_button = ActionButton('导入素材')
+        self.import_button.setProperty('workflowAction', True)
+        size_header_action(self.import_button, 100)
+        self.import_button.clicked.connect(import_media)
+        layout.addLayout(heading)
+        self.filters = QBoxLayout(QBoxLayout.LeftToRight)
+        self.filters.setSpacing(8)
+        self.category = SegmentedControl([('archive', '全部录像'), ('original', '原版录像'), ('material', '切片素材'),
+                                          ('replay', '即时重放'), ('local', '本地视频'), ('clip', '已生成切片')],
+                                         'archive', item_padding=8)
+        self.category.setAccessibleName('录像分类')
+        self.filters.addWidget(self.category)
+        self.tools = QHBoxLayout()
+        self.tools.setSpacing(6)
         self.search = QLineEdit()
         self.search.setAccessibleName('搜索历史录像')
         self.search.setPlaceholderText('搜索主播、标题或文件名')
         self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(142)
         self.search.setMaximumWidth(360)
-        heading.addWidget(self.search, 1)
-        for label, callback in [('导入录像', import_media), ('刷新', refresh)]:
-            action = ActionButton(label)
-            action.clicked.connect(callback)
-            heading.addWidget(action, 0, Qt.AlignTop)
-        layout.addLayout(heading)
-        self.category = SegmentedControl([('archive', '全部录像'), ('original', '原版录像'), ('material', '切片素材'),
-                                          ('replay', '即时重放'), ('clip', '已生成切片')], 'archive')
-        self.category.setAccessibleName('录像分类')
-        layout.addWidget(self.category)
+        self.tools.addStretch()
+        self.tools.addWidget(self.search, 3)
+        self.refresh = ActionButton('刷新')
+        self.refresh.setProperty('workflowAction', True)
+        self.refresh.clicked.connect(refresh)
+        self.tools.addWidget(self.refresh)
+        self.filters.addLayout(self.tools, 1)
+        layout.addLayout(self.filters)
+
+    def install_navigation(self, view):
+        self.back = view.add_page_back(self.heading, view.show_home)
+        self.heading.insertWidget(0, self.back)
+        self.task_button = view.add_page_actions(self.heading, section='library')
+        self.heading.addWidget(self.import_button)
+        self.new_project = ActionButton('＋  新建工程')
+        self.new_project.setObjectName('PrimaryButton')
+        self.new_project.setAccessibleName('新建工程')
+        size_header_action(self.new_project)
+        self.new_project.clicked.connect(view.new_project)
+        self.heading.addWidget(self.new_project)
+
+    def install_tools(self, grid, sort):
+        self.tools.insertWidget(2, sort)
+        self.grid_button, self.list_button = view_buttons(self.tools, grid)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        minimum = self.category.sizeHint().width() + self.tools.minimumSize().width() + 16
+        narrow = self.width() < minimum
+        self.filters.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+        self.search.setMaximumWidth(16777215 if narrow else 360)
 
 
 def picture(entry, key, room):
@@ -111,10 +193,12 @@ class MediaCard(QWidget):
     def __init__(self, entry, opened, folder=None, menu=None):
         super().__init__()
         self.preview_only = folder is None
+        self.list_mode = False
         self.active = False
         room = entry.get('room') or {}
         box = QVBoxLayout(self)
-        box.setContentsMargins(10, 10, 10, 10)
+        inset = 5 if self.preview_only else 10
+        box.setContentsMargins(inset, inset, inset, inset)
         box.setSpacing(6)
         self.image = MediaCover(picture(entry, 'cover_path', room), media_type(entry),
                                 timecode(entry['duration']) if entry.get('duration') else '待探测')
@@ -134,35 +218,44 @@ class MediaCard(QWidget):
             add_platform_logos(author, [room], self)
         platform = room_platform(room) if room else ''
         name = ' · '.join(filter(None, [PLATFORM_NAMES.get(platform, platform), str(room.get('uname') or '本地视频')]))
-        info = QVBoxLayout()
-        info.setSpacing(1)
+        info = QHBoxLayout() if self.preview_only else QVBoxLayout()
+        info.setSpacing(5 if self.preview_only else 1)
         label = ElidedLabel(name)
+        if self.preview_only:
+            label.setText(str(room.get('uname') or '本地视频'))
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         label.setObjectName('SettingsHint')
-        info.addWidget(label)
+        info.addWidget(label, 1 if self.preview_only else 0)
         self.stamp = datetime.fromtimestamp(entry['created_at']).strftime('%m-%d %H:%M') if entry.get('created_at') else '时间未知'
         self.file_info = ElidedLabel(self.stamp)
         self.file_info.setObjectName('SettingsHint')
         info.addWidget(self.file_info)
         author.addLayout(info, 1)
-        self.actions = QWidget()
+        self.actions = QWidget(self)
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(4)
-        for text, icon, callback in [('回看', QStyle.SP_MediaPlay, opened),
-                                     ('打开所在位置', QStyle.SP_DirOpenIcon, folder), ('更多操作', None, menu)]:
+        for text, icon, callback in [('回看', 'play', opened), ('打开所在位置', 'open_folder', folder),
+                                     ('更多操作', 'more', menu)]:
             if callback is None:
                 continue
-            action = ActionButton(text if self.preview_only else ('…' if icon is None else ''))
+            if self.preview_only:
+                action = ActionButton(text)
+            elif icon == 'play':
+                action = MediaTool(text, icon)
+            else:
+                action = NavigationButton(text, icon)
             if not self.preview_only:
                 action.setObjectName('replayCardAction')
                 action.setFixedSize(26, 26)
             action.setAccessibleName(text)
             action.setToolTip(text)
-            if not self.preview_only and icon is not None:
-                action.setIcon(action.style().standardIcon(icon))
             action.clicked.connect(lambda checked=False, slot=callback, widget=action: slot(widget))
             actions.addWidget(action)
-        author.addWidget(self.actions)
+        if not self.preview_only or opened is not None:
+            author.addWidget(self.actions)
+        else:
+            self.actions.hide()
         box.addLayout(author)
         extension = Path(entry.get('path', '')).suffix.upper().lstrip('.')
         self.setToolTip('\n'.join([self.title.text(), name, media_type(entry) + (' · ' + extension if extension else ''),
@@ -175,6 +268,8 @@ class MediaCard(QWidget):
         self.file_info.setToolTip(self.file_info.text())
 
     def paintEvent(self, _event):
+        if self.preview_only and not self.active:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         outline = continuous_path(QRectF(self.rect()).adjusted(1, 1, -1, -1), theme.RADIUS_MD)
@@ -185,17 +280,29 @@ class MediaCard(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        width = max(1, self.width() - 20)
-        height = round(width * 9 / 16)
+        width = max(1, self.width() - 2 * self.layout().contentsMargins().left())
+        height = 54 if self.list_mode else round(width * 9 / 16)
         if self.image.height() != height:
             self.image.setFixedHeight(height)
             self.layout().activate()
 
+    def set_list_mode(self, enabled):
+        if self.list_mode == enabled:
+            return
+        self.list_mode = enabled
+        self.layout().setDirection(QBoxLayout.LeftToRight if enabled else QBoxLayout.TopToBottom)
+        self.image.setMinimumWidth(96 if enabled else 0)
+        self.image.setMaximumWidth(96 if enabled else 16777215)
+        self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
+        self.layout().setStretch(1, int(enabled))
+        self.layout().setStretch(2, int(enabled))
+
 
 class MediaGrid(QListWidget):
-    def __init__(self, max_columns=4):
+    def __init__(self, max_columns=5):
         super().__init__()
         self.max_columns = max_columns
+        self.list_mode = False
         self.setObjectName('replayMediaGrid')
         self.setViewMode(QListWidget.IconMode)
         self.setResizeMode(QListWidget.Adjust)
@@ -211,21 +318,34 @@ class MediaGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        # Keep card dimensions stable while a refresh clears and repopulates the list.
-        available = max(1, self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 12)
-        columns = min(self.max_columns, max(1, available // 270))
-        width = max(1, available // columns - 12)
-        if self.max_columns == 4:
-            width = max(230, width)
-        row_height = max(40, 2 * self.fontMetrics().height())
-        size = QSize(width, round((width - 20) * 9 / 16) + 35 + self.fontMetrics().height() + row_height)
-        if self.gridSize() != size + QSize(12, 12):
-            self.setGridSize(size + QSize(12, 12))
+        # In IconMode a cell ending exactly on the viewport edge wraps to a new row.
+        available = self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 1
+        columns = 1 if self.list_mode else min(self.max_columns, max(1, available // self.column_width))
+        width = max(24, available // columns - 10)
+        size = QSize(width, self.card_height(width))
+        if self.gridSize() != size + QSize(10, 8):
+            self.setGridSize(size + QSize(10, 8))
         for index in range(self.count()):
-            self.item(index).setSizeHint(size)
+            item = self.item(index)
+            if item.sizeHint() != size:
+                item.setSizeHint(size)
+            card = self.itemWidget(item)
+            if card is not None:
+                card.set_list_mode(self.list_mode)
+
+    column_width = 246
+
+    def card_height(self, width):
+        label = self.fontMetrics().height()
+        return 76 if self.list_mode else round((width - 20) * 9 / 16) + 35 + label + max(40, 2 * label)
 
 
 class RecentMediaGrid(MediaGrid):
+    column_width = 222
+
+    def card_height(self, width):
+        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 50 + self.fontMetrics().height()
+
     def reflow(self):
         super().reflow()
         # Icon mode derives its default wheel step from the height of a card.

@@ -195,6 +195,10 @@ class WorkspaceMcp(QObject):
         dialog = next((w for w in view.findChildren(QDialog, 'replayPluginSettings') if w.isVisible()), None)
         visible = dialog or view
         blocked = foreground is not None and foreground is not dialog
+        if op == 'page' and request['page'] in ('tasks', 'dismiss', 'close_tasks') and foreground is view.task_panel:
+            if request['page'] != 'tasks':
+                view.toggle_tasks(False)
+            return {'accepted': True}
         if op == 'page' and request['page'] == 'dismiss':
             if blocked and foreground is view.review_chat_popup:
                 foreground.close()

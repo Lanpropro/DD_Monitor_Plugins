@@ -39,7 +39,8 @@ class LibraryTools(QObject):
         self.bar = QWidget()
         row = QHBoxLayout(self.bar)
         row.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.batch, self.sort, self.date_filter, self.date, self.calendar_toggle):
+        workspace.filters.install_tools(workspace.library, self.sort)
+        for widget in (self.batch, self.date_filter, self.date, self.calendar_toggle):
             row.addWidget(widget)
         row.addStretch()
         layout.insertWidget(0, self.bar)

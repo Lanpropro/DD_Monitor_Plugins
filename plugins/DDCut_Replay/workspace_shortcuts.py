@@ -1,17 +1,18 @@
 """Icon-led entries on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from ddm import theme
 from ddm.ui import ActionButton
 
 
 class ShortcutIcon(QWidget):
-    def __init__(self, kind, *, surface=True):
+    def __init__(self, kind, *, surface=True, accent=None):
         super().__init__()
         self.kind = kind
         self.surface = surface
+        self.accent = accent
         self.setFixedSize(32, 32)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
@@ -19,10 +20,12 @@ class ShortcutIcon(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        color = theme.qcolor(theme.ACCENT)
+        color = theme.qcolor(self.accent[theme.is_light()] if self.accent else theme.ACCENT)
         if self.surface:
-            painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
+            color.setAlpha(35)
+            painter.setBrush(color)
             painter.drawRoundedRect(QRectF(self.rect()), 7, 7)
+            color.setAlpha(255)
         painter.translate(7, 7)
         painter.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(Qt.NoBrush)
@@ -88,9 +91,12 @@ class WorkspaceShortcut(ActionButton):
         self.setToolTip(text)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.clicked.connect(opened)
-        self.content = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.content = QHBoxLayout(self)
+        self.content.setContentsMargins(10, 8, 10, 8)
         self.content.setSpacing(8)
-        self.icon = ShortcutIcon(icon)
+        accents = {'cut': ('#b59aff', '#7754c6'), 'image': ('#efb762', '#a56314'),
+                   'input': ('#56d8b8', '#148064')}
+        self.icon = ShortcutIcon(icon, accent=accents.get(icon))
         self.label = QLabel(text, objectName='replayShortcutText')
         self.chevron = QLabel('›', objectName='replayShortcutArrow')
         for widget in (self.icon, self.label, self.chevron):
@@ -98,29 +104,15 @@ class WorkspaceShortcut(ActionButton):
         self.content.addWidget(self.icon, 0, Qt.AlignCenter)
         self.content.addWidget(self.label, 1)
         self.content.addWidget(self.chevron, 0, Qt.AlignRight | Qt.AlignVCenter)
-        self.fit(False)
-
-    def fit(self, compact):
-        self.content.setDirection(QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight)
-        margins = (4, 5, 4, 5) if compact else (10, 8, 10, 8)
-        self.content.setContentsMargins(*margins)
-        self.content.setSpacing(2 if compact else 8)
-        self.label.setAlignment(Qt.AlignCenter if compact else Qt.AlignLeft | Qt.AlignVCenter)
-        self.chevron.setVisible(not compact)
-        self.setMinimumHeight(max(58 if compact else 50, self.content.minimumSize().height()))
+        self.setMinimumSize(138, 50)
 
 
 class WorkspaceShortcuts(QWidget):
     def __init__(self, entries):
         super().__init__()
-        box = QHBoxLayout(self)
+        box = QGridLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(8)
         self.buttons = [WorkspaceShortcut(*entry) for entry in entries]
-        for action in self.buttons:
-            box.addWidget(action, 1)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        for action in self.buttons:
-            action.fit(self.width() < 705)
+        for index, action in enumerate(self.buttons):
+            box.addWidget(action, index // 2, index % 2)

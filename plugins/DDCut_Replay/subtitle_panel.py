@@ -162,7 +162,7 @@ class SubtitlePanel(QWidget):
             field.valueChanged.connect(self.apply)
             time_row.addWidget(field, 1)
             HomeReview.add_button(time_row, '以播放头设置'+title, icon,
-                                  lambda field=field: field.setValue(self.editor.position))
+                                  lambda _checked, field=field: field.setValue(self.editor.position))
             group.addLayout(time_row)
             row.addLayout(group, 1)
         detail.addLayout(row)
@@ -418,7 +418,7 @@ class SubtitlePanel(QWidget):
         start, end = self.start.value(), self.end.value()
         if end <= start:
             self.editor.show_status('字幕出点必须晚于入点')
-            self.select(identity)
+            # Leave the edit in place so the next out-point can finish the range.
             return
         self.text_timer.stop()
         self.pending_text = None

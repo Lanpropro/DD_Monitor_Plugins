@@ -265,7 +265,8 @@ class LibraryTests(unittest.TestCase):
             host.move(-30000, -30000)
         owner = SimpleNamespace(context=SimpleNamespace(window=host, notify=lambda *a, **k: None), hub=hub,
             service=SimpleNamespace(sources=lambda: [], options=lambda: {'directory': str(self.root)}),
-            preview_server=SimpleNamespace(source_url=lambda path: path), _ticks=0, inputs=None, links=None)
+            preview_server=SimpleNamespace(source_url=lambda path: path), _ticks=0, inputs=None, links=None,
+            live_marker_controls=None)
         view = ui.Workspace(owner)
         owner.workspace = view
         host.setCentralWidget(view)
@@ -274,6 +275,30 @@ class LibraryTests(unittest.TestCase):
         view.show_library()
         controls = view.library_tools
         try:
+            header = view.filters
+            for width in (1440, 720, 1440):
+                host.resize(width, 900)
+                app.processEvents()
+                self.assertTrue(header.rect().contains(header.new_project.geometry()))
+                self.assertTrue(header.rect().contains(header.list_button.geometry()))
+                self.assertLess(header.back.x(), header.task_button.x())
+                self.assertLess(header.task_button.x(), header.import_button.x())
+                self.assertLess(header.import_button.x(), header.new_project.x())
+                self.assertGreater(header.search.y(), header.back.y())
+                self.assertFalse(header.search.geometry().intersects(header.category.geometry()))
+                if width == 720:
+                    self.assertGreater(header.search.y(), header.category.y())
+            header.list_button.click()
+            app.processEvents()
+            self.assertEqual(view.library.itemWidget(view.library.item(0)).image.height(), 54)
+            self.assertGreater(view.library.visualItemRect(view.library.item(1)).top(),
+                               view.library.visualItemRect(view.library.item(0)).top())
+            header.grid_button.click()
+            app.processEvents()
+            self.assertGreater(view.library.itemWidget(view.library.item(0)).image.height(), 100)
+            header.back.click()
+            self.assertIs(view.library_review.currentWidget(), view.home)
+            view.show_library()
             self.assertEqual(view.category.value(), 'archive')
             QTest.keyClick(view.category.buttons['material'], Qt.Key_Space)
             self.assertEqual(view.category.value(), 'material')

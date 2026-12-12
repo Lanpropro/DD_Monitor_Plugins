@@ -394,11 +394,17 @@ class ProjectTests(unittest.TestCase):
                 editor = view.project_editor
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertFalse(editor.isWindow())
-                self.assertTrue(view.header_title.isHidden() and view.header_actions.isHidden())
-                self.assertIs(editor.title.parentWidget(), editor.export_button.parentWidget())
+                self.assertFalse(view.home.isVisible())
+                self.assertIs(editor.title.parentWidget(), editor.screen.parentWidget())
+                self.assertIs(editor.home_button.parentWidget(), editor.materials)
+                self.assertTrue(editor.inspector.isAncestorOf(editor.task_button))
+                self.assertTrue(editor.inspector.isAncestorOf(editor.cover_button))
+                self.assertTrue(editor.inspector.isAncestorOf(editor.export_button))
                 self.assertIs(editor.save_button.parentWidget(), editor.export_button.parentWidget())
-                self.assertIs(editor.undo_button.parentWidget(), editor.export_button.parentWidget())
-                self.assertIs(editor.playback.parentWidget(), editor.screen.parentWidget())
+                self.assertIs(editor.save_as_button.parentWidget(), editor.export_button.parentWidget())
+                self.assertIs(editor.undo_button.parentWidget(), editor.tool_rail)
+                self.assertIs(editor.playback.parentWidget(), editor.vertical.widget(1))
+                self.assertEqual([editor.right_tabs.tabText(i) for i in range(3)], ['属性', '字幕', '工程'])
                 with self.subTest(state='empty project'):
                     self.assertFalse(editor.export_button.isEnabled())
                     self.assertFalse(editor.append_button.isEnabled())
@@ -452,8 +458,8 @@ class ProjectTests(unittest.TestCase):
                 editor.redo_button.click()
                 self.assertIn(('audio', audio), timeline.rows)
                 path = editor.document.path
-                editor.leave()
-                view.show_home()
+                editor.home_button.click()
+                self.assertIs(view.library_review.currentWidget(), view.home)
                 shortcut.click()
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertEqual(editor.document.path, path)
@@ -465,6 +471,8 @@ class ProjectTests(unittest.TestCase):
                 editor.inspector_minimize.click()
                 self.assertTrue(editor.materials.isHidden() and editor.inspector.isHidden())
                 self.assertTrue(editor.materials_restore.isVisible() and editor.inspector_restore.isVisible())
+                for control in (editor.home_button, editor.task_button, editor.cover_button, editor.export_button):
+                    self.assertTrue(editor.screen.parentWidget().isAncestorOf(control) and control.isVisible())
                 editor.materials_restore.click()
                 editor.inspector_restore.click()
                 self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
@@ -674,7 +682,8 @@ class ProjectTests(unittest.TestCase):
                     screen_x = editor.screen.mapToGlobal(editor.screen.rect().center()).x()
                     play_x = editor.play_button.mapToGlobal(editor.play_button.rect().center()).x()
                     self.assertAlmostEqual(screen_x, play_x, delta=2)
-                    self.assertLess(editor.tool_rail.geometry().bottom(), editor.timeline_scroll.geometry().top())
+                    self.assertLess(editor.tool_rail.mapToGlobal(editor.tool_rail.rect().topRight()).x(),
+                                    editor.timeline_scroll.mapToGlobal(QPoint()).x())
                     self.assertTrue(editor.tool_rail.isAncestorOf(editor.split_button))
                     widths = [editor.subtitle_panel.tabs.tabRect(i).width() for i in range(2)]
                     self.assertTrue(all(width > 0 for width in widths))
@@ -966,7 +975,8 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 app.processEvents()
                 self.assertEqual([editor.asset_tabs.tabText(i) for i in range(editor.asset_tabs.count())],
                                  ['素材', '音频', '文字', '贴纸', '字幕', '素材库'])
-                self.assertGreater(editor.asset_tabs.tabRect(5).top(), editor.asset_tabs.tabRect(0).top())
+                self.assertGreater(editor.asset_tabs.tabRect(5).left(), editor.asset_tabs.tabRect(0).right())
+                self.assertTrue(editor.asset_tabs.rect().contains(editor.asset_tabs.tabRect(5)))
                 for page in ('贴纸', '文字'):
                     editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index(page))
                     app.processEvents()
@@ -1526,6 +1536,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 view.project_from_ranges()
                 until(lambda: (view.refresh_tasks() or True) and view.pending_project is None)
                 editor = view.project_editor
+                self.assertTrue(view.status.isHidden())
                 self.assertIs(view.library_review.currentWidget(), editor)
                 clips = [row for row in editor.document.data['layers'] if row['kind'] == 'video']
                 self.assertEqual([(row['in'], row['duration'], row['at']) for row in clips], [(1, 1, 0), (3, 1, 1)])
@@ -1546,6 +1557,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 editor.leave()
                 item = next(view.project_list.topLevelItem(i) for i in range(view.project_list.topLevelItemCount())
                             if Path(view.project_list.topLevelItem(i).data(0, Qt.UserRole)) == internal)
+                self.assertEqual(item.text(3), '2')
                 view.project_list.setCurrentItem(item)
                 with patch.object(ui.QMessageBox, 'question', return_value=ui.QMessageBox.Yes):
                     view.delete_project()

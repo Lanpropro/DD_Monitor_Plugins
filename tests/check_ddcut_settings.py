@@ -346,7 +346,9 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(dialog.settings_pages.currentWidget().horizontalScrollBar().maximum(), 0)
             home = view.home
             preview = home.watch.preview
-            self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
+            self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
+            home.stats_toggle.click()
+            APP.processEvents()
             dialog.navigation.setCurrentRow(3)
             dialog.subnavigation.setCurrentRow(1)
             self.assertEqual(dialog.subnavigation.currentItem().text(), '外观')
@@ -354,8 +356,8 @@ class SettingsTests(unittest.TestCase):
             self.assertFalse(dialog.opacity.isEnabled())
             dashboard = home.dashboard
             title = dashboard.layout().itemAt(0).geometry()
-            tile = home.tiles[0].geometry()
-            clear_points = ((title.right() - 10, title.center().y()), (tile.right() + 4, tile.center().y()))
+            tile = home.tiles[0].geometry().translated(home.stats_panel.pos())
+            clear_points = ((title.center().x(), title.center().y()), (tile.right() + 4, tile.center().y()))
             card_point = (tile.right() - 34, tile.bottom() - 12)
 
             def dashboard_pixels():
@@ -388,7 +390,7 @@ class SettingsTests(unittest.TestCase):
             dialog.material.setCurrentIndex(dialog.material.findData('solid'))
             solid = dashboard_pixels()
             self.assertEqual(solid[:2], follow[:2])
-            self.assertIn(solid[-1], (theme.qcolor(theme.CONTENT), theme.qcolor(theme.CONTENT_HOVER)))
+            self.assertIn(solid[-1], (theme.qcolor(theme.CONTENT if theme.is_light() else '#25292f'), theme.qcolor(theme.CONTENT_HOVER)))
             self.assertTrue(all(a != b for a, b in zip(glass_controls, control_pixels())))
             self.assertTrue(home.card_material.image.isNull())
             self.assertFalse(dialog.property('settings_glass_enabled'))
@@ -396,16 +398,16 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(dialog.property('settings_glass_opacity'), 41)
             dialog.navigation.setCurrentRow(1)
             self.assertTrue(dialog.placement.isVisible())
-            dialog.placement.setCurrentIndex(dialog.placement.findData('watch'))
-            self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
+            dialog.placement.setCurrentIndex(dialog.placement.findData('library'))
+            self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
             self.assertIs(home.watch.preview, preview)
-            self.assertEqual(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_placement'], 'watch')
+            self.assertEqual(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_placement'], 'library')
             dialog.visible.setChecked(False)
             self.assertFalse(dialog.placement.isEnabled())
             self.assertTrue(home.watch.isHidden())
             dialog.visible.setChecked(True)
             self.assertTrue(dialog.placement.isEnabled())
-            self.assertEqual(home.lower.direction(), QBoxLayout.RightToLeft)
+            self.assertEqual(home.lower.direction(), QBoxLayout.LeftToRight)
             dialog.super_chat.setChecked(False)
             self.assertFalse(json.loads(view.hub.state_file.read_text(encoding='utf-8'))['preferences']['home_sc_enabled'])
             dialog.volume.setValue(61)
@@ -425,9 +427,14 @@ class SettingsTests(unittest.TestCase):
             view.home.plugin_settings.click()
             dialog = view.findChild(QDialog, 'replayPluginSettings')
             self.assertIsNone(dialog.shortcut_options)
-            dialog.navigation.setCurrentRow(3)
-            dialog.subnavigation.setCurrentRow(2)
+            view.open_plugin_settings(shortcuts='editor')
+            APP.processEvents()
             page = dialog.settings_pages.currentWidget()
+            editor_position = page.verticalScrollBar().value()
+            self.assertGreater(editor_position, 0)
+            view.open_plugin_settings(shortcuts='cover')
+            APP.processEvents()
+            self.assertGreater(page.verticalScrollBar().value(), editor_position)
             dialog.subnavigation.setCurrentRow(1)
             dialog.subnavigation.setCurrentRow(2)
             self.assertIs(dialog.settings_pages.currentWidget(), page)
@@ -461,6 +468,70 @@ class SettingsTests(unittest.TestCase):
         finally:
             view.close()
 
+    def test_task_popover_preserves_layout_and_retries_only_transient_exports(self):
+        from ddcut_settings_check.media import Job, TaskHub
+
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.resize(1380, 860)
+        self.host.show()
+        hub = self.owner.hub
+        target = hub.root / '本地成品.mp4'
+        attempts = []
+
+        def export(job, data):
+            attempts.append(data['name'])
+            if len(attempts) == 1:
+                raise ValueError('first attempt')
+            target.touch()
+            job.output = str(target)
+
+        try:
+            APP.processEvents()
+            original = view.tabs.geometry()
+            request = {'name': '导出'}
+            failed = hub.submit('工程导出', 'export', export, request)
+            failed.future.result(timeout=3)
+            request['name'] = '别的工程'
+            self.assertEqual(failed.state, 'failed')
+            view.task_button.click()
+            APP.processEvents()
+            panel = view.task_panel
+            self.assertTrue(panel.isWindow() and panel.isVisible())
+            self.assertTrue(view.task_button.isChecked())
+            self.assertEqual(view.tabs.geometry(), original)
+            item, row = panel.rows[failed.id]
+            panel.filter.setValue('active')
+            self.assertTrue(item.isHidden())
+            panel.filter.setValue('stopped')
+            self.assertTrue(row.action.isVisible())
+            row.action.click()
+            replacement = hub.jobs[-1]
+            replacement.future.result(timeout=3)
+            self.assertEqual(attempts, ['导出', '导出'])
+            view.refresh_tasks()
+            self.assertNotIn(failed.id, panel.rows)
+            self.assertEqual(panel.rows[replacement.id][1].state.text(), '已完成')
+            panel.clear.click()
+            self.assertTrue(target.exists())
+            self.assertTrue(panel.empty.isVisible())
+            self.assertNotIn(replacement.id, panel.rows)
+            for job in (failed, replacement, Job('移除', 'library_delete', state='failed'),
+                        Job('已写入部分', 'export', state='failed', result={'outputs': [1]}, retry=(export, (), {}))):
+                with self.assertRaises(ValueError):
+                    hub.retry_export(job)
+            restored = TaskHub(hub.root)
+            try:
+                self.assertTrue(all(job.dismissed and job.retry is None for job in restored.jobs))
+            finally:
+                restored.close()
+            QTest.keyClick(panel, Qt.Key_Escape)
+            self.assertFalse(panel.isVisible())
+            self.assertFalse(view.task_button.isChecked())
+            self.assertEqual(view.tabs.geometry(), original)
+        finally:
+            view.close()
+
     def test_project_filter_and_task_selection_keep_actions_on_visible_targets(self):
         from ddcut_settings_check.project import ProjectDocument, new_project
         from ddcut_settings_check.media import Job
@@ -473,9 +544,16 @@ class SettingsTests(unittest.TestCase):
             document.save()
             view.show_projects()
             self.assertFalse(view.delete_project_button.isEnabled())
+            self.assertIs(view.project_views.currentWidget(), view.project_grid)
+            view.project_grid.setCurrentIndex(view.project_grid.model().index(0, 0))
+            self.assertEqual(view.selected_project().data(0, Qt.UserRole), str(document.path))
+            view.project_list_button.click()
+            self.assertIs(view.project_views.currentWidget(), view.project_list)
             view.project_list.setCurrentItem(view.project_list.topLevelItem(0))
             self.assertTrue(view.open_project_button.isEnabled())
             view.project_search.setText('Beta')
+            self.assertTrue(view.project_grid.isRowHidden(0))
+            self.assertFalse(view.project_empty.isHidden())
             self.assertFalse(view.open_project_button.isEnabled())
             self.assertFalse(view.delete_project_button.isEnabled())
             with patch.object(view, 'open_project_document') as opened, patch('ddcut_settings_check.workspace.QMessageBox.question') as confirm:
@@ -526,6 +604,16 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(view.findChildren(QDialog, 'replayPluginSettings'), [dialog])
             self.assertEqual(dialog.navigation.currentItem().text(), '创作')
 
+            self.assertTrue(dialog.directory.isVisible())
+            self.assertFalse(dialog.navigation_island.isVisible())
+            self.assertEqual(dialog.directory.currentItem().text(), '素材预览')
+            entry = dialog.directory.pages[3, 1]
+            QTest.mouseClick(dialog.directory.viewport(), Qt.LeftButton, pos=dialog.directory.visualItemRect(entry).center())
+            self.assertEqual(dialog.subnavigation.currentItem().text(), '外观')
+            dialog.resize(760, 580)
+            APP.processEvents()
+            self.assertFalse(dialog.directory.isVisible())
+            self.assertTrue(dialog.navigation_island.isVisible())
             nav = dialog.navigation
             self.assertTrue(nav.property('customItemSurface'))
             QTest.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(nav.item(1)).center())

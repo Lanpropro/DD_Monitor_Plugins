@@ -103,7 +103,8 @@ class LinkTests(unittest.TestCase):
             inputs=SimpleNamespace(rows=lambda:[],definitions=[]))
         links = links_api.DeepLinks(owner,registry_path=self.registry)
         owner.links = links
-        view = SimpleNamespace(owner=owner,show_library=lambda:None,guard=lambda callback:callback())
+        view = SimpleNamespace(owner=owner,show_home=lambda:None,guard=lambda callback:callback(),
+            add_page_actions=lambda *a, **kw:None, add_page_back=lambda *a:None)
         from ddcut_ranges_test.rtmp_page import RtmpPage
         page = RtmpPage(view)
         host.setCentralWidget(page)

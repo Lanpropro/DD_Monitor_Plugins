@@ -1,14 +1,15 @@
 """The compact controls for playback on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
+from ddm.ui import ActionButton, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
 
 from .home_appearance import OverviewCard
+from .home_overlay import HomeOverlay
 from .timeline import Timeline, timecode
 
 
@@ -19,7 +20,7 @@ class HomeTimeline(Timeline):
     def __init__(self):
         super().__init__()
         self.setMinimumWidth(0)
-        self.setFixedHeight(101)
+        self.setFixedHeight(24)
         self.endpoints = (None, None)
         self.selected_markers = set()
         self.selected_endpoints = set()
@@ -27,16 +28,16 @@ class HomeTimeline(Timeline):
         self.setToolTip('上轨拖动播放进度，下轨拖动入出点。单击选中标记或端点，Ctrl＋单击可多选。')
 
     def track(self):
-        return QRectF(10, 21, max(1, self.width() - 20), 22)
+        return QRectF(18, 13 if self.height() > 24 else 3, max(1, self.width() - 36), 18)
 
     def heat_track(self):
-        return QRectF(self.track().left(), 3, self.track().width(), 15)
+        return QRectF(self.track().left(), 0, self.track().width(), 13)
 
     def range_track(self):
-        return QRectF(self.track().left(), 46, self.track().width(), 22)
+        return QRectF(self.track().left(), 31, self.track().width(), 15)
 
     def marker_y(self):
-        return 76
+        return 53
 
     def endpoint_at(self, point):
         lane = self.range_track()
@@ -122,7 +123,7 @@ class HomeTimeline(Timeline):
         track, heat = self.track(), self.heat_track()
         accent = theme.qcolor(theme.ACCENT)
         painter.setPen(Qt.NoPen)
-        if self.heat_points:
+        if self.heat_points and self.height() > 24:
             painter.fillRect(heat, theme.qcolor(theme.BG))
             painter.save()
             painter.setClipRect(heat)
@@ -136,12 +137,12 @@ class HomeTimeline(Timeline):
                 painter.fillRect(QRectF(left, heat.bottom() - height, max(1, right - left - 1), height), color)
             painter.restore()
         progress = QRectF(track.left(), track.center().y() - 2, track.width(), 4)
-        painter.fillRect(progress, theme.qcolor(theme.CONTENT_HOVER))
+        painter.fillRect(progress, QColor('#555d6a'))
         position = self.x_for(self.position)
         width = max(0, min(track.width(), position - track.left()))
         painter.fillRect(QRectF(progress.left(), progress.top(), width, progress.height()), accent)
         if track.left() <= position <= track.right():
-            painter.setBrush(theme.qcolor(theme.TEXT1))
+            painter.setBrush(Qt.white)
             painter.setPen(QPen(accent, 1.5))
             painter.drawEllipse(QPointF(position, track.center().y()), 6.5, 6.5)
         lane = self.range_track()
@@ -183,21 +184,30 @@ class HomeTimeline(Timeline):
                     painter.setPen(Qt.NoPen)
                 painter.drawPolygon(QPolygonF([QPointF(x, y - 4), QPointF(x + 4, y),
                                                 QPointF(x, y + 4), QPointF(x - 4, y)]))
-        painter.setPen(theme.qcolor(theme.TEXT3))
-        painter.drawText(QRectF(track.left(), 83, 100, 16), Qt.AlignLeft, timecode(self.view_start))
-        painter.drawText(QRectF(track.right() - 100, 83, 100, 16), Qt.AlignRight,
-                         timecode(min(self.duration, self.view_start + self.span)))
+        if self.span < self.duration and not self.markers and start is None and end is None:
+            painter.setPen(theme.qcolor(theme.TEXT3))
+            painter.drawText(QRectF(track.left(), 34, 100, 20), Qt.AlignLeft, timecode(self.view_start))
+            painter.drawText(QRectF(track.right() - 100, 34, 100, 20), Qt.AlignRight,
+                             timecode(min(self.duration, self.view_start + self.span)))
 
 
 class ReviewToolButton(NavigationButton):
     """Use the rail's icon treatment for playback and editing tools."""
 
     def _paint_icon(self, painter):
+        if self.kind == 'more' and self.property('homeTransport'):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor('#f4f6fa'))
+            for x in (-5, 0, 5):
+                painter.drawEllipse(QPointF(x, 0), 1.2, 1.2)
+            return
         if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
                              'chat', 'speaker', 'speaker_muted', 'clear_all', 'zoom_in', 'zoom_out', 'zoom_fit',
                              'move_up', 'move_down', 'range_saved', 'save_range', 'cut'):
             return super()._paint_icon(painter)
         color = icon_color(self)
+        if self.property('homeTransport') and self.isEnabled() and not self.underMouse():
+            color = QColor('#f4f6fa')
         if self.kind in ('skip_back', 'skip_forward'):
             font = painter.font()
             font.setPixelSize(12)
@@ -278,23 +288,49 @@ class ReviewToolButton(NavigationButton):
 class HomeReview(OverviewCard):
     def __init__(self, view, preview, material):
         super().__init__(material)
+        self.setObjectName('replayHomePlayer')
+        self.setStyleSheet("""
+            #replayHomeTransport {background:#07090f; border:none;
+                border-bottom-left-radius:9px; border-bottom-right-radius:9px;}
+            #replayHomeTransport QLabel {color:#d7deec;}
+            #replayHomePlayer #replayHomePlaceholder {background:#0c1017; color:#a9b2c0;}
+            #replayHomePlayer #replayHomeOpen {color:white; background:transparent;
+                border:none; padding:0 4px; border-radius:6px;}
+            #replayHomePlayer #replayHomeOpen:hover {background:#28313e;}
+        """)
         self.view, self.preview = view, preview
+        self.overlay = HomeOverlay(preview)
         self.entry = None
         self.ready = False
         self.position = 0
         self.draft = [None, None]
         box = QVBoxLayout(self)
-        box.setContentsMargins(14, 10, 14, 12)
-        box.setSpacing(7)
-        header = QHBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.tools = QWidget()
+        header = QHBoxLayout(self.tools)
+        header.setContentsMargins(12, 2, 8, 2)
+        header.setSpacing(2)
         header.addWidget(TitleLabel('快捷回看'))
+        header.addSpacing(8)
         self.title = ElidedLabel()
         self.title.setObjectName('SettingsHint')
         header.addWidget(self.title, 1)
+        self.marks = self.add_button(header, '添加标记', 'pin', lambda: view.add_marker(instant=True))
+        self.in_point = self.add_button(header, '设为入点', 'in_point', lambda: view.set_home_point(0))
+        self.out_point = self.add_button(header, '设为出点', 'out_point', lambda: view.set_home_point(1))
+        self.delete_points = self.add_button(header, '清除所选', 'clear', lambda: view.clear_home_annotations())
+        self.clear_all = self.add_button(header, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
+        self.clear_all.setToolTip('清除全部标记与当前选区')
         self.edit_selection = self.add_button(header, '用当前选区新建剪辑工程', 'rename', view.open_project_from_home)
-        self.full = self.add_button(header, '打开完整回看', 'external_link', view.open_full_from_home)
+        self.chat = self.add_button(header, '画面弹幕', 'chat', view.toggle_home_chat)
+        self.chat.setCheckable(True)
+        self.heat = self.add_button(header, '弹幕热度', 'monitor', view.sync_home_review)
+        self.heat.setCheckable(True)
+        self.heat.setChecked(True)
         self.hide_button = self.add_button(header, '隐藏快捷回看', 'close', lambda: view.set_home_watch_visible(False))
-        box.addLayout(header)
+        box.addWidget(self.tools)
+        self.tools.hide()
         self.surface = QStackedWidget()
         self.surface.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.surface.setMinimumHeight(96)
@@ -305,52 +341,64 @@ class HomeReview(OverviewCard):
         self.surface.addWidget(preview)
         preview.clicked.connect(view.toggle_home_play)
         box.addWidget(self.surface, 1)
+        self.transport = transport = QFrame(objectName='replayHomeTransport')
+        strip = QVBoxLayout(transport)
+        strip.setContentsMargins(0, 0, 0, 7)
+        strip.setSpacing(0)
+        box.addWidget(transport)
         self.timeline = HomeTimeline()
         self.timeline.seekRequested.connect(view.seek_home)
         self.timeline.endpointMoved.connect(view.set_home_point)
         self.timeline.annotationsChanged.connect(self.update_annotation_controls)
-        box.addWidget(self.timeline)
+        strip.addWidget(self.timeline)
         controls = QHBoxLayout()
-        self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
-        self.play.setToolTip('播放')
-        self.mute = self.add_button(controls, '开启声音', 'speaker_muted', view.toggle_home_mute)
-        self.volume = SettingsSlider(fixed_width=False)
-        self.volume.setRange(0, 100)
-        self.volume.setFixedWidth(82)
-        self.volume.setAccessibleName('快捷回看音量')
-        self.volume.valueChanged.connect(view.set_home_volume)
-        controls.addWidget(self.volume)
-        self.volume_label = SettingsValueLabel()
-        controls.addWidget(self.volume_label)
-        self.set_audio(True, view.home_volume())
+        controls.setContentsMargins(12, 0, 12, 0)
+        controls.setSpacing(2)
         self.stamp = ElidedLabel()
         self.stamp.setObjectName('SettingsHint')
+        self.stamp.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         controls.addWidget(self.stamp, 1)
-        self.control_rows = QBoxLayout(QBoxLayout.TopToBottom)
-        self.control_rows.addLayout(controls, 1)
-        tools = QHBoxLayout()
-        self.marks = self.add_button(tools, '添加标记', 'pin', lambda: view.add_marker(instant=True))
-        self.in_point = self.add_button(tools, '设为入点', 'in_point', lambda: view.set_home_point(0))
-        self.out_point = self.add_button(tools, '设为出点', 'out_point', lambda: view.set_home_point(1))
-        self.delete_points = self.add_button(tools, '清除所选', 'clear', lambda: view.clear_home_annotations())
-        self.clear_all = self.add_button(tools, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
-        self.clear_all.setToolTip('清除全部标记与当前选区')
-        tools.addStretch()
-        self.chat = self.add_button(tools, '画面弹幕', 'chat', view.toggle_home_chat)
-        self.chat.setCheckable(True)
-        self.heat = self.add_button(tools, '弹幕热度', 'monitor', view.sync_home_review)
-        self.heat.setCheckable(True)
-        self.heat.setChecked(True)
-        self.control_rows.addLayout(tools)
-        box.addLayout(self.control_rows)
+        self.back = self.add_button(controls, '后退 5 秒', 'skip_back', lambda: view.seek_home(max(0, self.position - 5)))
+        self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
+        self.forward = self.add_button(controls, '前进 5 秒', 'skip_forward',
+                                       lambda: view.seek_home(min(self.timeline.duration, self.position + 5)))
+        self.play.setToolTip('播放')
+        audio = QHBoxLayout()
+        audio.setSpacing(3)
+        audio.addStretch()
+        controls.addLayout(audio, 1)
+        self.mute = self.add_button(audio, '开启声音', 'speaker_muted', view.toggle_home_mute)
+        self.volume = SettingsSlider(fixed_width=False)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(68)
+        self.volume.setAccessibleName('快捷回看音量')
+        self.volume.valueChanged.connect(view.set_home_volume)
+        audio.addWidget(self.volume)
+        self.volume_label = SettingsValueLabel()
+        audio.addWidget(self.volume_label)
+        self.full = ActionButton('进入预览 ↗')
+        self.full.setAccessibleName('进入素材预览')
+        self.full.setObjectName('replayHomeOpen')
+        self.full.clicked.connect(view.open_full_from_home)
+        audio.addWidget(self.full)
+        self.more = self.add_button(audio, '标记、选区与弹幕工具', 'more', self.toggle_tools)
+        self.more.setCheckable(True)
+        for control in (self.back, self.play, self.forward, self.mute, self.more):
+            control.setProperty('homeTransport', True)
+        self.set_audio(True, view.home_volume())
+        strip.addLayout(controls)
         self.details = ElidedLabel()
         self.details.setObjectName('SettingsHint')
         self.feedback = ElidedLabel()
         self.feedback.setObjectName('replayHomeFeedback')
-        footer = QHBoxLayout()
+        self.annotations = QWidget()
+        footer = QHBoxLayout(self.annotations)
+        footer.setContentsMargins(16, 0, 16, 0)
         footer.addWidget(self.details, 1)
         footer.addWidget(self.feedback)
-        box.addLayout(footer)
+        box.addWidget(self.annotations)
+        self.annotations.hide()
+        self.has_annotations = False
         self.feedback_timer = QTimer(self)
         self.feedback_timer.setSingleShot(True)
         self.feedback_timer.timeout.connect(self.feedback.hide)
@@ -359,6 +407,7 @@ class HomeReview(OverviewCard):
     @staticmethod
     def add_button(layout, text, kind, slot):
         button = ReviewToolButton(text, kind)
+        button.setFixedSize(30, 30)
         button.clicked.connect(slot)
         layout.addWidget(button)
         return button
@@ -382,10 +431,17 @@ class HomeReview(OverviewCard):
         self.set_active(False)
         self.update_position(position, paused=True)
 
+    def toggle_tools(self, visible):
+        self.more.setChecked(visible)
+        self.tools.setVisible(visible)
+        self.annotations.setVisible(visible)
+        self.timeline.setFixedHeight(59 if visible else 24)
+
     def set_active(self, ready):
         self.ready = ready
         self.surface.setCurrentWidget(self.preview if ready else self.placeholder)
-        for button in (self.marks, self.in_point, self.out_point, self.chat, self.mute, self.volume):
+        for button in (self.marks, self.in_point, self.out_point, self.chat, self.mute, self.volume,
+                       self.back, self.forward):
             button.setEnabled(ready)
         self.play.setEnabled(bool(self.entry))
         self.full.setEnabled(bool(self.entry))
@@ -402,13 +458,15 @@ class HomeReview(OverviewCard):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        direction = QBoxLayout.LeftToRight if self.width() >= 645 else QBoxLayout.TopToBottom
-        if self.control_rows.direction() != direction:
-            self.control_rows.setDirection(direction)
+        self.volume_label.setVisible(self.width() >= 720)
+        self.volume.setVisible(self.width() >= 580)
+        self.transport.layout().activate()
 
     def update_position(self, position, *, paused):
         self.position = position
         self.timeline.set_position(position)
+        if self.ready:
+            self.overlay.update(self.entry, paused)
         self.stamp.setText(f'{timecode(position)} / {timecode(self.timeline.duration)}')
         kind = 'play' if paused else 'pause'
         if self.play.kind != kind:
@@ -442,6 +500,10 @@ class HomeReview(OverviewCard):
 
     def update_annotation_controls(self):
         timeline = self.timeline
+        annotated = self.ready and (bool(timeline.markers) or any(value is not None for value in timeline.endpoints))
+        if annotated and not self.has_annotations:
+            self.toggle_tools(True)
+        self.has_annotations = annotated
         timeline.selected_markers.intersection_update(range(len(timeline.markers)))
         timeline.selected_endpoints.intersection_update(index for index, value in enumerate(timeline.endpoints)
                                                         if value is not None)
