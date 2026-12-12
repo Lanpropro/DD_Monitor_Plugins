@@ -1,13 +1,13 @@
 """Project media sources and built-in graphic choices."""
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QFileInfo, QMimeData, QRectF, QSortFilterProxyModel, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDrag, QFont, QIcon, QImage, QPainter, QPixmap, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFileSystemModel, QGridLayout,
-                               QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QTreeView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QGridLayout, QApplication, QHBoxLayout,
+                               QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QVBoxLayout, QWidget)
 from ddm.sidebar_navigation import NavigationButton
 from ddm.ui import ActionButton, AnimatedMenu, HintLabel, SelectControl, TitleLabel
-from .emoji_stickers import EMOJI
+from .emoji_stickers import EMOJI, EMOJI_GROUPS
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 from .graphic_text import draw_text
 from .project import placed_layers
@@ -61,6 +61,24 @@ def material_usage(project):
     return usage
 
 
+class ProjectMaterialCard(ReviewMaterialCard):
+    def __init__(self, title, name, label, length, info, room, stamp):
+        super().__init__(title, name, label, length, info, room, stamp, live=False)
+        self.thumbnail.setFixedSize(88, 50)
+        self.stamp = stamp
+        self.has_avatar = bool(room.get('uname'))
+        # Let the title use all space up to the type badge, independently of the duration below.
+        author = self.author_name.parentWidget()
+        author.layout().addWidget(self.recorded_at)
+        self.title.parentWidget().layout().addWidget(author, 1, 0, 1, 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.width() < 290
+        self.avatar.setVisible(self.has_avatar and not compact)
+        self.recorded_at.setText(self.stamp.split('.')[0] if compact else self.stamp)
+
+
 class ProjectMaterialList(QListWidget):
     filesDropped = Signal(list)
     appendRequested = Signal()
@@ -88,24 +106,24 @@ class ProjectMaterialList(QListWidget):
         for key, info in data['media'].items():
             missing = not Path(key).is_file()
             room = info.get('room') or {}
-            name = str(room.get('uname') or info.get('username') or info.get('name') or Path(key).parent.name)
+            folder = Path(key).parent.name
+            name = str(room.get('uname') or info.get('username') or info.get('name')
+                       or ('内置贴纸' if folder == 'project_stickers' else folder or '本地文件'))
             label = {'video': '视频', 'audio': '音频', 'image': '图片'}[info['type']]
             length = timecode(info['duration']) if info.get('duration') else ''
             used = timecode(usage.get(key), milliseconds=True).removeprefix('00:')
-            stamp = '缺失 · 请重新定位' if missing else ('已用 ' + used if key in usage else '未使用')
+            stamp = '文件缺失' if missing else ('已用 ' + used if key in usage else '未使用')
             item = QListWidgetItem()
             item.setData(Qt.UserRole, key)
             item.setData(Qt.UserRole + 1, missing)
             details = ' · '.join(filter(None, (info['title'], name, label, length, stamp)))
             item.setData(Qt.AccessibleTextRole, details)
             item.setToolTip(details + '\n' + key)
-            card = ReviewMaterialCard(info['title'], name, label, length, info, room, stamp,
-                                      live=False, recording=True)
-            card.thumbnail.setFixedSize(88, 50)
+            card = ProjectMaterialCard(info['title'], name, label, length, info, room, stamp)
             self.addItem(item)
             self.setItemWidget(item, card)
             card.ensurePolished()
-            item.setSizeHint(QSize(0, max(78, card.sizeHint().height())))
+            item.setSizeHint(QSize(0, card.sizeHint().height()))
             if key == path:
                 self.setCurrentItem(item)
         self.doItemsLayout()
@@ -304,30 +322,36 @@ class GraphicChoices(QWidget):
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 2, 0, 2)
         self.grid.setSpacing(5)
+        self.editor = editor
         self.stickers = stickers
         self.buttons = []
         self.columns = 0
         self.stretch_row = 0
         if stickers:
+            self.add = QWidget()
+            header = QHBoxLayout(self.add)
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(5)
+            self.group = SelectControl()
+            self.group.setAccessibleName('贴纸分类')
+            self.group.addItems(list(EMOJI_GROUPS))
             self.mode = SelectControl()
             self.mode.setAccessibleName('Emoji 贴纸类型')
             self.mode.addItem('静态 Emoji', False)
             self.mode.addItem('动态 Emoji', True)
-            self.add = self.mode
+            for select in (self.group, self.mode):
+                select.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                select.setMinimumWidth(0)
+                header.addWidget(select, 1 if select is self.group else 2)
+            self.group.currentIndexChanged.connect(self.show_stickers)
+            self.show_stickers()
         else:
             self.add = ActionButton('添加文字')
             self.add.clicked.connect(editor.add_text)
-        entries = [(value, None) for value in EMOJI] if stickers else TEXT_PRESETS
-        for title, preset in entries:
-            button = StickerButton(title, self) if stickers else ActionButton('')
-            button.setAccessibleName(f'添加 {title}')
-            button.setToolTip(f'点击添加 {title}，或拖到画面' if stickers else f'添加 {title}')
-            if stickers:
-                image = emoji_image(title)
-                button.setMinimumHeight(42)
-                button.setIconSize(image.size().scaled(32, 32, Qt.KeepAspectRatio))
-                button.clicked.connect(lambda _=False, text=title: editor.add_emoji(text, dynamic=self.mode.currentData()))
-            else:
+            for title, preset in TEXT_PRESETS:
+                button = ActionButton('')
+                button.setAccessibleName(f'添加 {title}')
+                button.setToolTip(f'添加 {title}')
                 image = QImage(144, 50, QImage.Format_ARGB32_Premultiplied)
                 image.fill(Qt.transparent)
                 painter = QPainter(image)
@@ -336,17 +360,37 @@ class GraphicChoices(QWidget):
                 draw_text(painter, QRectF(0, 8, 144, 42),
                           dict(text=title, font_size=44, color=values['color'], **values['text_style']), .55)
                 painter.end()
-                button.setMinimumHeight(40)
-                button.setIconSize(image.size().scaled(76, 34, Qt.KeepAspectRatio))
+                button.setIconSize(image.size().scaled(88, 34, Qt.KeepAspectRatio))
                 button.clicked.connect(lambda _=False, style=preset: editor.add_styled_text(style))
-            button.setIcon(QIcon(QPixmap.fromImage(image)))
-            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            self.buttons.append(button)
-        self.arrange(0)
+                self.add_choice(button, image)
+            self.arrange(0)
+
+    def add_choice(self, button, image):
+        button.setObjectName('replayCardAction')
+        button.setIcon(QIcon(QPixmap.fromImage(image)))
+        button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        button.setMinimumHeight(44)
+        self.buttons.append(button)
+
+    def show_stickers(self):
+        for button in self.buttons:
+            self.grid.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self.buttons.clear()
+        for text in EMOJI_GROUPS[self.group.currentText()]:
+            button = StickerButton(text, self)
+            button.setAccessibleName(f'添加 {text}')
+            button.setToolTip(f'点击添加 {text}，或拖到画面')
+            button.setIconSize(QSize(32, 32))
+            button.clicked.connect(lambda _=False, text=text: self.editor.add_emoji(text, dynamic=self.mode.currentData()))
+            self.add_choice(button, emoji_image(text))
+        self.columns = 0
+        self.arrange(self.width())
 
     def arrange(self, width):
         cell = 46 if self.stickers else 92
-        columns = max(1, min(4 if self.stickers else 2, (width+5)//(cell+5)))
+        columns = max(1, min(7 if self.stickers else 3, (width+5)//(cell+5)))
         if columns == self.columns:
             return
         self.columns = columns
@@ -364,114 +408,3 @@ class GraphicChoices(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.arrange(event.size().width())
-
-
-class LibraryFileFilter(QSortFilterProxyModel):
-    def filterAcceptsRow(self, row, parent):
-        model = self.sourceModel()
-        return model.fileName(model.index(row, 0, parent)).casefold() != '.bf'
-
-
-class ExternalMaterialLibrary(QWidget):
-    def __init__(self, editor):
-        super().__init__()
-        self.editor = editor
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 2, 0, 0)
-        choose = ActionButton('连接素材库…')
-        choose.setToolTip('选择 Billfish 本地素材库或普通素材文件夹')
-        choose.clicked.connect(self.choose)
-        box.addWidget(choose)
-        self.label = HintLabel('选择 Billfish 本地素材库的根文件夹。')
-        self.label.setWordWrap(True)
-        box.addWidget(self.label)
-        self.tree = LibraryFileView(self)
-        self.tree.setAccessibleName('外部素材库文件')
-        box.addWidget(self.tree, 1)
-        self.model = QFileSystemModel(self)
-        self.model.setReadOnly(True)
-        self.model.setFilter(QDir.AllDirs | QDir.Files | QDir.NoDotAndDotDot)
-        self.model.setNameFilters(['*'+suffix for suffix in sorted(MEDIA_SUFFIXES | {'.lnk'})])
-        self.model.setNameFilterDisables(False)
-        self.filter = LibraryFileFilter(self)
-        self.filter.setSourceModel(self.model)
-        self.tree.setModel(self.filter)
-        self.tree.setHeaderHidden(True)
-        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.setDragEnabled(True)
-        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        for column in range(1, self.model.columnCount()):
-            self.tree.hideColumn(column)
-        self.tree.doubleClicked.connect(lambda index: self.add_paths([index]))
-        add = ActionButton('加入工程')
-        add.clicked.connect(lambda: self.add_paths(self.tree.selectionModel().selectedRows()))
-        box.addWidget(add)
-        self.picker = None
-        saved = editor.hub.preferences.get('project_external_library', '')
-        self.root = Path(saved) if saved else None
-        if self.root and self.root.is_dir():
-            self.set_root(self.root)
-        else:
-            self.tree.hide()
-
-    def choose(self):
-        if self.picker is not None:
-            self.picker.raise_()
-            self.picker.activateWindow()
-            return
-        picker = QFileDialog(self)
-        picker.setOption(QFileDialog.DontUseNativeDialog)
-        picker.setOption(QFileDialog.ShowDirsOnly)
-        picker.setFileMode(QFileDialog.Directory)
-        picker.setWindowTitle('连接 Billfish 或本地素材库')
-        picker.setDirectory(str(self.root) if self.root else QDir.homePath())
-        picker.setAttribute(Qt.WA_DeleteOnClose)
-        picker.fileSelected.connect(self.connect_folder)
-        picker.finished.connect(self.picker_finished)
-        self.picker = picker
-        picker.open()
-
-    def picker_finished(self):
-        self.picker = None
-
-    def connect_folder(self, folder):
-        path = Path(folder)
-        if path.name.casefold() == '.bf':
-            self.editor.show_status('请选择素材库的根文件夹。')
-            return
-        self.set_root(path)
-        self.editor.hub.preferences['project_external_library'] = str(path)
-        self.editor.guard(self.editor.hub.save)
-
-    def set_root(self, path):
-        self.root = path
-        index = self.model.setRootPath(str(path))
-        self.tree.setRootIndex(self.filter.mapFromSource(index))
-        self.label.setText(path.name or str(path))
-        self.label.setToolTip(str(path))
-        self.tree.show()
-
-    def paths(self, indexes):
-        for index in indexes:
-            info = self.model.fileInfo(self.filter.mapToSource(index))
-            if not info.isFile():
-                continue
-            file = Path(info.symLinkTarget() or info.filePath())
-            if file.is_file() and file.suffix.lower() in MEDIA_SUFFIXES:
-                yield str(file.resolve())
-
-    def add_paths(self, indexes):
-        paths = list(self.paths(indexes))
-        if paths:
-            self.editor.import_files(paths)
-
-
-class LibraryFileView(QTreeView):
-    def startDrag(self, _actions):
-        paths = list(self.parentWidget().paths(self.selectionModel().selectedRows()))
-        if paths:
-            mime = QMimeData()
-            mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
-            drag = QDrag(self)
-            drag.setMimeData(mime)
-            drag.exec(Qt.CopyAction)

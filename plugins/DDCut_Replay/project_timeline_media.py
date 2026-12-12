@@ -1,10 +1,11 @@
 """Map original recording cues into edited clips and sample visible filmstrip frames."""
+from bisect import bisect_left
 from collections import OrderedDict
-from math import ceil, floor, isfinite
+from math import ceil, floor, isfinite, log2
 from pathlib import Path
 import tempfile
 
-from PySide6.QtCore import QRectF, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QImage
 
 from .highlights import HighlightReader, STEP
@@ -119,6 +120,7 @@ class TimelineMedia:
     def begin_paint(self):
         # A viewport larger than the cache must not continually evict and resample itself.
         self.remaining = MAX_FRAMES
+        self.available = {}
         if not self.job and self.timeline.show_heat and self.timeline.has_heat:
             media = self.timeline.project['media']
             for item, _, _ in self.timeline.videos:
@@ -127,28 +129,50 @@ class TimelineMedia:
                     self.request('heat', path, read_heat, dict(media[path]))
                     break
 
+    def nearest_frame(self, path, stamp, origin, stop):
+        # During a zoom, fill new slots only from this clip's source interval.
+        if path not in self.available:
+            self.available[path] = sorted(t for (source, t), image in self.frames.items()
+                                          if source == path and not image.isNull())
+        stamps = self.available[path]
+        pos = bisect_left(stamps, stamp)
+        candidates = (t for t in stamps[max(0, pos-1):pos+1] if origin-1e-6 <= t < stop)
+        near = min(candidates, key=lambda t: abs(t-stamp), default=None)
+        return self.frames.get((path, near))
+
     def paint_frames(self, painter, item, rect, canvas, scale):
-        if not self.ffmpeg or not self.remaining or rect.width() < 18:
+        if not self.ffmpeg or not self.remaining:
             return
         strip = rect.adjusted(2, 20, -2, -2)
         visible = strip.intersected(canvas)
         if visible.isEmpty():
             return
-        width = round(strip.height()*16/9)
-        first = floor((visible.left() - strip.left()) / width)
-        last = min(first+self.remaining, ceil((visible.right() - strip.left()) / width))
+        # Quantize the source-time grid, not the on-screen pixel offset. Adjacent
+        # zoom levels share every other sample, even after a split or trim.
+        origin, stop, speed = source_span(item, 0, item['duration'])
+        pixels = scale / speed
+        step = 2 ** round(log2(strip.height()*16/9 / pixels))
+        first = floor((origin + (visible.left() - strip.left()) / pixels) / step)
+        last = min(first+self.remaining, ceil((origin + (visible.right() - strip.left()) / pixels) / step))
         self.remaining -= last - first
         painter.save()
         painter.setClipRect(visible)
         for index in range(first, last):
-            offset = index * width
-            stamp = item['in'] + offset * item['speed'] / scale
-            key = item['source'], round(stamp, 3)
+            stamp = index * step
+            key = item['source'], round(max(stamp, origin), 6)
+            image = self.frames.get(key)
             if key in self.frames:
                 self.frames.move_to_end(key)
-                image = self.frames[key]
-                if not image.isNull():
-                    painter.drawImage(QRectF(strip.left()+offset, strip.top(), width, strip.height()), image)
-            elif not self.job:
+            elif not self.job and rect.width() >= 18:
                 self.request('frame', key, read_frame, self.ffmpeg, self.work, *key)
+            if image is None or image.isNull():
+                image = self.nearest_frame(*key, origin, stop)
+            if image is not None:
+                left = round(strip.left() + (stamp-origin)*pixels)
+                right = round(strip.left() + (stamp+step-origin)*pixels)
+                tile = QRectF(left, strip.top(), right-left, strip.height())
+                source = QRectF(image.rect())
+                crop = QRectF(QPointF(), tile.size().scaled(source.size(), Qt.KeepAspectRatio))
+                crop.moveCenter(source.center())
+                painter.drawImage(tile, image, crop)
         painter.restore()

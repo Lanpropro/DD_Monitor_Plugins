@@ -1,0 +1,118 @@
+"""DDCut model discovery and offline captions. No model download or account access."""
+from contextlib import nullcontext
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from check_ddcut_ranges_chat import app, args, media, remainder
+from ddcut_ranges_test import project_transcription as speech, project_translation as translation
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog
+
+
+class CaptionModelsTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)/'live_translate'
+        self.model = self.root/'qwen3-asr-0.6b-int8'
+        self.runtime = self.root/'runtime'
+        for name in speech.REQUIRED:
+            path = self.model/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        for name in ('sherpa_onnx', 'numpy'):
+            (self.runtime/'Lib/site-packages'/name).mkdir(parents=True)
+        self.job = media.Job('captions', 'test')
+        self.cues = [dict(start=2, end=3.5, text='こんにちは')]
+
+    def install_translation(self):
+        directory = self.root/'translation'
+        (directory/'b12211').mkdir(parents=True)
+        (directory/'b12211/llama-server.exe').touch()
+        (directory/'Qwen3-0.6B-Q8_0.gguf').touch()
+
+    def test_detect_standard_root_and_keep_explicit_paths(self):
+        paths = str(self.model), str(self.runtime)
+        with patch.object(speech.QStandardPaths, 'writableLocation', return_value=str(self.root.parent)):
+            self.assertEqual(speech.recognition_paths({}), paths)
+            self.assertEqual(speech.recognition_paths({'model': 'manual', 'python': 'custom'}), ('manual', 'custom'))
+            speech.validate_runtime(*paths, mode='original')
+            with self.assertRaisesRegex(ValueError, '翻译模型'):
+                speech.validate_runtime(*paths, mode='bilingual')
+            self.install_translation()
+            speech.validate_runtime(*paths, mode='translated')
+            (self.model/'silero_vad.onnx').unlink()
+            self.assertEqual(speech.recognition_paths({}), ('', ''))
+
+    def test_single_folder_fills_model_and_runtime_and_reports_missing_translation(self):
+        dialog = speech.RecognitionSetup(None, '', '', mode='bilingual')
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        dialog.connect_button.click()
+        picker = dialog.picker
+        self.assertIsInstance(picker, QFileDialog)
+        self.assertEqual(picker.fileMode(), QFileDialog.Directory)
+        picker.selectFile(str(self.root))
+        picker.accept()
+        app.processEvents()
+        self.assertEqual(dialog.paths(), (str(self.model), str(self.runtime)))
+        self.assertIn('未找到本地翻译', dialog.error.text())
+        dialog.save()
+        self.assertNotEqual(dialog.result(), dialog.DialogCode.Accepted)
+        self.install_translation()
+        dialog.select_root(self.root)
+        self.assertIn('Qwen3-0.6B', dialog.error.text())
+        if args.screenshots:
+            args.screenshots.mkdir(exist_ok=True, parents=True)
+            dialog.grab().save(str(args.screenshots/'caption-models.png'))
+        dialog.save()
+        self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+
+    def test_original_skips_translation_and_packaged_host_uses_installed_wheels(self):
+        with patch.object(speech, 'duration', return_value=3.0), patch.object(speech, 'audio_command'), \
+                patch.object(speech, 'run_process') as process, patch.object(speech, 'transcribe', return_value=self.cues) as asr, \
+                patch.object(speech, 'translate_cues') as translate, patch.object(sys, 'frozen', True, create=True):
+            result = speech.transcribe_project(self.job, 'ffmpeg', {}, self.root/'work', str(self.model), str(self.runtime))
+            self.assertEqual(result['cues'], [dict(start=2, end=3, text='こんにちは')])
+            process.assert_called_once()
+            self.assertEqual(asr.call_args.kwargs['libraries'], self.runtime/'Lib/site-packages')
+            translate.assert_not_called()
+
+    def test_translation_modes_preserve_times_and_use_selected_target(self):
+        with patch.object(translation, '_server', return_value=nullcontext((1001, 'token'))), \
+                patch.object(translation, '_request', return_value='Hello') as request:
+            for mode, expected in [('translated', 'Hello'), ('bilingual', 'こんにちは\nHello')]:
+                result = translation.translate_cues(self.job, self.cues, self.model, mode, 'en')
+                self.assertEqual(result, [dict(start=2, end=3.5, text=expected)])
+                self.assertIn('英语', request.call_args.args[2]['messages'][0]['content'])
+            self.assertEqual(self.cues[0]['text'], 'こんにちは')
+
+    def test_server_shutdown_after_cancel_and_no_partial_results_on_failure(self):
+        self.install_translation()
+        with patch.object(translation.subprocess, 'Popen') as launch, patch.object(translation, '_request') as request:
+            process = launch.return_value
+            process.poll.return_value = None
+            request.side_effect = [True, TimeoutError()]
+            with self.assertRaisesRegex(RuntimeError, '翻译失败'):
+                translation.translate_cues(self.job, self.cues, self.model, 'translated', 'zh')
+            command = launch.call_args.args[0]
+            self.assertEqual(command[command.index('--host') + 1], '127.0.0.1')
+            self.assertIn('--api-key', command)
+            process.terminate.assert_called_once()
+            process.wait.assert_called_once()
+            self.assertEqual(self.cues[0]['text'], 'こんにちは')
+            def cancelled(*args):
+                self.job.cancel.set()
+                return True
+            request.side_effect = cancelled
+            with self.assertRaises(media.Cancelled):
+                translation.translate_cues(self.job, self.cues, self.model, 'translated', 'zh')
+            self.assertEqual(process.terminate.call_count, 2)
+
+
+if __name__ == '__main__':
+    unittest.main(argv=[sys.argv[0], *remainder])

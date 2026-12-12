@@ -16,12 +16,18 @@ REQUIRED = (MODEL_FILES['conv_frontend'], MODEL_FILES['encoder'], MODEL_FILES['d
 RATE = 16000
 
 
-def transcribe(audio, model):
+def transcribe(audio, model, *, libraries=None, checkpoint=None):
+    # The live interpreter's graphical installer prepares wheels without a Python executable.
+    if libraries:
+        sys.path.append(str(libraries))
     try:
         import numpy as np
         import sherpa_onnx as sherpa
     except ImportError as error:
         raise RuntimeError('请选择装有 sherpa-onnx 和 NumPy 的 Python 运行环境，可使用实时翻译准备的环境。') from error
+    finally:
+        if libraries:
+            sys.path.remove(str(libraries))
     factory = getattr(sherpa.OfflineRecognizer, 'from_qwen3_asr', None)
     if factory is None:
         raise RuntimeError('所选 Python 的 sherpa-onnx 版本不支持 Qwen3-ASR。')
@@ -40,6 +46,8 @@ def transcribe(audio, model):
 
     def segments(total):
         while not vad.empty():
+            if checkpoint:
+                checkpoint()
             segment = vad.front
             samples = np.asarray(segment.samples, dtype=np.float32).copy()
             start = segment.start / RATE
@@ -60,6 +68,8 @@ def transcribe(audio, model):
             raise RuntimeError('识别音频的格式不正确。')
         total = source.getnframes()/RATE
         while block := source.readframes(window):
+            if checkpoint:
+                checkpoint()
             samples = np.frombuffer(block, dtype='<i2').astype(np.float32) / 32768
             if len(samples) < window:
                 samples = np.pad(samples, (0, window-len(samples)))
@@ -71,9 +81,9 @@ def transcribe(audio, model):
 
 
 if __name__ == '__main__':
-    model, audio, output = (Path(arg) for arg in sys.argv[1:])
+    model, audio, output = (Path(arg) for arg in sys.argv[1:4])
     try:
-        result = {'cues': transcribe(audio, model)}
+        result = {'cues': transcribe(audio, model, libraries=sys.argv[4] if len(sys.argv) > 4 else None)}
     except Exception as error:
         result = {'error': str(error)}
     output.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')

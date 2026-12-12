@@ -11,7 +11,8 @@ from .project_track_state import enabled_layers
 from .review_layout import inspector_page
 from .timeline import timecode
 from .project_audio import audio_signature
-from .project_transcription import RecognitionSetup, apply_transcript, transcribe_project, validate_runtime
+from .project_transcription import (TARGETS, RecognitionSetup, apply_transcript, recognition_paths,
+                                    transcribe_project, validate_runtime)
 from .subtitles import anchor_cues, default_style, placed_cues, set_cue
 from .subtitle_srt import parse_srt, srt_text
 
@@ -21,7 +22,6 @@ class SubtitlePanel(QWidget):
         super().__init__()
         self.editor = editor
         self.recognition = None
-        self._had_cues = False
         self.pending_text = None
         self.text_timer = QTimer(self, interval=260, singleShot=True)
         self.text_timer.timeout.connect(self.flush_text)
@@ -36,14 +36,32 @@ class SubtitlePanel(QWidget):
         form = QVBoxLayout(card)
         form.setContentsMargins(10, 9, 10, 10)
         form.setSpacing(8)
-        form.addWidget(QLabel('语音识别', objectName='SettingsSectionTitle'))
-        self.source = SelectControl()
-        self.source.setAccessibleName('字幕音频来源')
-        self.source.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        form.addWidget(QLabel('音频来源'))
-        form.addWidget(self.source)
+        head = QHBoxLayout()
+        head.addWidget(QLabel('语音识别', objectName='SettingsSectionTitle'), 1)
+        self.setup_button = HomeReview.add_button(head, '同传模型设置', 'settings', self.setup_transcription)
+        form.addLayout(head)
+        self.model_label = QLabel(objectName='SettingsHint', wordWrap=True)
+        form.addWidget(self.model_label)
+        fields = QFormLayout()
+        fields.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        fields.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        fields.setVerticalSpacing(8)
+        form.addLayout(fields)
+        self.source, self.output, self.target = SelectControl(), SelectControl(), SelectControl()
+        for label, field in [('音频来源', self.source), ('输出字幕', self.output), ('目标语言', self.target)]:
+            field.setAccessibleName(label)
+            field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            fields.addRow(label, field)
+        for title, mode in [('原文', 'original'), ('译文', 'translated'), ('双语 · 原文在上', 'bilingual')]:
+            self.output.addItem(title, mode)
+        for code, title in TARGETS.items():
+            self.target.addItem(title, code)
+        self.output.currentIndexChanged.connect(lambda: fields.setRowVisible(
+            self.target, self.output.currentData() != 'original'))
+        fields.setRowVisible(self.target, False)
         self.source.currentIndexChanged.connect(self.update_recognition_actions)
-        form.addWidget(QLabel('语音语言 · 自动检测', objectName='SettingsHint'))
+        self.output.currentIndexChanged.connect(self.update_recognition_actions)
+        self.output.currentIndexChanged.connect(self.update_model_label)
         self.auto_button = ActionButton('识别字幕')
         self.auto_button.setObjectName('PrimaryButton')
         self.auto_button.setProperty('projectPrimary', True)
@@ -57,6 +75,11 @@ class SubtitlePanel(QWidget):
         self.recognition_status = QLabel(objectName='SettingsHint', wordWrap=True)
         self.recognition_status.hide()
         form.addWidget(self.recognition_status)
+        quick = QHBoxLayout()
+        quick.addWidget(QLabel('手动添加', objectName='SettingsSectionTitle'), 1)
+        self.manual = HomeReview.add_button(quick, '在播放头添加字幕', 'plus', self.add)
+        self.from_file = HomeReview.add_button(quick, '导入 SRT 字幕', 'open_folder', self.import_srt)
+        recognition.addLayout(quick)
         recognition.addStretch()
 
         box = QVBoxLayout(self)
@@ -84,8 +107,9 @@ class SubtitlePanel(QWidget):
         row.addWidget(self.hint, 1)
         self.add_button = HomeReview.add_button(row, '在播放头添加字幕', 'plus', self.add)
         body.addLayout(row)
-        self.show_recognition = HomeReview.add_button(row, '重新识别字幕', 'reset', self.toggle_recognition)
-        body.addWidget(self.recognition_page)
+        self.show_recognition = HomeReview.add_button(row, '打开语音识别', 'reset', editor.open_captions)
+        self.empty = QLabel('识别或导入后，可在这里逐句校对字幕。', objectName='SettingsHint', wordWrap=True)
+        body.addWidget(self.empty)
         self.rows = QTreeWidget(objectName='projectCaptionList')
         self.rows.setHeaderLabels(['入点', '字幕'])
         self.rows.setHeaderHidden(True)
@@ -191,9 +215,6 @@ class SubtitlePanel(QWidget):
             signal.connect(self.apply_style)
         self.cue_controls = (self.start, self.end, self.text, remove)
 
-    def toggle_recognition(self):
-        self.recognition_page.setVisible(self.recognition_page.isHidden())
-
     def add_menu_actions(self, menu):
         self.import_button = menu.addAction('导入 SRT…', self.import_srt)
         self.export_button = menu.addAction('导出 SRT…', self.export_srt)
@@ -215,28 +236,46 @@ class SubtitlePanel(QWidget):
         self.cancel_button.setVisible(self.recognition is not None)
         self.recognition_settings.setEnabled(self.recognition is None)
         self.source.setEnabled(self.recognition is None)
-        self.show_recognition.setEnabled(self.recognition is None)
+        for control in (self.setup_button, self.output, self.target):
+            control.setEnabled(self.recognition is None)
         self.auto_button.setVisible(self.recognition is None)
-        self.auto_button.setText('识别字幕' if has_voice else '请先添加可听的音频')
+        ready_text = '重新识别' if document and any(
+            row.get('origin') == 'auto' for row in document.data.get('subtitles', [])) else '识别字幕'
+        self.auto_button.setText(ready_text if has_voice else '请先添加可听的音频')
+
+    def update_model_label(self):
+        paths = self.recognition_paths()
+        try:
+            validate_runtime(*paths, mode=self.output.currentData())
+        except ValueError:
+            hint = '选择同传模型目录以启用本地识别'
+            if paths[0] and self.output.currentData() != 'original':
+                hint = '请在同传模型设置中检查识别和翻译模型'
+        else:
+            engine = '同传模型' if Path(paths[1]).is_dir() else '本地模型'
+            hint = engine + (' · 自动检测语言' if self.output.currentData() == 'original' else ' · 本地识别与翻译')
+        self.model_label.setText(hint)
+        self.model_label.setToolTip(paths[0])
 
     def recognition_paths(self):
         settings = self.editor.hub.preferences.get('project_transcription', {})
-        return settings.get('model', ''), settings.get('python', '')
+        return recognition_paths(settings)
 
     def setup_transcription(self):
-        dialog = RecognitionSetup(self, *self.recognition_paths())
+        dialog = RecognitionSetup(self, *self.recognition_paths(), mode=self.output.currentData())
         if not dialog.exec():
             return False
         model, python = dialog.paths()
         self.editor.hub.preferences['project_transcription'] = dict(model=model, python=python)
         self.editor.guard(self.editor.hub.save)
+        self.update_model_label()
         return True
 
     def start_transcription(self):
         if not self.auto_button.isEnabled():
             return
         try:
-            validate_runtime(*self.recognition_paths())
+            validate_runtime(*self.recognition_paths(), mode=self.output.currentData())
         except ValueError:
             if not self.setup_transcription():
                 return
@@ -249,7 +288,7 @@ class SubtitlePanel(QWidget):
                     item['volume'] = 0
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
-                                *self.recognition_paths())
+                                *self.recognition_paths(), mode=self.output.currentData(), target=self.target.currentData())
         self.recognition = job, document, signature
         self.recognition_status.setText('正在准备工程音轨…')
         self.recognition_status.show()
@@ -280,16 +319,13 @@ class SubtitlePanel(QWidget):
             self.recognition_status.setText('未识别到可生成字幕的语音。')
         else:
             reviewing = self.recognition_page.isVisible()
+            self.flush_text()
             count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
+            self.recognition_status.setText(f'已生成 {count} 条字幕' if count else '没有可添加的字幕，请检查手动字幕范围。')
             if count and reviewing:
-                self.recognition_page.hide()
-                self.tabs.setCurrentIndex(0)
-                cues = placed_cues(document.data)
-                if cues:
-                    editor.select_item(cues[0][0]['id'])
-                    editor.seek(cues[0][1])
-                editor.show_pane(editor.inspector, True)
-                editor.show_pane(editor.inspector, True)
+                cue, start, _ = next(row for row in placed_cues(document.data) if row[0].get('origin') == 'auto')
+                editor.select_item(cue['id'])
+                editor.seek(start)
 
     def refresh(self):
         data = self.editor.document.data
@@ -318,12 +354,9 @@ class SubtitlePanel(QWidget):
         self.hint.setText(f'字幕列表 · {len(cues)}')
         self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
         self.rows.setVisible(bool(cues))
-        self.show_recognition.setVisible(bool(cues))
-        if not cues or self.recognition:
-            self.recognition_page.show()
-        elif not self._had_cues:
-            self.recognition_page.hide()
-        self._had_cues = bool(cues)
+        self.empty.setVisible(not cues)
+        self.manual.setEnabled(self.add_button.isEnabled())
+        self.from_file.setEnabled(self.import_button.isEnabled())
         self.load_style(data)
 
     def load_style(self, data):
@@ -448,7 +481,10 @@ class SubtitlePanel(QWidget):
                 if not rows:
                     raise ValueError('SRT 中没有位于工程时间轴范围内的字幕')
                 data.setdefault('subtitles', []).extend(rows)
-            self.editor.change(change)
+                return rows[0]['id']
+            if identity := self.editor.change(change):
+                self.editor.select_item(identity)
+                self.editor.seek(self.start.value())
         self.editor.guard(load)
 
     def export_srt(self):

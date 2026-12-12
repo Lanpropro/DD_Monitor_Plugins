@@ -28,6 +28,18 @@ class LinkedEdits(unittest.TestCase):
     def row(self, item_id):
         return next(row for row in self.data['layers'] if row['id'] == item_id)
 
+    def test_project_unlink_persists_for_new_imports_and_pairing_skips_manual_offsets(self):
+        from DDCut_Replay.project_linked import set_project_linking
+        self.doc.commit(lambda data: set_project_linking(data, False))
+        self.assertIsNone(project.linked_partner(self.data, self.video))
+        self.doc.commit(lambda data: project.update_layer(data, self.audio, {'at': 1}))
+        new_id = self.doc.commit(lambda data: project.place_media(data, self.source, 10, length=4))
+        loaded = project.read_project(self.doc.path)
+        self.assertIsNone(project.linked_partner(loaded, new_id))
+        set_project_linking(loaded, True)
+        self.assertIsNotNone(project.linked_partner(loaded, new_id))
+        self.assertIsNone(project.linked_partner(loaded, self.video))
+
     def test_split_from_audio_and_trim_move_video_in_one_history_entry(self):
         self.row(self.audio).update(volume=.6, fade_out=4)
         right = self.doc.commit(lambda d: project.split_layer(d, self.audio, 2))

@@ -24,6 +24,19 @@ def migrate_links(project):
             pair_layers(*rows)
 
 
+def set_project_linking(project, enabled):
+    """Explicitly pair matching clips or release all pairs, including the insertion default."""
+    project['link_new_media'] = enabled
+    for row in project['layers']:
+        if row['kind'] in ('video', 'audio'):
+            if enabled:
+                row.pop('av_link', None)
+            else:
+                row['av_link'] = ''
+    if enabled:
+        migrate_links(project)
+
+
 def _partner(rows, item):
     link = item.get('av_link')
     other = rows.get(link) if isinstance(link, str) and link else None

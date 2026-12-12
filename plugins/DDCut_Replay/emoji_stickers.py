@@ -1,12 +1,22 @@
 """Built-in Emoji and deterministic sticker motion in project time."""
 from math import pi, sin, tau
 
-EMOJI = '😀 😄 😂 😅 🥰 😎 🤔 😮 😭 😡 👍 👏 🙌 👀 💡 🎉 🔥 ⭐ ❤️ ✨'.split()
+EMOJI_GROUPS = {
+    '常用': '😀 😄 😂 😅 🥰 😎 🤔 😮 😭 😡 👍 👏 🙌 👀 💡 🎉 🔥 ⭐ ❤️ ✨'.split(),
+    '表情': '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 😍 🥰 😘 😋 😜 🤪 🤭 🤫 🤔 🤨 😐 🙄 😬 😏 😴 😪 😎 🤓 🥳 😮 😲 😱 🥺 😢 😭 😤 😡 🤯 🤡 💀'.split(),
+    '手势': '👋 🤚 🖐️ ✋ 🖖 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 👏 🙌 👐 🤲 🤝 🙏 💪 👀'.split(),
+    '符号': '❤️ 💛 💚 💙 💜 🖤 💔 💕 💖 💯 💢 💥 💫 💦 💨 💤 ❗ ❓ ❌ ⭕ ✅ ⚠️ ⬆️ ⬇️ ⬅️ ➡️ 🔴 🟢'.split(),
+    '物品': '🎉 🎊 🎁 🎈 🏆 🥇 🎯 🎮 🎤 🎧 🎵 🎶 🎬 📷 📺 🔔 💡 ⏰ 🚀 👑 💎 💰 🔥 ✨ ⭐ 🌙 ☀️ 🌈 🌸 🍀'.split(),
+    '动物': '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐣 🦆 🦄 🐙 🐬 🐳 🐟 🐢'.split(),
+    '食物': '🍎 🍊 🍋 🍌 🍉 🍇 🍓 🍒 🍑 🍍 🍅 🌽 🍞 🍔 🍟 🍕 🍜 🍣 🍙 🍿 🍦 🍰 🎂 🍪 🍫 🍭 ☕ 🍻'.split(),
+}
+EMOJI = list(dict.fromkeys(text for group in EMOJI_GROUPS.values() for text in group))
 MOTIONS = {
-    **dict.fromkeys('😀 😄 😅 😮 👍 👏 🙌'.split(), 'bounce'),
-    **dict.fromkeys('😂 😎 🤔 😡 👀 🎉'.split(), 'wiggle'),
-    **dict.fromkeys('🥰 💡 🔥 ⭐ ❤️ ✨'.split(), 'pulse'),
-    '😭': 'float',
+    **dict.fromkeys(EMOJI, 'bounce'),
+    **dict.fromkeys(EMOJI_GROUPS['符号'], 'pulse'),
+    **dict.fromkeys('😂 🤣 😜 🤪 🤨 😎 🤔 😡 👀 🎉 👋 👈 👉 👆 👇 🎮 🎬 🙈 🙉 🙊'.split(), 'wiggle'),
+    **dict.fromkeys('🥰 😍 😘 💡 🔥 ⭐ ✨ 🎯 🎁 👑'.split(), 'pulse'),
+    **dict.fromkeys('😭 😢 😴 😪 💤 💦 🎈 💫 🎶 🌙 🌸 🦄 🐬 🚀'.split(), 'float'),
 }
 
 

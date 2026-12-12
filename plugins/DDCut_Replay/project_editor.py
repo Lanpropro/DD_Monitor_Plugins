@@ -16,8 +16,10 @@ from .settings_groups import settings_row
 from .project import (add_layer, add_project_track, append_clip, can_link, duplicate_item, duration, identity,
                       linked_partner, next_project_track, place_media, placed_layers, project_has_content,
                       remove_items, set_linked, split_layer, update_layer, use_free_tracks, write_project)
-from .project_assets import (AssetTabs, ExternalMaterialLibrary, GraphicChoices, ProjectMaterialList, RecordingPicker,
+from .project_assets import (AssetTabs, GraphicChoices, ProjectMaterialList, RecordingPicker,
                              choose_folder, emoji_image, media_paths, text_preset_values)
+from .project_library import ExternalMaterialLibrary
+from .project_linked import set_project_linking
 from .project_media import inspect_file, render_project, waveform
 from .project_timeline import HEADER_WIDTH, ROW_HEIGHT, RULER_HEIGHT, ProjectTimeline
 from .project_stage import ProjectStage
@@ -139,18 +141,17 @@ class ProjectEditor(QWidget):
         self.subtitle_panel = SubtitlePanel(self)
         self.asset_sections = {
             '素材': local,
-            '音频': local,
             '文字': inspector_page(GraphicChoices(self, stickers=False)),
             '贴纸': inspector_page(GraphicChoices(self, stickers=True)),
-            '字幕': local,
+            '字幕': inspector_page(self.subtitle_panel.recognition_page),
             '素材库': self.external_library,
         }
         for label, page in self.asset_sections.items():
             self.asset_tabs.addTab(label)
             if self.asset_pages.indexOf(page) < 0:
                 self.asset_pages.addWidget(page)
-        self._asset_index = 0
         self.asset_tabs.currentChanged.connect(self.show_asset_page)
+        self.asset_tabs.tabBarClicked.connect(self.reopen_caption_tools)
         top.addWidget(left)
         center = QFrame(objectName='replayReviewPlayer')
         center.setMinimumWidth(150)
@@ -426,7 +427,7 @@ class ProjectEditor(QWidget):
         self.tool_rail.setAccessibleName('剪辑工具')
         row = QVBoxLayout(self.tool_rail)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(1)
+        row.setSpacing(0)
         self.select_button = ProjectToolButton.add(row, '选择工具', 'pointer', self.activate_selection)
         self.select_button.setCheckable(True)
         self.select_button.setChecked(True)
@@ -449,8 +450,8 @@ class ProjectEditor(QWidget):
         self.snap.setCheckable(True)
         self.snap.setChecked(True)
         for i in range(row.count()):
-            row.itemAt(i).widget().setFixedSize(32, 28)
-        row.addStretch(1)
+            row.itemAt(i).widget().setFixedSize(34, 32)
+        self.tool_rail.setFixedHeight(RULER_HEIGHT + ROW_HEIGHT * 5)
         row = controls.zoom_tools
         self.zoom_out = HomeReview.add_button(row, '缩小时间轴', 'zoom_out', lambda: self.zoom(.8))
         self.zoom_label = QLabel('1×', alignment=Qt.AlignCenter)
@@ -480,6 +481,10 @@ class ProjectEditor(QWidget):
         self.timeline.videoTrimPreviewChanged.connect(self.preview_video_trim)
         self.timeline.mediaDropped.connect(self.drop_on_track)
         self.timeline.trackRequested.connect(self.add_track)
+        self.timeline.addTrackRequested.connect(self.show_header_tracks)
+        self.timeline.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.timeline.customContextMenuRequested.connect(self.clip_menu)
+        self.clip_actions = AnimatedMenu(self.timeline)
         self.split_button.toggled.connect(self.timeline.set_cut_mode)
         self.timeline.cutModeChanged.connect(self.split_button.setChecked)
         self.timeline.cutModeChanged.connect(lambda active: self.select_button.setChecked(not active))
@@ -542,21 +547,27 @@ class ProjectEditor(QWidget):
 
     def show_asset_page(self, index):
         label = self.asset_tabs.tabText(index)
-        if label == '字幕':
-            self.asset_tabs.setCurrentIndex(self._asset_index)
-            self.open_captions()
-            return
-        self._asset_index = index
         self.asset_pages.setCurrentWidget(self.asset_sections[label])
-        self.import_button.setVisible(label in ('素材', '音频'))
-        self.media_actions.setVisible(label in ('素材', '音频'))
-        self.filter_project_materials(label == '音频')
+        self.import_button.setVisible(label == '素材')
+        self.media_actions.setVisible(label == '素材')
+        if label == '字幕':
+            self.open_captions()
+
+    def reopen_caption_tools(self, index):
+        if index == self.asset_tabs.currentIndex() and self.asset_tabs.tabText(index) == '字幕':
+            self.open_captions()
 
     def open_captions(self):
+        if self.asset_tabs.tabText(self.asset_tabs.currentIndex()) != '字幕':
+            self.asset_tabs.setCurrentIndex(tuple(self.asset_sections).index('字幕'))
+            return
         self.clip_edits.flush()
         self.right_tabs.setCurrentIndex(1)
+        self.subtitle_panel.update_model_label()
         self.subtitle_panel.tabs.setCurrentIndex(0)
-        self.show_pane(self.inspector, True)
+        if self.width() >= WIDE_REVIEW:
+            self.show_pane(self.inspector, True)
+        self.show_pane(self.materials, True)
 
     def toggle_project(self):
         if self.right_tabs.currentIndex() == 2 and self.timeline.selection:
@@ -564,15 +575,6 @@ class ProjectEditor(QWidget):
         else:
             self.clip_edits.flush()
             self.right_tabs.setCurrentIndex(2)
-
-    def filter_project_materials(self, audio_only):
-        media = self.document.data['media'] if self.document else {}
-        for index in range(self.bin.count()):
-            item = self.bin.item(index)
-            item.setHidden(audio_only and media.get(item.data(Qt.UserRole), {}).get('type') != 'audio')
-        current = self.bin.currentItem()
-        if current is not None and current.isHidden():
-            self.bin.setCurrentItem(None)
 
     def show_caption_menu(self):
         button = self.caption_more
@@ -586,9 +588,6 @@ class ProjectEditor(QWidget):
         self.caption_more.setVisible(index == 1)
         self.project_button.setChecked(index == 2)
         self.inspector_title.setText((self.clip_title(), '字幕', '工程')[index])
-        if hasattr(self, 'timeline'):
-            self.timeline.show_caption_track = index == 1
-            self.timeline.reflow()
 
     def clip_title(self):
         selected = self.selected() if hasattr(self, 'timeline') else None
@@ -599,7 +598,7 @@ class ProjectEditor(QWidget):
         super().resizeEvent(event)
         self.fit_panes()
         height = self.vertical.height() - self.vertical.handleWidth()
-        bottom = self._bottom_height or max(304, round(height*.28))
+        bottom = self._bottom_height or max(64 + RULER_HEIGHT + 5 * ROW_HEIGHT, round(height*.28))
         bottom = min(bottom, max(200, height//2))
         self.vertical.setSizes([max(1, height-bottom), bottom])
 
@@ -736,7 +735,6 @@ class ProjectEditor(QWidget):
             self.title.setCursorPosition(0)
         self.note.setText(data.get('note', ''))
         self.bin.set_project(data)
-        self.filter_project_materials(self.asset_tabs.tabText(self.asset_tabs.currentIndex()) == '音频')
         self.timeline.waveforms = {path: value for path, (fingerprint, value) in self.wave_sources.items()
                                    if path in data['media'] and self.wave_fingerprint(data['media'][path]) == fingerprint}
         self.timeline.set_project(data, self.timeline.selection)
@@ -877,10 +875,7 @@ class ProjectEditor(QWidget):
             self.right_tabs.setCurrentIndex(2)
         if self.right_tabs.currentIndex() == 0:
             self.inspector_title.setText(self.clip_title())
-        self.link_button.setEnabled(bool(selected and can_link(self.document.data, item_id)))
-        linked = bool(selected and linked_partner(self.document.data, item_id))
-        self.link_button.setChecked(linked)
-        self.link_button.setToolTip('解除音画联动' if linked else '关联同源音画')
+        self.update_link_control(selected)
         self.ripple_button.setEnabled(bool(ids) and not caption)
         self.remove_button.setEnabled(bool(ids))
         self.split_button.setEnabled(bool(self.timeline.blocks))
@@ -1027,7 +1022,7 @@ class ProjectEditor(QWidget):
             if paths is not None:
                 self.show_status('没有找到支持的媒体文件。')
             return
-        if not append and self.asset_tabs.tabText(self.asset_tabs.currentIndex()) != '音频':
+        if not append and self.asset_tabs.tabText(self.asset_tabs.currentIndex()) != '素材库':
             self.asset_tabs.setCurrentIndex(0)
         ffmpeg = self.workspace.service.options()['ffmpeg']
         work = self.hub.root / 'work'
@@ -1060,17 +1055,28 @@ class ProjectEditor(QWidget):
         button = self.add_track_button
         self.track_menu.popup(button.mapToGlobal(QPoint(button.width(), 0)))
 
+    def show_header_tracks(self):
+        origin = self.timeline.visible_window().topLeft().toPoint()
+        self.track_menu.popup(self.timeline.mapToGlobal(origin + QPoint(HEADER_WIDTH, RULER_HEIGHT)))
+
     def add_track(self, lane):
         track = self.change(lambda data: add_project_track(data, lane))
         if track is not None:
-            index = self.timeline.rows.index((lane, track))
-            top = self.timeline.row_top(index)
-            scroll = self.timeline_scroll.verticalScrollBar()
-            bottom = scroll.value() + self.timeline_scroll.viewport().height()
-            if top < scroll.value() + RULER_HEIGHT:
-                scroll.setValue(top - RULER_HEIGHT)
-            elif top + ROW_HEIGHT > bottom:
-                scroll.setValue(top + ROW_HEIGHT - self.timeline_scroll.viewport().height())
+            self.show_status(('已添加视频轨 ' if lane == 'visual' else '已添加音频轨 ') + str(track))
+            self.reveal_track(lane, track)
+            # Scrollbars update after Qt recomputes the viewport for the new minimum height.
+            QTimer.singleShot(0, self, lambda: self.reveal_track(lane, track))
+
+    def reveal_track(self, lane, track):
+        if (lane, track) not in self.timeline.rows:
+            return
+        top = self.timeline.row_top(self.timeline.rows.index((lane, track)))
+        scroll = self.timeline_scroll.verticalScrollBar()
+        height = self.timeline_scroll.viewport().height()
+        if top < scroll.value() + RULER_HEIGHT:
+            scroll.setValue(top - RULER_HEIGHT)
+        elif top + ROW_HEIGHT > scroll.value() + height:
+            scroll.setValue(top + ROW_HEIGHT - height)
 
     def add_media_layer(self, kind):
         path = self.selected_file()
@@ -1201,10 +1207,49 @@ class ProjectEditor(QWidget):
     def track_action(self, lane, number, setting):
         self.change(lambda data: toggle_track(data, lane, number, setting))
 
+    def update_link_control(self, selected):
+        data = self.document.data
+        button = self.link_button
+        if not self.timeline.selection:
+            linked = data.get('link_new_media', True)
+            title = '解除全工程音画联动，新增片段也独立' if linked else '关联工程内匹配的音画及新增片段'
+            button.setEnabled(True)
+        else:
+            linked = bool(selected and linked_partner(data, self.selected_id))
+            title = '解除当前片段的音画联动' if linked else '关联同源音画'
+            button.setEnabled(bool(selected and can_link(data, self.selected_id)))
+        button.setChecked(linked)
+        button.setToolTip(title)
+        button.setAccessibleName(title)
+
     def toggle_link(self, enabled):
-        item_id = self.selected_id
-        self.change(lambda data: set_linked(data, item_id, enabled))
-        self.link_button.setChecked(bool(linked_partner(self.document.data, item_id)))
+        if not self.timeline.selection:
+            self.change(lambda data: set_project_linking(data, enabled))
+        else:
+            item_id = self.selected_id
+            self.change(lambda data: set_linked(data, item_id, enabled))
+        self.update_link_control(self.selected())
+
+    def clip_menu(self, point):
+        if not self.document:
+            return
+        area = self.timeline.visible_window().adjusted(HEADER_WIDTH, RULER_HEIGHT, 0, 0)
+        if not area.contains(point):
+            return
+        hit = next((row for row in reversed(self.timeline.blocks) if row[3].contains(point)), None)
+        if not hit:
+            self.track_menu.popup(self.timeline.mapToGlobal(point))
+            return
+        self.select_item(hit[0]['id'])
+        menu = self.clip_actions
+        menu.clear()
+        if self.link_button.isEnabled():
+            menu.addAction(self.link_button.toolTip(), self.link_button.click)
+            menu.addSeparator()
+        if self.duplicate_button.isEnabled():
+            menu.addAction('复制片段', self.duplicate)
+        menu.addAction('删除片段', self.remove_button.click)
+        menu.popup(self.timeline.mapToGlobal(point))
 
     def open_source(self, item_id, stamp):
         self.flush_edits()

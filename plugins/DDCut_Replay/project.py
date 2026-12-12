@@ -155,7 +155,8 @@ def place_media(project, path, at, track=1, *, source_in=0, length=None, speed=1
             add_layer(project, 'audio', at, path)
             project['layers'][-1].update(track=min(track, 2), duration=item['duration'],
                                           speed=speed, volume=volume, **{'in': source_in})
-            pair_layers(item, project['layers'][-1])
+            if project.get('link_new_media', True):
+                pair_layers(item, project['layers'][-1])
     elif kind == 'image':
         width, height = info.get('video_width') or 1, info.get('video_height') or 1
         canvas = project['render']

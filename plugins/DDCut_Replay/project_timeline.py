@@ -16,7 +16,7 @@ from .subtitles import placed_cues
 from .timeline import timecode
 from .review_timeline import WHEEL_MODIFIERS, audio_waveform_path, timeline_wheel_modifier
 
-HEADER_WIDTH = 84
+HEADER_WIDTH = 108
 RULER_HEIGHT = 30
 ROW_HEIGHT = 54
 CUT_SNAP_DISTANCE = 8
@@ -31,6 +31,7 @@ TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800,
 
 class TrackIcons(ProjectToolButton):
     PATHS = {
+        'plus': PATHS['plus'],
         'lock': PATHS['lock'], 'unlock': PATHS['unlock'], 'eye': PATHS['eye'],
         'hidden': PATHS['eye'] + '<path d="M3 3l18 18"/>',
         'speaker': '<path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>',
@@ -53,6 +54,7 @@ class ProjectTimeline(QWidget):
     filesDropped = Signal(list)
     mediaDropped = Signal(list, float, str, int)
     trackRequested = Signal(str)
+    addTrackRequested = Signal()
     cutRequested = Signal(str, float)
     cutModeChanged = Signal(bool)
     trackAction = Signal(str, int, str)
@@ -62,7 +64,6 @@ class ProjectTimeline(QWidget):
         super().__init__()
         self.preferences = preferences if preferences is not None else {}
         self.project = None
-        self.show_caption_track = False
         self.length = 0
         self.scale = 1
         self.position = 0
@@ -122,7 +123,7 @@ class ProjectTimeline(QWidget):
         audio = sorted(project_track_numbers(self.project, 'audio'))
         next_visual = next_project_track(self.project, 'visual')
         next_audio = next_project_track(self.project, 'audio')
-        self.rows = ([('subtitle', 0)] if captions or self.show_caption_track else [])
+        self.rows = [('subtitle', 0)]
         if next_visual <= 999 and not self.project.get('free_tracks'):
             self.rows.append(('visual_new', next_visual))
         self.rows.extend(('visual', track) for track in visual)
@@ -175,12 +176,13 @@ class ProjectTimeline(QWidget):
     def controls(self):
         visible = self.visible_window()
         left, top = visible.left(), visible.top()
+        yield QRectF(left+HEADER_WIDTH-28, top+2, 26, 26), 'plus', '添加视频轨或音频轨', True, None
         if self.markers:
             yield QRectF(left+2, top+2, 26, 26), 'previous', '上一个标记', False, None
             yield QRectF(left+28, top+2, 26, 26), 'next', '下一个标记', False, None
         if self.has_heat:
             tip = '隐藏弹幕热度' if self.show_heat else '显示弹幕热度'
-            yield QRectF(left+55, top+2, 26, 26), 'heat', tip, self.show_heat, None
+            yield QRectF(left+54, top+2, 26, 26), 'heat', tip, self.show_heat, None
         for i in range(self.row_index(top + RULER_HEIGHT), self.row_index(visible.bottom()) + 1):
             lane, track = self.rows[i]
             y = self.row_top(i) + 25
@@ -192,7 +194,7 @@ class ProjectTimeline(QWidget):
                            ('hidden', 'eye', 'hidden', '隐藏轨道', '显示轨道'))
             for index, (action, off, on, enable, disable) in enumerate(actions):
                 active = bool(state.get(action))
-                yield (QRectF(left + 9 + index*31, y, 28, 26), on if active else off,
+                yield (QRectF(left + 13 + index*40, y, 34, 26), on if active else off,
                        disable if active else enable, active, (lane, track, action))
 
     def control_at(self, point):
@@ -288,10 +290,16 @@ class ProjectTimeline(QWidget):
         self.paint_headers(painter, lanes, left)
         self.paint_ruler(painter, visible, left)
         for rect, icon, _, active, _ in self.controls():
-            if self.control_hover == rect:
+            if icon == 'plus':
+                painter.setBrush(theme.qcolor(theme.mix(theme.CONTENT, theme.ACCENT,
+                                                       .28 if self.control_hover == rect else .14)))
+                painter.setPen(Qt.NoPen)
+                painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+            elif self.control_hover == rect:
                 painter.fillRect(rect, theme.qcolor(theme.CONTENT))
+            size = 20 if icon == 'plus' else 18
             TrackIcons.draw_icon(painter, icon, theme.qcolor(theme.ACCENT if active else theme.TEXT2),
-                                 rect.adjusted(5, 4, -5, -4))
+                                 QRectF(rect.center().x()-size/2, rect.center().y()-size/2, size, size))
         x = self.x(self.position)
         if left <= x <= visible.right():
             accent = theme.qcolor(theme.ACCENT)
@@ -314,14 +322,14 @@ class ProjectTimeline(QWidget):
             color = theme.ACCENT if kind.endswith('_new') else theme.TEXT1 if kind == 'main' else theme.TEXT2
             painter.setPen(theme.qcolor(color))
             label = names.get(kind) or ('音频 ' if kind == 'audio' else '视频 ') + str(track)
-            offset = 10
+            offset = 12
             height = ROW_HEIGHT
-            if kind in ('audio', 'visual'):
-                height = 26
-                icon = 'music' if kind == 'audio' else 'film'
+            if kind in ('audio', 'visual', 'subtitle'):
+                height = ROW_HEIGHT if kind == 'subtitle' else 26
+                icon = {'audio': 'music', 'visual': 'film', 'subtitle': 'captions'}[kind]
                 ProjectToolButton.draw_icon(painter, icon, theme.qcolor(color),
-                                            QRectF(lanes.left()+6, y+(height-14)/2, 14, 14))
-                offset = 24
+                                            QRectF(lanes.left()+12, y+(height-16)/2, 16, 16))
+                offset = 34
             painter.drawText(QRectF(lanes.left()+offset, y, HEADER_WIDTH-offset, height), Qt.AlignVCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
@@ -336,8 +344,7 @@ class ProjectTimeline(QWidget):
                          theme.qcolor(theme.CONTENT_HOVER if theme.is_light() else '#373c44'))
         painter.setPen(theme.qcolor(theme.TEXT2))
         if not self.markers:
-            painter.drawText(QRectF(visible.left() + 6, top, HEADER_WIDTH - 35, RULER_HEIGHT),
-                             Qt.AlignVCenter, '时间轴')
+            painter.drawText(QRectF(visible.left() + 12, top, 42, RULER_HEIGHT), Qt.AlignVCenter, '轨道')
         painter.save()
         painter.setClipRect(QRectF(left, top, visible.right() - left, RULER_HEIGHT))
         if self.heat_bars:
@@ -562,6 +569,8 @@ class ProjectTimeline(QWidget):
                 _, icon, _, _, track_action = control
                 if track_action:
                     self.trackAction.emit(*track_action)
+                elif icon == 'plus':
+                    self.addTrackRequested.emit()
                 elif icon == 'heat':
                     self.show_heat = not self.show_heat
                     self.refresh_annotations()
