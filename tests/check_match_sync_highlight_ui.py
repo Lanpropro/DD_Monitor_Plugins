@@ -89,12 +89,19 @@ def check(app, output):
             image = slider.grab()
             scale = image.devicePixelRatio()
             pixels = image.toImage()
-            assert pixels.pixelColor(round(x * scale), round(2 * scale)).red() > 210
-            pink = pixels.pixelColor(round(x * scale), round(5 * scale))
+            # Sample the physical pixel containing the logical point. Rounding
+            # can move a narrow triangle sample onto its neighbour's outline.
+            column = int(x * scale)
+            assert pixels.pixelColor(column, round(2 * scale)).red() > 210
+            pink = pixels.pixelColor(column, round(5 * scale))
             assert pink.red() > 210 and pink.blue() > 110 and pink.green() < 150
-            violet = pixels.pixelColor(round(x * scale), round(8 * scale))
+            violet = pixels.pixelColor(column, round(8 * scale))
             assert violet.blue() > 215 and 150 < violet.red() < 220
-            assert pixels.pixelColor(round(x * scale), round(10 * scale)).green() > 180
+            # Only y=10..11 is exposed under the clutch. At 125% the cyan
+            # fill shares a pixel with the outline, so check its hue as well.
+            cyan = pixels.pixelColor(column, int(10.5 * scale))
+            assert cyan.green() > 160 and cyan.green() - cyan.red() > 75
+            assert abs(cyan.green() - cyan.blue()) < 15
             # Settle the hovered clutch in place without a mouse move. Both
             # completed results must still share the original clutch lane.
             with patch.object(bar.preview, 'show_target') as show:
