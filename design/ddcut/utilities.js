@@ -109,7 +109,7 @@
         row('筛选关键词', `<input data-pref="keywords" aria-label="筛选关键词" placeholder="多个词用逗号分隔" value="${esc(prefs.keywords)}">`)),
       剪辑工程: () => launch('editor', '剪辑工程', '在工程检查器中调整画幅、帧率与导出编码。', 'scissors'),
       封面制作: () => launch('cover', '封面制作', '在封面制作中调整画幅、图层与导出格式。', 'image'),
-      独立窗口: () => group('窗口行为', toggle('solo', '启用独立窗口', '独立使用 DDCut，主窗口继续显示画面墙。') +
+      独立窗口: () => group('窗口行为', toggle('solo', '启用独立窗口', '在本页预览独立窗口布局，隐藏本体功能栏和关注列表。') +
         toggle('collapse', '打开插件时收起关注栏', '在主窗口中将关注列表收起为头像栏。', prefs.solo)),
       外观: () => group('插件背景', select('background', '背景材质', ['跟随本体','毛玻璃','纯色']) +
         (prefs.background === '毛玻璃' ? slider('glass', '毛玻璃不透明度', 20, 100, '%') : '')),

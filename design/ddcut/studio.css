@@ -4,8 +4,8 @@
   --bg:#191c21; --panel:#25292f; --raised:#333840; --line:#393e46;
   --text:#e9edf3; --muted:#9ba4b3; --accent:#22bbee;
   --subtle:#292e35; --tint:#20b7e51b; --danger:#ff798c; --good:#4ed5af;
-  --edge:clamp(20px,2.55vw,48px);
-  --nav:64px;
+  --edge:clamp(16px,2cqw,36px);
+  --nav:52px;
   font:14px/1.5 "Inter","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
   background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased;
 }
@@ -62,20 +62,21 @@ img {display:block;user-select:none}
 .text-link,.link-btn:hover,.text-link:hover {color:var(--accent)}
 .text-link:hover {filter:brightness(1.2)}
 .sep {width:1px;height:18px;background:var(--line);display:inline-block;margin:0 6px}
-#bar {display:flex;align-items:center;height:var(--nav);background:#22252b;border-bottom:1px solid #ffffff0d;padding:0 var(--edge);gap:clamp(15px,3vw,48px)}
+#bar {display:flex;align-items:center;height:var(--nav);background:#22252b;border-bottom:1px solid #ffffff0d;padding:0 var(--edge);gap:clamp(15px,3cqw,48px)}
 #brand {display:flex;align-items:center;gap:10px;letter-spacing:-.9px;font-size:22px;font-family:'Inter','Segoe UI',sans-serif}
 #brand b {font-weight:740}
 #brand b span {color:var(--accent)}
 .logomark {position:relative;display:block;width:31px;height:30px}
 .logomark i {position:absolute;top:4px;left:0;width:20px;height:22px;border:5px solid var(--accent);border-left-width:6px;border-radius:4px 11px 11px 4px;transform:skew(-13deg)}
 .logomark i+i {left:12px;border-color:#a2e8fa;clip-path:polygon(10% 0,100% 0,100% 100%,10% 100%,41% 53%)}
-#bar nav {display:flex;align-items:center;align-self:stretch;gap:clamp(4px,1vw,18px)}
+#bar nav {display:flex;align-items:center;align-self:stretch;gap:clamp(4px,1cqw,18px)}
 .nav-item {position:relative;padding:9px 12px;border-radius:7px;gap:8px;font-size:14px;color:#b3bbc7;font-weight:500}
 .nav-item.current {color:var(--accent);background:#13bcf014}
 .nav-tools {gap:6px}
 .nav-tools .nav-item {font-size:13px;padding:7px 9px}
 .nav-item.pending::before {content:"";position:absolute;width:7px;height:7px;border:2px solid #22252b;left:21px;top:5px;border-radius:50%;background:var(--accent)}
-#workspace,.page-root {height:calc(100dvh - var(--nav));overflow:auto}
+#workspace {flex:1;min-height:0}
+.page-root {height:100%;overflow:auto}
 .page-root {position:relative}
 body.glass #workspace {background:linear-gradient(var(--veil),var(--veil)),var(--backdrop) center/cover}
 body.glass .page-root {backdrop-filter:blur(30px)}
@@ -118,7 +119,7 @@ body.glass .page-root {backdrop-filter:blur(30px)}
 .dd-chip {display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding:5px 10px;border-radius:6px}
 .dd-over .icon-btn:hover {background:#0b1326bc}
 .dd-player-bottom {position:absolute;bottom:14px;left:22px;right:22px;color:white}
-.dd-player-bottom h2 {font-size:clamp(18px,1.65vw,28px);text-shadow:0 2px 8px #0003;max-width:97%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dd-player-bottom h2 {font-size:clamp(18px,1.65cqw,28px);text-shadow:0 2px 8px #0003;max-width:97%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .dd-byline {margin:6px 0 12px;display:flex;align-items:center;color:#e4e6f1;gap:9px;font-size:13px}
 .dd-byline img {width:26px;height:26px;border-radius:50%;object-fit:cover;border:1px solid #fff7}
 .dd-byline i {width:3px;height:3px;background:#fffb;border-radius:50%}
@@ -215,8 +216,8 @@ body.glass .page-root {backdrop-filter:blur(30px)}
 .dd-sc span:first-child {background:#1f6ca6d9}
 @keyframes sc-fade {0%,100%{opacity:0}8%,88%{opacity:1}}
 @keyframes comment-flow {to{left:-240px}}
-@media(min-width:1720px) {.dd-shell {padding-top:32px}.dd-dashboard {gap:24px}.dd-card {padding:22px 26px}.dd-right {gap:22px}.dd-grid {gap:26px 22px}}
-@media(max-width:1250px) {
+@container(min-width:1720px) {.dd-shell {padding-top:32px}.dd-dashboard {gap:24px}.dd-card {padding:22px 26px}.dd-right {gap:22px}.dd-grid {gap:26px 22px}}
+@container(max-width:1250px) {
   #bar {gap:18px} #bar nav {gap:3px} .nav-item {padding:8px 10px}
   .dd-dashboard {grid-template-columns:minmax(0,1.8fr) minmax(320px,1fr);gap:15px}
   .dd-dashboard.right {grid-template-columns:minmax(320px,1fr) minmax(0,1.8fr)}
@@ -225,7 +226,7 @@ body.glass .page-root {backdrop-filter:blur(30px)}
   .dd-grid.recent .dd-tile:nth-child(n+5) {display:none}
   .dd-tile-sub {font-size:12px}
 }
-@media(max-width:1060px) {
+@container(max-width:1060px) {
   .nav-tools .nav-item span {display:none} #bar {gap:12px} .nav-item {font-size:13px;gap:6px}
   .dd-shell {padding-top:17px}.dd-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
   .dd-grid.recent .dd-tile:nth-child(n+4) {display:none}
@@ -237,27 +238,29 @@ body.glass .page-root {backdrop-filter:blur(30px)}
   .dd-right {gap:10px}.dd-top {margin-bottom:15px}.dd-top h1 {font-size:21px}
   .dd-dashboard.hidden-quick .dd-right {grid-template-columns:1fr 1fr}
 }
-@media(max-width:900px) {
-  :root{--nav:55px;--edge:14px} #bar {gap:8px} #brand {font-size:19px}
+@container(max-width:900px) {
+  #bar,#workspace {--edge:14px}
+  #bar {gap:8px} #brand {font-size:19px}
   #bar nav .nav-item {padding:8px}.nav-tools {gap:0}.nav-tools .sep {margin:0 3px}
   .nav-tools .nav-item {padding:7px}.dd-dashboard {gap:10px}.dd-quick {font-size:13px}
   .dd-clock {font-size:10px}.dd-quick-grid {min-height:92px}.dd-rec-clock {font-size:12px}
   .dd-card {padding:10px 13px}.dd-feature {min-height:355px}.dd-top .btn {font-size:13px}
   #bar nav .nav-item svg {display:none}.dd-tile-title {font-size:13px}
 }
-@media(min-width:1061px) and (max-height:820px) {
-  :root {--nav:56px}
+@media(max-height:820px) {
+ @container(min-width:1061px) {
   .dd-shell {padding-block:15px}
   .dd-top {margin-bottom:13px}
   .dd-top h1 {font-size:21px}
   .dd-recent {margin-block:12px 8px}
-  .dd-feature {min-height:345px;max-height:calc(100dvh - 255px - 10vw)}
+  .dd-feature {min-height:345px;max-height:calc(100dvh - 272px - 10cqw)}
   .dd-card {padding:10px 15px}
   .dd-rec img {width:35px;height:35px}
   .dd-right {gap:12px}
   .dd-quick-grid {min-height:90px;gap:7px}
   .dd-quick {padding-block:5px}
   .dd-tile {gap:7px}
+ }
 }
 @media(max-width:759px) {
   body {overflow-x:auto}

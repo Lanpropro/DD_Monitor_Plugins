@@ -66,6 +66,7 @@
     const on = (el, evt, fun, opts = {}) => el.addEventListener(evt, fun, { ...opts, signal: abort.signal });
     let compact = root.clientWidth < 975;
     let left = !compact, right = true;
+    let wideSides = {left:true,right:true};
     let filter = media.live ? 1 : 0, section = 0, search = '', kind = '', chatSearch = '', chatType = 'all';
     let d, video, playing = false, rate = 1, volume = 50, mute = false;
     let frameId, lastTick = 0, lastMessage = -1, stopAt = null, repeat;
@@ -104,6 +105,8 @@
             ${btn('play','play','播放 / 暂停 · '+esc(settings.keys.play),'rv-play')}
             <button class="icon-btn rv-step" data-rv="next" title="前进 5 秒，长按连续前进">+5</button>
             <div class="rv-rate"><input type="range" aria-label="播放速度" min="0" max="4" step="1" value="1"><div>${rates.map((r,i) => `<button data-rv="rate:${i}" style="left:${i*25}%" class="${r===1?'rv-current':''}">${r}×</button>`).join('')}</div></div>
+          </div>
+          <div class="rv-edits">
             <i class="rv-sep"></i>${btn('mark','bookmark-plus','添加标记 · '+esc(settings.keys.mark))}${btn('in','arrow-right-to-line','设为入点 · '+esc(settings.keys.in))}${btn('out','arrow-left-to-line','设为出点 · '+esc(settings.keys.out))}${btn('clear','trash-2','清除所选标记或当前区间')}${btn('erase','eraser','清除所有标记和当前区间')}
           </div>
           <span class="spacer"></span>
@@ -115,6 +118,7 @@
     </div>`;
 
     function layout() {
+      if(!compact)wideSides={left,right};
       $('.rv').classList.toggle('rv-left-hidden', !left);
       $('.rv').classList.toggle('rv-right-hidden', !right);
       $('.rv-screen [data-rv="left"]').hidden = left;
@@ -123,9 +127,13 @@
       const screen = $('.rv-screen').getBoundingClientRect();
       const playButton = $('.rv-play');
       const center = screen.left + screen.width / 2 - bar.left - playButton.offsetLeft - playButton.offsetWidth / 2;
-      const min = $('.rv-clock').offsetWidth + 5;
-      const max = bar.width - $('.rv-zoom').offsetWidth - $('.rv-jog').offsetWidth - 5;
-      $('.rv-jog').style.left = clamp(center, min, max) + 'px';
+      const jog=$('.rv-jog'), edits=$('.rv-edits');
+      const editStart=center+jog.offsetWidth+2;
+      const room=bar.width-$('.rv-zoom').offsetWidth;
+      const stack=center<$('.rv-clock').offsetWidth+5 || editStart+edits.offsetWidth+20>room;
+      $('.rv-transport').classList.toggle('rv-stacked',stack);
+      jog.style.left=center+'px';
+      edits.style.left=stack?'':editStart+'px';
       const stage = $('.rv-stage'), overlay = $('.rv-comments');
       if (overlay) {
         const source = $('.rv-stage img, .rv-stage video');
@@ -730,13 +738,14 @@
     loadMedia(media,media.id===state.active ? state.time || 0 : 0);
     const observer = new ResizeObserver(() => {
       if ((root.clientWidth < 975) !== compact) {
-        compact = !compact;
-        left = !compact;
-        right = true;
+        compact = root.clientWidth < 975;
+        left = wideSides.left && !(compact && wideSides.right);
+        right = wideSides.right;
       }
       layout(); drawTracks();
     });
     observer.observe($('.rv-screen'));
+    observer.observe(root);
     observer.observe(canvas);
     return () => {
       abort.abort();

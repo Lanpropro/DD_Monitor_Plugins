@@ -5,8 +5,8 @@
   grid-template-rows: minmax(0, 1fr) clamp(232px, 32vh, 356px);
   gap: 8px;
   min-height: 580px;
-  --ed-left: clamp(226px, 19vw, 308px);
-  --ed-right: clamp(270px, 22vw, 356px);
+  --ed-left: clamp(226px, 19cqw, 308px);
+  --ed-right: clamp(270px, 22cqw, 356px);
   --ed-row: 45px;
   --ed-label: 78px;
   --ed-stage: #101216;
@@ -196,7 +196,7 @@
   .ed { --ed-row: 38px; }
   .ed .ed-head { height: 38px; }
 }
-@media (max-width: 1060px) {
+@container (max-width: 1060px) {
   .ed { --ed-left: 210px; --ed-right: 246px; }
   .ed .ed-playgroup { width: 364px; }
   .ed .ed-volume-value, .ed .ed-rate button { display: none; }
@@ -205,7 +205,7 @@
   .ed .ed-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .ed .ed-text-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
-@media (max-width: 870px) {
+@container (max-width: 870px) {
   .ed { --ed-left: 185px; --ed-right: 234px; }
   .ed .ed-bar { gap: 3px; padding: 0 5px; }
   .ed .ed-zone { gap: 1px; }
@@ -215,4 +215,9 @@
   .ed .ed-head { padding: 0 6px; }
   .ed .ed-foot { padding: 6px; gap: 3px; }
   .ed .ed-foot button { font-size: 12px; }
+}
+@container (max-width: 760px) {
+  .ed .ed-bar .icon-btn { width: 25px; }
+  .ed .ed-bar .ed-zoom { min-width: 32px; }
+  .ed .ed-compact-bar .ed-rate, .ed .ed-compact-bar .ed-rate input { width: 48px; }
 }

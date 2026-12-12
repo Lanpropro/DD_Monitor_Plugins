@@ -1,6 +1,6 @@
 .rv {
-  --rv-left: clamp(232px,19vw,310px);
-  --rv-right: clamp(278px,22vw,354px);
+  --rv-left: clamp(232px,19cqw,310px);
+  --rv-right: clamp(278px,22cqw,354px);
   --rv-tint: color-mix(in srgb,var(--accent) 13%,transparent);
   height: 100%; min-height: 0; display: grid;
   grid-template-rows: minmax(0, 1fr) clamp(204px,28vh,305px);
@@ -92,7 +92,12 @@
 .rv-transport { height: 45px; display: flex; align-items: center; position: relative; gap: 7px; }
 .rv .rv-clock { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .rv .rv-clock b { color: var(--text); font-weight: 500; }
-.rv .rv-jog { position: absolute; display: flex; gap: 2px; align-items: center; }
+.rv .rv-jog, .rv .rv-edits { position: absolute; display: flex; gap: 2px; align-items: center; }
+.rv .rv-stacked { flex: 0 0 71px; align-items: end; padding-bottom: 4px; }
+.rv .rv-stacked .rv-jog { top: 0; }
+.rv .rv-stacked .rv-clock { line-height: 28px; }
+.rv .rv-stacked .rv-edits { left: 50%; transform: translateX(-50%); }
+.rv .rv-stacked .rv-edits .rv-sep { visibility: hidden; }
 .rv .rv-jog .rv-play { width: 32px; height: 32px; color: var(--text); }
 .rv .rv-jog .rv-step { font-variant-numeric: tabular-nums; width: 30px; font-size: 12px; font-weight: 600; touch-action: none; }
 .rv .rv-jog button { user-select: none; }
@@ -127,10 +132,10 @@
 .rv-row-filter { display: grid; grid-template-columns: minmax(118px, 1fr) minmax(82px,37%); gap: 6px; align-items: center; }
 .rv-row-filter .rv-switch button { font-size: 12px; padding-inline: 0; }
 .rv .rv-row-filter select[name=material-kind] { padding-left: 6px; font-size: 12px; }
-@media (max-width:1230px) {
+@container (max-width:1230px) {
   .rv-row-filter { grid-template-columns: 1fr; }
 }
-@media (max-width:1100px) {
+@container (max-width:1100px) {
   .rv { --rv-left: 205px; --rv-right: 252px; }
   .rv :is(.rv-list,.rv-insp) { padding: 8px; }
   .rv .rv-vol, .rv .rv-transport .rv-volume-pct, .rv .rv-screen .rv-head small { display: none; }
@@ -139,7 +144,7 @@
   .rv .rv-rate { width: 105px; }
   .rv .rv-jog .icon-btn { width: 25px; }
 }
-@media (max-width:920px) {
+@container (max-width:920px) {
   .rv .rv-clock span { display: none; }
   .rv .rv-transport { gap: 3px; }
   .rv .rv-jog { gap: 0; }

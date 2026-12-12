@@ -21,15 +21,18 @@ async function test() {
     await page.goto(base);
     const click=selector=>page.locator(selector).first().click();
     const visible=selector=>page.locator(selector).first().waitFor({state:'visible'});
-    async function capture(name) {
+    const follow='#follow [data-host=toggle]';
+    async function capture(name,suffix='') {
       await page.waitForTimeout(145);
       const stats = await page.evaluate(()=>{
         const root = document.querySelector('.page-root');
-        return [root?.scrollWidth,root?.clientWidth,root?.scrollHeight,root?.clientHeight];
+        const bar=document.querySelector('#bar');
+        return [root.scrollWidth,root.clientWidth,root.scrollHeight,root.clientHeight,bar.scrollWidth,bar.clientWidth];
       });
-      console.log(name,...stats);
-      await page.screenshot({path:mode+'-'+name+'.png'});
+      console.log(name+suffix,...stats);
+      await page.screenshot({path:mode+'-'+name+suffix+'.png'});
       assert.ok(stats[0] <= stats[1]+1, name+' wider than viewport');
+      assert.ok(stats[4] <= stats[5]+1, name+' navigation overflow');
       if(name==='review'||name==='editor') {
         const [screen,button]=name==='review'?['.rv-stage','.rv-play']:['.ed-view','.ed-play'];
         const center=async selector=>page.locator(selector).evaluate(n=>{
@@ -42,7 +45,37 @@ async function test() {
     try {
       await visible('.dd-feature');
       await capture('home');
-      if(mode==='home') return;
+      assert.equal(await page.getAttribute(follow,'aria-expanded'),'false');
+      assert.equal(await page.locator('#host-rail [data-host=home]').isVisible(),true);
+      if(mode==='home'||mode==='desktop'||mode==='portable') {
+        const width=()=>page.locator('#plugin-frame').evaluate(el=>el.clientWidth);
+        const initial=await width();
+        await click(follow);
+        assert.equal(initial-await width(),188);
+        await capture('home','-expanded');
+        const search=page.locator('#follow input');
+        await search.fill('月光');
+        assert.equal(await page.locator('#follow .host-room').count(),1);
+        await search.clear();
+        await click('#follow [data-host=live]');
+        assert.equal(await page.locator('.host-status.live').count(),2);
+        await click('#follow [data-host=all]');
+        await click('[data-group="0"]');
+        await click('#follow [data-room="3"]');
+        await click('#prompt [data-yes]');
+        await visible('.rv-tracks');
+        assert.equal(await page.evaluate(()=>DD.state.active),3);
+        await click(follow);
+        await click('#host-rail [data-host=home]');
+      }
+      if(mode==='narrow') {
+        await click('#host-rail [data-host=search]');
+        assert.equal(await page.locator('#follow input').evaluate(n=>n===document.activeElement),true);
+        await capture('home','-overlay');
+        await page.keyboard.press('Escape');
+        assert.equal(await page.getAttribute(follow,'aria-expanded'),'false');
+      }
+      if(mode==='home') {assert.deepEqual(errors,[]);return;}
       if(mode==='flow') {
         await click('[data-act=play]');
         await page.waitForTimeout(240);
@@ -75,6 +108,10 @@ async function test() {
         await click('[data-asset="1"]');
         await click('[data-sticker="0"]');
         assert.equal(await clipCount(),before+1);
+        await click(follow);
+        await capture('editor','-sticker');
+        await click(follow);
+        assert.equal(await page.locator('.ed-clip.chosen').count(),1);
         const sticker=page.locator('.ed-canvas [data-type=sticker]');
         await sticker.waitFor();
         const tile=await page.locator('[data-lane=v2] .ed-clip').boundingBox();
@@ -129,7 +166,7 @@ async function test() {
         await visible('dialog .dd-watch');
         await page.keyboard.press('Escape');
         await click('#bar [data-page=library]');
-        await page.locator('input[type=search]').fill('月光');
+        await page.locator('#workspace input[type=search]').fill('月光');
         assert.equal(await page.locator('.dd-tile').count(),1);
         await click('[data-act=multi]');
         await click('.dd-tile-thumb');
@@ -160,6 +197,33 @@ async function test() {
           await click(name==='projects' ? '.dd-short [data-page=projects]' : '#bar [data-page='+name+']');
           await visible('[data-view='+name+']');
           if (name!=='home') await capture(name);
+          if(mode==='desktop'||mode==='compact'||mode==='portable') {
+            const original=await page.locator('.page-root').elementHandle();
+            await click(follow);
+            await capture(name,'-expanded');
+            assert.equal(await original.evaluate(el=>el.isConnected),true);
+            await click(follow);
+          }
+        }
+        await click('#bar [data-page=settings]');
+        await click('[data-tab=独立窗口]');
+        await click('[data-pref=collapse]');
+        assert.equal(await page.getAttribute(follow,'aria-expanded'),'true');
+        await click('[data-pref=solo]');
+        assert.equal(await page.locator('#host').isVisible(),false);
+        await click('[data-pref=solo]');
+        await click('[data-pref=collapse]');
+        assert.equal(await page.getAttribute(follow,'aria-expanded'),'false');
+        if(mode==='desktop'||mode==='portable') {
+          const expanded=new URL(base);
+          expanded.searchParams.set('follow','expanded');
+          await page.goto(expanded.href);
+          await visible('.dd-feature');
+          assert.equal(await page.getAttribute(follow,'aria-expanded'),'true');
+          await page.setViewportSize({width:2048,height:1152});
+          await capture('home','-wide');
+          await click(follow);
+          await capture('home','-wide-compact');
         }
       }
     } finally {

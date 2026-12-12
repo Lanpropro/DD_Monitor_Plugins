@@ -57,6 +57,7 @@
 
   function save() {
     updateBackdrop();
+    DD.host.sync();
     const allDemo = id => id > 0 && id <= records.length;
     const projects = state.projects.filter(p => allDemo(p.mediaId) &&
       !p.edit?.media?.some(id=>!allDemo(id)) &&
@@ -112,7 +113,7 @@
       (current===key?' aria-current="page"':'')+' title="'+title+'" aria-label="'+title+'">'+icon(glyph,18)+
       (compact?'':'<span>'+title+'</span>')+'</button>';
     $('#bar').innerHTML = '<button id="brand" data-page="home" aria-label="DDCut 总览">'+
-      '<span class="logomark"><i></i><i></i></span><b>DD<span>Cut</span></b></button>'+
+      '<span class="logomark"><i></i><i></i></span><b>DD<span>Cut</span></b><strong>录制与切片</strong></button>'+
       '<nav>'+defaultPages.map(item=>link(item)).join('')+'</nav><div class="spacer"></div>'+
       '<div class="row nav-tools">'+link(['inputs','radio-tower','外部输入'])+
       link(['tasks','list-checks','后台任务'])+'<i class="sep"></i>'+link(['settings','settings','插件设置'],true)+'</div>';
@@ -245,6 +246,7 @@
         id:i+1,title,author,duration,kind,date,src:i?images[i]:(window.radioImage || 'assets/radio.png'),
         avatar:images[i],live:i===2||i===7, size:Math.floor(duration*1189783)
       }));
+      DD.host.mount();
       render();
     };
     atlas.onerror=()=>{ workspace.textContent='素材加载失败，请重新打开本地预览。'; };

@@ -66,7 +66,9 @@
     const el=key=>$(`[data-ed="${key}"]`);
     const shortcut=key=>state.settings?.keys?.[`project_${key}`] ?? defaultKeys[key];
     const keyTool=(key,name,title)=>tool(key,name,`${title}${shortcut(key)?' · '+shortcut(key):''}`);
-    root.innerHTML=`<section class="ed ${root.clientWidth<890?'no-left':''}">
+    let compact = root.clientWidth < 975;
+    let wideSides = {left:true, right:true};
+    root.innerHTML=`<section class="ed ${compact?'no-left':''}">
       <div class="ed-top">
         <aside class="panel ed-side ed-left">
           <div class="row ed-head"><h3>工程素材</h3><span class="spacer"></span>
@@ -534,8 +536,14 @@
       for(const b of root.querySelectorAll('[data-rate]'))b.classList.toggle('active',Number(b.dataset.rate)===Number(index));
       draw();
     }
+    function toggleSide(side) {
+      const hidden=page.classList.toggle('no-'+side);
+      if(!compact)wideSides[side]=!hidden;
+      else if(!hidden)page.classList.add(side==='left'?'no-right':'no-left');
+      alignPlayback();
+    }
     const actions={
-      left:()=>page.classList.toggle('no-left'),right:()=>page.classList.toggle('no-right'),
+      left:()=>toggleSide('left'),right:()=>toggleSide('right'),
       projects:()=>go('projects'),import:importMedia,append:()=>append(assetId),
       fullscreen:()=>document.fullscreenElement?document.exitFullscreen():$('.ed-view').requestFullscreen?.().catch(()=>toast('当前窗口无法进入全屏')),
       play:()=>play(!playing),mute:()=>{muted=!muted;sound();},back:()=>seek(time-5),forward:()=>seek(time+5),
@@ -754,7 +762,17 @@
       $('.ed-playgroup').style.left=center+'px';
       $('.ed-bar').classList.toggle('ed-compact-bar',Math.min(center,bar.width-center)<345);
     }
-    const observer=new ResizeObserver(()=>{timeline();alignPlayback();});
+    const observer=new ResizeObserver(()=>{
+      const narrow=root.clientWidth<975;
+      if(narrow!==compact) {
+        compact=narrow;
+        page.classList.toggle('no-left',!wideSides.left||compact&&wideSides.right);
+        page.classList.toggle('no-right',!wideSides.right);
+      }
+      timeline();
+      alignPlayback();
+    });
+    observer.observe(root);
     observer.observe(scroll);
     observer.observe($('.ed-view'));
     refresh();

@@ -7,17 +7,25 @@
   <link rel="icon" href="data:,">
   <title>DDCut · 录制与切片</title>
   <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="host.css">
   <link rel="stylesheet" href="review.css">
   <link rel="stylesheet" href="editor.css">
   <link rel="stylesheet" href="utilities.css">
 </head>
 <body>
-  <header id="bar"></header>
-  <main id="workspace"></main>
+  <div id="window-title"></div>
+  <div id="desktop">
+    <aside id="host" aria-label="DD监控室CE"></aside>
+    <div id="plugin-frame">
+      <header id="bar"></header>
+      <main id="workspace"></main>
+    </div>
+  </div>
   <dialog id="prompt"></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
   <script src="assets/lucide.min.js"></script>
   <script src="studio.js"></script>
+  <script src="host.js"></script>
   <script src="library.js"></script>
   <script src="utilities.js"></script>
   <script src="review.js"></script>
