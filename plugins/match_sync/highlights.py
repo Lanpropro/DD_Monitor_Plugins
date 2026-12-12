@@ -97,7 +97,7 @@ class HighlightDetector:
         self.sources = {}
         self.tick = self.cluster_start = float('-inf')
         self.main = None
-        self.last_clutch = None
+        self.last_clutches = {}
         self.last_kill = self.last_signal = None
         self.samples = self.messages = 0
 
@@ -118,7 +118,7 @@ class HighlightDetector:
         primary = viewer.alignment.reference
         if primary != self.main:
             self.main = primary
-            self.last_clutch = None
+            self.last_clutches.clear()
             self.sources.clear()
             self.cluster_start = float('-inf')
             self.last_kill = self.last_signal = None
@@ -160,8 +160,10 @@ class HighlightDetector:
         # starts at the first 1vN. Keep that position if playback delay drifts.
         key = id(history), event.start
         stamp = confirmed - (event.pts - event.start)
-        if self.last_clutch and self.last_clutch[0] == key:
-            previous = self.last_clutch[1]
+        # 1vN and its 1v1 can both receive the same round result.
+        last = self.last_clutches.get(event.opponents)
+        if last and last[0] == key:
+            previous = last[1]
             if previous not in self.markers:
                 return
             self.markers.remove(previous)
@@ -169,7 +171,7 @@ class HighlightDetector:
         if stamp < cutoff:
             return
         marker = Highlight(stamp, 'clutch', 0, 1, 0, 0, opponents=event.opponents, outcome=event.outcome)
-        self.last_clutch = key, marker
+        self.last_clutches[event.opponents] = key, marker
         insort(self.markers, marker, key=lambda m: m.stamp)
 
     def _kill(self, stamp):

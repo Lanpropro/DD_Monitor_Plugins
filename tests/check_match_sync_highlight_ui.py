@@ -117,7 +117,38 @@ def check(app, output):
             if output:
                 output.mkdir(parents=True, exist_ok=True)
                 assert picture.status_label.grab().save(str(output / f'highlights-{width}.png'))
-            timeline.highlights.markers[clutch_index] = clutch
+            # The original clutch and the 1v1 can map to the same pixel.
+            # Moving their artwork apart must not change either seek target.
+            duel = replace(lost, stamp=150.01, opponents=1)
+            left = replace(duel, stamp=125, outcome='left')
+            right = replace(duel, stamp=175, outcome='right')
+            timeline.highlights.markers[:] = [left, lost, multiple, match, reaction, duel, right]
+            bar.refresh(force=True)
+            pair = {marker: px for px, marker in slider.marker_points()}
+            assert pair[duel] - pair[lost] >= 8 and pair[multiple] == x
+            assert slider.marker_at(kill_pos) == multiple and slider.marker_at(bottom) == reaction
+            with patch.object(bar.preview, 'show_target') as show:
+                for marker, title in ((left, '1v1 · 左方获胜'), (right, '1v1 · 右方获胜'),
+                                      (lost, '1v3 · 失败'), (duel, '1v1 · 失败')):
+                    pos = QPoint(pair[marker], 8)
+                    move(pos)
+                    assert bar.hover_marker == marker and title in tooltip.call_args.args[1]
+                    assert show.call_args.args[0] == marker.stamp
+                    QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
+                    viewer.seek_replay.assert_called_once_with(marker.stamp - 8)
+                    viewer.seek_replay.reset_mock()
+                move(QPoint(4, 3))
+            pixels = slider.grab().toImage()
+            for marker, dx in ((left, -2), (right, 2)):
+                winner = pixels.pixelColor(round((pair[marker] + dx) * scale), round(8 * scale))
+                assert winner.green() > winner.red()
+            if output:
+                assert picture.status_label.grab().save(str(output / f'duels-{width}.png'))
+            timeline.highlights.markers[:] = [replace(lost, stamp=199.98), replace(duel, stamp=199.99)]
+            bar.refresh(force=True)
+            first, second = slider.marker_points()
+            assert first[0] + 8 <= second[0] <= slider.width() - 5
+            timeline.highlights.markers[:] = markers
             bar.refresh(force=True)
 
         with patch.object(bar.preview, 'show_target') as preview, patch.object(bar.preview, 'dismiss') as dismiss:
@@ -179,7 +210,7 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                clutch_results=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, duels=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():

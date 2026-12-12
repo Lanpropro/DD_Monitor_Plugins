@@ -80,18 +80,18 @@ def main():
     assert [e.pts for e in feed.events][-2:] == [5.6, 8.9]
     assert all(e.kind == 'kill' for e in feed.events)
 
-    # Only a confirmed change into 1vN starts a clutch. 1v2 -> 1v1,
-    # temporary card loss and resuming an existing duel cannot start one.
+    # Keep both beginnings. A cut away and back cannot repeat the duel.
     feed = KillFeed()
     for i, state in enumerate([(99, 0), (97, 0), (99, 0), (97, 1), (97, 1),
                                (33, 2), (33, 2), None, (33, 2), (None, 2)]):
         feed.observe(i * .125, HudState(*state) if state else None)
     assert list(feed.events) == [GameEvent(.375, 'kill'), GameEvent(.625, 'kill'),
-                                 GameEvent(.75, 'clutch', 2, .375)]
+                                 GameEvent(.75, 'clutch', 2, .375),
+                                 GameEvent(.75, 'clutch', 1, .625)]
     feed.observe(4, HudState(99, 0))
     feed.observe(4.25, HudState(33, 2))
     feed.observe(4.5, HudState(33, 2))
-    assert feed.events[-1].kind == 'kill'
+    assert feed.events[-1] == GameEvent(4.5, 'clutch', 1, 4.25)
     # No clutch on round end, missing feed or a long gap.
     feed = KillFeed()
     for i, state in enumerate([(99, 0), (96, 2), (96, 2), None, (99, 0)] + [(35, 0)] * 14):
@@ -99,7 +99,7 @@ def main():
     feed.observe(5, HudState(35, 1))
     assert not any(e.kind == 'clutch' for e in feed.events)
 
-    # 09: a single reply in a brief 1v4 still leaves three opponents.
+    # A single reply in a brief 1v4 still leaves three opponents.
     def run_round(states):
         test = KillFeed()
         for i, (mask, rows) in enumerate(states):
@@ -108,6 +108,33 @@ def main():
 
     def clutches(test):
         return [e for e in test.events if e.kind == 'clutch']
+
+    # Direct 2v2 -> 1v1 has no lone-player perspective. Attribute the
+    # winner to the displayed team, even for a duel lasting under five seconds.
+    for color, result in [(0, 'right'), (1, 'left')]:
+        direct = run_round([(99, 0), (33, 2), (33, 2), (None, 2), (None, 3)])
+        assert clutches(direct) == [GameEvent(.5, 'clutch', 1, .25)]
+        direct.observe(1.25, HudState(winner=color))
+        direct.observe(1.5, HudState(winner=color))
+        assert clutches(direct)[1:] == [GameEvent(1.5, 'clutch', 1, .25, result)]
+
+    # Joining mid-duel needs two identical rosters. Never backdate before
+    # the first visible pair or add a second marker after the camera returns.
+    joined = run_round([(33, 0), (33, 0), (33, 0)])
+    joined.observe(.75, None)
+    joined.observe(1, HudState(33, 0, 1))
+    joined.observe(1.25, HudState(33, 0, 1))
+    assert clutches(joined) == [GameEvent(.25, 'clutch', 1, 0.)]
+    assert not clutches(run_round([(99, 0), (33, 1), (99, 0)]))
+    assert not clutches(run_round([(33, 0), (34, 0), (None, 1)]))
+
+    # A later duel still gets its own point when 1v2 was already marked.
+    late = run_round([(99, 0)] + [(35, 1)] * 22 + [(33, 1)] * 3)
+    assert clutches(late) == [GameEvent(5.25, 'clutch', 2, .25),
+                              GameEvent(6, 'clutch', 1, 5.75)]
+    late.observe(6.5, HudState(winner=0))
+    late.observe(6.75, HudState(winner=0))
+    assert [(e.start, e.outcome) for e in clutches(late)[2:]] == [(.25, 'won'), (5.75, 'won')]
 
     start = [(483, 0), (481, 1), (481, 1)]
     short = run_round(start + [(225, 2)] * 4 + [(224, 3)] * 18)
@@ -145,10 +172,11 @@ def main():
     # Even eliminating the other team would not guarantee a win.
     duel = run_round([(99, 0), (35, 1), (35, 1), (33, 2), (33, 2),
                       (None, 2), (None, 3)])
-    assert clutches(duel) == [GameEvent(1, 'clutch', 2, .25)]
+    assert clutches(duel) == [GameEvent(1, 'clutch', 2, .25), GameEvent(1, 'clutch', 1, .75)]
     duel.observe(1.75, HudState(winner=1))
     duel.observe(2, HudState(winner=1))
-    assert clutches(duel)[-1].outcome == 'lost'
+    assert clutches(duel)[2:] == [GameEvent(2, 'clutch', 2, .25, 'lost'),
+                                  GameEvent(2, 'clutch', 1, .75, 'lost')]
     # A mirrored scoreboard reverses the side of the same winning colour.
     mirrored = KillFeed()
     for i, (mask, rows) in enumerate(start):
@@ -171,7 +199,9 @@ def main():
     # A delayed decision is due by confirmation time. Backdate only the
     # marker and update its result in place even when viewer delay changes.
     frames.kills.events.extend([GameEvent(2., 'kill'), GameEvent(6., 'kill'),
-                                GameEvent(11., 'clutch', 3, 6.), GameEvent(19., 'clutch', 3, 6., 'lost')])
+                                GameEvent(11., 'clutch', 3, 6.), GameEvent(13., 'clutch', 1, 12.75),
+                                GameEvent(19., 'clutch', 3, 6., 'lost'),
+                                GameEvent(19., 'clutch', 1, 12.75, 'lost')])
     assert frames.take_events(history, 105) == []
     history.pcm_at = lambda stamp, frames: bytes(frames * 4)
     decoder = SimpleNamespace(history=history, preview_frames=frames)
@@ -184,15 +214,18 @@ def main():
     detector.update(viewer, 205, 110.25, {'A': 1})
     assert [(m.stamp, m.kind, m.opponents) for m in detector.markers] == [
         (199.75, 'kill', 0), (199.75, 'clutch', 3)]
+    detector.update(viewer, 207, 112.25, {'A': 1})
+    assert [(m.stamp, m.opponents) for m in detector.markers if m.kind == 'clutch'] == [
+        (199.75, 3), (206.5, 1)]
     detector.update(viewer, 214, 118.25, {'A': 1})
     assert [(m.stamp, m.kind, m.outcome) for m in detector.markers] == [
-        (199.75, 'kill', ''), (199.75, 'clutch', 'lost')]
+        (199.75, 'kill', ''), (199.75, 'clutch', 'lost'), (206.5, 'clutch', 'lost')]
     assert frames.take_events(history, 119.25) == []
     # Results from another media history must not overwrite an older round.
     detector._clutch(GameEvent(11, 'clutch', 3, 6.), object(), 220, 160)
-    assert [m.outcome for m in detector.markers if m.kind == 'clutch'] == ['lost', '']
+    assert [m.outcome for m in detector.markers if m.kind == 'clutch'] == ['lost', 'lost', '']
     detector._clutch(GameEvent(91, 'clutch', 3, 1., 'won'), history, 221, 161)
-    assert len(detector.markers) == 3
+    assert len(detector.markers) == 4
     frames.select(None)
     assert not frames.take_events(history, 120)
 

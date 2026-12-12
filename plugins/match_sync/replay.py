@@ -173,9 +173,22 @@ class TimelineSlider(QSlider):
     markers = ()
 
     def marker_points(self):
+        points = []
+        clutch = None
         for value, marker in self.markers:
             x = QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), value, max(1, self.width() - 1))
-            yield max(4, min(self.width() - 5, x)), marker
+            x = max(4, min(self.width() - 5, x))
+            if marker.kind == 'clutch':
+                # Separate a 1vN and its duel in the same lane, keeping both
+                # hit targets on screen even at the live edge.
+                if marker.opponents == 1 and clutch is not None:
+                    start, previous = points[clutch]
+                    if x - start < 9 and self.width() >= 18:
+                        x = min(self.width() - 5, start + 9)
+                        points[clutch] = (max(4, x - 9), previous)
+                clutch = len(points) if marker.opponents > 1 else None
+            points.append((x, marker))
+        return points
 
     def marker_at(self, pos):
         # Select by lane for overlapping events. A lone marker gets the full
@@ -214,8 +227,9 @@ class TimelineSlider(QSlider):
         for x, outcome in clutches:
             painter.drawRoundedRect(QRectF(x - 4, 6.5, 8, 3), 1, 1)
             if outcome:
-                color = '#60e694' if outcome == 'won' else '#ff836e'
-                painter.fillRect(QRectF(x, 7, 3.5, 2), QColor(color))
+                color = '#ff836e' if outcome == 'lost' else '#60e694'
+                edge = x - 3.5 if outcome == 'left' else x
+                painter.fillRect(QRectF(edge, 7, 3.5, 2), QColor(color))
 
     def position_value(self, event):
         return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
@@ -444,7 +458,7 @@ class ReplayBar(QWidget):
         self.hover_marker = marker
         if marker.kind == 'clutch':
             title = f'残局 · 1v{marker.opponents}'
-            result = {'won': '获胜', 'lost': '失败'}.get(marker.outcome)
+            result = {'won': '获胜', 'lost': '失败', 'left': '左方获胜', 'right': '右方获胜'}.get(marker.outcome)
             if result:
                 title += f' · {result}'
             hint = title if result else f'{title}\n胜负未确认'
