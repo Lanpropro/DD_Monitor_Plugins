@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "douyin-live-v1.1",
+      "file": "RELEASE-douyin-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3f93e0ac9b1c02aefe558a3c26124225a230671c",
+      "last_edit_verified": false,
+      "sha256": "8281e92caac6a6d4c5d41b08c528644a3ed5303d77be4b69db97f0fe5c3bc2a3"
+    },
+    {
       "tag": "qie-live-v1.1",
       "file": "RELEASE-qie-live-v1.1.md",
       "status": "online",

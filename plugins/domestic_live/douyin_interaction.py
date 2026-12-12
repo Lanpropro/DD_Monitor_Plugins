@@ -3,10 +3,25 @@ import os
 import time
 import threading
 from collections import deque
+from dataclasses import dataclass
 import re
 from types import SimpleNamespace
 import requests
 from .interaction_models import ChatReceipt, InteractionError, LoginRequired
+
+
+@dataclass(frozen=True)
+class OfficialAcceptance:
+    """The website accepted one message. This is not an observed broadcast."""
+    room_id: str
+    message_id: str
+    uid: str
+    uname: str
+    text: str
+
+
+class PreparationUnavailable(InteractionError):
+    """A transient network failure before the editor received any input."""
 
 
 class DeliveryUnconfirmed(InteractionError):
@@ -18,16 +33,31 @@ class BroadcastReceipts:
         self.condition = threading.Condition()
         self.recent = deque(maxlen=512)
         self.own_uid = ""
+        self.receivers = set()  # Qt thread only, shared by the wall and the sender.
+
+    def echo_accepted(self, receipt, emoticons=None):
+        # UI only. Never feed a local receipt into observe() or the host's message stream.
+        event = dict(kind="danmaku", self_sent=True, delivery="send_receipt",
+                     message_id=receipt.message_id, uid=receipt.uid, uname=receipt.uname, text=receipt.text)
+        if emoticons:
+            matches = {name: url for name, url in emoticons.items() if name in receipt.text}
+            if matches:
+                event['emoticons'] = matches
+        for client in tuple(self.receivers):
+            if client.room_id == receipt.room_id:
+                client.local_echo.emit(event)
 
     def observe(self, room, event):
+        if self.own_uid and event.get("uid") == self.own_uid:
+            event["self_sent"] = True
         mid = event.get("message_id")
         if not mid:
             return
         with self.condition:
-            self.recent.append((time.monotonic(), room, str(mid), event.get("uid", ""), event.get("text", "")))
+            common = event.get("common_message_id")
+            self.recent.append((time.monotonic(), room, str(mid), event.get("uid", ""), event.get("text", ""),
+                                common if isinstance(common, str) else ""))
             self.condition.notify_all()
-        if self.own_uid and event.get("uid") == self.own_uid:
-            event["self_sent"] = True
 
     def wait(self, room, mid, cancelled, timeout=8):
         deadline = time.monotonic() + timeout
@@ -35,7 +65,7 @@ class BroadcastReceipts:
             while not cancelled():
                 now = time.monotonic()
                 if any(now - stamp < 30 and rid == room and message == mid
-                       for stamp, rid, message, _, _ in self.recent):
+                       for stamp, rid, message, _, _, _ in self.recent):
                     return True
                 if now >= deadline:
                     return False
@@ -45,21 +75,51 @@ class BroadcastReceipts:
     def sample_count(self, room, since):
         # Bounded message-ID samples, not a connection-health or delivery verdict.
         with self.condition:
-            return sum(stamp >= since and rid == room for stamp, rid, _, _, _ in self.recent)
+            return sum(stamp >= since and rid == room for stamp, rid, _, _, _, _ in self.recent)
+
+    def match_summary(self, room, uid, text, since, message_id):
+        # Diagnose strict-match misses without logging identifiers or message contents.
+        with self.condition:
+            samples = [(mid, sender, content) for stamp, rid, mid, sender, content, _ in self.recent
+                       if stamp >= since and rid == room]
+        by_id = any(mid == message_id for mid, _, _ in samples)
+        by_sender_text = any(sender == uid and content == text for _, sender, content in samples)
+        return f'samples={len(samples)} idSeen={by_id} senderTextSeen={by_sender_text}'
 
     def has_own_since(self, room, uid, since, exclude_mid):
         if not uid:
             return False
         with self.condition:
             return any(stamp >= since and rid == room and sender == uid and mid != exclude_mid
-                       for stamp, rid, mid, sender, _ in self.recent)
+                       for stamp, rid, mid, sender, _, _ in self.recent)
 
-    def find_own(self, room, uid, text, since):
+    def find_own(self, room, uid, text, since, *, message_id=""):
         if not uid:
             return ""
         with self.condition:
-            return next((mid for stamp, rid, mid, sender, content in self.recent
-                         if stamp >= since and rid == room and sender == uid and content == text), "")
+            return next((mid for stamp, rid, mid, sender, content, _ in self.recent
+                         if stamp >= since and rid == room and sender == uid and content == text
+                         and (not message_id or mid == message_id)), "")
+
+    def dual_layer(self, room, uid, text, since, message_id):
+        # Diagnostics only. Never use Common to confirm delivery or release the composer.
+        if not uid or not isinstance(message_id, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", message_id):
+            return "none"
+        with self.condition:
+            for stamp, rid, mid, sender, content, common in reversed(self.recent):
+                if stamp < since or rid != room or sender != uid or content != text:
+                    continue
+                if mid == message_id:
+                    return "both" if common == mid else "message_id"
+                if common == message_id:
+                    return "common"
+        return "none"
+
+    def match_layer(self, room, uid, text, since, message_id):
+        if not isinstance(message_id, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", message_id):
+            return "none"
+        # The host already supplies the fallback ID in message_id if the envelope lacks one.
+        return "message_id" if self.find_own(room, uid, text, since, message_id=message_id) else "none"
 
 
 def playback_cookies(platform):
@@ -95,7 +155,8 @@ def preparation_error(stage, error):
         reason = "请求超时"
     else:
         reason = "网络连接失败"
-    return InteractionError(f"抖音{stage}失败（{reason}），本次未提交弹幕。请稍后重试。")
+    failure = PreparationUnavailable if isinstance(error, (requests.Timeout, requests.ConnectionError)) else InteractionError
+    return failure(f"抖音{stage}失败（{reason}），本次未提交弹幕。请稍后重试。")
 
 
 class DouyinAPI:
@@ -121,8 +182,10 @@ class DouyinAPI:
             try:
                 account = self.platform.account_info(session, cancelled)
             except (requests.RequestException, ValueError) as error:
+                progress("account_check_failed")
                 raise preparation_error("账号确认", error) from None
             except RuntimeError:
+                progress("account_login_required")
                 raise LoginRequired("抖音登录身份未确认，请在软件内重新登录") from None
             delivery = getattr(self.platform, "_chat_delivery", None)
             if delivery is not None:
@@ -142,7 +205,7 @@ class DouyinAPI:
             check()
             params = {"aid": 6383, "app_name": "douyin_web", "live_id": 1,
                       "device_platform": "web", "room_id": rid, "content": text.strip(), "type": 0}
-            progress("wait_ack")
+            progress("prepare_web" if self.transport is not None else "wait_ack")
             try:
                 if self.transport is not None:
                     payload = self.transport(canonical, dict(params, _sender_uid=str(account['uid'])), cancelled)
@@ -158,6 +221,12 @@ class DouyinAPI:
                 raise
             except (requests.RequestException, ValueError):
                 raise InteractionError("抖音发送结果未确认（阶段：room/chat），请在官网核对；不要立即重复发送") from None
+            if self.transport is not None and isinstance(payload, dict) and "accepted_id" in payload:
+                mid = payload["accepted_id"]
+                if not isinstance(mid, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", mid):
+                    raise DeliveryUnconfirmed("抖音官网回执缺少有效消息 ID，草稿已保留，请先核对直播间。")
+                return OfficialAcceptance(canonical, mid, str(account["uid"]), account.get("uname") or "我",
+                                          params["content"])
             if isinstance(payload, dict) and "broadcast_id" in payload:
                 mid = payload["broadcast_id"]
                 if (not isinstance(mid, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", mid)
