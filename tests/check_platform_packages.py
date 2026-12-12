@@ -112,6 +112,50 @@ class PackageTests(unittest.TestCase):
             finally:
                 restored.unload()
 
+    def test_douyin_zip_click_send_reports_startup_and_worker_failures(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication, QWidget
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            manager = PluginManager(plugins_dir=directory, enabled=['douyin_live'])
+            self.install(manager, 'douyin_live')
+            parent = QWidget()
+            try:
+                manager.load()
+                plugin, = manager.plugins
+                composer = plugin._interaction.make_control(SimpleNamespace(parent=parent)).widget
+                composer.set_room({'room_id': 'douyin:12345', 'platform': 'douyin'})
+                composer.edit.setText('离线测试草稿')
+                request = import_module('ddm_plugin_douyin_live.douyin_interaction')
+                with (patch.object(plugin.context, 'notify') as notify,
+                      patch.object(request.DouyinAPI, 'send_text', side_effect=request.InteractionError('离线发送失败')) as send):
+                    with patch.dict(sys.modules, {'ddm_plugin_douyin_live.douyin_browser': None}):
+                        composer.send.click()
+                        send.assert_not_called()
+                        notify.assert_called_once()
+                        self.assertIn('发送组件无法加载', notify.call_args.args[0])
+                        self.assertEqual(composer.edit.text(), '离线测试草稿')
+                    notify.reset_mock()
+                    composer.send.click()
+                    for _ in range(100):
+                        if composer.pending is None:
+                            break
+                        QTest.qWait(10)
+                    self.assertIsNone(composer.pending)
+                    send.assert_called_once()
+                    notify.assert_called_once()
+                    self.assertIn('离线发送失败', notify.call_args.args[0])
+                    self.assertEqual(composer.edit.text(), '离线测试草稿')
+                    self.assertTrue(composer.send.isEnabled())
+            finally:
+                manager.unload()
+                parent.close()
+                app.processEvents()
+
     def test_tile_controls_and_logo_settings_have_independent_owners(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QApplication, QCheckBox
