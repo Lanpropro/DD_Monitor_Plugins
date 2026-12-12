@@ -48,6 +48,13 @@ def release(version='1.0', previous=None, **overrides):
         return source.candidate('alice/test', None if previous else version, previous)
 
 
+class ScheduleTests(unittest.TestCase):
+    def test_beijing_noon_and_midnight(self):
+        workflow = (ROOT / '.github/workflows/community-review.yml').read_text(encoding='utf-8')
+        schedules = [line.strip() for line in workflow.splitlines() if line.strip().startswith('- cron:')]
+        self.assertEqual(schedules, ["- cron: '0 4,16 * * *'"])
+
+
 class SourceTests(unittest.TestCase):
     def test_application_requires_owner_and_consent(self):
         issue = {'user': {'login': 'Alice'}, 'body': '### 作者仓库\n\nhttps://github.com/alice/test\n\n'
