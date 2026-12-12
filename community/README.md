@@ -13,7 +13,7 @@
 2. 在 `plugin.json` 填写稳定的 ID、名称、简介、版本、GitHub 用户名、最低本体版本、权限、依赖和宿主能力。README 写明操作步骤、数据位置、验收条件和本仓库 Issues 链接。保留作者及第三方许可。
 3. 完成测试，提交代码并推送 `v1.0` 等数字版本标签。作者仓库的公开 Release 应含 `<id>-<版本>.zip`。ZIP 内只有一层以插件 ID 命名的根目录，包含入口、清单、README、CHANGELOG、LICENSE、NOTICE.md，可带 icon.png、src 和 assets。
 4. 用仓库所有者账号[申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)，保留标题前缀。检查失败时查看申请下的说明，修正版本或地址后编辑原申请。验证通过后在关联的草稿 PR 跟进审核。
-5. 在自己的 Issues 处理用户反馈，后续版本更新清单和 CHANGELOG、推送新标签即可。常规扫描每天两次，只读取公开稳定版。已进入审核的版本保持固定，修正包请递增版本并在原 PR 说明。新版正式可下载后，在相关 Issue 回复修复版本及官方链接。
+5. 在自己的 Issues 处理用户反馈，后续版本更新清单和 CHANGELOG、推送新标签即可。常规扫描安排在每天北京时间 12:00 和 00:00，只读取公开稳定版。已进入审核的版本保持固定，修正包请递增版本并在原 PR 说明。新版正式可下载后，在相关 Issue 回复修复版本及官方链接。
 
 ## 维护者审核
 
