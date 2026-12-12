@@ -8,8 +8,6 @@
 
 ## 待发布草稿
 
-- [抖音直播 1.1](RELEASE-douyin-live-v1.1.md)
-
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
 
 
@@ -25,7 +23,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
-| 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0) |
+| 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
 | 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.2](RELEASE-m3u-live-v1.2.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
@@ -48,6 +46,7 @@
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.0) | [1.1](RELEASE-douyin-live-v1.1.md) |
 | 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [match-sync-v2.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.2) | [2.2.1](RELEASE-match-sync-v2.2.1.md) |
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.1) | [1.2](RELEASE-m3u-live-v1.2.md) |
 | 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/tencent-video-live-v1.0) | [1.1](RELEASE-tencent-video-live-v1.1.md) |
