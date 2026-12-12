@@ -9,16 +9,16 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 try:
     from .text_policy import clean_translation, repeats_context, translation_matches
-    from .prompt_policy import (CONTEXT_RULE, direct_local_japanese, hy_korean_instruction,
-                                local_context, translation_prompt,
-                                translation_source, translation_terms)
+    from .prompt_policy import (CONTEXT_RULE, direct_local_japanese, direct_local_korean,
+                                hy_korean_instruction, local_context, translation_prompt, translation_source,
+                                translation_terms)
     from .quality_policy import repetitive
     from .translation_response import InvalidCompletion, display_text, read_completion
 except ImportError:
     from text_policy import clean_translation, repeats_context, translation_matches
-    from prompt_policy import (CONTEXT_RULE, direct_local_japanese, hy_korean_instruction,
-                               local_context, translation_prompt,
-                               translation_source, translation_terms)
+    from prompt_policy import (CONTEXT_RULE, direct_local_japanese, direct_local_korean,
+                               hy_korean_instruction, local_context, translation_prompt, translation_source,
+                               translation_terms)
     from quality_policy import repetitive
     from translation_response import InvalidCompletion, display_text, read_completion
 
@@ -72,6 +72,7 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
         return '', '未配置翻译接口，仅显示原文'
     terms = translation_terms(options, text, context)
     allow_source_noun = direct_local_japanese(options)
+    allow_source_acronym = direct_local_korean(options)
     source = translation_source(options, text, question_evidence, terms)
     hy_instruction = hy_korean_instruction(options, terms)
     prompt = hy_instruction or translation_prompt(options, context, terms, source=source)
@@ -119,7 +120,8 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
             return 'instruction_echo'
         if options.translation_mode == 'local' and repeats_context(content, text, local_context(context)):
             return 'context_echo'
-        if not translation_matches(content, text, options.target_language, terms, allow_source_noun=allow_source_noun):
+        if not translation_matches(content, text, options.target_language, terms,
+                                   allow_source_noun=allow_source_noun, allow_source_acronym=allow_source_acronym):
             return 'wrong_language'
         if repetitive(content) and not repetitive(text):
             return 'repeated_translation'

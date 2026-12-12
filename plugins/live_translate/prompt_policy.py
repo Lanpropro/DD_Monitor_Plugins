@@ -45,7 +45,7 @@ _DISTRIBUTION_TOPIC = re.compile(r'メール|メルマガ|通知|ニュース|�
 
 def translation_source(options, text, evidence, terms=()):
     """Prepare only the model input; the displayed ASR text stays verbatim."""
-    if _direct_local_chinese(options, '韩语'):
+    if direct_local_korean(options):
         if terms and options.glossary_language == options.target_language and matched_terms(options.glossary, text):
             return text
         return spoken_source(correction_source(text), options.target_language == '繁体中文', has_terms=bool(terms))
@@ -96,6 +96,10 @@ def _direct_local_chinese(options, source_language):
             and options.source_language == source_language and options.target_language in ('中文', '简体中文', '繁体中文'))
 
 
+def direct_local_korean(options):
+    return _direct_local_chinese(options, '韩语')
+
+
 def direct_local_japanese(options):
     return _direct_local_chinese(options, '日语')
 
@@ -111,7 +115,7 @@ _GAME_WORD = re.compile(r'(?<!\w)게임')
 
 def translation_terms(options, source, context=()):
     terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
-    if not terms and _direct_local_chinese(options, '韩语'):
+    if not terms and direct_local_korean(options):
         traditional = options.target_language == '繁体中文'
         if _LEAGUE.search(source) and (_GAME_WORD.search(source)
                                       or any(_GAME_TOPIC.search(line) for line in (*context[-2:], source))
@@ -157,10 +161,10 @@ def translation_prompt(options, context=(), terms=(), *, source=''):
         prompt += f'\n只输出{options.target_language}译文，不输出说明或标签。/no_think'
     if terms:
         prompt += '\n术语（仅匹配原文时采用）：\n' + '\n'.join(' = '.join(term) for term in terms)
-    elif _direct_local_chinese(options, '韩语') and _GAME_TOPIC.search(source):
+    elif direct_local_korean(options) and _GAME_TOPIC.search(source):
         prompt += '\n这段话在谈电子游戏。请保留每个游戏名。'
     if options.translation_mode == 'local':
-        single_source = direct_local_japanese(options) or _direct_local_chinese(options, '韩语')
+        single_source = direct_local_japanese(options) or direct_local_korean(options)
         background = () if single_source else local_context(context)
         if background:
             prompt += '\n背景原文（仅理解指代，勿翻译、续写或回抄）：\n' + '\n'.join(background)

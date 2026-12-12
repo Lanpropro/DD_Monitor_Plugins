@@ -84,6 +84,46 @@ class HyKoreanRequestTests(unittest.TestCase):
                 self.assertEqual(self.requests, [expected])
 
 
+class KoreanAcronymTests(unittest.TestCase):
+    def test_only_one_verbatim_source_acronym_in_chinese_prose(self):
+        source = 'USB를 다시 연결해 주세요.'
+        def matches(text, original=source):
+            return translation_matches(text, original, '简体中文', allow_source_acronym=True)
+
+        self.assertTrue(matches('请重新连接USB。'))
+        self.assertTrue(matches('请问你的MBTI是什么？', 'MBTI가 뭐예요?'))
+        for text in ('USB', '请USB', '请重新连接CPU。', '请重新连接USB3。', '请重新连接usb。',
+                     '请重新连接USB please。', '请重新连接USB和USB。', 'USB를 다시 연결해 주세요.', '请连接USB를。'):
+            self.assertFalse(matches(text), text)
+        for original in ('XUSB를 연결해요.', 'USB2를 연결해요.', 'Use USB please.', 'usb를 연결해요.'):
+            self.assertFalse(matches('请重新连接USB。', original))
+        self.assertFalse(translation_matches('请重新连接USB。', source, '简体中文'))
+
+    def test_acronym_stream_is_limited_to_the_bundled_korean_default(self):
+        opts = Options(endpoint='http://localhost/v1', local_model=DEFAULT_TRANSLATION_FILE,
+                       source_language='韩语')
+        def opener(request, timeout):
+            pieces = ('请重新连接', 'US', 'B', '。')
+            data = ''.join('data: ' + json.dumps({'choices': [{'delta': {'content': part}}]}) + '\n\n'
+                           for part in pieces)
+            return io.BytesIO((data + 'data: [DONE]\n\n').encode())
+
+        for change in ({}, dict(local_prompt='只翻译'), dict(translation_mode='api'),
+                       dict(source_language='日语'), dict(local_model='other.gguf')):
+            previews, review = [], {}
+            result, warning = translate('USB를 다시 연결해 주세요.', replace(opts, **change),
+                                        opener=opener, diagnostics=review, on_partial=previews.append)
+            self.assertNotIn('请重新连接US', previews)
+            if change:
+                self.assertEqual(result, '')
+                self.assertTrue(warning)
+                self.assertNotIn('请重新连接USB。', previews)
+            else:
+                self.assertEqual(result, '请重新连接USB。')
+                self.assertEqual(review['attempts'], 1)
+                self.assertIn(result, previews)
+
+
 class GlossaryTests(unittest.TestCase):
     def test_korean_lists_require_distinct_titles_and_respect_user_vocabulary(self):
         options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
