@@ -1,8 +1,9 @@
 """Video error/ended status and subtitle button presentation."""
 from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from ddm.widgets import DanmakuToggleButton, TileButton
 from .vod_surface import video_geometry
 
 _ACCENT = "#00a1d6"  # B 站蓝，与宿主悬停强调色一致
@@ -129,7 +130,7 @@ class VodStatusCard(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         self._row = row
-        self._compact = False
+        self._compact = self._compact_hint = False
         self._labels = {}
         row.addStretch(1)
         self.primary_button = self._pill("", row)
@@ -140,7 +141,12 @@ class VodStatusCard(QWidget):
         self.browser_button = self._pill("用浏览器打开", row)
         self._set_button_text(self.browser_button, "用浏览器打开")
         self._set_button_text(self.next_button, "下一个视频")
-        # v1.0 需求：：结束态只留「重播 / 下一个视频 / 用浏览器打开」三个按钮。
+        from .media_cards import action_icon
+        self.removal_menu = None
+        self.remove_button = self._pill("移除", row)
+        self._set_button_text(self.remove_button, "移除")
+        self.remove_button.setIcon(action_icon("trash", color=QColor(232, 236, 242, 235)))
+        self.remove_button.hide()
         # 「还原为直播态」不再出现在卡片上（仍可从格子右键菜单还原），但保留
         # 控件对象与信号，避免外部接线报 AttributeError。
         self.restore_button = self._pill("还原为直播态", row)
@@ -167,17 +173,25 @@ class VodStatusCard(QWidget):
 
     # ------------------------------------------------ narrow / portrait PiP
     def set_compact(self, compact: bool) -> None:
-        """v1.0 需求：：竖屏/窄画中画里三个按钮改为等宽图标，不再挤成一堆。"""
-        compact = bool(compact)
+        """竖屏画中画与放不下完整按钮的窄格均用等宽图标。"""
+        self._compact_hint = compact
+        self._fit_buttons(self.width())
+
+    def _fit_buttons(self, width: int) -> None:
+        visible = [b for b in self._labels if not b.isHidden()]
+        # Full labels need the pill padding, 16px icon and text gap, plus row margins.
+        needed = 32 + 8 * (len(visible) - 1) + sum(
+            28 + 22 + b.fontMetrics().horizontalAdvance(self._labels[b]) for b in visible
+        )
+        compact = self._compact_hint or width < needed
         if compact == self._compact:
             return
         self._compact = compact
         self._outer.setContentsMargins(8, 8, 8, 8) if compact else \
             self._outer.setContentsMargins(16, 12, 16, 12)
         self._row.setSpacing(5 if compact else 8)
-        for button in (self.primary_button, self.next_button,
-                       self.browser_button):
-            label = self._labels.get(button, button.text())
+        for button, label in self._labels.items():
+            button.setStyleSheet("padding: 4px 6px;" if compact else "")
             if compact:
                 button.setText("")
                 button.setToolTip(label)
@@ -216,6 +230,7 @@ class VodStatusCard(QWidget):
         self.message_label.setText(str(message or "取流失败，请用浏览器打开"))
         self._set_button_text(self.primary_button, "重试")
         self.next_button.setVisible(False)
+        self.remove_button.hide()
         self._show()
 
     def show_ended(self, has_next: bool = True) -> None:
@@ -235,6 +250,9 @@ class VodStatusCard(QWidget):
         """v1.0 任务 7：没有下一条时禁用并解释原因（不隐藏，位置不跳）。"""
         available = bool(available)
         self.next_button.setVisible(self._mode == "ended")
+        self.remove_button.setVisible(
+            self._mode == "ended" and self.removal_menu is not None and self.removal_menu.can_offer()
+        )
         self.next_button.setEnabled(available)
         self.next_button.setToolTip(
             "播放稍后再看列表里的下一个视频" if available
@@ -256,6 +274,7 @@ class VodStatusCard(QWidget):
     # -------------------------------------------------------------- geometry
     def sync_geometry(self, tile) -> None:
         rect = video_geometry(tile)
+        self._fit_buttons(rect.width())
         if rect.isValid() and rect.width() > 0 and self.geometry() != rect:
             self.setGeometry(rect)
 
@@ -264,44 +283,33 @@ class VodStatusCard(QWidget):
         self.raise_()
 
 
-class VodSubtitleButton(QToolButton):
-    """格子底栏的字幕开关按钮（B 站字幕）。
+def _style_bar_button(button, widest_label):
+    button.setObjectName("TileToggle")
+    button.setProperty("tileButton", True)
+    button.setFocusPolicy(Qt.NoFocus)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setFixedSize(max(52, button.fontMetrics().horizontalAdvance(widest_label) + 20), 26)
 
-    v1.0 需求：：经官方 ``register_tile_control`` 以 priority 59 进
-    ``TileControls`` 容器，容器本身紧挨宿主「弹」按钮的**左侧** —— 这就是
-    用户要的「字幕与弹幕互换位置」。高度约束在底栏 36px 内（26px），文案是
-    完整的「字幕」两字，宽度 52px 不截断。checkable 表示字幕开/关；无字幕
-    时由插件隐藏。不抢焦点（NoFocus），不影响宿主快捷键。
-    """
 
-    #: 两字「字幕」+ 左右内边距的保守宽度；字体度量更宽时自动加宽。
-    MIN_WIDTH = 52
-    HEIGHT = 26
+class VodSubtitleButton(DanmakuToggleButton):
+    """Use the same theme, press feedback and check mark as the adjacent 弹 button."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("watchlaterSubtitle")
-        self.setText("字幕")
+        super().__init__("字幕", parent)
+        _style_bar_button(self, "字幕")
         self.setCheckable(True)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("字幕开关（B 站字幕）")
         self.setAccessibleName("字幕开关")
-        self.setFixedSize(self._fit_width("字幕"), self.HEIGHT)
-        self.setStyleSheet("""
-            QToolButton#watchlaterSubtitle {
-                background: rgba(12, 13, 16, 200);
-                color: rgba(214, 218, 224, 235);
-                border: none; border-radius: 6px; font-weight: 600;
-            }
-            QToolButton#watchlaterSubtitle:hover { background: #00a1d6; color: #04161f; }
-            QToolButton#watchlaterSubtitle:checked { background: #00a1d6; color: #04161f; }
-        """)
-
-    def _fit_width(self, text: str) -> int:
-        """按字体度量留宽，保证「字幕」两字在任何 DPI/字号下都不被截断。"""
-        metrics = QFontMetrics(self.font())
-        return max(self.MIN_WIDTH, metrics.horizontalAdvance(text) + 22)
 
     def set_checked(self, on: bool) -> None:
         self.setChecked(bool(on))
+
+
+class VodSpeedButton(TileButton):
+    def __init__(self) -> None:
+        super().__init__("倍速")
+        _style_bar_button(self, "1.75×")
+        self.setAccessibleName("播放倍速")
+        self.setToolTip("设置当前视频的播放倍速")
+
+    def set_speed(self, speed):
+        self.setText("倍速" if speed == 1 else f"{speed:g}×")

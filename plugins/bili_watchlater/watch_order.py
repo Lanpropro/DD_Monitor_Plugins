@@ -1,4 +1,5 @@
 """Local order over the canonical account list; never writes to Bilibili."""
+from .models import SORT_RECENT, sort_items
 from .preferences import read_preferences
 
 
@@ -8,6 +9,8 @@ class WatchOrder:
         self.account = None
         self.items = []
         self.keys = []
+        self._manual = False
+        self._sort_mode = SORT_RECENT
         self.include_finished = read_preferences(context)['order_include_finished']
         reader = getattr(context, 'setting', None)
         saved = reader('watch_order_excluded', {}) if callable(reader) else {}
@@ -16,19 +19,43 @@ class WatchOrder:
             for account, keys in saved.items() if isinstance(keys, list)
         } if isinstance(saved, dict) else {}
 
-    def update(self, items, account):
+    @property
+    def manual(self):
+        return self._manual
+
+    def update(self, items, account, sort_mode=SORT_RECENT):
         account = str(account or '')
         if account != self.account:
             self.account = account
             reader = getattr(self.context, 'setting', None)
             saved = reader('watch_order', {}) if callable(reader) else {}
             self.keys = list(dict.fromkeys(key for key in saved.get('keys', []) if isinstance(key, str))) if isinstance(saved, dict) and saved.get('account') == account else []
+            self._manual = bool(self.keys)
         self.items = list(items)
-        available = {item.bvid for item in self.items}
+        self._sort_mode = sort_mode
         # Keep saved keys across transient empty/loading states, prune on a real list.
         if self.items:
-            self.keys = [key for key in self.keys if key in available]
-            self.keys.extend(item.bvid for item in self.items if item.bvid not in self.keys)
+            ordered = sort_items(self.items, SORT_RECENT if self._manual else sort_mode)
+            keys = list(dict.fromkeys(item.bvid for item in ordered))
+            if self._manual:
+                available = set(keys)
+                existing = set(self.keys)
+                new = [key for key in keys if key not in existing]
+                updated = new + [key for key in self.keys if key in available]
+                if updated != self.keys:
+                    self.keys = updated
+                    self.context.set_setting('watch_order', dict(account=self.account, keys=list(updated)))
+            else:
+                self.keys = keys
+
+    def follow_gallery(self):
+        if not self._manual:
+            return False
+        self._manual = False
+        self.keys = []
+        self.context.set_setting('watch_order', {})
+        self.update(self.items, self.account, self._sort_mode)
+        return True
 
     def snapshot(self, *, include_finished=None, include_excluded=False):
         if include_finished is None:
@@ -59,6 +86,7 @@ class WatchOrder:
         if keys == self.keys:
             return False
         self.keys = keys
+        self._manual = True
         setter = getattr(self.context, 'set_setting', None)
         if callable(setter):
             setter('watch_order', dict(account=self.account, keys=list(keys)))
@@ -76,6 +104,8 @@ class WatchOrder:
 
     def restore(self, keys, restored):
         """Insert only the restored video; keep subsequent edits to other videos."""
+        if not self._manual:
+            return False
         current = [item.bvid for item in self.snapshot(include_finished=True, include_excluded=True)]
         if restored not in current or restored not in keys:
             return False

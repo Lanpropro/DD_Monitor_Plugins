@@ -165,6 +165,7 @@ class VodStream:
     accept_description: tuple[str, ...] = ()
     qn: int = 0
     cid: int = 0
+    audio_backup_urls: tuple[str, ...] = ()
 
 
 # Fallback labels for the well-known qn tiers, used when the API does not
@@ -671,8 +672,8 @@ def _dash_accept_qualities(
     return tuple(qualities), tuple(labels)
 
 
-def _pick_dash_audio(audios: list) -> str:
-    """Select one URL from dash.audio, independently of video qn.
+def _dash_audio_urls(audios: list) -> tuple[str, ...]:
+    """Prefer mirrors of the selected audio before trying another bitrate.
 
     Prefer ordinary audio over Dolby (30250)/FLAC (30251).  Highest positive
     bandwidth wins within the pool; missing/invalid bandwidth ranks as zero,
@@ -684,17 +685,21 @@ def _pick_dash_audio(audios: list) -> str:
         if isinstance(entry, dict) and _first_url(entry)
     ]
     if not usable:
-        return ""
+        return ()
     plain = [
         entry for entry in usable
         if safe_int(entry.get("id")) not in (30250, 30251)  # dolby / flac
     ]
     pool = plain or usable
-    best_entry = max(
+    ranked = sorted(
         pool,
         key=lambda e: (max(0, safe_int(e.get("bandwidth"))), safe_int(e.get("id"))),
+        reverse=True,
     )
-    return _first_url(best_entry)
+    return tuple(dict.fromkeys(
+        url for entry in ranked for url in (_first_url(entry), *_backup_urls(entry))
+        if url.lower().startswith(("https://", "http://"))
+    ))
 
 
 def _from_dash(
@@ -708,7 +713,7 @@ def _from_dash(
     a URL-backed quality menu; see _pick_dash_video.  HQ qn/quality is the
     chosen positive video id, never the requested qn; legacy id-less entries
     retain the API quality fallback.  Audio is independent of video qn and
-    follows _pick_dash_audio, not list order.
+    follows _dash_audio_urls, not list order.
     """
     dash = data.get("dash")
     if not isinstance(dash, dict):
@@ -724,10 +729,8 @@ def _from_dash(
     backup = _backup_urls(chosen)
     quality = safe_int(chosen.get("id"))
 
-    audio_url = ""
     audios = dash.get("audio")
-    if isinstance(audios, list):
-        audio_url = _pick_dash_audio(audios)
+    audio_urls = _dash_audio_urls(audios) if isinstance(audios, list) else ()
 
     if quality <= 0:  # Legacy payloads may omit the video id; HQ rejects these.
         quality = safe_int(dash.get("quality")) or safe_int(data.get("quality"))
@@ -741,7 +744,8 @@ def _from_dash(
         quality=quality,
         strategy=strategy,
         is_dash=True,
-        audio_url=audio_url,
+        audio_url=audio_urls[0] if audio_urls else "",
+        audio_backup_urls=audio_urls[1:],
         headers=dict(STREAM_HEADERS),
         accept_quality=accept,
         accept_description=descriptions,

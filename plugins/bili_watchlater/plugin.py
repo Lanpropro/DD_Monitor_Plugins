@@ -54,9 +54,6 @@ def sip_deleted(widget) -> bool:
             return True
 
 
-#: v1.0 需求：/3：是否在视频左上角画「N/总数」。用户要求去掉画面上的黑色
-#: 斑块（浮窗与墙面都是它），默认关闭；改回 True 即可恢复（实现都还在）。
-POSITION_BADGE_ENABLED = False
 from PySide6.QtGui import (
     QAction,
     QFontMetrics,
@@ -121,10 +118,6 @@ class BiliWatchLaterPlugin(api.Plugin):
     @property
     def BAR_PROGRESS_MIN_WIDTH(self):
         return BAR_PROGRESS_MIN_WIDTH
-
-    @property
-    def POSITION_BADGE_ENABLED(self):
-        return POSITION_BADGE_ENABLED
 
     _cell_tiles = _presentation_field('_cell_tiles')
     _tile_filter = _presentation_field('_tile_filter')
@@ -389,12 +382,16 @@ class BiliWatchLaterPlugin(api.Plugin):
                     "progress control registration failed type="
                     + type(error).__name__
                 )
-            # v1.0 需求：/2：字幕开关回到官方 TileControls（priority 59）。
+            # 两个按钮单独计入宿主宽度预算，窄格可以逐一收起。
+            try:
+                register("watchlater_speed", self.presentation.make_speed_control, priority=59)
+            except Exception as error:
+                self._log("speed control registration failed type=" + type(error).__name__)
             # 容器本身紧挨「弹」左侧 → 天然满足「字幕与弹幕互换位置」；
             # 宽度由宿主自己预算，不会再出现「右侧按钮被挤出可视区」。
             try:
                 register("watchlater_subtitle", self._make_subtitle_control,
-                         priority=59)
+                         priority=58)
                 self._subtitle_registered = True
             except Exception as error:
                 self._subtitle_registered = False
@@ -944,25 +941,9 @@ class BiliWatchLaterPlugin(api.Plugin):
     def _ensure_tile_widgets(self, binding) -> None:
         return self.presentation.ensure_tile_widgets(binding)
 
-    # --------------------------------------------------- v1.0 position badge
-    def _list_position_text(self, bvid: str) -> str:
-        """当前视频在稍后再看列表里的 ``N/总数``；无页面/未命中返回空串。"""
-        page = self.page
-        if page is None:
-            return ""
-        try:
-            from .models import format_position, list_position
-
-            return format_position(list_position(self._ordered_items(), bvid))
-        except Exception:
-            return ""
-
+    # ---------------------------------------------------- 同看人数
     def _sync_position_badge(self, binding) -> None:
         return self.presentation.sync_position_badge(binding)
-
-    # ------------------------------------------------- v1.0b 视频排序药丸
-    def _sync_order_pill(self, binding) -> None:
-        return self.presentation.sync_order_pill(binding)
 
     @staticmethod
     def _restore_order_pill(binding, badge, hide: bool = False) -> None:
@@ -1003,16 +984,26 @@ class BiliWatchLaterPlugin(api.Plugin):
 
     def _watch_items_changed(self, items):
         self.playback.refresh_items(items)
-        self.watch_order.update(items, self.page._cookies.get('DedeUserID', ''))
+        self._sync_watch_order(items)
+
+    def _sync_watch_order(self, items=None):
+        if items is None:
+            items = self.page.items_snapshot()
+        self.watch_order.update(items, self.page._cookies.get('DedeUserID', ''), self.page.sort_combo.currentData())
         if self.order_sidebar is not None:
             self.order_sidebar.refresh()
         self._watch_order_changed()
+
+    def _order_refreshing(self, busy):
+        if self._order_container is not None:
+            report = getattr(self.context, 'set_sidebar_page_refreshing', None)
+            if callable(report):
+                report('watch_order', busy)
 
     def _watch_order_changed(self):
         self.playback.clear_prefetch()
         for binding in self.playback.bindings.values():
             self._sync_next_button(binding)
-            self._sync_position_badge(binding)
 
     def _restore_removed_order(self, keys, restored):
         if self.watch_order.restore(keys,restored):
@@ -1028,7 +1019,11 @@ class BiliWatchLaterPlugin(api.Plugin):
         if enabled and container is None:
             from .order_sidebar import DeferredOrderSidebar
             container = DeferredOrderSidebar(self._create_order_sidebar)
-            if register('watch_order', container, title='观看顺序', icon=self._make_icon(), on_filter=container.set_filter):
+            callbacks = {}
+            if callable(getattr(self.context, 'set_sidebar_page_refreshing', None)):
+                callbacks['on_refresh'] = container.request_refresh
+            if register('watch_order', container, title='观看顺序', icon=self._make_icon(),
+                        on_filter=container.set_filter, **callbacks):
                 self._order_container = container
             else:
                 container.deleteLater()
@@ -1046,6 +1041,7 @@ class BiliWatchLaterPlugin(api.Plugin):
         from .order_sidebar import OrderSidebar
         self._watch_items_changed(page.items_snapshot())
         self.order_sidebar = OrderSidebar(page, self.watch_order, self._play_from_order)
+        self._order_refreshing(page.list_controller.active_list is not None)
         self._sync_order_wall_marks()
         self.order_sidebar.order_changed.connect(self._watch_order_changed)
         return self.order_sidebar
@@ -1316,6 +1312,8 @@ class BiliWatchLaterPlugin(api.Plugin):
             self.page.removal_undo.restore_order = self._restore_removed_order
             self.page.closed.connect(self._page_closed)
             self.page.items_changed.connect(self._watch_items_changed)
+            self.page.sort_changed.connect(self._sync_watch_order)
+            self.page.refreshing_changed.connect(self._order_refreshing)
             self.page.preferences_changed.connect(self._preferences_changed)
             # v1.0 需求：：横幅「退出选片」→ 清目标格，「播放」回浏览语义。
             cancelled = getattr(self.page, "pick_cancelled", None)

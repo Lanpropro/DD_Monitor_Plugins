@@ -4,10 +4,13 @@ import time
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
+from .preferences import HOLD_SPEEDS, read_preferences
+from .speed_hint import VodSpeedHint
 
 #: 跨屏事件（Qt6 的 ScreenChangeInternal）；缺失时退回 DPR 变化事件。
 _SCREEN_CHANGE = getattr(QEvent.Type, "ScreenChangeInternal",
                          QEvent.Type.DevicePixelRatioChange)
+PLAYBACK_SPEEDS = (0.5, 0.75, 1.0, *HOLD_SPEEDS)
 
 
 class _PipClickFilter(QObject):
@@ -50,6 +53,8 @@ class _PipClickFilter(QObject):
             return False
         if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.LeftButton:
             tile = self._vod_tile_of(watched)
+            if tile is not None:
+                plugin.input.begin_hold(tile)
             self._press = ((tile, event.globalPosition().toPoint())
                            if tile is not None else None)
             return False
@@ -59,12 +64,15 @@ class _PipClickFilter(QObject):
                 if (event.globalPosition().toPoint() - start).manhattanLength() \
                         >= QApplication.startDragDistance():
                     self._press = None  # 拖拽重排，交还 PiP
+                    plugin.input.cancel_hold()
             return False
         if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.LeftButton:
             press = self._press
             self._press = None
             if press is None:
                 return False
+            if plugin.input.cancel_hold():
+                return False  # 长按只恢复倍速，仍由宿主收尾
             tile, start = press
             if (event.globalPosition().toPoint() - start).manhattanLength() \
                     >= QApplication.startDragDistance():
@@ -105,7 +113,7 @@ class _VodKeyFilter(QObject):
 
     * ``ShortcutOverride``：只对我们接管的键 accept，压掉宿主/插件自己的
       QShortcut，保证紧随其后的 KeyPress 一定先送到这一层；
-    * ``KeyPress``：直接执行暂停/播放、±5 秒进度、弹幕开关，并吞掉事件，
+    * ``KeyPress``：执行暂停/播放、后退、弹幕开关，右方向键等松开再判别快进，
       底栏按钮（尤其画质按钮）不会再被空格触发；
     * ``KeyRelease``：把本轮按住的键一并吞掉，避免 QAbstractButton 松开时
       补一次 click；
@@ -121,6 +129,19 @@ class _VodKeyFilter(QObject):
         if plugin._shutting_down:
             return False
         kind = event.type()
+        tile = plugin.input.hold_tile
+        if tile is not None and (
+            kind == QEvent.Type.ApplicationDeactivate
+            or (kind == QEvent.Type.WindowDeactivate and watched in (tile, tile.window()))
+            or (plugin.input.hold_key and kind == QEvent.Type.FocusOut and isinstance(watched, QWidget))
+            or (not plugin.input.hold_key and (
+                kind == QEvent.Type.Wheel
+                or (kind == QEvent.Type.UngrabMouse and watched in (tile.video, tile.window()))
+                or (kind == QEvent.Type.MouseMove and not (event.buttons() & Qt.LeftButton))
+            ))
+        ):
+            plugin.input.cancel_hold()
+            return False
         if kind == QEvent.Type.ShortcutOverride:
             if plugin._vod_key_action(event, watched) is None:
                 return False
@@ -138,7 +159,10 @@ class _VodKeyFilter(QObject):
             try:
                 key = event.key()
                 if key in plugin._key_down:
-                    plugin._key_down.discard(key)
+                    if not event.isAutoRepeat():
+                        plugin._key_down.discard(key)
+                        if key == Qt.Key_Right and plugin.input.hold_key:
+                            plugin.input.release_right_key()
                     event.accept()
                     return True
             except Exception:
@@ -171,8 +195,134 @@ class PlaybackInput:
         self.vod_press: dict[int, QPoint] = {}
         self.pip_filter: _PipClickFilter | None = None
         self.pip_active = False
+        self.pip_identity = False
+        self.hold_tile = self.hold_binding = None
+        self.hold_key = False
+        self.hold_active = False
+        self.hold_timer = QTimer()
+        self.hold_timer.setSingleShot(True)
+        self.hold_timer.setInterval(450)
+        self.hold_timer.timeout.connect(self._activate_hold)
+        self.speed_hint = None
+        self.hint_timer = QTimer()
+        self.hint_timer.setSingleShot(True)
+        self.hint_timer.timeout.connect(self._dismiss_hint)
+
+    def _dismiss_hint(self, binding=None):
+        hint = self.speed_hint
+        if hint is None:
+            return
+        try:
+            if (binding is not None and binding is not self.hold_binding
+                    and hint.parentWidget() is not binding.tile):
+                return
+            hint.hide()
+            hint.deleteLater()
+        except RuntimeError:
+            pass  # The host already destroyed the tile.
+        self.hint_timer.stop()
+        self.speed_hint = None
+
+    def _owns_video(self, binding):
+        room = getattr(binding.tile, "room", None) or {}
+        return (self.owner.playback.bindings.get(binding.bvid) is binding
+                and room.get("watchlater_bvid") == binding.bvid)
+
+    def set_speed(self, binding, speed: float) -> None:
+        if (speed not in PLAYBACK_SPEEDS or self.owner._shutting_down
+                or not self._owns_video(binding)):
+            return
+        binding.speed = speed
+        changed = self.apply_speed(binding, self.owner._player_for_binding(binding), allow_retry=True)
+        if changed and not self.hold_active:
+            self._dismiss_hint()
+            self.speed_hint = VodSpeedHint(binding.tile, speed)
+            self.hint_timer.start(900)
+
+    def apply_speed(self, binding, player, *, allow_retry=False) -> bool:
+        # File-local speed expires on stop/replacement, even if the host reuses
+        # this mpv core for a live room. mpv rejects it until loadfile is ready.
+        if not self._owns_video(binding):
+            return False
+        holding = self.hold_active and self.hold_binding is binding
+        speed = read_preferences(self.owner.context)['hold_speed'] if holding else binding.speed
+        # The host can silently skip a write while replacing its mpv core.
+        try:
+            player._set("file-local-options/speed", speed)
+            actual = player._prop("speed", None)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            actual = None
+        binding.speed_pending = allow_retry and actual != speed
+        if holding and actual == speed and self.speed_hint is None:
+            self.speed_hint = VodSpeedHint(self.hold_tile)
+        if actual != speed and not allow_retry:
+            if not holding and actual in PLAYBACK_SPEEDS:
+                binding.speed = actual
+            self.owner._notify_warning("未能设置播放倍速，请重试。")
+        return actual == speed
+
+    def begin_hold(self, tile, *, right_key=False) -> None:
+        self.cancel_hold()
+        binding = self.owner._binding_for_tile(tile)
+        if (binding is None or binding.state not in ("playing", "paused")
+                or not self._owns_video(binding)):
+            return
+        # A pause just before the press can precede the coordinator's next tick.
+        if getattr(tile, "paused", False):
+            binding.state = "paused"
+        self.hold_tile, self.hold_binding = tile, binding
+        self.hold_key = right_key
+        self.hold_timer.start()
+
+    def resume_for_forward(self, binding) -> bool:
+        """Use the host's pause action so the tile, overlay and player agree."""
+        if (self.owner._shutting_down or getattr(binding, "state", None) not in ("playing", "paused")
+                or not self._owns_video(binding)):
+            return False
+        tile = binding.tile
+        if getattr(tile, "paused", False):
+            tile.pauseToggled.emit(tile.room)
+            if tile.paused:
+                return False
+        binding.resume_paused = False
+        binding.state = "playing"
+        return True
+
+    def release_right_key(self) -> None:
+        binding = self.hold_binding
+        if (not self.cancel_hold() and binding.state in ("playing", "paused")
+                and self._owns_video(binding)):
+            self.owner._seek_binding_relative(binding, 5.0)
+
+    def _activate_hold(self) -> None:
+        binding = self.hold_binding
+        if (binding is None
+                or (binding.state == "playing" and getattr(self.hold_tile, "paused", False))
+                or not self.resume_for_forward(binding)):
+            self.cancel_hold()
+            return
+        self.hold_active = True
+        self.apply_speed(binding, self.owner._player_for_binding(binding), allow_retry=True)
+
+    def cancel_hold(self, binding=None, *, restore=True) -> bool:
+        """End a pending press or temporary boost. Only a boost consumes the click."""
+        self._dismiss_hint(binding)
+        if self.hold_binding is None or (binding is not None and binding is not self.hold_binding):
+            return False
+        self.hold_timer.stop()
+        binding, active = self.hold_binding, self.hold_active
+        self.vod_press.pop(id(self.hold_tile), None)
+        if self.pip_filter is not None:
+            self.pip_filter._press = None
+        self.hold_tile = self.hold_binding = None
+        self.hold_key = False
+        self.hold_active = False
+        if active and restore and self._owns_video(binding):
+            self.apply_speed(binding, self.owner._player_for_binding(binding), allow_retry=True)
+        return active
 
     def stop_click_timers(self):
+        self.cancel_hold()
         for timer in list(self.click_timers.values()):
             try:
                 timer.stop()
@@ -233,13 +383,14 @@ class PlaybackInput:
         active = active and bool(self.owner.playback.bindings) and not self.owner._shutting_down
         floating = getattr(pip, "floating", None) if active else None
         identity = id(floating) if floating is not None else active
-        if active == self.pip_active and identity == getattr(self, "pip_identity", None):
+        if active == self.pip_active and identity == self.pip_identity:
             return
         self.pip_identity = identity
         self.pip_active = active
         # 画中画窗口此时才装上自己的应用级过滤器；我们的按键过滤器要重装
         # 一次，保持「后装先执行」，否则按键会先被浮窗过滤器吃掉。
         self.bump_key_filter()
+        self.cancel_hold()
         self.vod_press.clear()
         if self.pip_filter is not None:
             self.pip_filter._press = None
@@ -467,14 +618,19 @@ class PlaybackInput:
     def active_vod_tile(self):
         """当前应响应按键的点播格：全屏 > 鼠标下 > 活动浮窗里的格子。"""
         tiles = self.vod_tiles_anywhere()
+        main = self.owner._host_window()
+        fullscreen_window_tile = None
         for tile in tiles:
             try:
-                if bool(tile.property("fullscreen")) or (
-                    tile.window() is not None and tile.window().isFullScreen()
-                ):
+                # Windows keeps every wall tile under the same fullscreen main window.
+                if bool(tile.property("fullscreen")):
                     return tile
+                if tile.isVisible() and tile.window() is not main and tile.window().isFullScreen():
+                    fullscreen_window_tile = tile
             except Exception:
                 continue
+        if fullscreen_window_tile is not None:
+            return fullscreen_window_tile
         tile = self.tile_under_cursor()
         if tile is not None:
             return tile
@@ -482,7 +638,7 @@ class PlaybackInput:
             active = QApplication.activeWindow()
         except Exception:
             active = None
-        if active is not None and active is not self.owner._host_window():
+        if active is not None and active is not main:
             for candidate in tiles:
                 try:
                     if candidate.window() is active:
@@ -522,7 +678,8 @@ class PlaybackInput:
             pass
         for tile in self.vod_tiles_anywhere():
             try:
-                if tile.window() is active or active is tile:
+                if (tile.window() is active or active is tile
+                        or (tile.property("fullscreen") and getattr(tile, "bottom", None) is active)):
                     return True
             except Exception:
                 continue
@@ -589,6 +746,9 @@ class PlaybackInput:
                 if (tile is None or not self.tile_in_pip_window(tile)
                         or getattr(tile, "danmaku_button", None) is None):
                     return None
+        elif action == "space":
+            if not self.can_pause(binding):
+                return None
         elif binding is None or binding.state not in ("playing", "paused"):
             return None
         return action, tile, binding
@@ -611,6 +771,9 @@ class PlaybackInput:
         if info is None:
             return False
         action, tile, binding = info
+        if action in ("right", "space") and event.isAutoRepeat():
+            event.accept()
+            return True
         try:
             self.key_down.add(int(event.key()))
         except Exception:
@@ -624,9 +787,10 @@ class PlaybackInput:
             return True
         if action == "space":
             self.toggle_pause(tile, binding)
-        elif action in ("left", "right"):
-            step = -5.0 if action == "left" else 5.0
-            self.owner._seek_binding_relative(binding, step)
+        elif action == "right":
+            self.begin_hold(tile, right_key=True)
+        elif action == "left":
+            self.owner._seek_binding_relative(binding, -5.0)
         elif action == "danmaku":
             self.toggle_danmaku(tile, binding)
         try:
@@ -635,9 +799,20 @@ class PlaybackInput:
             pass
         return True
 
+    def can_pause(self, binding) -> bool:
+        if binding is None:
+            return False
+        if binding.state in ("playing", "paused"):
+            return True
+        # The old stream keeps playing while fullscreen requests a higher quality.
+        return (binding.state == "resolving" and binding.stream is not None
+                and self._owns_video(binding) and self.owner._host_player(binding.tile) is not None
+                and self.owner.playback.vod_context.get(binding.request_id, {}).get("quality_change", False))
+
     def toggle_pause(self, tile, binding) -> None:
-        if binding is None or binding.state not in ("playing", "paused"):
+        if not self.can_pause(binding):
             return
+        self.cancel_hold(binding)
         signal = getattr(tile, "pauseToggled", None)
         if signal is None and binding.tile is not None:
             tile = binding.tile
@@ -646,6 +821,8 @@ class PlaybackInput:
             return
         try:
             signal.emit(getattr(tile, "room", None))
+            if binding.state == "resolving":
+                binding.resume_paused = tile.paused
         except Exception:
             pass
 
@@ -672,7 +849,7 @@ class PlaybackInput:
         QTimer.singleShot(0, finish)
 
     def ensure_seek_shortcuts(self) -> None:
-        """需求：：左右方向键控制视频进度（B 站网页语义：±5 秒，可按住连发）。
+        """左右方向键短按 ±5 秒，按住右方向键临时加速。
 
         只占左右方向键，不动上下（那是宿主的音量）。全屏时把快捷键挂到全屏
         窗口（和空格同一套 _sync 逻辑），输入框聚焦时不生效。
@@ -688,6 +865,7 @@ class PlaybackInput:
             left.activated.connect(lambda: self.seek_by_keys(-5.0))
             right = QShortcut(QKeySequence(Qt.Key_Right), window)
             right.setContext(Qt.WindowShortcut)
+            right.setAutoRepeat(False)
             right.activated.connect(lambda: self.seek_by_keys(5.0))
             self.seek_left, self.seek_right = left, right
             self.seek_host = window
@@ -754,6 +932,4 @@ class PlaybackInput:
             return
         tile = self.active_vod_tile()
         binding = self.owner._binding_for_tile(tile)
-        if binding is None or binding.state not in ("playing", "paused"):
-            return
         self.toggle_pause(tile, binding)

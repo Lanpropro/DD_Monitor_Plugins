@@ -43,9 +43,57 @@ plugin_module = sys.modules[type(entry).__module__]
 models = importlib.import_module('ddm_plugin_bili_watchlater.models')
 streams = importlib.import_module('ddm_plugin_bili_watchlater.vod_stream')
 http_api = importlib.import_module('ddm_plugin_bili_watchlater.bili_api')
+# The browser persists its geometry independently of the host's DDM_NO_SAVE.
+page_module = importlib.import_module('ddm_plugin_bili_watchlater.page')
+page_module.GEOMETRY_STORE_FACTORY = lambda: Mock(value=Mock(return_value=None))
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_online_count_uses_public_all_device_total_or_hides(self):
+        from ddm_plugin_bili_watchlater.viewer_counts import viewer_label
+        data = dict(total="4000+", count="3792", show_switch={"total": True})
+        self.assertEqual(viewer_label(dict(code=0, data=data)), "4000+")
+        self.assertEqual(viewer_label(dict(code=0, data=dict(data, total="1.2万+"))), "1.2万+")
+        for payload in (None, {}, dict(code=-412, data=data), dict(code=0, data=[]),
+                        dict(code=0, data=dict(data, total="unknown")),
+                        dict(code=0, data=dict(data, show_switch={"total": False, "count": True}))):
+            self.assertEqual(viewer_label(payload), "")
+
+    def test_online_count_requests_are_anonymous_bounded_and_part_specific(self):
+        from ddm_plugin_bili_watchlater import viewer_counts
+        from PySide6.QtNetwork import QNetworkReply, QNetworkRequest
+        provider = viewer_counts.ViewerCounts()
+        bvid = 'BV1xx411c7mD'
+        replies = [Mock(), Mock()]
+        with patch.object(viewer_counts, 'QNetworkAccessManager') as manager, \
+                patch.object(viewer_counts, 'QTimer') as timer:
+            get = manager.return_value.get
+            get.side_effect = replies
+            self.assertEqual(provider.get(bvid, 101, visible=False), '')
+            get.assert_not_called()
+            for cid in (0, 101, 101, 202, 303):
+                self.assertEqual(provider.get(bvid, cid), '')
+            self.assertEqual(get.call_count, 2)
+            req = get.call_args_list[0].args[0]
+            self.assertEqual(req.url().query(), 'bvid=BV1xx411c7mD&cid=101')
+            self.assertEqual(req.attribute(QNetworkRequest.CookieLoadControlAttribute), QNetworkRequest.Manual)
+            self.assertNotIn(b'cookie', [bytes(name).lower() for name in req.rawHeaderList()])
+            self.assertEqual(timer.singleShot.call_count, 2)
+            second = replies[1]
+            second.error.return_value = QNetworkReply.NoError
+            second.attribute.return_value = 200
+            second.readAll.return_value = b'{"code":0,"data":{"total":"7","show_switch":{"total":true}}}'
+            second.finished.connect.call_args.args[0]()
+            self.assertEqual(provider.get(bvid, 101), '')
+            self.assertEqual(provider.get(bvid, 202), '7')
+            self.assertEqual(provider.get(bvid, 202, visible=False), '7')
+            first = replies[0]
+            first.error.return_value = QNetworkReply.TimeoutError
+            first.finished.connect.call_args.args[0]()
+            self.assertEqual(provider.get(bvid, 101), '')
+            self.assertEqual(get.call_count, 2)
+            provider.shutdown()
+
     def test_last_list_video_can_still_advance_to_its_next_part(self):
         plugin = plugin_module.BiliWatchLaterPlugin()
         binding = SimpleNamespace(item=SimpleNamespace(parts=2), part=0, bvid='fixture', card=Mock())
@@ -113,6 +161,7 @@ class ProtocolTests(unittest.TestCase):
 class HostTests(unittest.TestCase):
     def setUp(self):
         self.patches = [patch.object(api, 'DEFAULT_PLUGINS_DIR', str(PLUGIN_DIR)),
+                        patch('ddm_plugin_bili_watchlater.viewer_counts.ViewerCounts.get', return_value=''),
                         patch('ddm.config.save'),
                         patch('ddm.account_store.AccountStore.load_account', return_value={})]
         for name in ('refresh_account', 'refresh_status', 'refresh_stats',
@@ -151,9 +200,12 @@ class HostTests(unittest.TestCase):
 
     def test_real_host_controls_and_page(self):
         keys = {e.key for e in self.tile._plugin_controls.entries if e.owner == 'bili_watchlater'}
-        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_subtitle'})
+        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_speed', 'watchlater_subtitle'})
         self.assertIn(self.tile, self.plugin._cell_tiles.values())
-        self.assertIsNotNone(self.plugin._ensure_page())
+        page = self.plugin._ensure_page()
+        self.assertIsInstance(page._geometry_store(), Mock)
+        page._save_geometry_now()
+        page._geometry_settings.setValue.assert_called()
         snapshot = self.plugin._placement_snapshot()
         self.assertEqual(len(snapshot.cells), 1)
         self.assertIs(snapshot.cells[0].target, self.tile)
@@ -226,6 +278,9 @@ class HostTests(unittest.TestCase):
         self.assertEqual(binding.state, 'resolving')
         progress = self.plugin._bar_progress[id(self.tile)]['widget']
         subtitle = self.plugin._subtitle_controls[id(self.tile)]['widget']
+        speed = self.plugin.presentation._speed_controls[id(self.tile)]['widget']
+        self.assertFalse(speed.isHidden())
+        self.assertFalse(speed.isEnabled())
         self.assertFalse(progress.isHidden())
         self.assertFalse(progress.isEnabled())
         self.assertEqual((progress._duration, progress._position), (600., 123.))
@@ -242,6 +297,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.tile._recording_available, previous_recording)
         self.assertTrue(progress.isHidden())
         self.assertTrue(subtitle.isHidden())
+        self.assertTrue(speed.isHidden())
 
     def test_pending_restore_excludes_real_live_composer_and_skips_live_startup(self):
         live = loader._load_module('bili_live', str(ROOT / 'plugins/bili_live/plugin.py'))
@@ -335,6 +391,143 @@ class HostTests(unittest.TestCase):
         self.plugin._release_binding(binding, restart=False)
         self.assertTrue(tile.isHidden())
 
+    def test_free_drawing_picker_uses_wall_geometry_and_places_in_empty_video_pane(self):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent
+        wall = self.window.wall
+        if not hasattr(wall, 'free_layouts'):
+            self.skipTest('Host does not provide free drawing layouts')
+        from ddm.free_layout import Pane
+        from ddm.free_layout_wall import FreePage
+        key = 'free:11111111111111111111111111111111:landscape'
+        wall.free_layouts.applied[key] = FreePage.ordered('手绘测试', [
+            Pane('画面', 2, (0, 100, 380, 820)),
+            Pane('画面', 5, (420, 50, 740, 690)),
+            Pane('弹幕', 3, (760, 50, 990, 900), source=2),
+        ], fitted=True)
+        wall.set_layout(key)
+        APP.processEvents()
+        page = self.plugin._ensure_page()
+        page._select_item(self.item)
+        picker = page._placement_picker
+        self.assertIs(page.navigation.currentWidget(), page.browser_view)
+        snapshot = picker.map.snapshot
+        self.assertEqual(snapshot.title, '手绘测试')
+        self.assertEqual([cell.kind for cell in snapshot.cells], ['video', 'empty', 'chat'])
+        area = wall._corner_area()
+        for cell in snapshot.cells:
+            actual = wall.pane_danmaku.rectangles[cell.index]
+            self.assertAlmostEqual(cell.rect.x(), (actual.x() - area.x()) / area.width())
+            self.assertAlmostEqual(cell.rect.y(), (actual.y() - area.y()) / area.height())
+            self.assertAlmostEqual(cell.rect.width(), actual.width() / area.width())
+            self.assertAlmostEqual(cell.rect.height(), actual.height() / area.height())
+        tile = wall.pane_danmaku.cell_tiles()[1]
+        self.assertIs(snapshot.cells[1].target, tile)
+        self.assertFalse(picker.map.buttons[2].isEnabled())
+        mime = QMimeData()
+        mime.setData(models.VOD_MIME, self.item.bvid.encode())
+        enter = QDragEnterEvent(tile.rect().center(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        APP.sendEvent(tile, enter)
+        self.assertTrue(enter.isAccepted())
+        guide = wall.snap_grid.guide
+        self.assertTrue(guide.isVisible())
+        self.assertEqual(guide.target, tile.geometry())
+        self.assertEqual(guide.units, ())
+        APP.sendEvent(tile, QDragLeaveEvent())
+        self.assertFalse(guide.isVisible())
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        playback = self.plugin.playback
+        with patch('ddm.app.TilePlayer', return_value=Mock()), \
+                patch.object(workers.VodResolveRequest, 'start'), patch.object(workers.DanmakuRequest, 'start'):
+            picker.map.buttons[1].click()
+            binding = self.plugin._bindings[self.item.bvid]
+            self.assertIs(binding.tile, tile)
+            stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+            playback.on_vod_completed(binding.request_id, playback.account_generation, stream)
+        self.assertEqual(tile.room['watchlater_bvid'], self.item.bvid)
+        self.assertTrue(tile.isVisible())
+        self.assertIsNone(page._placement_picker)
+
+    def test_vod_drag_guide_tracks_expanded_custom_tile_and_vacant_cell(self):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent
+        wall = self.window.wall
+        wall.set_layout('custom_grid9')
+        grid = wall.snap_grid
+        cells = list(grid.cells())
+        cells[0], cells[1] = (0, 0, 1, 2), None
+        grid.set_cells(cells)
+        wall.relayout(force=True)
+        APP.processEvents()
+        mime = QMimeData()
+        mime.setData(models.VOD_MIME, self.item.bvid.encode())
+        enter = QDragEnterEvent(grid.drag_units()[1].center(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        APP.sendEvent(wall, enter)
+        self.assertTrue(enter.isAccepted())
+        self.assertIsNotNone(grid.guide)
+        self.assertTrue(grid.guide.isVisible())
+        self.assertEqual(grid.guide.units, grid.drag_units())
+        self.assertEqual(grid.guide.target, self.tile.geometry())
+        self.assertEqual(grid.guide.action, 'move')
+        self.window.settings['show_custom_grid_drag_dashes'] = False
+        move = QDragMoveEvent(grid.drag_units()[8].center(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        APP.sendEvent(wall, move)
+        self.assertEqual(grid.guide.units, ())
+        self.assertEqual(grid.guide.target, wall.pane_danmaku.rectangles[8])
+        APP.sendEvent(wall, QDragLeaveEvent())
+        self.assertFalse(grid.guide.isVisible())
+
+    def test_vod_card_drops_on_hidden_empty_custom_grid16_cell(self):
+        from PySide6.QtCore import QMimeData, QPointF
+        from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+
+        wall = self.window.wall
+        wall.set_layout('custom_grid16')
+        APP.processEvents()
+        grid = wall.snap_grid
+        grid.add_danmaku(grid.drag_units()[13].center())
+        chat_index, = wall.pane_danmaku.bindings()
+        chat_point = wall.pane_danmaku.rectangles[chat_index].center()
+        point = grid.drag_units()[14].center()
+        index = grid.cells().index((3, 2, 1, 1))
+        tile = wall.pane_danmaku.cell_tiles()[index]
+        self.assertTrue(tile.isHidden())
+        page = self.plugin._ensure_page()
+        page.list_controller.items = [self.item]
+        mime = QMimeData()
+        mime.setData(models.VOD_MIME, self.item.bvid.encode())
+        chat_enter = QDragEnterEvent(chat_point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        APP.sendEvent(wall, chat_enter)
+        self.assertFalse(chat_enter.isAccepted())
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        playback = self.plugin.playback
+        with patch('ddm.app.TilePlayer', return_value=Mock()), \
+                patch.object(workers.VodResolveRequest, 'start'), patch.object(workers.DanmakuRequest, 'start'):
+            enter = QDragEnterEvent(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            move = QDragMoveEvent(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            drop = QDropEvent(QPointF(point), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            for event in (enter, move):
+                APP.sendEvent(wall, event)
+                self.assertTrue(event.isAccepted(), event.type())
+                self.assertIsNotNone(grid.guide)
+                self.assertTrue(grid.guide.isVisible())
+                self.assertEqual(grid.guide.target, grid.drag_units()[14])
+            invalid = QDragMoveEvent(chat_point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            APP.sendEvent(wall, invalid)
+            self.assertFalse(invalid.isAccepted())
+            self.assertFalse(grid.guide.isVisible())
+            APP.sendEvent(wall, move)
+            self.assertTrue(grid.guide.isVisible())
+            APP.sendEvent(wall, drop)
+            self.assertTrue(drop.isAccepted())
+            self.assertFalse(grid.guide.isVisible())
+            binding = self.plugin._bindings[self.item.bvid]
+            self.assertIs(binding.tile, tile)
+            stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+            playback.on_vod_completed(binding.request_id, playback.account_generation, stream)
+        self.assertEqual(tile.room['watchlater_bvid'], self.item.bvid)
+        self.assertTrue(tile.isVisible())
+
     def test_custom_grid_drop_retains_vod_player_with_offline_and_live_rooms(self):
         from PySide6.QtCore import QByteArray, QMimeData, QPointF
         from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -372,18 +565,126 @@ class HostTests(unittest.TestCase):
                 if live:
                     self.assertIs(self.window.players[room], live_player)
 
+    def test_sidebar_refresh_and_sort_use_the_watchlater_page_only(self):
+        from PySide6.QtTest import QSignalSpy
+        from dataclasses import replace
+        sidebar = self.window.sidebar
+        button = sidebar.refresh_button
+        follows = QSignalSpy(sidebar.refreshRequested)
+        page = self.plugin._ensure_page()
+        items = [replace(self.item, bvid=f'BV1xx411c7m{i}', add_at=i) for i in range(3)]
+        page.list_controller.items = items
+        page.list_controller.items_version += 1
+        page._publish_to_wall()
+        with patch.object(page, 'refresh_from_wall') as reload, patch.object(page.covers, '_pump'), \
+                patch.object(self.window.room_status, 'refresh_follow') as refresh_follow:
+            sidebar.plugin_pages.select(('bili_watchlater', 'watch_order'))
+            APP.processEvents()
+            reload.reset_mock()
+            button.click()
+            reload.assert_called_once_with()
+            self.assertEqual(follows.count(), 0)
+            page._set_refreshing(True)
+            self.assertTrue(button.property('refreshing'))
+            page._set_refreshing(False)
+            self.assertFalse(button.property('refreshing'))
+            panel = self.plugin.order_sidebar
+            self.assertEqual(panel.list.model().items, items[::-1])
+            page.sort_combo.setCurrentIndex(page.sort_combo.findData(models.SORT_OLDEST))
+            self.assertEqual(panel.list.model().items, items)
+            self.assertEqual(self.plugin._next_item_for(items[0].bvid), items[1])
+            sidebar.plugin_pages.select()
+            button.click()
+            refresh_follow.assert_called_once_with()
+            self.assertEqual(follows.count(), 1)
+            reload.assert_called_once_with()
+
+    def test_missing_online_count_reclaims_title_space_without_showing_a_blank_badge(self):
+        from PySide6.QtCore import QObject
+
+        class Shows(QObject):
+            count = 0
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Show:
+                    self.count += 1
+                return False
+
+        binding = self.binding()
+        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'uname': 'Fixture'})
+        badge = self.tile.stream_badge
+        shows = Shows(badge)
+        badge.installEventFilter(shows)
+        self.plugin._sync_position_badge(binding)
+        self.tile.set_controls_visible(True)
+        self.assertTrue(self.tile.title_badge.isVisible())
+        self.assertEqual(self.tile.title_badge.x(), badge.x())
+        self.assertTrue(badge.isHidden())
+        self.assertEqual(shows.count, 0)
+
+    def test_vod_count_matches_native_status_badge_with_number_in_place_of_live(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+
+        def render(badge):
+            image = QImage(badge.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                badge.paint_badge(painter)
+            return image
+
+        binding = self.binding()
+        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'live': False})
+        badge = self.tile.stream_badge
+        blue = QColor('#4aa8ff')
+        with patch.object(badge, '_text', return_value='4000+'), patch.object(badge, 'live', True), \
+                patch('ddm.playback_badges._top_badge_color', return_value=blue):
+            badge._rebuild()
+            expected = render(badge)
+        badge._rebuild()
+        with patch.object(self.plugin.presentation.viewer_counts, 'get', return_value='4000+'):
+            self.tile.set_controls_visible(True)
+            self.plugin._sync_position_badge(binding)
+            image = render(badge)
+            self.assertEqual(image.pixelColor(12, 12), blue)
+            self.assertEqual(image, expected)
+            self.assertEqual(badge.toolTip(), '4000+人正在看')
+            self.assertFalse(badge.live)
+            self.assertFalse(self.tile.room['live'])
+            self.tile.set_room({'room_id': '90002', 'uname': 'Fixture', 'live': True, 'online': '123'})
+            self.assertEqual(render(badge).pixelColor(12, 12), QColor('#fb7299'))
+
     def test_replacing_vod_restores_live_badge_before_next_tick(self):
         binding = self.binding()
-        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid})
+        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'uname': 'Fixture'})
         badge = self.tile.stream_badge
-        with patch.object(self.plugin, '_list_position_text', return_value='101/255'):
-            self.plugin._sync_order_pill(binding)
-            self.assertEqual(badge._text(), '101/255')
+        with patch.object(self.plugin.presentation.viewer_counts, 'get', return_value='4000+') as lookup:
+            self.tile.set_controls_visible(True)
+            self.plugin._sync_position_badge(binding)
+            lookup.assert_called_with(binding.bvid, 101, True)
+            self.assertEqual(badge._text(), '4000+')
+            self.assertTrue(badge.isVisible())
+            self.assertGreater(self.tile.title_badge.x(), badge.geometry().right())
+            self.assertIsNone(binding.badge)
+            self.tile.set_controls_visible(False)
+            self.plugin._sync_position_badge(binding)
+            self.assertTrue(badge.isHidden())
+            self.tile.set_controls_visible(True)
+            self.assertTrue(badge.isVisible())
+            binding.part, binding.cid = 1, 202
+            self.plugin._sync_position_badge(binding)
+            self.assertFalse(badge.isVisible())
+            self.tile.room['watchlater_part'] = 1
+            lookup.return_value = '9'
+            self.plugin._sync_position_badge(binding)
+            lookup.assert_called_with(binding.bvid, 202, True)
+            self.assertEqual(badge._text(), '9')
             self.tile.set_room({'room_id': '90002', 'uname': 'Fixture', 'live': True, 'online': '123'})
-            self.plugin._sync_order_pill(binding)
+            self.assertEqual(badge._text(), 'LIVE')
+            self.plugin._sync_position_badge(binding)
         self.assertEqual(badge._text(), 'LIVE')
         self.assertEqual(badge.viewers, '123')
+        self.assertEqual(badge.toolTip(), '123 人在线')
         self.assertNotIn('paint_badge', badge.__dict__)
+        self.assertNotIn('_sync_stream_badge', self.tile.__dict__)
 
     def test_avatar_loader_uses_async_cover_lifecycle(self):
         avatars = importlib.import_module('ddm_plugin_bili_watchlater.avatars')

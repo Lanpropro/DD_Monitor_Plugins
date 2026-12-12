@@ -25,6 +25,30 @@ class OrderTests(unittest.TestCase):
     def keys(self):
         return [item.bvid for item in self.order.snapshot()]
 
+    def test_default_order_matches_recent_gallery_after_refresh(self):
+        from dataclasses import replace
+
+        old, middle, new = [replace(item, add_at=rank) for rank, item in enumerate(self.items[:3], 1)]
+        self.order.update([old, middle], 'account-A')
+        self.assertEqual(self.order.snapshot(), [middle, old])
+        self.order.update([old, middle, new], 'account-A')
+        self.assertEqual(self.order.snapshot(), models.sort_items([old, middle, new]))
+
+    def test_opening_sidebar_fetches_even_with_a_recent_browser_snapshot(self):
+        from PySide6.QtWidgets import QWidget
+
+        page = self.page()
+        parent = QWidget()
+        panel = OrderSidebar(page, self.order, Mock(), parent)
+        with patch.object(page, '_cache_fresh', return_value=True), \
+                patch.object(page, 'refresh_from_wall') as refresh, patch.object(page.covers, '_pump'):
+            parent.show()
+            APP.processEvents()
+            refresh.assert_called_once_with()
+            self.assertEqual(panel.list.model().rowCount(), len(self.items))
+            parent.close()
+        page.shutdown()
+
     def test_drag_order_persists_locally_and_restores_after_refresh(self):
         self.assertTrue(self.order.move('video3','video0'))
         self.order.update(self.items,'account-A')
@@ -34,11 +58,46 @@ class OrderTests(unittest.TestCase):
         self.assertEqual([item.bvid for item in other.snapshot()],self.keys())
         self.assertEqual(set(self.saved),{'watch_order'})
 
-    def test_deletion_and_new_items_reconcile_without_bilibili_write(self):
+    def test_new_items_precede_retained_manual_order_without_bilibili_write(self):
         self.order.move('video3','video0')
-        self.order.update(self.items[:2],'account-A')
+        self.order.update([self.items[0],self.items[3]],'account-A')
+        self.order = WatchOrder(self.context)
         self.order.update(self.items,'account-A')
-        self.assertEqual(self.keys(),['video0','video1','video2','video3'])
+        self.assertEqual(self.keys(),['video1','video2','video3','video0'])
+        self.assertEqual(self.order.next_after('video2').bvid, 'video3')
+        self.assertEqual(set(self.saved), {'watch_order'})
+
+    def test_restore_sync_follows_gallery_sort_and_keeps_local_exclusions(self):
+        from dataclasses import replace
+        from ddm.ui import NavigationButton
+        items = [replace(item, add_at=i) for i, item in enumerate(self.items)]
+        page = self.page()
+        self.order.update(items, 'account-A', models.SORT_OLDEST)
+        self.assertEqual(self.keys(), ['video0','video1','video2','video3'])
+        self.order.move('video3', 'video0')
+        self.order.remove('video1')
+        self.order.update(items, 'account-A', models.SORT_RECENT)
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(panel.deleteLater)
+        panel.refresh()
+        self.assertFalse(panel.sync_button.isHidden())
+        self.assertIsInstance(panel.sync_button, NavigationButton)
+        self.assertEqual(panel.sync_button.kind, 'replace')
+        self.assertEqual(panel.sync_button.text(), '')
+        self.assertEqual(panel.sync_button.accessibleName(), '恢复同步')
+        self.assertIn('取消手动排序', panel.sync_button.toolTip())
+        self.assertIn('稍后再看', panel.sync_button.toolTip())
+        self.assertEqual(self.keys(), ['video3','video0','video2'])
+        changed = Mock()
+        panel.order_changed.connect(changed)
+        panel.sync_button.click()
+        changed.assert_called_once()
+        self.assertTrue(panel.sync_button.isHidden())
+        self.assertEqual(self.keys(), ['video3','video2','video0'])
+        self.assertEqual([v.bvid for v in panel.list.model().items], self.keys())
+        restored = WatchOrder(self.context)
+        restored.update(items,'account-A', models.SORT_OLDEST)
+        self.assertEqual([v.bvid for v in restored.snapshot()], ['video0','video2','video3'])
 
     def test_order_is_account_isolated_and_transient_empty_keeps_saved_keys(self):
         self.order.move('video3','video0')
@@ -73,6 +132,29 @@ class OrderTests(unittest.TestCase):
         self.assertEqual([item.bvid for item in other.snapshot()], self.keys())
         other.update(self.items, 'account-B')
         self.assertEqual(other.snapshot(), [self.items[i] for i in (0, 1, 3)])
+
+    def test_restoring_sync_at_scrollbar_threshold_keeps_card_height_stable(self):
+        page = self.page()
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, '_pump'):
+            panel.resize(280, 710)
+            panel.show()
+            panel.reorder('video3', 'video0')
+            APP.processEvents()
+            view = panel.list
+            view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            full = view.sizeHintForRow(0)
+            view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+            APP.processEvents()
+            self.assertEqual(view.sizeHintForRow(0), full)
+            view.setFixedHeight(full * len(self.items) - 1)
+            view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            panel.sync_button.click()
+            APP.processEvents()
+            self.assertEqual(view.sizeHintForRow(0), full)
+            self.assertEqual(view.verticalScrollBar().maximum(), 1)
+            self.assertTrue(panel.sync_button.isHidden())
 
     def test_wheel_distance_matches_host_follow_scroll_after_layout_and_resize(self):
         from PySide6.QtGui import QWheelEvent
@@ -116,6 +198,7 @@ class OrderTests(unittest.TestCase):
         with patch.object(plugin,'_create_order_sidebar') as create:
             plugin._sync_order_sidebar(True)
             plugin.context.register_sidebar_page.assert_called_once()
+            self.assertNotIn('on_refresh', plugin.context.register_sidebar_page.call_args.kwargs)
             create.assert_not_called()
             container=plugin._order_container
             plugin._sync_order_sidebar(True)
@@ -146,14 +229,14 @@ class OrderTests(unittest.TestCase):
         self.assertFalse(panel.list.isRowHidden(2))
         self.assertEqual(self.keys(),['video0','video1','video2','video3'])
 
-    def test_next_video_and_position_use_local_order_not_gallery_filter(self):
+    def test_next_video_uses_local_order_not_gallery_filter(self):
         plugin = plugin_module.BiliWatchLaterPlugin()
         plugin.page = SimpleNamespace(items_snapshot=lambda: self.items)
         plugin.watch_order = self.order
         self.order.move('video3','video0')
         self.assertEqual(plugin._next_item_for('video3').bvid,'video0')
         self.assertIsNone(plugin._next_item_for('video2'))
-        self.assertEqual(plugin._list_position_text('video0'),'2/4')
+        self.assertEqual(plugin._ordered_items()[1].bvid, 'video0')
 
     def test_excluding_finished_preserves_hidden_order_and_next_anchor(self):
         from ddm_plugin_bili_watchlater.preferences import read_preferences
@@ -734,14 +817,23 @@ class OrderTests(unittest.TestCase):
             panel.show()
             APP.processEvents()
             view=panel.list
+            self.assertIn(self.items[0].cover_url, view.visible_urls())
             with patch.object(view.viewport(),'update') as update:
-                view.cover_ready('https://fixture.invalid/not-ours.jpg')
+                with patch.object(view, 'visible_items', wraps=view.visible_items) as scan:
+                    view.cover_ready('https://fixture.invalid/not-ours.jpg')
+                    scan.assert_not_called()
                 update.assert_not_called()
                 view.cover_ready(self.items[0].cover_url)
                 update.assert_called_once_with(view.visualRect(view.model().index(0,0)))
                 update.reset_mock()
                 view.cover_ready(self.items[-1].cover_url)
                 update.assert_not_called()
+            bar = view.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            with patch.object(view.viewport(),'update') as update:
+                view.cover_ready(self.items[-1].cover_url)
+                update.assert_called_once()
+            bar.setValue(bar.minimum())
             y=view.visualRect(view.model().index(0,0)).bottom()-2
             view.set_drop_y(y)
             self.assertFalse(view.grab().isNull())
