@@ -139,7 +139,7 @@ class PreviewFrames:
             work = frame = image = data = encoded = buffer = None
             self.cancelled.wait(max(0, .125 - (time.perf_counter() - work_started)))
 
-    def take_kills(self, history, target):
+    def take_events(self, history, target):
         if history.origin is None or not self.lock.acquire(blocking=False):
             return ()
         try:
@@ -147,12 +147,13 @@ class PreviewFrames:
                 return ()
             pts = target - history.origin
             events = self.kills.events
-            ages = []
-            while events and events[0] <= pts:
-                age = pts - events.popleft()
+            due = []
+            while events and events[0].pts <= pts:
+                event = events.popleft()
+                age = pts - event.pts
                 if age <= 2:
-                    ages.append(age)
-            return ages
+                    due.append((age, event))
+            return due
         finally:
             self.lock.release()
 

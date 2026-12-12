@@ -180,7 +180,7 @@ class TimelineSlider(QSlider):
     def marker_at(self, pos):
         # Select by lane for overlapping events. A lone marker gets the full
         # track height to avoid seeking beside its edge during recording.
-        centers = {'match': 1.5, 'kill': 5.5, 'reaction': 9.5}
+        centers = {'match': 1.5, 'kill': 5.5, 'clutch': 7.5, 'reaction': 10}
         nearby = [(abs(pos.x() - x), marker) for x, marker in self.marker_points() if abs(pos.x() - x) <= 5]
         if nearby:
             return min(nearby, key=lambda item: (abs(centers[item[1].kind] - pos.y()), item[0]))[1]
@@ -193,9 +193,11 @@ class TimelineSlider(QSlider):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(QColor('#20232b'), 1))
-        kills = []
+        kills, clutches = [], []
         for x, marker in self.marker_points():
-            if marker.kind == 'kill':
+            if marker.kind == 'clutch':
+                clutches.append(x)
+            elif marker.kind == 'kill':
                 kills.append(x)
             elif marker.kind == 'match':
                 painter.setBrush(QColor('#ffb443'))
@@ -204,10 +206,13 @@ class TimelineSlider(QSlider):
             else:
                 painter.setBrush(QColor('#58e2dc'))
                 painter.drawEllipse(QPointF(x, 8.5), 3, 3)
-        # Paint the middle lane last, even if the other candidates arrived later.
+        # Keep overlapping symbols legible regardless of detection order.
         painter.setBrush(QColor('#ff659c'))
         for x in kills:
             painter.drawPolygon(QPolygonF([QPointF(x - 4, 4), QPointF(x + 4, 4), QPointF(x, 8.5)]))
+        painter.setBrush(QColor('#c19aff'))
+        for x in clutches:
+            painter.drawRoundedRect(QRectF(x - 4, 6.5, 8, 3), 1, 1)
 
     def position_value(self, event):
         return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
@@ -217,7 +222,7 @@ class TimelineSlider(QSlider):
         if event.button() == Qt.LeftButton:
             self.dragging = False
             self.press_x = event.position().x()
-            self.pressed_marker = self.marker_at(event.position())
+            self.pressed_marker = self.marker_at(event.position().toPoint())
             self.setSliderDown(True)
             self.setValue(self.position_value(event))
             self.sliderMoved.emit(self.value())
@@ -434,8 +439,11 @@ class ReplayBar(QWidget):
         if marker is None:
             return
         self.hover_marker = marker
-        if marker.kind == 'kill':
-            title = '击杀候选' if marker.kills == 1 else f'连续击杀候选 · {marker.kills} 次'
+        if marker.kind == 'clutch':
+            title = f'残局 · 1v{marker.opponents}'
+            hint = title
+        elif marker.kind == 'kill':
+            title = f'击杀 · {marker.kills} 次'
             hint = title
         else:
             title = '比赛高光候选' if marker.kind == 'match' else '主播反应候选'

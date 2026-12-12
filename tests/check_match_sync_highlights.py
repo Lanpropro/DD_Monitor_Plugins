@@ -59,20 +59,20 @@ def main():
     tick(64)
     a.level, b.level = 3500, 3500
     tick(3)
-    assert len(detector.markers) == 2 and detector.markers[-1].voices == 1
-    assert detector.markers[-1].kind == 'reaction'
+    # A single shout (even duplicated on a second channel) is not a highlight.
+    assert len(detector.markers) == 1
     a.level = b.level = 500
     tick(64)
     a.level = 2900
     tick(2)
     a.level, b.level = 500, 3300
     tick(2)
-    assert len(detector.markers) == 3 and detector.markers[-1].kind == 'match'
+    assert len(detector.markers) == 2 and detector.markers[-1].kind == 'match'
     assert detector.markers[-1].voices == 2
     b.level = 500
     burst('绝杀')
     tick(2)
-    assert len(detector.markers) == 3
+    assert len(detector.markers) == 2
     viewer.independent_playback = {'B': True}
     tick(66)
     assert len(detector.sources) == 1
@@ -99,7 +99,22 @@ def main():
     tick(2)
     assert detector.markers[-1].kind == 'match'
     assert now - detector.markers[-1].stamp < 5
-    assert detector.markers[0].kind == 'reaction'
+    assert len(detector.markers) == 1
+
+    # A busy chat and one uncorroborated voice are insufficient. A strong
+    # shared reaction may be worth a replay even outside an active round.
+    detector = HighlightDetector()
+    source = SimpleNamespace(levels=[0, 1, 3, 2, 1, 0, 3, 0])
+    other = SimpleNamespace(levels=[0, 3, 2, 1, 2, 3, 0, 1])
+    detector._detect(20, [(source, True, 0, False, False, 3.7),
+                          (None, False, 4, False, False, 1)])
+    assert not detector.markers
+    detector._detect(21, [(source, True, 0, False, False, 5.2),
+                          (None, False, 3, False, False, 1)])
+    assert [(m.kind, m.score) for m in detector.markers] == [('reaction', 94)]
+    detector._detect(22, [(source, True, 0, False, False, 4.6),
+                          (other, True, 0, False, False, 3.2)])
+    assert [(m.kind, m.score) for m in detector.markers] == [('match', 83)]
     print('PASS: live offsets, chat/spam, duplicate audio, independent reactions, merge and expiry')
 
 

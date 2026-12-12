@@ -53,9 +53,12 @@ def check(app, output):
     match = Highlight(150, 'match', 89, 3, 2, 4.2)
     reaction = Highlight(150, 'reaction', 71, 1, 1, 0)
     single = Highlight(125, 'kill', 0, 0, 0, 0, kills=1)
-    multiple = Highlight(150, 'kill', 0, 0, 0, 0, kills=3)
+    multiple = Highlight(150, 'kill', 0, 0, 0, 0, kills=4)
+    clutch = Highlight(150, 'clutch', 0, 0, 0, 0, opponents=3)
+    isolated = Highlight(175, 'clutch', 0, 0, 0, 0, opponents=4)
     close = Highlight(154, 'kill', 0, 0, 0, 0, kills=1)
-    timeline.highlights.markers.extend([Highlight(99, 'match', 80, 1, 1, 0), single, multiple, match, reaction, close])
+    markers = [single, clutch, multiple, match, reaction, close, isolated]
+    timeline.highlights.markers.extend([Highlight(99, 'match', 80, 1, 1, 0), *markers])
     with patch.object(replay, 'time', monotonic=lambda: 200), patch.object(QToolTip, 'showText') as tooltip:
         bar = replay.ReplayBar(viewer)
         slider = bar.slider
@@ -64,7 +67,7 @@ def check(app, output):
         bar.refresh(force=True)
         app.processEvents()
         assert slider.isEnabled() and slider.width() > 200
-        assert [marker for x, marker in slider.marker_points()] == [single, multiple, match, reaction, close]
+        assert [marker for x, marker in slider.marker_points()] == markers
 
         def move(pos, button=Qt.NoButton):
             app.sendEvent(slider, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(slider.mapToGlobal(pos)),
@@ -76,17 +79,20 @@ def check(app, output):
             app.processEvents()
             points = {marker: x for x, marker in slider.marker_points()}
             x = points[multiple]
-            top, middle, bottom = QPoint(x, 3), QPoint(x, 6), QPoint(x, 9)
+            top, kill_pos, clutch_pos, bottom = (QPoint(x, y) for y in (2, 5, 8, 10))
             assert slider.marker_at(top) == match and slider.marker_at(bottom) == reaction
-            assert slider.marker_at(middle) == multiple
-            assert slider.marker_at(QPoint(points[close], 6)) == close
+            assert slider.marker_at(kill_pos) == multiple and slider.marker_at(clutch_pos) == clutch
+            assert slider.marker_at(QPoint(points[close], 5)) == close
+            assert slider.marker_at(QPoint(points[isolated], 2)) == isolated
             image = slider.grab()
             scale = image.devicePixelRatio()
             pixels = image.toImage()
             assert pixels.pixelColor(round(x * scale), round(2 * scale)).red() > 210
             pink = pixels.pixelColor(round(x * scale), round(5 * scale))
             assert pink.red() > 210 and pink.blue() > 110 and pink.green() < 150
-            assert pixels.pixelColor(round(x * scale), round(9 * scale)).green() > 180
+            violet = pixels.pixelColor(round(x * scale), round(8 * scale))
+            assert violet.blue() > 215 and 150 < violet.red() < 220
+            assert pixels.pixelColor(round(x * scale), round(10 * scale)).green() > 180
             if output:
                 output.mkdir(parents=True, exist_ok=True)
                 assert picture.status_label.grab().save(str(output / f'highlights-{width}.png'))
@@ -97,23 +103,35 @@ def check(app, output):
             move(top)
             assert '比赛高光' in tooltip.call_args.args[1] and '4.2 倍' in tooltip.call_args.args[1]
             move(QPoint(points[single], 6))
-            assert preview.call_args.args[0] == 125 and tooltip.call_args.args[1].splitlines()[0] == '击杀候选'
-            move(middle)
+            assert preview.call_args.args[0] == 125 and tooltip.call_args.args[1].splitlines()[0] == '击杀 · 1 次'
+            move(kill_pos)
             assert preview.call_args.args[0] == 150
-            assert tooltip.call_args.args[1].splitlines() == ['连续击杀候选 · 3 次', '点击提前最多 8 秒回看']
+            assert tooltip.call_args.args[1].splitlines() == ['击杀 · 4 次', '点击提前最多 8 秒回看']
+            move(clutch_pos)
+            assert preview.call_args.args == (150, '残局 · 1v3  00:50')
+            assert tooltip.call_args.args[1].splitlines() == ['残局 · 1v3', '点击提前最多 8 秒回看']
             move(QPoint(4, 3))
-            assert bar.hover_marker is None and dismiss.called and preview.call_count == 4
+            assert bar.hover_marker is None and dismiss.called and preview.call_count == 5
             viewer.seek_replay.assert_not_called()
-            QTest.mouseClick(slider, Qt.LeftButton, pos=top)
-            viewer.seek_replay.assert_called_once_with(142)
+            for pos, marker in ((top, match), (kill_pos, multiple), (clutch_pos, clutch), (bottom, reaction)):
+                QTest.mousePress(slider, Qt.LeftButton, pos=pos)
+                assert slider.pressed_marker == marker
+                QTest.mouseRelease(slider, Qt.LeftButton, pos=pos)
+                viewer.seek_replay.assert_called_once_with(142)
+                viewer.seek_replay.reset_mock()
+            QTest.mouseClick(slider, Qt.LeftButton, pos=QPoint(points[isolated], 8))
+            viewer.seek_replay.assert_called_once_with(167)
             viewer.seek_replay.reset_mock()
             QTest.mouseClick(slider, Qt.LeftButton, pos=QPoint(points[single], 6))
             viewer.seek_replay.assert_called_once_with(117)
             viewer.seek_replay.reset_mock()
             viewer.multi_recorder = object()
-            QTest.mouseClick(slider, Qt.LeftButton, pos=middle)
-            assert '录制中' in tooltip.call_args.args[1]
-            viewer.seek_replay.assert_not_called()
+            for pos in (kill_pos, clutch_pos):
+                move(pos)
+                assert '录制中' in tooltip.call_args.args[1]
+                QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
+                assert '录制中' in tooltip.call_args.args[1]
+                viewer.seek_replay.assert_not_called()
             timeline.highlights.markers[:] = [match]
             bar.refresh(force=True)
             assert slider.marker_at(bottom) == match
@@ -137,7 +155,7 @@ def check(app, output):
         bar.preview.stop()
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
-    return dict(passed=True, narrow=True, simultaneous=True, kill_candidates=True, hover=True, preroll=8,
+    return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
                 recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 

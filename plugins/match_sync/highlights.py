@@ -16,6 +16,7 @@ class Highlight:
     voices: int
     chat_ratio: float
     kills: int = 0
+    opponents: int = 0
 
 
 def _level(pcm):
@@ -130,8 +131,12 @@ class HighlightDetector:
         if primary in active:
             previews = getattr(viewer.rows[primary].decoder, 'preview_frames', None)
             if previews is not None:
-                for age in previews.take_kills(active[primary], clock + shifts[primary]):
-                    self._kill(now - age)
+                for age, event in previews.take_events(active[primary], clock + shifts[primary]):
+                    if event.kind == 'kill':
+                        self._kill(now - age)
+                    elif event.kind == 'clutch':
+                        marker = Highlight(now - age, 'clutch', 0, 1, 0, 0, opponents=event.opponents)
+                        insort(self.markers, marker, key=lambda m: m.stamp)
         signals = []
         for key, history in active.items():
             target = clock + shifts[key]
@@ -173,10 +178,14 @@ class HighlightDetector:
             ratio = max(ratio, chat)
             hot |= excited
             match |= game and bool(chat)
-        shared = rooms >= 2 and (hot or ratio >= 4 or strength >= 3.5 or not voices)
-        if not (shared or match or (ratio and (hot or voices or ratio >= 5)) or strength >= 4.5):
+        # A busy chat on one channel does not turn a single commentator's
+        # volume spike into agreement between two independent voices.
+        if match or (len(voices) >= 2 and (strength >= 3.5 or hot or ratio >= 4)):
+            kind = 'match'
+        elif (hot and ratio >= 5) or (rooms >= 2 and ratio and (hot or strength >= 4.5)):
+            kind = 'reaction'
+        else:
             return
-        kind = 'match' if shared or match else 'reaction'
         score = min(100, 40 + 20 * (rooms >= 2) + 10 * hot + 10 * match
                     + int(min(20, ratio * 3)) + int(min(25, strength * 5)))
         stamp = now - (1 if voices else 3)
