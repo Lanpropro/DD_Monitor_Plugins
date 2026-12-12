@@ -4,7 +4,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDrag, QLinearGrad
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QListView, QMenu,
                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 from ddm import motion, theme
-from ddm.ui import NavigationButton
+from ddm.ui import BarIconButton
 from .models import VOD_MIME, format_duration
 from .card_presentation import avatar_thumbnail, draw_finished_icon
 from .gallery_controls import relative_font
@@ -464,7 +464,10 @@ class OrderSidebar(QWidget):
         self.hint.setWordWrap(True)
         self.hint.setObjectName('SectionLabel')
         header.addWidget(self.hint, 1)
-        self.sync_button = NavigationButton('恢复同步', 'replace', self)
+        self.sync_button = BarIconButton('恢复同步', 'sort', self)
+        self.sync_button.set_icon_mode(True)
+        self.sync_button.setObjectName('IconButton')
+        self.sync_button.setAccessibleName('恢复同步')
         self.sync_button.setFixedSize(26, 26)
         self.sync_button.setToolTip('恢复同步，取消手动排序并跟随稍后再看页面的排序')
         self.sync_button.clicked.connect(self.follow_gallery)
