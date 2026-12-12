@@ -16,5 +16,9 @@ jobs:
       - run: python tests/check_contributing.py
       - run: python tests/check_plugin_release.py
       - run: python tests/check_community.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python tests/check_store_catalog.py
       - run: python -m compileall -q plugins tests tools
       - run: git diff --check

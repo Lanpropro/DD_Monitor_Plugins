@@ -110,6 +110,15 @@ python -m compileall -q plugins tests tools
 3. 创建**草稿 Release**，上传已核验 ZIP 和对应说明；需要兼容旧本体时同步维护 `plugin-catalog.json`。在 Actions 手动运行 [Verify and publish plugin draft](.github/workflows/publish-plugin.yml)，填写插件 ID 和标签。它会重新下载草稿中的实际 ZIP，校验通过后才公开；候选失败保持草稿。
 4. 公开后按[发布收尾](#发布收尾)验收下载、同步本机正式产物，并归档和下架被替代的旧 Release。不要在网页绕过工作流直接公开，也不要覆盖既有正式附件。GitHub 管理员仍能绕过工作流，这不是仓库权限的硬性限制。
 
+### 商店静态目录
+
+[Refresh signed store catalog](.github/workflows/store-catalog.yml) 只采集本仓库公开的 Release。社区插件通过人工验收并由官方发布后，才会进入相应通道。作者仓库、审核草稿、旧组合兼容包和历史汇总附件都不会直接进入目录。投稿审核与扫描时间保持独立。
+
+- 发布任务从 `main` 启动。利用 [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) 在受检发布任务成功后重新查询公开附件，无需接收上游产物。公开发布、转正、编辑、撤回、删除也触发更新。每天 UTC 02:43 刷新签名。需要立即补发时，从 `main` 手动运行目录工作流。
+- [构建脚本](tools/store_catalog.py) 逐页选择每个插件的最高正式版及预览版，核对官方地址、大小、SHA-256、清单和增量附件，仅读取 ZIP 内的数据。[签名工具](tools/sign_store_catalog.mjs) 使用专用 Actions Secret `DDM_STORE_ED25519_SEED`，值为 32 字节 Ed25519 种子的标准 Base64。密钥轮换前先协调本体和官网固定公钥。密钥不匹配、缺少正式包、附件核验失败或单份目录超过 4 MiB 时终止，保留已发布目录。
+- 独立数据分支 `store-catalog` 仅更新 `catalog/stable.json` 和 `catalog/preview.json`。后者含正式版以便兼容回退。两份目录的 `generated_at` 是同一 Unix 秒时间戳，有效期 14 天。外层 `payload` 和 `signature` 均使用标准 Base64，签名对象为原始 UTF-8 JSON 字节。官网定时镜像签名文件，下载仍使用官方 Release。
+- 上线前运行 `python tests/check_store_catalog.py`，需要 Node.js 22 或更高版本。首次部署后核对数据分支两个通道、官网镜像和本体显示的版本及下载校验值，再下架旧版。
+
 ### 发布收尾
 
 由本次发布执行者在同一发布任务内完成。Actions 公开草稿后，在运行摘要查看收尾清单。
