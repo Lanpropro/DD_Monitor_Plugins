@@ -4,12 +4,12 @@ from collections import deque
 
 try:
     from .japanese_intonation import restore_negative_question
-    from .speech_segments import SpeechSegments
-    from .quality_policy import improves_recognition, recognition_issues
+    from .speech_segments import MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
+    from .quality_policy import improves_recognition, recognition_issues, unrelated_korean_expansion
 except ImportError:
     from japanese_intonation import restore_negative_question
-    from speech_segments import SpeechSegments
-    from quality_policy import improves_recognition, recognition_issues
+    from speech_segments import MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
+    from quality_policy import improves_recognition, recognition_issues, unrelated_korean_expansion
 
 
 class SpeechPipeline:
@@ -73,9 +73,19 @@ class SpeechPipeline:
             return None
         if not job.final and not can_review():
             return None
+        # A forced cut can leave only a few milliseconds at the end of
+        # speech. Allow continuation first, but never decode this tail alone.
+        if (job.reason in ('short_hold', 'hold_limit', 'gap') and not job.onset_samples
+                and len(job.samples) < MIN_SPEECH_SECONDS * SAMPLE_RATE):
+            return None
         process_started = time.monotonic()
         key = (job.segment_id, job.start, len(job.samples))
-        cached = self.cached is not None and self.cached[0] == key
+        # A fresh onset gives the long utterance its own acoustic context.
+        # Continuations starting mid-word keep the original VAD assembly.
+        continuous = (job.reason == 'max_wait' and job.onset_samples > 0
+                      and self.options.source_language in ('韩语', 'Korean'))
+        waveform = self.segments.captured_samples(job) if continuous else job.samples
+        cached = not continuous and self.cached is not None and self.cached[0] == key
         if cached:
             _, text, _asr_ms = self.cached
             asr_ms = 0
@@ -84,9 +94,15 @@ class SpeechPipeline:
             with self.decode_lock:
                 if not current():
                     return None
-                text = recognize(self.recognizer, job.samples, self.options.source_language)
+                text = recognize(self.recognizer, waveform, self.options.source_language)
             asr_ms = (time.monotonic() - began) * 1000
+            previous_decode = self.cached
             self.cached = (key, text, asr_ms)
+            # Preserve the decode for an identical final, even if this interim rewrite is withheld.
+            if (not job.final and self.options.source_language in ('韩语', 'Korean')
+                    and previous_decode and previous_decode[0][:2] == key[:2]
+                    and unrelated_korean_expansion(text, previous_decode[1], len(job.samples) / 16000)):
+                return None
         if not current():
             return None
         reasons, attempts, skipped = [], 0, ''
@@ -118,7 +134,7 @@ class SpeechPipeline:
                         if confirmed_span:
                             samples = job.samples[job.onset_samples:]  # Entire confirmed VAD span.
                         else:
-                            samples = self.np.pad(job.samples, (1600, 1600))
+                            samples = self.np.pad(waveform, (1600, 1600))
                         candidate = recognize(self.recognizer, samples, language)
                     finally:
                         self.decode_lock.release()

@@ -91,6 +91,67 @@ class SpeechPipelineTests(unittest.TestCase):
         self.translator = SimpleNamespace(run=Mock(return_value=('译文', '')), reset=Mock())
         return SpeechPipeline(Options(), np, Mock(), object(), threading.Lock(), self.translator)
 
+    def test_capped_korean_decode_includes_quiet_pcm_without_changing_cut_or_other_languages(self):
+        for language in ('韩语', '日语'):
+            pipeline = self.make_pipeline()
+            pipeline.options = Options(source_language=language)
+            signal = np.ones(108800, dtype=np.float32)
+            signal[8000:15360] = .003
+            for chunk in np.array_split(signal, 34):
+                pipeline.segments.remember(chunk)
+            pipeline.segments.accept(1600, signal[1600:8000], finished=True, now=0)
+            job, = pipeline.segments.accept(15360, signal[15360:], finished=False, now=1)
+            self.assertEqual(job.reason, 'max_wait')
+            self.assertEqual(job.start, 0)
+            self.assertEqual(len(job.samples), 97600)
+            with patch('recognition.recognize', return_value='speech') as decode:
+                pipeline.process(job, lambda: True)
+            captured = decode.call_args.args[1]
+            expected = signal[:97600] if language == '韩语' else job.samples
+            np.testing.assert_array_equal(captured, expected)
+            np.testing.assert_array_equal(job.samples[8000:15360], 0)
+            pipeline.segments.reset()
+            self.assertIs(pipeline.segments.captured_samples(job), job.samples)
+
+    def test_short_tail_after_forced_cut_can_continue_but_is_not_decoded_in_isolation(self):
+        for continuation in (False, True):
+            pipeline = self.make_pipeline()
+            first, = pipeline.segments.accept(0, np.ones(96544), finished=False, now=0)
+            self.assertEqual(first.reason, 'max_wait')
+            if continuation:
+                tail, = pipeline.segments.accept(96544, np.ones(23808), finished=True, now=.5)
+                self.assertEqual(len(tail.samples), 24352)
+            else:
+                tail, = pipeline.segments.poll(1.1)
+                self.assertEqual(len(tail.samples), 544)
+            with patch('recognition.recognize', return_value='speech') as decode:
+                result = pipeline.process(tail, lambda: True)
+            self.assertEqual(result is not None, continuation)
+            self.assertEqual(decode.called, continuation)
+            self.assertEqual(self.translator.run.called, continuation)
+
+    def test_continuation_preserves_vad_onset_after_a_forced_cut(self):
+        pipeline = self.make_pipeline()
+        pipeline.options = Options(source_language='韩语')
+        segments = pipeline.segments
+        segments.remember(np.ones(96000, dtype=np.float32))
+        segments.accept(0, np.ones(544), finished=True, now=0)
+        final, = segments.accept(1792, np.ones(94208), finished=False, now=.2)
+        self.assertEqual(final.reason, 'max_wait')
+        with patch('recognition.recognize', return_value='speech') as decode:
+            pipeline.process(final, lambda: True)
+        self.assertIs(decode.call_args.args[1], final.samples)
+
+    def test_short_tail_revised_by_vad_never_starts_a_second_decode(self):
+        pipeline = self.make_pipeline()
+        pipeline.segments.accept(0, np.ones(96544), finished=False, now=0)
+        draft, = pipeline.segments.accept(0, np.ones(97280), finished=True, now=.1)
+        tail, = pipeline.segments.poll(1.2)
+        with patch('recognition.recognize') as decode:
+            for job in (draft, tail):
+                self.assertIsNone(pipeline.process(job, lambda: True))
+        decode.assert_not_called()
+
     def test_draft_never_calls_translation_and_final_reuses_identical_asr(self):
         pipeline = self.make_pipeline()
         draft, = pipeline.segments.accept(0, np.ones(6400), finished=True, now=0)

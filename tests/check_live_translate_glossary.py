@@ -12,10 +12,67 @@ from glossary import parse_terms, room_terms, matched_terms
 from options import DEFAULT_TRANSLATION_FILE, Options
 from translation import translate
 from text_policy import translation_matches
-from prompt_policy import translation_prompt, translation_terms
+from prompt_policy import translation_prompt, translation_source, translation_terms
 
 
 class GlossaryTests(unittest.TestCase):
+    def test_korean_lists_require_distinct_titles_and_respect_user_vocabulary(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        source = '원신도 해보고 명조도 해보고 스타레일 스타레일도.'
+        self.assertEqual(translation_source(options, source, ()),
+                         '原神도 해보고 鸣潮도 해보고 星穹铁道 星穹铁道도.')
+        self.assertEqual(translation_source(replace(options, target_language='繁体中文'), '명조와 원신', ()),
+                         '鳴潮와 原神')
+        for unrelated in ('명조와 명조', '원신청자는 명조를', '원신에서 쓰는 명조 글꼴', '명조 왕조와 원신'):
+            self.assertEqual(translation_source(options, unrelated, ()), unrelated)
+        glossary = (('명조', '手工术语'),)
+        custom = replace(options, glossary=glossary, glossary_language='简体中文')
+        self.assertEqual(translation_terms(custom, source), glossary)
+        self.assertEqual(translation_source(custom, source, (), glossary), source)
+        self.assertEqual(translation_source(replace(custom, glossary_language='繁体中文'), source, ()),
+                         translation_source(options, source, ()))
+
+    def test_live_korean_corrections_and_hesitations_have_narrow_boundaries(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        correction = '잠깐 아니 네가 할 것이 아니라니까.'
+        self.assertEqual(translation_terms(options, correction), (('것이 아니라니까', '不应该'),))
+        self.assertEqual(translation_source(options, correction, ()), '잠깐. 아니, 네가 할 것이 아니라니까.')
+        repeated = '음, 음, 음, 저도 많이 많이 많이 좋아해요.'
+        self.assertEqual(translation_source(options, repeated, ()), '음, 저도 많이 많이 좋아해요.')
+        self.assertEqual(translation_source(options, '네, 어, 어, 어, 이제 다음입니다.', ()), '네, 이제 다음입니다.')
+        self.assertEqual(translation_source(options, '좋아요. 자 다음 문제입니다.', ()), '좋아요.\n자 다음 문제입니다.')
+        farewell = '다음에 봐요. 자 여러분, 저 갑니다.'
+        self.assertEqual(translation_source(options, farewell, (), translation_terms(options, farewell)), farewell)
+        for text in ('아니 내 것이 아니라니까.', '너가 할 것이 아니라니까?', '아니 네가 할 것이 맞아요.',
+                     '정말 정말 정말 좋아해요.', '음, 음, 네.', '이건 내 마음이야.'):
+            self.assertEqual(translation_terms(options, text), ())
+            self.assertEqual(translation_source(options, text, ()), text)
+
+    def test_korean_spoken_phrases_require_their_grammatical_context(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        for source, expected in [('여러분, 저 갑니다.', '我要走了'), ('자 인사해. 안녕하세요.', '打个招呼'),
+                                 ('그쵸, 그쵸?', '对吧'), ('내 말 알겠냐?', '听懂了吗')]:
+            self.assertEqual(translation_terms(options, source)[0][1], expected)
+        for unrelated in ('여러분, 먼저 갑니다.', '저 갑니다.', '인사해 주세요.', '그쵸.', '알겠냐고 물어봤어요.'):
+            self.assertEqual(translation_terms(options, unrelated), ())
+        self.assertEqual(translation_source(options, '사과는 일본어로 뭐라고 해요?', ()),
+                         '사과. 일본어로 뭐라고 해요?')
+        self.assertEqual(translation_source(options, '다들 정말 감사해요.', ()), '다들, 정말 감사해요.')
+        for source in ('여러분 모두 감사합니다.', '다들 정말 잘했어요.', '영어로 뭐라 하나요?'):
+            self.assertEqual(translation_source(options, source, ()), source)
+
+    def test_korean_speech_cues_are_scoped_to_the_bundled_chinese_profile(self):
+        options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
+        source = '바다는 영어로 뭐라 하나요?'
+        custom = replace(options, glossary_language='简体中文', glossary=(('바다', '大海'),))
+        self.assertEqual(translation_source(custom, source, (), translation_terms(custom, source)), source)
+        for change in (dict(local_prompt='custom'), dict(local_model='other.gguf'), dict(source_language='日语'),
+                       dict(target_language='英语'), dict(translation_mode='api')):
+            alternate = replace(options, **change)
+            self.assertEqual(translation_source(alternate, source, ()), source)
+            self.assertEqual(translation_terms(alternate, '원신과 명조'), ())
+            self.assertEqual(translation_source(alternate, '원신과 명조', ()), '원신과 명조')
+
     def test_room_and_target_language_are_both_required(self):
         rooms = {'youtube:one': {'简体中文': [['ぺこら', '佩克拉']], '英语': [['ぺこら', 'Pekora']]}}
         first = SimpleNamespace(platform='youtube', room_id='one')

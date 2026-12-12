@@ -4,9 +4,11 @@ from pathlib import Path
 
 try:
     from .glossary import matched_terms
+    from .korean_translation import correction_source, spoken_source, spoken_terms
     from .options import DEFAULT_TRANSLATION_FILE
 except ImportError:
     from glossary import matched_terms
+    from korean_translation import correction_source, spoken_source, spoken_terms
     from options import DEFAULT_TRANSLATION_FILE
 
 LOCAL_PROMPT = '将{source_language}翻译成{target_language}，只输出译文。/no_think'
@@ -43,6 +45,10 @@ _DISTRIBUTION_TOPIC = re.compile(r'メール|メルマガ|通知|ニュース|�
 
 def translation_source(options, text, evidence, terms=()):
     """Prepare only the model input; the displayed ASR text stays verbatim."""
+    if _direct_local_chinese(options, '韩语'):
+        if terms and options.glossary_language == options.target_language and matched_terms(options.glossary, text):
+            return text
+        return spoken_source(correction_source(text), options.target_language == '繁体中文', has_terms=bool(terms))
     if '百倍' in text and not terms and direct_local_japanese(options):
         text = _EXACT_HUNDREDS.sub(lambda m: f'{1 + _DIGITS.index(m[1] or "一")}00倍', text)
     if (not evidence or options.translation_mode != 'local' or options.local_prompt.strip()
@@ -105,9 +111,15 @@ _GAME_WORD = re.compile(r'(?<!\w)게임')
 
 def translation_terms(options, source, context=()):
     terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
-    if (not terms and _direct_local_chinese(options, '韩语') and _LEAGUE.search(source)
-            and (_GAME_WORD.search(source) or any(_GAME_TOPIC.search(line) for line in (*context[-2:], source)))):
-        return (('롤', '英雄聯盟' if options.target_language == '繁体中文' else '英雄联盟'),)
+    if not terms and _direct_local_chinese(options, '韩语'):
+        traditional = options.target_language == '繁体中文'
+        if _LEAGUE.search(source) and (_GAME_WORD.search(source)
+                                      or any(_GAME_TOPIC.search(line) for line in (*context[-2:], source))
+                                      or any(_LEAGUE.search(line) and _GAME_WORD.search(line) for line in context[-2:])):
+            return (('롤', '英雄聯盟' if traditional else '英雄联盟'),)
+        if correction_source(source) != source:
+            return (('것이 아니라니까', '不應該' if traditional else '不应该'),)
+        terms = spoken_terms(source, traditional)
     # Bare 配信できる can mean "can broadcast". 播出 does not imply a live
     # broadcast. An explicit distribution topic or room glossary takes priority.
     if (not terms and _BROADCAST_ABILITY.fullmatch(source) and direct_local_japanese(options)

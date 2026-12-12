@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 SAMPLE_RATE = 16000
 MAX_SPEECH_SECONDS = 6.0
+MIN_SPEECH_SECONDS = 0.15
 ONSET_SAMPLES = int(.4 * SAMPLE_RATE)
 DRAFT_INTERVAL = 19200
 
@@ -44,6 +45,15 @@ class SpeechSegments:
         oldest = self.fed - int((MAX_SPEECH_SECONDS + 1) * SAMPLE_RATE) - ONSET_SAMPLES
         while self.audio_history and self.audio_history[0][0] + len(self.audio_history[0][1]) <= oldest:
             self.audio_history.popleft()
+
+    def captured_samples(self, job):
+        """Use the contiguous capture, including quiet intervals omitted by VAD."""
+        end = job.start + len(job.samples)
+        if not self.audio_history or self.audio_history[0][0] > job.start or end > self.fed:
+            return job.samples
+        return self.np.concatenate([chunk[max(0, job.start - offset):end - offset]
+                                    for offset, chunk in self.audio_history
+                                    if offset < end and offset + len(chunk) > job.start])
 
     def _job(self, size, final, reason):
         self.revision += 1

@@ -70,8 +70,8 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
         return '', '未配置翻译接口，仅显示原文'
     terms = translation_terms(options, text, context)
     allow_source_noun = direct_local_japanese(options)
-    prompt = translation_prompt(options, context, terms, source=text)
     source = translation_source(options, text, question_evidence, terms)
+    prompt = translation_prompt(options, context, terms, source=source)
     body = {
         'model': options.model,
         'messages': [

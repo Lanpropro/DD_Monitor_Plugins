@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'plugins/live_translate'))
 from options import Options
-from quality_policy import recognition_issues
+from quality_policy import recognition_issues, unrelated_korean_expansion
 from speech_pipeline import SpeechPipeline
 from speech_segments import SpeechJob
 from translation import translate
@@ -19,6 +19,46 @@ from caption_progress import CaptionProgress
 
 
 class RecognitionReviewTests(unittest.TestCase):
+    def test_unrelated_korean_expansion_keeps_the_previous_draft_until_final(self):
+        from dataclasses import replace
+        pipeline = self.pipeline()
+        pipeline.options = replace(pipeline.options, source_language='韩语')
+        first = SpeechJob(3, 3, False, 0, np.zeros(56927), 'speech')
+        later = replace(first, revision=4, samples=np.zeros(76383))
+        final = replace(later, final=True, revision=5, reason='pause')
+        previous = '제가 원신도 해보고 명조도 조금 먹어.'
+        unrelated = ('주요 기업들은 주가가 상승하는 기간에 주가 상승률이 높은 기업을 선정하고, '
+                     '주가가 하락하는 기간에 주가 하락률이 높은 기업을 선정한다.')
+        with patch('recognition.recognize', side_effect=[previous, unrelated]) as decode:
+            self.assertEqual(pipeline.process(first, lambda: True)['text'], previous)
+            self.assertIsNone(pipeline.process(later, lambda: True))
+            pipeline.translator.run.assert_not_called()
+            self.assertEqual(pipeline.process(final, lambda: True)['text'], unrelated)
+            self.assertEqual(decode.call_count, 2)
+        pipeline.translator.run.assert_called_once_with(unrelated)
+
+    def test_korean_draft_growth_needs_both_an_extreme_rate_and_a_complete_rewrite(self):
+        previous = '게임을 해봤어요.'
+        rapid = '다시 한 번 이 부분에 대해 설명하고 싶은 게 정말 많이 있어요.'
+        self.assertTrue(unrelated_korean_expansion(rapid, previous, 2))
+        self.assertFalse(unrelated_korean_expansion(rapid, previous, 4))
+        self.assertFalse(unrelated_korean_expansion('게임을 ' + rapid, previous, 2))
+        self.assertFalse(unrelated_korean_expansion(rapid, '아.', 2))
+        self.assertFalse(unrelated_korean_expansion(rapid, '오늘 여러분께 말씀드릴 중요한 주제가 있어요.', 2))
+
+    def test_korean_draft_guard_is_local_to_one_utterance_and_language(self):
+        from dataclasses import replace
+        first = SpeechJob(2, 1, False, 0, np.zeros(19200), 'speech')
+        rapid = '다시 한 번 이 부분에 대해 설명하고 싶은 게 정말 많이 있어요.'
+        for language, segment in (('日语', 2), ('韩语', 3)):
+            with self.subTest(language=language, segment=segment):
+                pipeline = self.pipeline()
+                pipeline.options = replace(pipeline.options, source_language=language)
+                later = replace(first, segment_id=segment, revision=2, samples=np.zeros(32000))
+                with patch('recognition.recognize', side_effect=['게임을 해봤어요.', rapid]):
+                    pipeline.process(first, lambda: True)
+                    self.assertEqual(pipeline.process(later, lambda: True)['text'], rapid)
+
     def test_draft_decode_is_skipped_when_new_pcm_is_waiting(self):
         pipeline = self.pipeline()
         job = pipeline.segments.accept(0, np.ones(24000), finished=False, now=0)[0]
