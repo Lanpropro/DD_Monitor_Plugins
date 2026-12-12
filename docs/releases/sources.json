@@ -1068,6 +1068,15 @@
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/m3u-live-v1.2/m3u_live-1.2.zip"
         }
       ]
+    },
+    {
+      "tag": "wake-guard-v1.0",
+      "file": "RELEASE-wake_guard-v1.0.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "410fd691be30c22eedd8f26bd74eee905d80bbc6",
+      "last_edit_verified": false,
+      "sha256": "ad013bb4092f8f139168d1859a55bd1651d5f5b1f919ea9453924429b9ff12b7"
     }
   ],
   "tags_without_recoverable_body": [
