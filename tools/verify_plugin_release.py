@@ -46,7 +46,8 @@ def verify(root, plugin_id, tag, archive, integrated_refs=('origin/develop', 'or
                     or name in ('LICENSE', 'NOTICE.md')):
                 raise ValueError('Invalid or conflicting tagged bundle input: ' + name)
             expected[destination] = source
-    expected.update({f'{plugin_id}/{name}': name for name in ('LICENSE', 'NOTICE.md')})
+    for name in ('LICENSE', 'NOTICE.md'):
+        expected.setdefault(f'{plugin_id}/{name}', name)
     if f'{plugin_id}/plugin.py' not in expected:
         raise ValueError('Missing plugin entry')
     if any('__pycache__' in name.split('/') or name.endswith('.pyc') for name in expected):

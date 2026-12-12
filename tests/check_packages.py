@@ -71,6 +71,10 @@ def main():
     display_names['live_translate'] = '实时翻译'
     display_names['tencent_video_live'] = '腾讯视频直播'
     display_names['f1_play'] = 'F1 Play'
+    for record in (ROOT / 'community').glob('*.json'):
+        entry = json.loads(record.read_bytes())
+        assert record.stem == entry['id'] and record.stem not in display_names
+        display_names[record.stem] = entry['name']
     selected = set(args.plugin or versions)
     with tempfile.TemporaryDirectory() as directory:
         manager = PluginManager(plugins_dir=directory, enabled=[])
@@ -151,7 +155,11 @@ def main():
                                    'douyin_platform', 'platform_logo', 'playback_diagnostics'):
                         assert f'domestic_live/{module}.py' in names, module
                 assert f"{plugin_id}-{manifest['version']}.zip" == path.name
-                assert archive.read(f"{plugin_id}/LICENSE") == (ROOT / "LICENSE").read_bytes()
+                for filename in ("LICENSE", "NOTICE.md"):
+                    local = ROOT / "plugins" / plugin_id / filename
+                    source = local if local.is_file() else ROOT / filename
+                    assert names.count(f"{plugin_id}/{filename}") == 1
+                    assert archive.read(f"{plugin_id}/{filename}") == source.read_bytes()
                 for name in names:
                     source = package_sources(plugin_id).get(name, ROOT / "plugins" / name)
                     if source.is_file():
