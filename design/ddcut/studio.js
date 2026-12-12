@@ -124,6 +124,8 @@
     $('#bar [data-page="tasks"]')?.classList.toggle('pending',state.tasks.some(t=>t.status==='进行中'));
   }
   function go(page,section) {
+    if(page==='tasks' && DD.showTasks)return DD.showTasks();
+    if(page==='settings' && section && DD.openSettings)return DD.openSettings(section);
     if (!pages[page]) page = 'home';
     if (state.page === 'editor' && page === 'cover' && state.project && state.active!==state.project.mediaId) {
       state.active=state.project.mediaId;
@@ -135,6 +137,12 @@
   }
   function render() {
     const [route,section] = location.hash.slice(1).split('/');
+    if(route==='tasks' && DD.showTasks) {
+      history.replaceState(null,'','#'+state.page);
+      if (!workspace.firstElementChild) render();
+      requestAnimationFrame(DD.showTasks);
+      return;
+    }
     if (typeof cleanup === 'function') cleanup();
     cleanup = null;
     closeModal();
@@ -158,7 +166,7 @@
   function queue(name,kind='视频导出',mediaId=state.active) {
     const task = {id:++taskId,name,kind,start:Date.now(),status:'进行中',progress:0,mediaId};
     state.tasks.unshift(task);
-    toast('已加入演示任务', '查看任务',()=>go('tasks'));
+    if(!document.querySelector('#task-panel:popover-open'))toast('已加入演示任务', '查看任务',()=>go('tasks'));
     updateTasks();
     const timer = setInterval(()=>{
       if (task.status!=='进行中') return clearInterval(timer);
@@ -167,7 +175,7 @@
         task.status='已完成';
         clearInterval(timer);
         updateTasks();
-        toast('演示任务已完成', '后台任务',()=>go('tasks'));
+        if(!document.querySelector('#task-panel:popover-open'))toast('演示任务已完成', '后台任务',()=>go('tasks'));
       }
       window.dispatchEvent(new Event('taskprogress'));
     },200);

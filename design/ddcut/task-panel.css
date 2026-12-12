@@ -1,0 +1,28 @@
+#task-panel {
+  --task-width:min(404px,calc(100vw - 24px));
+  width:var(--task-width);max-height:min(580px,calc(100dvh - 102px));
+  padding:12px 14px 0;overflow:hidden;background:#292d34;color:var(--text);
+  border:1px solid #454b55;border-radius:12px;box-shadow:0 14px 42px #0008,0 2px 5px #0003
+}
+#task-panel:popover-open {display:flex;flex-direction:column;gap:12px}
+#task-panel header {padding-left:3px}
+#task-panel :is(header,footer,.dd-segment) {flex:none}
+#task-panel .dd-segment button {flex:1}
+#task-panel .dd-segment .active {color:var(--accent);background:var(--tint)}
+#task-panel .dd-jobs {overflow:auto;overscroll-behavior:contain;min-height:0}
+#task-panel .dd-task {
+  display:grid;grid-template-columns:22px minmax(0,1fr) auto 32px;gap:8px 10px;
+  padding:11px 8px 11px 13px;margin:0;background:#22262c;border-radius:8px
+}
+#task-panel .dd-task+.dd-task {margin-top:7px}
+#task-panel .dd-rec-main {gap:2px}
+#task-panel .dd-rec-main:hover strong {color:inherit}
+#task-panel .dd-task>span {font-size:12px;font-variant-numeric:tabular-nums}
+#task-panel .dd-task .dd-meter {display:none}
+#task-panel .dd-task:has([data-act=cancel]) .dd-meter {
+  display:block;grid-area:2/2/3/-1;width:auto;margin-right:8px;height:4px
+}
+#task-panel .dd-task:has([data-act=cancel])>span {color:var(--accent)}
+#task-panel [data-act=cancel]:hover {color:var(--danger)}
+#task-panel footer {padding:10px 0;border-top:1px solid var(--line)}
+#task-panel footer .btn {font-size:12px;min-height:30px;padding:5px 9px}

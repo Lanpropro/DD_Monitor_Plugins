@@ -4,8 +4,11 @@
 #compare button:hover {color:white;background:#ffffff17}
 #compare [aria-pressed=true] {background:#1b485a;color:#59d8ff}
 #compare output {margin-left:4px;color:#d8dce2}
+body.focused #compare {display:none}
 body.solo div#window-title {display:flex;height:22px}
 body.solo {--title:22px}
+body.focused.solo {--title:0px}
+body.focused.solo #window-title {display:none}
 .solo #window-title {font-size:0}
 .solo #window-title>:not(#compare) {display:none}
 .solo #compare {margin:0;border:0}
@@ -33,12 +36,27 @@ body[data-mode=C]:not(.solo) .route-extra {display:none}
 .ut-nav h2.route-title {margin-inline:4px}
 .ut-nav h2 button {margin:0;width:auto}
 .ut-inputs h2.route-title {margin:0}
-.dd-top .route-actions {display:flex;align-items:center;gap:4px}
-.route-actions .sep {margin-inline:8px}
-.route-actions button {width:auto;gap:6px;padding-inline:8px;font-size:13px}
-body:has(#bar .pending) :is(.route-actions,#page-list) [data-page=tasks]::after {
+.route-actions {display:inline-flex;align-items:center;gap:3px;flex:none}
+.route-actions .sep {margin-inline:2px}
+.route-actions button {gap:6px;font-size:13px}
+.ed .route-actions button[data-page=cover] {display:flex;width:auto;gap:5px;padding-inline:5px;color:var(--text)}
+.dd-top .route-actions {border-right:1px solid var(--line);padding-right:10px}
+.dd-top .route-actions button {width:auto;padding-inline:8px}
+.ed:not(.no-right) .ed-screen .route-actions,.rv:not(.rv-right-hidden) .rv-screen .route-actions {display:none}
+[data-task-toggle] {position:relative}
+body:has(#task-panel:popover-open) .route-actions [data-task-toggle] {background:var(--tint);color:var(--accent)}
+body:has(#bar .pending) :is([data-task-toggle],#page-list [data-page=tasks])::after {
   content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)
 }
+[data-task-toggle]::after {position:absolute;right:2px;top:2px}
+#task-panel {position:fixed;inset:auto;margin:0;outline:none}
+#prompt:has(.quick-settings) {background:var(--bg)}
+.quick-settings {height:min(650px,calc(90dvh - 100px));container-type:inline-size}
+.quick-settings .ut-page {padding:0}
+.quick-settings .ut-nav h2 {display:none}
+.quick-settings .ut-nav {padding-top:6px}
+.quick-settings .ut-pref-main {padding-top:0}
+.ut-cover .return-editor {font-size:13px;padding-inline:6px}
 body[data-mode=C] #host-rail [data-host=home] {position:relative}
 body[data-mode=C] #host-rail [data-host=home]::after {
   content:"";position:absolute;right:3px;bottom:3px;width:6px;height:6px;
@@ -56,8 +74,9 @@ body[data-mode=C] #host-rail [data-host=home]::after {
 #page-list button svg:last-child:not(:first-child) {margin-left:auto}
 #page-list hr {border:none;border-top:1px solid #ffffff14;margin:6px 7px}
 @container(max-width:930px) {
-  .route-actions button span,.rv .rv-count {display:none}
-  .route-actions button {padding-inline:6px}
+  .ed .route-actions button[data-page=cover] span {display:none}
+  .dd-top .route-actions button span,.rv .rv-count {display:none}
+  .dd-top .route-actions button {padding-inline:6px}
   .dd-top {gap:6px}
   .dd-top .btn {padding-inline:10px}
 }

@@ -721,6 +721,10 @@
       repeat = setTimeout(() => { step(); repeat = setInterval(step,130); },380);
     });
     on(root,'lostpointercapture',stopRepeat);
+    on(root,'settingschanged',()=>{
+      refreshOverlay();
+      if (section===2) inspector();
+    });
     on(window,'blur',stopRepeat);
     on(document,'pointerdown', e => {
       if (!$('.rv-quick').hidden && !e.target.closest('.rv-quick,[data-rv="quick"]')) quick();

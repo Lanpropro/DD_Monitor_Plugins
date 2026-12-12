@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="editor.css">
   <link rel="stylesheet" href="utilities.css">
   <link rel="stylesheet" href="navigation.css">
+  <link rel="stylesheet" href="task-panel.css">
 </head>
 <body data-storage="ddcut.navigation.v1">
   <div id="window-title"></div>
@@ -23,6 +24,7 @@
     </div>
   </div>
   <nav id="page-list" popover="auto" aria-label="录制与切片页面"></nav>
+  <aside id="task-panel" popover="auto" aria-label="后台任务" tabindex="-1"></aside>
   <dialog id="prompt"></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
   <script src="assets/lucide.min.js"></script>
@@ -32,6 +34,7 @@
   <script src="utilities.js"></script>
   <script src="review.js"></script>
   <script src="editor.js"></script>
+  <script src="workspace-tools.js"></script>
   <script src="navigation.js"></script>
   <script>DD.start();</script>
 </body>

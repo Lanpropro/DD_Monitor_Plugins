@@ -42,6 +42,8 @@
     return {clips,videoCount:2,audioCount:2,ratio,fps:30,resolution,captionStyle:captionStyles[0],
       codec:'H.264',snap:true,media:[source.id],burn:false};
   }
+  // Keep the latest project's working selection and history out of saved project data.
+  let lastSession;
   window.DD.pages.editor = root => {
     const project=state.project || state.projects[0] || {id:Date.now(),title:'未命名工程',mediaId:state.active,ranges:[]};
     state.project=project;
@@ -53,10 +55,12 @@
     }
     let edit=project.edit ??= newEdit(project,source);
     let time=clamp(project.playhead || 0,0,lengthOf(edit.clips));
-    let selected=new Set(edit.clips.filter(c=>c.type==='video').slice(0,1).map(c=>c.id));
-    let assetPage=0,inspector=0,assetId=source?.id,playing=false,rate=1,volume=50,muted=false;
-    let zoom=1,knife=false,motion=false,scale=1,frame=0,lastTime=0,gesture=null,holdTimeout,holdRepeat;
-    const undo=[],redo=[];
+    const session=lastSession?.project===project ? lastSession : {};
+    let selected=session.selected ?? new Set(edit.clips.filter(c=>c.type==='video').slice(0,1).map(c=>c.id));
+    let {assetPage=0,inspector=0,assetId=source?.id,zoom=1}=session;
+    let playing=false,rate=1,volume=50,muted=false;
+    let knife=false,motion=false,scale=1,frame=0,lastTime=0,gesture=null,holdTimeout,holdRepeat;
+    const {undo=[],redo=[]}=session;
     const events = new AbortController();
     const on=(el,type,fn,options={})=>el.addEventListener(type,fn,{signal:events.signal,...options});
     const single=()=>selected.size===1?edit.clips.find(c=>selected.has(c.id)):null;
@@ -776,7 +780,10 @@
     observer.observe(scroll);
     observer.observe($('.ed-view'));
     refresh();
+    scroll.scrollLeft=session.scrollLeft || 0;
     return ()=>{
+      project.playhead=time;
+      lastSession={project,selected,assetPage,inspector,assetId,zoom,undo,redo,scrollLeft:scroll.scrollLeft};
       events.abort();
       observer.disconnect();
       cancelAnimationFrame(frame);

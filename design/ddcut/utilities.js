@@ -123,7 +123,8 @@
       const scroll = main.scrollTop;
       for (const item of root.querySelectorAll('[data-tab]')) item.classList.toggle('active', item.dataset.tab === tab);
       main.innerHTML = `<header class="row"><h2>${tab}</h2><span class="spacer"></span>
-        <span class="muted">${icon('check', 14)} 本次预览内生效</span></header>${screens[tab]()}`;
+        <span class="muted">${icon('check', 14)} 本次预览内生效</span>
+        ${root.matches('.page-root') && DD.pageActions ? DD.pageActions() : ''}</header>${screens[tab]()}`;
       main.scrollTop = keepScroll ? scroll : 0;
     }
     draw();
@@ -245,6 +246,7 @@
           return draw();
         }
         const command = button.dataset.util;
+        if (!command) return;
         if (command === 'add') return modal('添加 RTMP 输入', `<div class="ut-modal">
           <label>输入名称<input maxlength="80" name="room" placeholder="例如 直播主机"></label>
           <label>监听端口<input name="port" type="number" min="0" max="65535" placeholder="自动分配"></label>
@@ -550,7 +552,7 @@
       find('.ut-ratios').innerHTML = icon('crop',14) + names[other()] + ' · ' + widths[other()] + '×1080';
       const item = current();
       const label = !item ? '背景' : item.src ? '贴纸' : '文字';
-      properties.innerHTML = `<h3>${label}属性</h3>`;
+      properties.innerHTML = `<h3>${label}属性<span class="spacer"></span>${DD.pageActions?.() || ''}</h3>`;
       if (item) {
         properties.innerHTML += (item.src ? action('flip','flip-horizontal','水平翻转', 'btn' + (item.flip ? ' active' : '')) :
           `<textarea rows="2" aria-label="封面文字" data-prop="text">${esc(item.text)}</textarea>

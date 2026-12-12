@@ -418,24 +418,43 @@
       });
     };
   }
-  pages.tasks=root=>{
-    let filter='全部';
-    root.innerHTML=`<div class="dd-shell"><div class="dd-top"><h1>后台任务</h1><div class="spacer"></div>
-      ${button('clear','list-minus','清除已完成','btn')}</div>
-      <div class="dd-switches">${tab(['全部','进行中','已完成','已取消'],filter)}<span class="spacer"></span><small class="muted">演示任务 · 仅模拟处理进度</small></div>
-      <div class="dd-jobs"></div></div>`;
+  function mountTasks(root,compact=false) {
+    let filter='全部', signature;
+    const filters=tab(['全部','进行中','已完成','已取消'],filter);
+    const clear=button('clear','list-minus','清除已完成','btn');
+    const hint='<small class="muted">演示任务 · 仅模拟处理进度</small>';
+    root.innerHTML=compact ? `<header class="row"><h3>后台任务</h3><span class="spacer"></span>
+        <button class="icon-btn" data-dismiss-tasks title="关闭" aria-label="关闭后台任务">${icon('x',18)}</button></header>
+      ${filters}<div class="dd-jobs"></div><footer class="row">${hint}<span class="spacer"></span>${clear}</footer>` :
+      `<div class="dd-shell"><div class="dd-top"><h1>后台任务</h1><div class="spacer"></div>${clear}</div>
+        <div class="dd-switches">${filters}<span class="spacer"></span>${hint}</div><div class="dd-jobs"></div></div>`;
+    const jobs=root.querySelector('.dd-jobs');
     function draw(){
-      root.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b.dataset.filter===filter));
-      root.querySelector('.dd-jobs').innerHTML=state.tasks.filter(t=>filter==='全部'||t.status===filter).map(t=>
-        `<div class="panel dd-task" data-task="${t.id}">${icon(t.kind==='生成切片'?'scissors':'file-video',22)}
-          <div class="dd-rec-main"><strong>${esc(t.name)}</strong><small>${esc(t.kind)}</small></div>
-          <div class="dd-meter"><i style="width:${t.progress}%"></i></div>
-          <span class="${t.status==='已完成'?'dd-success':'muted'}">${t.status==='进行中'?t.progress+'%':t.status}</span>
-          ${t.status==='进行中'?button('cancel','x','取消任务'):t.status==='已取消'?button('retry','refresh-ccw','重试'):button('open','monitor-play','查看源素材')}</div>`
-      ).join('')||'<div class="dd-empty">暂无任务</div>';
+      const next=filter+state.tasks.map(t=>t.id+t.status).join(',');
+      if(signature!==next){
+        signature=next;
+        root.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b.dataset.filter===filter));
+        root.querySelector('[data-act=clear]').disabled=!state.tasks.some(t=>t.status==='已完成');
+        jobs.innerHTML=state.tasks.filter(t=>filter==='全部'||t.status===filter).map(t=>
+          `<div class="panel dd-task" data-task="${t.id}">${icon(t.kind==='生成切片'?'scissors':'file-video',compact?19:22)}
+            <div class="dd-rec-main"><strong title="${esc(t.name)}">${esc(t.name)}</strong><small>${esc(t.kind)}</small></div>
+            <div class="dd-meter"><i style="width:${t.progress}%"></i></div>
+            <span class="${t.status==='已完成'?'dd-success':'muted'}">${t.status==='进行中'?t.progress+'%':t.status}</span>
+            ${t.status==='进行中'?button('cancel','x','取消任务'):t.status==='已取消'?button('retry','refresh-ccw','重试'):button('open','monitor-play','查看源素材')}</div>`
+        ).join('')||'<div class="dd-empty">暂无任务</div>';
+        return;
+      }
+      // Keep buttons and focus intact while the simulated jobs advance.
+      for(const t of state.tasks){
+        if(t.status!=='进行中')continue;
+        const row=jobs.querySelector(`[data-task="${t.id}"]`);
+        if(!row)continue;
+        row.querySelector('.dd-meter i').style.width=t.progress+'%';
+        row.querySelector('span').textContent=t.progress+'%';
+      }
     }
-    root.onclick=e=>{
-      const b=e.target.closest('button');if(!b)return;
+    function handleClick(e){
+      const b=e.target.closest('button[data-act],button[data-filter]');if(!b)return;
       if(b.dataset.filter)filter=b.dataset.filter;
       const t=state.tasks.find(t=>t.id===+b.closest('[data-task]')?.dataset.task);
       if(b.dataset.act==='clear')state.tasks=state.tasks.filter(t=>t.status!=='已完成');
@@ -443,9 +462,15 @@
       if(b.dataset.act==='retry'){state.tasks=state.tasks.filter(row=>row!==t);DD.queue(t.name,t.kind,t.mediaId);filter='全部'}
       if(b.dataset.act==='open'){setActive(t.mediaId);go('review');return}
       updateTasks();draw();
-    };
+    }
     draw();
+    root.addEventListener('click',handleClick);
     window.addEventListener('taskprogress',draw);
-    return ()=>window.removeEventListener('taskprogress',draw);
-  };
+    return ()=>{
+      root.removeEventListener('click',handleClick);
+      window.removeEventListener('taskprogress',draw);
+    };
+  }
+  pages.tasks=root=>mountTasks(root);
+  DD.mountTaskPanel=root=>mountTasks(root,true);
 })();

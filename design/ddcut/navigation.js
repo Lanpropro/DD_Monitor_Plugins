@@ -4,6 +4,10 @@
   const list=document.querySelector('#page-list');
   const variants={A:'总览返回',B:'标题下拉',C:'剪刀菜单'};
   const query=new URLSearchParams(location.search);
+  if(!query.has('variant')) {
+    document.body.classList.add('focused');
+    document.title='录制与切片 · DD监控室CE';
+  }
   const pages={
     home:['总览','layout-dashboard'],library:['素材库','library'],review:['素材预览','monitor-play'],
     editor:['剪辑工程','scissors'],projects:['工程列表','folder-open'],cover:['封面制作','image'],
@@ -102,18 +106,24 @@
     heading.innerHTML=back+`<span class="route-name">${normal}</span>`+switcher+title+icon('chevron-down',16)+'</button>';
     const screen=root.querySelector('.ed-screen .ed-head,.rv-screen .rv-head');
     if(screen)screen.insertAdjacentHTML('afterbegin',`<span class="route-title route-extra">${back}${switcher}${icon('layout-grid',16)}</button></span>`);
-    if(home)root.querySelector('.dd-top .spacer').insertAdjacentHTML('afterend',`<div class="route-actions">
-      <button class="icon-btn" data-page="tasks" title="后台任务">${icon('list-checks',17)}<span>后台任务</span></button>
-      <button class="icon-btn" data-page="settings" title="插件设置" aria-label="插件设置">${icon('settings',17)}</button>
-      <i class="sep"></i></div>`);
+    const actions=DD.pageActions();
+    const bar=root.querySelector('.dd-top .spacer,.ut-inputs header .spacer,.ed-right .ed-head .spacer,.rv-insp .rv-head .spacer');
+    if(bar)bar.insertAdjacentHTML('afterend',actions);
+    if(screen)screen.lastElementChild.insertAdjacentHTML('beforebegin',actions);
+    if(heading.parentElement.matches('.page-root'))heading.insertAdjacentHTML('beforeend','<span class="spacer"></span>'+actions);
+    if(state.page==='cover' && location.hash==='#cover/editor'){
+      heading.insertAdjacentHTML('afterend',`<button class="btn return-editor" data-page="editor">${icon('scissors',16)}返回剪辑工程</button>`);
+    }
   }
   const inputs=new MutationObserver(()=>decorate(workspace));
   new MutationObserver(()=>{
     close();
+    document.querySelector('#task-panel').hidePopover();
     inputs.disconnect();
     if(!compare.isConnected) {
       document.querySelector('#window-title .spacer').before(compare);
-      variant(Object.hasOwn(variants,query.get('variant'))?query.get('variant'):'B');
+      variant(Object.hasOwn(variants,query.get('variant'))?query.get('variant'):'A');
+      if(query.get('open')==='tasks')requestAnimationFrame(DD.showTasks);
       if(query.get('open')==='1')requestAnimationFrame(()=>{
         const buttons=[...document.querySelectorAll('[data-switch-page], #host-rail [data-host=home]')];
         const target=buttons.find(b=>b.offsetWidth&&getComputedStyle(b).visibility==='visible'&&b.hasAttribute('data-switch-page')) ||
