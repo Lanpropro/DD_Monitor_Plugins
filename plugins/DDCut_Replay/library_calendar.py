@@ -62,9 +62,10 @@ class ArchiveDay(QWidget):
         painter.setPen(theme.qcolor(theme.TEXT3))
         left, width = 110, max(1, self.width() - 145)
         begin, end = self.bounds()
-        for tick in range(9):
-            x = left + width * tick / 8
-            label = datetime.fromtimestamp(begin + (end - begin) * tick / 8).strftime('%H:%M')
+        ticks = 8 if width >= 400 else 4 if width >= 200 else 2
+        for tick in range(ticks + 1):
+            x = left + width * tick / ticks
+            label = datetime.fromtimestamp(begin + (end - begin) * tick / ticks).strftime('%H:%M')
             painter.drawText(QRectF(x - 22, 0, 46, 25), Qt.AlignCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(int(x), 27, int(x), self.height())

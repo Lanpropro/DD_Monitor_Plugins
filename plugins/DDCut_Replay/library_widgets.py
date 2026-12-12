@@ -27,6 +27,17 @@ class MediaTool(NavigationButton):
         if self.kind == 'search':
             painter.drawEllipse(-7, -7, 11, 11)
             painter.drawLine(3, 3, 7, 7)
+        elif self.kind == 'calendar':
+            painter.drawRoundedRect(QRectF(-7, -6, 14, 13), 2, 2)
+            painter.drawLine(-7, -2, 7, -2)
+            for x in (-3, 3):
+                painter.drawLine(x, -8, x, -4)
+            for x in (-3, 0, 3):
+                painter.drawPoint(x, 2)
+        elif self.kind in ('previous', 'next'):
+            x = 3 if self.kind == 'previous' else -3
+            painter.drawLine(x, -6, -x, 0)
+            painter.drawLine(-x, 0, x, 6)
         elif self.kind == 'play':
             painter.drawLine(-4, -6, 6, 0)
             painter.drawLine(6, 0, -4, 6)
@@ -291,9 +302,9 @@ class MediaCard(QWidget):
             self.actions.hide()
         if not self.preview_only:
             box.addLayout(author)
-        extension = Path(entry.get('path', '')).suffix.upper().lstrip('.')
-        self.setToolTip('\n'.join([self.title.text(), name, media_type(entry) + (' · ' + extension if extension else ''),
-                                  date_range(entry), str(entry.get('path') or '')]))
+            extension = Path(entry.get('path', '')).suffix.upper().lstrip('.')
+            self.setToolTip('\n'.join([self.title.text(), name, kind + (' · ' + extension if extension else ''),
+                                      date_range(entry), str(entry.get('path') or '')]))
         self.setAccessibleName(self.title.text() + ' · ' + name + ' · ' + kind)
 
     def set_file_info(self, info):

@@ -1236,13 +1236,12 @@ class Workspace(QWidget):
             watch.update_position(returning_position, paused=True)
         self.home_frame_timer.start(0)
 
-    def browse_library(self, category, *, calendar=False):
+    def browse_library(self, category):
         self.library_tools.calendar_toggle.setChecked(False)
         self.library_tools.date_filter.setChecked(False)
         self.library_tools.batch.setChecked(False)
         self.search.clear()
         self.category.setValue(category)
-        self.library_tools.calendar_toggle.setChecked(calendar)
         self.show_library()
 
     def show_library(self):

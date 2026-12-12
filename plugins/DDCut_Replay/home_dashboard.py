@@ -13,6 +13,7 @@ from ddm.ui.progress import SettingsProgressBar
 
 from .library_data import human_size
 from .library_widgets import MediaCard, MediaTool, RecentMediaGrid, media_kind, size_header_action, view_buttons
+from .home_calendar import CalendarPanel
 from .home_review import HomeReview
 from .recent_preview import RecentPreview
 from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance, overview_controls_style
@@ -211,10 +212,6 @@ class RecordingHome(QScrollArea):
         filters.setContentsMargins(0, 0, 0, 0)
         filters.setSpacing(4)
         filters.addStretch()
-        self.calendar = action('录播日历', lambda: view.browse_library('archive', calendar=True), filters)
-        self.calendar.setProperty('homeLink', True)
-        self.calendar.setAccessibleName('录播日历')
-        self.calendar.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.kind = SelectControl()
         self.kind.setAccessibleName('最近素材类型')
         for key, label in (('', '全部类型'), ('original', '原版录像'), ('material', '切片素材'),
@@ -234,6 +231,11 @@ class RecordingHome(QScrollArea):
         self.search_toggle.setCheckable(True)
         self.search_toggle.toggled.connect(self.toggle_filters)
         heading.addWidget(self.search_toggle)
+        self.calendar = MediaTool('录播日历', 'calendar')
+        self.calendar.setCheckable(True)
+        self.calendar_panel = CalendarPanel(self)
+        self.calendar.clicked.connect(self.calendar_panel.present)
+        heading.addWidget(self.calendar)
         self.show_watch = NavigationButton('显示快捷回看', 'layout')
         self.show_watch.clicked.connect(lambda: view.set_home_watch_visible(True))
         heading.addWidget(self.show_watch)
@@ -283,11 +285,11 @@ class RecordingHome(QScrollArea):
         self.recent_title.setVisible(width >= 680 or not self.search_toggle.isChecked())
         compact, tiny = width < 560, width < 430
         self.recent_heading.setSpacing(2 if tiny else 4 if compact else 8)
-        self.calendar.setText('日历' if compact else '录播日历')
         self.archive.setText('›' if tiny else '全部' if compact else '全部素材  ›')
         self.kind.setMaximumWidth(84 if tiny else self.kind.sizeHint().width())
         self.search.setPlaceholderText('搜索' if width < 750 else '搜索标题、主播或文件名')
-        for button in (self.search_toggle, self.show_watch, self.stats_toggle, self.grid_button, self.list_button):
+        for button in (self.search_toggle, self.calendar, self.show_watch, self.stats_toggle,
+                       self.grid_button, self.list_button):
             button.setFixedWidth(24 if tiny else 26 if compact else 34)
 
     def apply_overview_appearance(self, *_):
@@ -332,7 +334,12 @@ class RecordingHome(QScrollArea):
         self.watch.setMinimumHeight(360 if wide else 335)
         self.dashboard.layout().activate()
 
+    def hideEvent(self, event):
+        self.calendar_panel.hide()
+        super().hideEvent(event)
+
     def resizeEvent(self, event):
+        self.calendar_panel.hide()
         self.fit()
         super().resizeEvent(event)
         for widget in (self.shortcuts, self.shortcuts.parentWidget(), self.activities, self.watch, self.dashboard):
@@ -375,7 +382,6 @@ class RecordingHome(QScrollArea):
                 card = MediaCard(entry, None)
                 card.set_list_mode(grid.list_mode)
                 card.setAttribute(Qt.WA_TransparentForMouseEvents)
-                item.setToolTip(card.toolTip())
                 item.setData(Qt.AccessibleTextRole, card.accessibleName())
                 grid.setItemWidget(item, card)
         self.signature = signature
@@ -387,6 +393,8 @@ class RecordingHome(QScrollArea):
         sources = sorted((entry for entry in entries if entry['path'] not in active_paths and media_kind(entry) != 'clip'),
                          key=lambda entry: entry.get('created_at') or 0, reverse=True)
         self.assets_by_path = {entry['path']: entry for entry in sources}
+        if self.calendar_panel.isVisible():
+            self.calendar_panel.refresh()
         self.archive.setToolTip(f'全部录像 {len(sources)} 项')
         self.tiles[5].value.setText(f"{sum(media_kind(entry) == 'clip' for entry in entries)} 项")
         recent = sources[:24]

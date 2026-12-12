@@ -881,6 +881,9 @@ class DDCutReplayTests(unittest.TestCase):
             APP.processEvents()
 
     def test_recent_hover_is_independent_muted_and_cancelled_on_navigation(self):
+        from PySide6.QtGui import QHelpEvent
+        from PySide6.QtWidgets import QToolTip
+
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)
         owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
@@ -894,6 +897,16 @@ class DDCutReplayTests(unittest.TestCase):
         viewport = grid.viewport()
         entries = [dict(self.entry, path=str(self.root / f'{i}.mp4'), created_at=100-i) for i in range(18)]
         entries[0] = dict(self.entry, created_at=100)
+
+        def check_no_details(widget):
+            point = widget.mapTo(viewport, widget.rect().center())
+            item = grid.itemAt(point)
+            self.assertIs(item, grid.item(1))
+            APP.sendEvent(viewport, QHelpEvent(QEvent.ToolTip, point, viewport.mapToGlobal(point)))
+            self.assertNotIn(entries[1]['path'], QToolTip.text())
+            self.assertFalse(item.toolTip())
+            self.assertFalse(grid.itemWidget(item).toolTip())
+            self.assertEqual(item.data(Qt.AccessibleTextRole), grid.itemWidget(item).accessibleName())
 
         def move(index):
             point = grid.visualItemRect(grid.item(index)).topLeft() + QPoint(36, 30)
@@ -927,6 +940,8 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertTrue(first.file_info.isVisible())
             self.assertEqual(first.file_info.text(), first.stamp)
             self.assertIn('本地视频', first.accessibleName())
+            self.addCleanup(QToolTip.hideText)
+            check_no_details(second.image)
             with patch.object(hover.pool, 'submit') as submit:
                 submit.return_value.done.return_value = False
                 move(0)
@@ -937,6 +952,9 @@ class DDCutReplayTests(unittest.TestCase):
                 session = start(1)
                 self.assertEqual(hover.path, entries[1]['path'])
                 self.assertTrue(hover.geometry().contains(hover.controls.geometry()))
+                check_no_details(hover.controls)
+                self.assertEqual(hover.chat.toolTip(), '无独立弹幕或已压入画面')
+                self.assertEqual(hover.heat.toolTip(), '无弹幕热度数据')
                 for button in (hover.chat, hover.heat, hover.mute):
                     self.assertLess(hover.slider.geometry().right(), button.x())
                     self.assertEqual(button.geometry().center().y(), hover.slider.geometry().center().y())
@@ -1027,7 +1045,10 @@ class DDCutReplayTests(unittest.TestCase):
                     card = grid.itemWidget(item)
                     self.assertEqual(card.x(), (first, second)[i % 2].x())
                     self.assertLess(card.image.geometry().right(), card.title.x())
+                check_no_details(second.title)
                 fourth = start(1)
+                check_no_details(hover.controls)
+                check_no_details(second.file_info)
                 self.assertEqual(hover.size().toTuple(), (128, 72))
                 self.assertEqual(hover.pos(), second.image.mapTo(viewport, QPoint()))
                 self.assertTrue(hover.controls.isVisible())
@@ -1048,6 +1069,10 @@ class DDCutReplayTests(unittest.TestCase):
                 view.show_library()
                 self.assertTrue(fifth.stopped.is_set())
                 self.assertFalse(hover.refresh.isActive())
+                full = ui.QListWidgetItem(view.library)
+                view.fill_identity(view.library, full, entries[0])
+                self.assertIn(entries[0]['path'], full.toolTip())
+                self.assertEqual(view.library.itemWidget(full).toolTip(), full.toolTip())
         finally:
             view.close()
             host.close()
@@ -1138,6 +1163,91 @@ class DDCutReplayTests(unittest.TestCase):
             view.close()
             host.close()
 
+    def test_home_calendar_selects_without_navigating_and_activates_full_review(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {}), preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1280, 960)
+        host.show()
+        home = view.home
+        panel = home.calendar_panel
+        calendar = panel.calendar
+        latest = datetime(2026, 11, 29, 15)
+        recent = [dict(self.entry, path=str(self.root / f'recent-{i}.mp4'), created_at=latest.timestamp() - i * 60)
+                  for i in range(24)]
+        earlier = dict(self.entry, created_at=datetime(2026, 11, 27, 23, 59).timestamp(), duration=120)
+        try:
+            home.set_entries([earlier, *recent], set(), {})
+            home.list_button.click()
+            home.search_toggle.click()
+            home.search.setText('recent-')
+            APP.processEvents()
+            bar = home.assets.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            position = bar.value()
+            self.assertGreater(position, 0)
+            self.assertEqual(home.assets.count(), 24)
+            self.assertEqual(home.calendar.kind, 'calendar')
+            home.calendar.click()
+            APP.processEvents()
+            self.assertTrue(panel.isVisible())
+            self.assertTrue(home.calendar.isChecked())
+            self.assertEqual(panel.date.date().toPython(), latest.date())
+            self.assertEqual(len(calendar.entries), 24)
+            self.assertFalse(panel.open_button.isEnabled())
+            panel.span.setValue('12')
+            self.assertEqual(calendar.hours, 12)
+            before = calendar.bounds()
+            panel.previous.click()
+            self.assertEqual(calendar.bounds()[0], before[0] - 6 * 3600)
+            panel.next.click()
+            self.assertEqual(calendar.bounds(), before)
+            panel.span.setValue('24')
+            panel.date.setDate(panel.date.date().addDays(-1))
+            APP.processEvents()
+            self.assertEqual(calendar.entries, [earlier])
+            calendar.grab()
+            hit = calendar.hits[0][0].center().toPoint()
+            with patch.object(view, 'load_entry') as load:
+                QTest.mouseClick(calendar, Qt.LeftButton, pos=hit)
+                load.assert_not_called()
+                self.assertTrue(panel.open_button.isEnabled())
+                self.assertEqual(calendar.selected_paths, {earlier['path']})
+                self.assertIs(view.library_review.currentWidget(), home)
+                self.assertFalse(view.library_tools.calendar_toggle.isChecked())
+                QTest.keyClick(panel, Qt.Key_Escape)
+                self.assertFalse(panel.isVisible())
+                self.assertFalse(home.calendar.isChecked())
+                self.assertEqual(home.search.text(), 'recent-')
+                self.assertEqual(bar.value(), position)
+                home.calendar.click()
+                calendar.grab()
+                QTest.mouseDClick(calendar, Qt.LeftButton, pos=hit)
+                self.assertFalse(panel.isVisible())
+                load.assert_called_once_with(earlier)
+                home.calendar.click()
+                home.set_entries(recent, set(), {})
+                self.assertFalse(calendar.entries)
+                self.assertFalse(panel.open_button.isEnabled())
+                panel.close_button.click()
+                self.assertFalse(panel.isVisible())
+            host.resize(390, 960)
+            APP.processEvents()
+            home.calendar.click()
+            APP.processEvents()
+            self.assertLessEqual(panel.width(), home.width())
+            for button in panel.span.buttons.values():
+                width = button.width() - 2 * panel.span.item_padding
+                self.assertEqual(button.fontMetrics().elidedText(button.text(), Qt.ElideRight, width), button.text())
+            view.show_library()
+            self.assertFalse(panel.isVisible())
+        finally:
+            host.close()
+            view.close()
+
     def test_home_recent_cards_overview_navigation_and_resume_fallback(self):
         host = QMainWindow()
         host.setAttribute(Qt.WA_DontShowOnScreen)
@@ -1217,7 +1327,9 @@ class DDCutReplayTests(unittest.TestCase):
             for width in (2048, 620, 460, 390, 2048):
                 host.resize(width, 1152)
                 APP.processEvents()
-                fixed = (home.assets, home.activities, home.search_toggle, home.grid_button, home.list_button)
+                self.assertTrue(home.calendar.isVisible())
+                fixed = (home.assets, home.activities, home.search_toggle, home.calendar,
+                         home.grid_button, home.list_button)
                 before = [widget.geometry() for widget in fixed]
                 home.search_toggle.click()
                 APP.processEvents()
@@ -1334,16 +1446,12 @@ class DDCutReplayTests(unittest.TestCase):
             view.refresh_home()
             if args.screenshots:
                 host.grab().save(str(args.screenshots / 'ddcut-dashboard-2048.png'))
-            for control, category, expected, calendar in [
-                    (home.archive, 'archive', 6, False),
-                    (next(button for button in home.findChildren(QPushButton) if button.text() == '录播日历'),
-                     'archive', 6, True),
-                    (home.tiles[5], 'clip', 1, False)]:
+            for control, category, expected in [(home.archive, 'archive', 6), (home.tiles[5], 'clip', 1)]:
                 control.click()
                 self.assertIs(view.library_review.currentWidget(), view.listing)
                 self.assertEqual(view.category.value(), category)
                 self.assertEqual(view.library.count(), expected)
-                self.assertEqual(view.library_tools.calendar_toggle.isChecked(), calendar)
+                self.assertFalse(view.library_tools.calendar_toggle.isChecked())
                 view.show_home()
             Path(entries[0]['path']).unlink()
             view.refresh_home()
