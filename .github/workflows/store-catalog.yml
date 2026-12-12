@@ -1,0 +1,73 @@
+name: Refresh signed store catalog
+on:
+  release:
+    types: [published, edited, unpublished, deleted, released]
+  # A publication made with GITHUB_TOKEN does not itself trigger a release workflow.
+  workflow_run:
+    workflows: ["Verify and publish plugin draft"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '43 2 * * *'
+
+permissions:
+  contents: read
+concurrency:
+  group: store-catalog
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: >-
+      github.repository == 'Lanpropro/DD_Monitor_Plugins' &&
+      (github.event_name == 'release' || github.ref == 'refs/heads/main') &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify public official Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/store_catalog.py
+      - name: Sign both channels
+        env:
+          DDM_STORE_ED25519_SEED: ${{ secrets.DDM_STORE_ED25519_SEED }}
+          DDM_STORE_ED25519_PUBLIC: cMAWXdIEmvgTHkG7Qne4MkpdZeWha6TgcT6yr5BocEQ=
+        run: node tools/sign_store_catalog.mjs
+      - name: Update only the two signed files without checking out the data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          export GIT_INDEX_FILE="$RUNNER_TEMP/store-index"
+          ref=refs/heads/store-catalog
+          parent=()
+          previous=$(git ls-remote --heads origin "$ref")
+          if [[ -n "$previous" ]]; then
+            git fetch --no-tags origin "$ref"
+            git read-tree FETCH_HEAD
+            parent=(-p FETCH_HEAD)
+          fi
+          for channel in stable preview; do
+            blob=$(git hash-object -w "work/store/$channel.json")
+            git update-index --add --cacheinfo "100644,$blob,catalog/$channel.json"
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          next=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m 'Refresh signed store catalog')
+          git push origin "$next:$ref"
