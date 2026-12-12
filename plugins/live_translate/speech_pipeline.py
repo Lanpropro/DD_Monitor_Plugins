@@ -37,6 +37,20 @@ class SpeechPipeline:
         self.cached = None
         self.previous.clear()
 
+    def _unfinished(self, segment_start, sample_count):
+        """Only a recent draft near this VAD endpoint may defer a short clause."""
+        if self.options.source_language not in ('韩语', 'Korean') or not self.cached:
+            return False
+        (identifier, start, size), draft, _ = self.cached
+        end = segment_start + sample_count
+        if (identifier != self.segments.segment_id or self.segments.partial_start != segment_start
+                or start + size <= segment_start or end - start > 3 * DRAFT_INTERVAL
+                or abs(end - start - size) > DRAFT_INTERVAL // 2):
+            return False
+        # Preserve explicit questions and exclamations. These endings can link
+        # clauses, so allow the existing short-hold timer to await continuation.
+        return draft.rstrip('.。… ').endswith(('는지', '은지', '는데', '은데', '어서', '아서', '에서', '지만', '려고', '면서'))
+
     def feed(self, waveform, *, first_sample=None):
         now = time.monotonic()
         if not self.segments.fed:
@@ -52,8 +66,9 @@ class SpeechPipeline:
         jobs = []
         while not self.vad.empty():
             segment = self.vad.front
-            jobs += self.segments.accept(segment.start, self.np.array(segment.samples, dtype=self.np.float32),
-                                         finished=True, now=now)
+            samples = self.np.array(segment.samples, dtype=self.np.float32)
+            jobs += self.segments.accept(segment.start, samples, finished=True, now=now,
+                                         keep_open=self._unfinished(segment.start, len(samples)))
             self.vad.pop()
         if self.vad.is_speech_detected():
             segment = self.vad.current_segment
