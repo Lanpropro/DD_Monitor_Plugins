@@ -401,13 +401,15 @@ class ProjectTests(unittest.TestCase):
                 self.assertTrue(editor.inspector.isAncestorOf(editor.cover_button))
                 self.assertTrue(editor.inspector.isAncestorOf(editor.export_button))
                 self.assertIs(editor.save_button.parentWidget(), editor.export_button.parentWidget())
-                self.assertIs(editor.save_as_button.parentWidget(), editor.export_button.parentWidget())
+                self.assertIn(editor.save_as_action, editor.file_more.menu().actions())
                 self.assertIs(editor.undo_button.parentWidget(), editor.tool_rail)
                 self.assertIs(editor.playback.parentWidget(), editor.vertical.widget(1))
-                self.assertEqual([editor.right_tabs.tabText(i) for i in range(3)], ['属性', '字幕', '工程'])
+                self.assertEqual(editor.right_tabs.currentIndex(), 2)
+                editor.caption_button.click()
+                self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
                 with self.subTest(state='empty project'):
                     self.assertFalse(editor.export_button.isEnabled())
-                    self.assertFalse(editor.append_button.isEnabled())
+                    self.assertFalse(editor.append_action.isEnabled())
                     self.assertFalse(editor.subtitle_panel.add_button.isEnabled())
                     self.assertFalse(editor.subtitle_panel.export_button.isEnabled())
                     panel = editor.subtitle_panel
@@ -426,10 +428,13 @@ class ProjectTests(unittest.TestCase):
                     editor.history(False)
                     self.assertFalse(panel.presets[('#ffe281', True)].isChecked())
                     QTest.mouseClick(panel.tabs, Qt.LeftButton, pos=panel.tabs.tabRect(0).center())
+                editor.project_button.click()
+                self.assertEqual(editor.right_tabs.currentIndex(), 2)
                 self.assertIsInstance(editor.subtitle_panel.font, FontSelectControl)
                 self.assertIsInstance(editor.chat, ToggleSwitch)
                 self.assertTrue(all(isinstance(field.parentWidget(), StepperControl)
-                                    for field in [*editor.fields.values(), editor.frame_rate, editor.encoding.bitrate]))
+                                    for field in [editor.fields['at'], editor.frame_rate, editor.encoding.bitrate]))
+                self.assertTrue(editor.field_rows['scale'].slider.isEnabled())
                 for selector in (editor.canvas, editor.subtitle_panel.position, editor.encoding.codec,
                                  editor.encoding.priority, editor.encoding.backend):
                     self.assertIsInstance(selector, SelectControl)
@@ -464,7 +469,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertIs(view.library_review.currentWidget(), editor)
                 self.assertEqual(editor.document.path, path)
                 self.assertEqual(project.read_project(path)['extra_tracks'], {'visual': [visual], 'audio': [audio]})
-                self.assertEqual(editor.right_tabs.currentIndex(), 1)
+                self.assertEqual(editor.right_tabs.currentIndex(), 2)
                 editor.right_tabs.setCurrentIndex(1)
                 self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
                 editor.materials_minimize.click()
@@ -531,11 +536,11 @@ class ProjectTests(unittest.TestCase):
                     self.assertTrue(card.property('active'))
                     self.assertEqual((card.thumbnail.width(), card.thumbnail.height()), (88, 50))
                 select_file(self.red)
-                self.assertTrue(editor.append_button.isEnabled())
-                editor.append_button.click()
+                self.assertTrue(editor.append_action.isEnabled())
+                editor.append_action.trigger()
                 first = editor.selected_id
                 self.assertTrue(editor.export_button.isEnabled())
-                editor.right_tabs.setCurrentIndex(2)
+                editor.project_button.click()
                 editor.chat.click()
                 with self.subTest(state='change project settings with clip selected'):
                     self.assertEqual(editor.right_tabs.currentIndex(), 2)
@@ -561,7 +566,7 @@ class ProjectTests(unittest.TestCase):
                     return [row for row in editor.document.data['layers'] if row['kind'] == 'video']
                 self.assertEqual(videos()[0]['duration'], 2)
                 self.assertEqual(videos()[0]['volume'], 0)
-                self.assertEqual([row['duration'] for row in editor.document.data['layers'] if row['kind'] == 'audio'], [6])
+                self.assertEqual([row['duration'] for row in editor.document.data['layers'] if row['kind'] == 'audio'], [2])
                 select_file(self.blue)
                 editor.append_selected()
                 editor.select_item(first)
@@ -590,12 +595,12 @@ class ProjectTests(unittest.TestCase):
                 editor.fields['duration'].setValue(1)
                 editor.apply_fields()
                 select_file(self.image)
-                self.assertTrue(editor.append_button.isEnabled())
+                self.assertTrue(editor.append_action.isEnabled())
                 self.assertTrue(editor.overlay_actions['image'].isEnabled())
                 self.assertFalse(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('image')
                 select_file(self.audio)
-                self.assertTrue(editor.append_button.isEnabled())
+                self.assertTrue(editor.append_action.isEnabled())
                 self.assertTrue(editor.overlay_actions['audio'].isEnabled())
                 editor.add_media_layer('audio')
                 self.assertEqual(editor.selected()[0]['track'], 2)
@@ -765,7 +770,7 @@ class ProjectTests(unittest.TestCase):
                 view.project_list.setCurrentItem(view.project_list.topLevelItem(0))
                 view.open_project_selection()
                 self.assertEqual(len(videos()), 3)
-                self.assertEqual(len(view.project_editor.document.data['layers']), 7)
+                self.assertEqual(len(view.project_editor.document.data['layers']), 8)
                 editor = view.project_editor
                 editor.select_item(max(videos(), key=lambda row: row['at'])['id'])
                 editor.duplicate()
@@ -862,16 +867,47 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 self.assertGreaterEqual(card.thumbnail.width(), 88)
                 self.assertGreaterEqual(editor.bin.visualItemRect(editor.bin.item(0)).height(), card.sizeHint().height())
                 self.assertGreater(timeline_module.ROW_HEIGHT, 46)
-                self.assertIs(editor.right_tabs.currentWidget(), editor.subtitle_panel)
+                self.assertEqual(editor.right_tabs.currentIndex(), 2)
+                self.assertEqual(editor.inspector_title.text(), '工程')
+                editor.focus_button.click()
+                self.assertTrue(editor.materials.isHidden() and editor.inspector.isHidden())
+                editor.focus_button.click()
+                self.assertTrue(editor.materials.isVisible() and editor.inspector.isVisible())
                 editor.select_item(audio)
                 self.assertTrue(editor.sound_card.isVisible())
+                app.processEvents()
+                field = editor.fields['volume']
+                self.assertTrue(field.isVisible() and field.width() >= 64)
+                self.assertTrue(editor.inspector.rect().contains(field.mapTo(editor.inspector, field.rect().bottomRight())))
+                if args.screenshots:
+                    host.grab().save(str(args.screenshots/'audio-controls.png'))
                 self.assertFalse(editor.clip_card.isVisible())
                 self.assertFalse(editor.fields['at'].isVisible())
                 editor.more_button.click()
                 self.assertTrue(editor.fields['at'].isVisible())
                 editor.more_button.click()
                 editor.select_item(video)
-                self.assertTrue(editor.clip_card.isVisible() and editor.apply_button.isVisible())
+                self.assertTrue(editor.clip_card.isVisible())
+                self.assertEqual(editor.inspector_title.text(), '画面')
+                app.processEvents()
+                if args.screenshots:
+                    host.grab().save(str(args.screenshots/'image-controls.png'))
+                self.assertTrue(editor.link_button.isChecked())
+                editor.link_button.click()
+                self.assertIsNone(project.linked_partner(doc.data, video))
+                editor.link_button.click()
+                self.assertTrue(project.linked_partner(doc.data, video))
+                revision = doc.revision
+                slider = editor.field_rows['scale'].slider
+                slider.setSliderDown(True)
+                slider.setValue(1150)
+                slider.setValue(1250)
+                self.assertAlmostEqual(editor.inspector_draft['x'], -.125)
+                slider.setSliderDown(False)
+                self.assertEqual(doc.revision, revision+1)
+                self.assertAlmostEqual(editor.selected()[0]['w'], 1.25)
+                editor.history(False)
+                self.assertEqual(editor.selected()[0]['w'], 1)
                 editor.seek(1.25)
                 until(lambda: not editor.preview_dirty)
                 runtime = editor.runtime
@@ -881,9 +917,8 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 until(lambda: red() > 200)
                 editor.fields['x'].setValue(-56)
                 until(lambda: red() < 15)
-                self.assertEqual(editor.inspector_draft['x'], -.56)
-                self.assertEqual(editor.selected()[0]['x'], 0)
-                editor.apply_button.click()
+                until(lambda: editor.inspector_draft is None)
+                self.assertEqual(next(row['x'] for row in project.read_project(doc.path)['layers'] if row['id'] == video), -.56)
                 self.assertEqual(editor.selected()[0]['x'], -.56)
 
                 timeline = editor.timeline
@@ -905,7 +940,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 QTest.mouseClick(timeline, Qt.LeftButton, pos=point)
                 self.assertEqual(len([row for row in doc.data['layers'] if row['kind'] == 'audio']), 2)
                 self.assertAlmostEqual(next(row['at'] for row in doc.data['layers'] if row['kind'] == 'audio' and row['id'] != audio), 1.25, delta=.02)
-                self.assertEqual(len([row for row in doc.data['layers'] if row['kind'] == 'video']), 1)
+                self.assertEqual(len([row for row in doc.data['layers'] if row['kind'] == 'video']), 2)
                 QTest.keyClick(timeline, Qt.Key_Escape)
                 self.assertFalse(timeline.cut_mode or editor.split_button.isChecked())
 
@@ -1015,10 +1050,10 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
 
                 editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('字幕'))
                 panel = editor.subtitle_panel
-                self.assertIs(editor.asset_pages.currentWidget(), panel.recognition_page)
+                self.assertIsNot(editor.asset_pages.currentWidget(), panel.recognition_page)
                 self.assertIs(editor.right_tabs.currentWidget(), panel)
                 self.assertTrue(panel.auto_button.isVisible() and panel.auto_button.isEnabled())
-                self.assertIs(panel.auto_button.parentWidget().parentWidget(), panel.recognition_page)
+                self.assertTrue(editor.inspector.isAncestorOf(panel.auto_button))
                 self.assertTrue(panel.source.findData(1) >= 0)
                 self.assertEqual(editor.timeline.rows[0], ('subtitle', 0))
                 self.assertTrue(editor.caption_menu.actions()[0].isEnabled())
@@ -1132,6 +1167,26 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
         samples = array('h', pcm)
         self.assertLess(max(map(abs, samples[:6000])), 10)
         self.assertGreater(max(map(abs, samples[12000:16000])), 500)
+
+    def test_hidden_muted_tracks_keep_export_length_without_picture_or_sound(self):
+        from ddcut_ranges_test.project_track_state import toggle_track
+        data = project.new_project(free_tracks=True)
+        data['media'] = deepcopy(self.media_info)
+        data['render'] = {'width': 320, 'height': 180, 'fps': 20}
+        project.append_clip(data, str(self.red), 0, 1)
+        audible = audio_preview.audio_signature(data)
+        toggle_track(data, 'audio', 1, 'muted')
+        self.assertNotEqual(audible, audio_preview.audio_signature(data))
+        toggle_track(data, 'visual', 1, 'hidden')
+        output = self.root/'disabled-tracks.mp4'
+        result = engine.render_project(media.Job('silence', 'export'), ffmpeg, data, output, self.root/'work')
+        self.assertAlmostEqual(result['actual_duration'], 1, delta=.08)
+        pcm = run(ffmpeg, '-v', 'error', '-i', output, '-map', '0:a:0', '-f', 's16le', '-').stdout
+        self.assertTrue(pcm)
+        self.assertLess(max(map(abs, array('h', pcm))), 10)
+        pixels = run(ffmpeg, '-v', 'error', '-i', output, '-frames:v', '1',
+                     '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-').stdout
+        self.assertLess(max(pixels), 5)
 
     def test_missing_media_cancel_and_no_overwrite(self):
         value, first, _ = self.document()
@@ -1541,6 +1596,15 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 clips = [row for row in editor.document.data['layers'] if row['kind'] == 'video']
                 self.assertEqual([(row['in'], row['duration'], row['at']) for row in clips], [(1, 1, 0), (3, 1, 1)])
                 internal = editor.document.path
+                with patch.object(view, 'review', wraps=view.review) as review:
+                    editor.open_source(clips[1]['id'], 1.5)
+                    self.assertEqual(review.call_args.kwargs['start'], 3.5)
+                    self.assertTrue(review.call_args.kwargs['paused'])
+                self.assertIs(view.library_review.currentWidget(), view.review_panel)
+                view.review_back.click()
+                self.assertIs(view.library_review.currentWidget(), editor)
+                self.assertEqual(editor.document.path, internal)
+                editor.shutdown_preview()
                 source.rename(moved)
                 editor.refresh()
                 editor.bin.setCurrentItem(editor.bin.item(0))

@@ -9,6 +9,14 @@ from ddm.sidebar_navigation import NavigationButton
 
 class ProjectToolButton(NavigationButton):
     PATHS = {
+        'focus': '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="7" y="8" width="10" height="8" rx="1"/>',
+        'fit': '<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="6" y="8" width="12" height="8" rx="1"/>',
+        'fill': '<path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M3 3l7 7m11-7-7 7M3 21l7-7m11 7-7-7"/>',
+        'center': '<circle cx="12" cy="12" r="7"/><path d="M2 12h5m10 0h5M12 2v5m0 10v5"/><circle cx="12" cy="12" r="1"/>',
+        'link': '<path d="m9 15 6-6M8 10l-3 3a4 4 0 0 0 6 6l3-3m-4-8 3-3a4 4 0 0 1 6 6l-3 3"/>',
+        'project': '<rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 8h10M7 12h6"/>',
+        'close_gap': '<path d="M2 12h7m-4-4 4 4-4 4M22 12h-7m4-4-4 4 4 4M12 4v16"/>',
+        'cover': '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 6-5 4 4 3-4 5 5"/>',
         'pointer': '<path d="m5 3 14 11-7 1-3 6z"/>',
         'captions': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 10h5m3 0h4m-12 4h3m3 0h6"/>',
         'film': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',

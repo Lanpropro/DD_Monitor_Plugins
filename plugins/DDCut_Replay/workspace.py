@@ -957,6 +957,7 @@ class Workspace(QWidget):
         project_document = None
         source = None
         if self.cover_origin is self.project_editor and self.project_editor.document:
+            self.project_editor.flush_edits()
             project_document = self.project_editor.document
             source = {'project': deepcopy(project_document.data)}
         elif self.cover_origin is self.review_panel and self.current:
@@ -1249,7 +1250,14 @@ class Workspace(QWidget):
         self.refresh_library(if_changed=True)
 
     def return_from_review(self):
-        if self.review_origin is self.listing:
+        if self.review_origin is self.project_editor and self.project_editor is not None:
+            self.save_last_review()
+            self.preview.stop()
+            self.current, self.live_source = None, None
+            self.cancel_pending_review()
+            self.library_review.setCurrentWidget(self.project_editor)
+            self.project_editor.request_preview()
+        elif self.review_origin is self.listing:
             self.show_library()
         else:
             self.show_home()

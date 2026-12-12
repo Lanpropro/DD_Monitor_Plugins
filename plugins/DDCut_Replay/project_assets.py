@@ -5,10 +5,14 @@ from PySide6.QtCore import QDir, QFileInfo, QMimeData, QRectF, QSortFilterProxyM
 from PySide6.QtGui import QDrag, QFont, QIcon, QImage, QPainter, QPixmap, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QFileSystemModel, QGridLayout,
                                QApplication, QHBoxLayout, QListWidget, QListWidgetItem, QSizePolicy, QTabBar, QTreeView, QVBoxLayout, QWidget)
-from ddm.ui import ActionButton, HintLabel, SelectControl, TitleLabel
+from ddm.sidebar_navigation import NavigationButton
+from ddm.ui import ActionButton, AnimatedMenu, HintLabel, SelectControl, TitleLabel
 from .emoji_stickers import EMOJI
 from .graphic_style import TEXT_DEFAULTS, TEXT_PRESETS
 from .graphic_text import draw_text
+from .project import placed_layers
+from .review_library import ReviewMaterialCard
+from .timeline import timecode
 
 MEDIA_SUFFIXES = frozenset('.mp4 .mkv .mov .ts .flv .webm .m3u8 .mp3 .wav .flac .m4a .aac .ogg .opus .png .jpg .jpeg .webp .gif'.split())
 STICKER_MIME = 'application/x-ddcut-emoji-sticker'
@@ -41,16 +45,102 @@ def accept_file_reference(event):
     return False
 
 
+def material_usage(project):
+    """Count timeline coverage once per source, including detached audio and repeats."""
+    intervals = {}
+    for layer, start, end in placed_layers(project):
+        if source := layer.get('source'):
+            intervals.setdefault(source, []).append((start, end))
+    usage = {}
+    for source, spans in intervals.items():
+        total = covered = 0
+        for start, end in sorted(spans):
+            total += max(0, end - max(start, covered))
+            covered = max(covered, end)
+        usage[source] = total
+    return usage
+
+
 class ProjectMaterialList(QListWidget):
     filesDropped = Signal(list)
+    appendRequested = Signal()
 
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(True)
         self.setDragEnabled(True)
+        self.setMouseTracking(True)
+        self.actions_menu = AnimatedMenu(self)
+        self.itemDoubleClicked.connect(lambda *_: self.appendRequested.emit())
+        self.quick_add = NavigationButton('添加到轨道', 'plus', self.viewport())
+        self.quick_add.setObjectName('replayCardAction')
+        self.quick_add.setFixedSize(26, 26)
+        self.quick_add.hide()
+        self.quick_add.clicked.connect(self.append_hovered)
+        self.verticalScrollBar().valueChanged.connect(self.quick_add.hide)
+
+    def set_project(self, data):
+        path = self.currentItem().data(Qt.UserRole) if self.currentItem() else None
+        offset = self.verticalScrollBar().value()
+        self.quick_add.hide()
+        self.clear()
+        usage = material_usage(data)
+        for key, info in data['media'].items():
+            missing = not Path(key).is_file()
+            room = info.get('room') or {}
+            name = str(room.get('uname') or info.get('username') or info.get('name') or Path(key).parent.name)
+            label = {'video': '视频', 'audio': '音频', 'image': '图片'}[info['type']]
+            length = timecode(info['duration']) if info.get('duration') else ''
+            used = timecode(usage.get(key), milliseconds=True).removeprefix('00:')
+            stamp = '缺失 · 请重新定位' if missing else ('已用 ' + used if key in usage else '未使用')
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, key)
+            item.setData(Qt.UserRole + 1, missing)
+            details = ' · '.join(filter(None, (info['title'], name, label, length, stamp)))
+            item.setData(Qt.AccessibleTextRole, details)
+            item.setToolTip(details + '\n' + key)
+            card = ReviewMaterialCard(info['title'], name, label, length, info, room, stamp,
+                                      live=False, recording=True)
+            card.thumbnail.setFixedSize(88, 50)
+            self.addItem(item)
+            self.setItemWidget(item, card)
+            card.ensurePolished()
+            item.setSizeHint(QSize(0, max(78, card.sizeHint().height())))
+            if key == path:
+                self.setCurrentItem(item)
+        self.doItemsLayout()
+        self.verticalScrollBar().setValue(offset)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        item = self.itemAt(event.position().toPoint())
+        if not item or item.data(Qt.UserRole + 1) or event.buttons():
+            self.quick_add.hide()
+            return
+        thumb = self.itemWidget(item).thumbnail
+        self.quick_add.move(thumb.mapTo(self.viewport(), thumb.rect().topLeft()))
+        self.quick_add.raise_()
+        self.quick_add.show()
+
+    def leaveEvent(self, event):
+        self.quick_add.hide()
+        super().leaveEvent(event)
+
+    def append_hovered(self):
+        item = self.itemAt(self.quick_add.geometry().center())
+        if item:
+            self.setCurrentItem(item)
+            self.appendRequested.emit()
+
+    def contextMenuEvent(self, event):
+        item = self.itemAt(event.pos())
+        if item:
+            self.setCurrentItem(item)
+            self.actions_menu.popup(event.globalPos())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.quick_add.hide()
         self.doItemsLayout()
 
     def startDrag(self, _actions):
@@ -89,7 +179,7 @@ class RecordingPicker(QDialog):
             if not Path(entry['path']).is_file():
                 continue
             name = entry.get('title') or Path(entry['path']).stem
-            owner = entry.get('name') or entry.get('username') or ''
+            owner = (entry.get('room') or {}).get('uname') or entry.get('name') or entry.get('username') or ''
             item = QListWidgetItem(' · '.join(filter(None, (name, owner))))
             item.setToolTip(entry['path'])
             item.setData(Qt.UserRole, entry)

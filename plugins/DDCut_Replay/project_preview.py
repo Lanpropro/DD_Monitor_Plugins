@@ -10,7 +10,8 @@ from PySide6.QtGui import QImage, QPainter
 
 from .chat import load_events
 from .chat_scene import ChatScene
-from .project import duration, placed_clips, placed_layers, validate
+from .project import duration, placed_clips, validate
+from .project_track_state import enabled_layers
 from .project_audio import AudioClock, audio_signature
 from .project_media import ProjectGraphics
 from .project_video import VideoFrames
@@ -133,7 +134,7 @@ class ProjectPreview(QObject):
         self.project = deepcopy(project)
         self.main_source_keys = main_source_keys(self.project['clips'])
         self.layer_source_keys, self.following_video = {}, {}
-        videos = sorted((row for row in placed_layers(self.project) if row[0]['kind'] == 'video'),
+        videos = sorted((row for row in enabled_layers(self.project) if row[0]['kind'] == 'video'),
                         key=lambda row: (row[0]['track'], row[1]))
         for _, rows in groupby(videos, key=lambda row: row[0]['track']):
             previous = None
@@ -290,7 +291,7 @@ class ProjectPreview(QObject):
                 active.add(key)
                 self.source_frame(key, self.project['media'][following['source']], following['start'], following['speed'], width, height, contain=True)
         visuals, image_layout = [], []
-        for item, start, stop in sorted(placed_layers(self.project, draft), key=lambda row: row[0]['track']):
+        for item, start, stop in sorted(enabled_layers(self.project, draft), key=lambda row: row[0]['track']):
             if item['kind'] == 'audio' or not start <= stamp < stop:
                 continue
             visuals.append((item, start, stop))

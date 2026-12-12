@@ -1,12 +1,16 @@
 """Project time ruler and editable video, audio and caption tracks."""
+from html import escape
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QScrollArea, QToolTip, QWidget
 from ddm import theme
+from ddm.sidebar_navigation import PATHS
+from .home_review import draw_location_pin
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
 from .project_assets import accept_file_reference
+from .project_timeline_media import TimelineMedia, project_annotations
 from .project_tools import ProjectToolButton
 from .subtitles import placed_cues
 from .timeline import timecode
@@ -25,6 +29,18 @@ DARK_TRACKS = {
 TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200)
 
 
+class TrackIcons(ProjectToolButton):
+    PATHS = {
+        'lock': PATHS['lock'], 'unlock': PATHS['unlock'], 'eye': PATHS['eye'],
+        'hidden': PATHS['eye'] + '<path d="M3 3l18 18"/>',
+        'speaker': '<path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>',
+        'muted': '<path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/>',
+        'previous': '<path d="M5 5v14m13-14-9 7 9 7Z"/>',
+        'next': '<path d="M19 5v14M6 5l9 7-9 7Z"/>',
+        'heat': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M5 12h4l2-4 3 8 2-4h3"/>',
+    }
+
+
 class ProjectTimeline(QWidget):
     selected = Signal(str)
     selectionChanged = Signal(object)
@@ -39,6 +55,8 @@ class ProjectTimeline(QWidget):
     trackRequested = Signal(str)
     cutRequested = Signal(str, float)
     cutModeChanged = Signal(bool)
+    trackAction = Signal(str, int, str)
+    sourceRequested = Signal(str, float)
 
     def __init__(self, preferences=None):
         super().__init__()
@@ -60,6 +78,10 @@ class ProjectTimeline(QWidget):
         self.scrubbing = False
         self.cut_mode = False
         self.cut_hover = None
+        self.edge_hover = self.control_hover = None
+        self.markers, self.heat_bars, self.videos = [], [], []
+        self.media_tools = None
+        self.show_heat = self.has_heat = False
         self.waveforms = {}
         self.setMinimumHeight(180)
         self.setAcceptDrops(True)
@@ -69,9 +91,16 @@ class ProjectTimeline(QWidget):
         self.setToolTip('拖动时间尺定位。缩放和横移手势可在插件快捷键中调整。')
         theme.signals().changed.connect(self.update)
 
+    def set_media_tools(self, pool, ffmpeg, work):
+        if self.media_tools:
+            self.media_tools.dispose()
+        self.media_tools = TimelineMedia(self, pool, ffmpeg, work)
+        self.show_heat = False
+
     def set_project(self, project, selected=()):
         if project is not self.project:
             self.cancel_drag()
+        self.edge_hover = self.control_hover = self.cut_hover = None
         self.project = project
         self.reflow()
         ids = {selected} if isinstance(selected, str) else set(selected)
@@ -83,6 +112,8 @@ class ProjectTimeline(QWidget):
         if width is None:
             width = self.parentWidget().width() if self.parentWidget() else self.width()
         clips, layers, captions = placed_clips(self.project), placed_layers(self.project), placed_cues(self.project)
+        self.videos = clips + [row for row in layers if row[0]['kind'] == 'video']
+        self.refresh_annotations()
         self.length = max((end for _, _, end in clips + layers), default=0)
         span = max(10, self.length)
         self.scale = max(1, width - HEADER_WIDTH - 16) / span * self.zoom
@@ -114,6 +145,66 @@ class ProjectTimeline(QWidget):
                 rect = QRectF(self.x(start), positions[row], max(5, (end - start) * self.scale), ROW_HEIGHT - (4 if main else 6))
                 self.blocks.append((item, start, end, rect, main))
         self.update()
+
+    def refresh_annotations(self):
+        self.has_heat = any(self.project['media'][item['source']].get('danmaku_path') for item, _, _ in self.videos)
+        heat = self.media_tools.heat if self.show_heat and self.media_tools else {}
+        self.markers, self.heat_bars = project_annotations(self.project, self.videos, heat)
+
+    def marker_at(self, point):
+        area = self.visible_window()
+        left = area.left() + HEADER_WIDTH
+        if point.x() < left or not area.top() <= point.y() <= area.top() + RULER_HEIGHT:
+            return None
+        hits = (mark for mark in self.markers if self.x(mark[0]) >= left and abs(self.x(mark[0]) - point.x()) <= 7)
+        return min(hits, key=lambda mark: abs(self.x(mark[0]) - point.x()), default=None)
+
+    def jump_marker(self, direction):
+        if not self.markers:
+            return
+        ordered = self.markers if direction > 0 else self.markers[::-1]
+        target = next((stamp for stamp, _, _ in ordered if direction * (stamp - self.position) > .0005), ordered[0][0])
+        self.seekRequested.emit(target)
+        viewport = self.parentWidget()
+        scroll = viewport.parentWidget() if viewport else None
+        if isinstance(scroll, QScrollArea):
+            area = self.visible_window()
+            if not area.left() + HEADER_WIDTH <= self.x(target) <= area.right():
+                scroll.horizontalScrollBar().setValue(round(self.x(target) - (area.width() + HEADER_WIDTH)/2))
+
+    def controls(self):
+        visible = self.visible_window()
+        left, top = visible.left(), visible.top()
+        if self.markers:
+            yield QRectF(left+2, top+2, 26, 26), 'previous', '上一个标记', False, None
+            yield QRectF(left+28, top+2, 26, 26), 'next', '下一个标记', False, None
+        if self.has_heat:
+            tip = '隐藏弹幕热度' if self.show_heat else '显示弹幕热度'
+            yield QRectF(left+55, top+2, 26, 26), 'heat', tip, self.show_heat, None
+        for i in range(self.row_index(top + RULER_HEIGHT), self.row_index(visible.bottom()) + 1):
+            lane, track = self.rows[i]
+            y = self.row_top(i) + 25
+            if lane not in ('visual', 'audio') or y < top + RULER_HEIGHT:
+                continue
+            state = self.track_state(lane, track)
+            actions = [('locked', 'unlock', 'lock', '锁定轨道', '解锁轨道')]
+            actions.append(('muted', 'speaker', 'muted', '静音轨道', '取消静音') if lane == 'audio' else
+                           ('hidden', 'eye', 'hidden', '隐藏轨道', '显示轨道'))
+            for index, (action, off, on, enable, disable) in enumerate(actions):
+                active = bool(state.get(action))
+                yield (QRectF(left + 9 + index*31, y, 28, 26), on if active else off,
+                       disable if active else enable, active, (lane, track, action))
+
+    def control_at(self, point):
+        if not self.rows or point.x() >= self.visible_window().left() + HEADER_WIDTH:
+            return None
+        return next((control for control in self.controls() if control[0].contains(point)), None)
+
+    def track_state(self, lane, track):
+        return self.project.get('track_states', {}).get(f'{lane}:{track}', {})
+
+    def block_locked(self, rect):
+        return self.track_state(*self.rows[self.row_index(rect.top())]).get('locked', False)
 
     def eventFilter(self, watched, event):
         if (watched is self.parentWidget() and event.type() == QEvent.Resize
@@ -169,13 +260,19 @@ class ProjectTimeline(QWidget):
             painter.setPen(theme.qcolor(theme.BORDER if theme.is_light() else '#202429'))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT - 1), QPointF(lanes.right(), y + ROW_HEIGHT - 1))
         painter.setClipRect(canvas)
+        if self.media_tools:
+            self.media_tools.begin_paint()
         selection = self.box_selection() if self.selection_box is not None else self.selection
         for item, start, end, rect, main in self.blocks:
             draft = self.drag_rect(rect) if self.drag and self.drag['id'] == item['id'] else None
             if draft is not None:
                 rect = draft
             if rect.intersects(canvas):
+                state = self.track_state(*self.rows[self.row_index(rect.top())])
+                if state.get('hidden') or state.get('muted'):
+                    painter.setOpacity(.48)
                 self.paint_block(painter, item, rect, main, canvas, draft is not None, item['id'] in selection)
+                painter.setOpacity(1)
         if self.selection_box is not None:
             accent = theme.qcolor(theme.ACCENT)
             painter.setPen(QPen(accent, 1))
@@ -190,6 +287,11 @@ class ProjectTimeline(QWidget):
         painter.restore()
         self.paint_headers(painter, lanes, left)
         self.paint_ruler(painter, visible, left)
+        for rect, icon, _, active, _ in self.controls():
+            if self.control_hover == rect:
+                painter.fillRect(rect, theme.qcolor(theme.CONTENT))
+            TrackIcons.draw_icon(painter, icon, theme.qcolor(theme.ACCENT if active else theme.TEXT2),
+                                 rect.adjusted(5, 4, -5, -4))
         x = self.x(self.position)
         if left <= x <= visible.right():
             accent = theme.qcolor(theme.ACCENT)
@@ -213,12 +315,14 @@ class ProjectTimeline(QWidget):
             painter.setPen(theme.qcolor(color))
             label = names.get(kind) or ('音频 ' if kind == 'audio' else '视频 ') + str(track)
             offset = 10
+            height = ROW_HEIGHT
             if kind in ('audio', 'visual'):
+                height = 26
                 icon = 'music' if kind == 'audio' else 'film'
                 ProjectToolButton.draw_icon(painter, icon, theme.qcolor(color),
-                                            QRectF(lanes.left()+6, y+(ROW_HEIGHT-14)/2, 14, 14))
+                                            QRectF(lanes.left()+6, y+(height-14)/2, 14, 14))
                 offset = 24
-            painter.drawText(QRectF(lanes.left()+offset, y, HEADER_WIDTH-offset, ROW_HEIGHT), Qt.AlignVCenter, label)
+            painter.drawText(QRectF(lanes.left()+offset, y, HEADER_WIDTH-offset, height), Qt.AlignVCenter, label)
             painter.setPen(theme.qcolor(theme.BORDER))
             painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
         painter.restore()
@@ -231,10 +335,20 @@ class ProjectTimeline(QWidget):
         painter.fillRect(QRectF(visible.left(), top, visible.width(), RULER_HEIGHT),
                          theme.qcolor(theme.CONTENT_HOVER if theme.is_light() else '#373c44'))
         painter.setPen(theme.qcolor(theme.TEXT2))
-        painter.drawText(QRectF(visible.left() + 10, top, HEADER_WIDTH - 12, RULER_HEIGHT),
-                         Qt.AlignVCenter, '时间轴')
+        if not self.markers:
+            painter.drawText(QRectF(visible.left() + 6, top, HEADER_WIDTH - 35, RULER_HEIGHT),
+                             Qt.AlignVCenter, '时间轴')
         painter.save()
         painter.setClipRect(QRectF(left, top, visible.right() - left, RULER_HEIGHT))
+        if self.heat_bars:
+            peak = max(count for _, _, count in self.heat_bars)
+            tint = theme.qcolor(theme.ACCENT)
+            tint.setAlpha(110)
+            for start, end, count in self.heat_bars:
+                if self.x(end) > left and self.x(start) < visible.right():
+                    height = 17 * count / peak
+                    painter.fillRect(QRectF(self.x(start), bottom-height, max(1, (end-start)*self.scale-1), height), tint)
+        pins = [self.x(stamp) for stamp, _, _ in self.markers if left <= self.x(stamp) <= visible.right()]
         metrics = painter.fontMetrics()
         label_width = metrics.horizontalAdvance('00:00:00.000') + 12
         major = next((interval for interval in TICK_INTERVALS if interval * self.scale >= label_width),
@@ -250,10 +364,14 @@ class ProjectTimeline(QWidget):
             painter.drawLine(QPointF(x, bottom - (8 if long_tick else 4)), QPointF(x, bottom))
             if long_tick:
                 label = timecode(stamp, milliseconds=major < 1)
-                if x + 4 + metrics.horizontalAdvance(label) <= visible.right():
+                right = x + 4 + metrics.horizontalAdvance(label)
+                if right <= visible.right() and not any(x-4 < pin < right+8 for pin in pins):
                     painter.setPen(theme.qcolor(theme.TEXT1))
                     painter.drawText(QRectF(x + 4, top + 2, label_width, RULER_HEIGHT - 9),
                                      Qt.AlignVCenter, label)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for x in pins:
+            draw_location_pin(painter, max(left+6, x), top+12, theme.qcolor(theme.ACCENT))
         painter.restore()
         painter.setPen(theme.qcolor(theme.BORDER))
         painter.drawLine(QPointF(visible.left(), bottom), QPointF(visible.right(), bottom))
@@ -273,6 +391,9 @@ class ProjectTimeline(QWidget):
         painter.setBrush(fill)
         painter.setPen(QPen(edge, 2 if selected else 1))
         painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        if (self.media_tools and self.isVisible() and self.project.get('free_tracks')
+                and kind == 'video' and not dragging):
+            self.media_tools.paint_frames(painter, item, rect, canvas, self.scale)
         peaks = self.waveforms.get(item.get('source')) or info.get('peaks', [])
         if peaks and not dragging and (kind == 'audio' or not self.project.get('free_tracks')):
             painter.save()
@@ -312,6 +433,13 @@ class ProjectTimeline(QWidget):
         painter.setPen(theme.qcolor(theme.TEXT1))
         painter.drawText(label_rect, Qt.AlignTop | Qt.AlignLeft,
                          painter.fontMetrics().elidedText(label, Qt.ElideRight, max(0, int(label_rect.width()))))
+        edge = self.drag['edge'] if self.drag and self.drag['id'] == item['id'] else None
+        if self.edge_hover and item['id'] == self.edge_hover[0] and not self.drag:
+            edge = self.edge_hover[1]
+        if edge in ('left', 'right'):
+            left = rect.left() if edge == 'left' else rect.right() - 7
+            painter.fillRect(QRectF(left, rect.top()+1, 7, rect.height()-2), theme.qcolor(theme.ACCENT))
+            painter.fillRect(QRectF(left+3, rect.center().y()-7, 1, 14), theme.qcolor(theme.BG))
 
     def drag_rect(self, rect):
         move = self.drag
@@ -348,6 +476,7 @@ class ProjectTimeline(QWidget):
         if self.cut_mode == active:
             return
         self.cut_mode, self.cut_hover = active, None
+        self.edge_hover = self.control_hover = None
         self.cancel_drag()
         self.scrubbing = False
         self.setCursor(ProjectToolButton.cut_cursor() if active else Qt.ArrowCursor)
@@ -391,6 +520,8 @@ class ProjectTimeline(QWidget):
         for item, start, end, rect, _ in reversed(self.blocks):
             if not rect.contains(point):
                 continue
+            if self.block_locked(rect):
+                return None
             stamp = self.seconds(point.x())
             if self.snap and abs(point.x()-self.x(self.position)) <= CUT_SNAP_DISTANCE:
                 stamp = self.position
@@ -402,6 +533,23 @@ class ProjectTimeline(QWidget):
             return None
         return None
 
+    @staticmethod
+    def block_edge(rect, point):
+        if min(abs(point.x() - rect.left()), abs(point.x() - rect.right())) < 7:
+            return 'left' if point.x() < rect.center().x() else 'right'
+        return 'move'
+
+    def mouseDoubleClickEvent(self, event):
+        point, visible = event.position(), self.visible_window()
+        if (event.button() == Qt.LeftButton and not self.cut_mode and point.x() >= visible.left() + HEADER_WIDTH
+                and point.y() >= visible.top() + RULER_HEIGHT):
+            hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
+            if hit and (hit[4] or hit[0].get('kind') == 'video'):
+                self.cancel_drag()
+                self.sourceRequested.emit(hit[0]['id'], min(hit[2], max(hit[1], self.seconds(point.x()))))
+                return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event):
         if self.project is None or event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
@@ -409,11 +557,27 @@ class ProjectTimeline(QWidget):
         visible = self.visible_window()
         point = event.position()
         if point.x() < visible.left() + HEADER_WIDTH:
+            control = self.control_at(point)
+            if control:
+                _, icon, _, _, track_action = control
+                if track_action:
+                    self.trackAction.emit(*track_action)
+                elif icon == 'heat':
+                    self.show_heat = not self.show_heat
+                    self.refresh_annotations()
+                    self.update()
+                else:
+                    self.jump_marker(1 if icon == 'next' else -1)
+                return
             lane = self.new_track_at(point)
             if lane:
                 self.trackRequested.emit(lane)
             return
         if point.y() < visible.top() + RULER_HEIGHT:
+            marker = self.marker_at(point)
+            if marker:
+                self.seekRequested.emit(marker[0])
+                return
             self.scrubbing = True
             self.scrub(event)
             return
@@ -438,7 +602,10 @@ class ProjectTimeline(QWidget):
             return
         self.selection = {item['id']}
         self.selected.emit(item['id'])
-        edge = 'left' if abs(point.x() - rect.left()) < 7 else 'right' if abs(point.x() - rect.right()) < 7 else 'move'
+        if self.block_locked(rect):
+            self.update()
+            return
+        edge = self.block_edge(rect, point)
         self.drag = {'id': item['id'], 'kind': item.get('kind'), 'edge': edge, 'main': main, 'start': start, 'end': end,
                      'origin': point, 'preview': start, 'row': self.row_index(point.y()), 'moved': False}
         self.update()
@@ -462,11 +629,34 @@ class ProjectTimeline(QWidget):
             self.update_drag(event.position())
             self.emit_drag_preview(self.drag, self.drag if self.drag['moved'] else None)
             self.update()
-        elif self.cut_mode:
-            self.cut_hover = self.cut_target(event.position())
-            self.update()
         else:
-            self.setCursor(Qt.PointingHandCursor if self.new_track_at(event.position()) else Qt.ArrowCursor)
+            self.update_hover(event.position())
+
+    def update_hover(self, point):
+        visible = self.visible_window()
+        control = self.control_at(point)
+        previous = self.control_hover, self.edge_hover, self.cut_hover
+        self.control_hover = control[0] if control else None
+        self.edge_hover = self.cut_hover = None
+        cursor = Qt.ArrowCursor
+        if control or self.new_track_at(point) or self.marker_at(point):
+            cursor = Qt.PointingHandCursor
+        elif self.cut_mode:
+            self.cut_hover = self.cut_target(point)
+            if self.cursor().shape() != Qt.BitmapCursor:
+                self.setCursor(ProjectToolButton.cut_cursor())
+            cursor = None
+        elif point.x() >= visible.left() + HEADER_WIDTH and point.y() >= visible.top() + RULER_HEIGHT:
+            hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
+            if hit and not self.block_locked(hit[3]):
+                edge = self.block_edge(hit[3], point)
+                if edge != 'move':
+                    self.edge_hover = hit[0]['id'], edge
+                    cursor = Qt.SizeHorCursor
+        if cursor is not None:
+            self.setCursor(cursor)
+        if previous != (self.control_hover, self.edge_hover, self.cut_hover):
+            self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:
@@ -488,7 +678,8 @@ class ProjectTimeline(QWidget):
         elif self.drag:
             self.update_drag(event.position())
             move, self.drag = self.drag, None
-            if move['moved']:
+            if move['moved'] and not (move['edge'] == 'move' and
+                                      self.track_state(*self.rows[move['row']]).get('locked')):
                 self.editRequested.emit(move)
             self.emit_drag_preview(move, None)
             self.update()
@@ -505,18 +696,30 @@ class ProjectTimeline(QWidget):
             super().keyPressEvent(event)
 
     def leaveEvent(self, event):
-        if self.cut_hover:
-            self.cut_hover = None
+        if self.cut_hover or self.edge_hover or self.control_hover:
+            self.cut_hover = self.edge_hover = self.control_hover = None
             self.update()
         super().leaveEvent(event)
 
     def hideEvent(self, event):
+        if self.media_tools:
+            self.media_tools.stop()
         self.cancel_drag()
         self.set_cut_mode(False)
         self.scrubbing = False
         super().hideEvent(event)
 
     def event(self, event):
+        if event.type() == QEvent.ToolTip:
+            marker = self.marker_at(event.pos())
+            control = self.control_at(event.pos())
+            if marker:
+                label = f'{escape(marker[2])} · 原片 {timecode(marker[1], milliseconds=True)}'
+                QToolTip.showText(event.globalPos(), label, self)
+                return True
+            if control:
+                QToolTip.showText(event.globalPos(), control[2], self)
+                return True
         if event.type() in (QEvent.UngrabMouse, QEvent.FocusOut) and (self.drag or self.box_origin is not None):
             self.cancel_drag()
         return super().event(event)
@@ -550,7 +753,8 @@ class ProjectTimeline(QWidget):
         if self.project and self.project.get('free_tracks'):
             point = event.position()
             lane, track = self.rows[self.row_index(point.y())]
-            if lane not in ('visual', 'audio') or point.y() < self.visible_window().top() + RULER_HEIGHT:
+            if (lane not in ('visual', 'audio') or point.y() < self.visible_window().top() + RULER_HEIGHT
+                    or self.track_state(lane, track).get('locked')):
                 event.ignore()
                 return
             self.mediaDropped.emit(paths, self.snapped(self.seconds(point.x())), lane, track)

@@ -1,14 +1,13 @@
 """Manual caption inspector; project document owns all editable caption state."""
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import QRectF, QSignalBlocker, QTimer, Qt
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QHeaderView, QSizePolicy, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from ddm.ui import ActionButton, FontSelectControl, SelectControl, SettingsSurface
 from .home_review import HomeReview
-from .project_tools import ProjectToolButton
+from .project_track_state import enabled_layers
 from .review_layout import inspector_page
 from .timeline import timecode
 from .project_audio import audio_signature
@@ -17,27 +16,12 @@ from .subtitles import anchor_cues, default_style, placed_cues, set_cue
 from .subtitle_srt import parse_srt, srt_text
 
 
-class EmptyCaptionMark(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(38, 38)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        color = self.palette().color(QPalette.Highlight)
-        fill = self.palette().color(QPalette.Button)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(fill)
-        painter.drawRoundedRect(self.rect(), 8, 8)
-        ProjectToolButton.draw_icon(painter, 'captions', color, QRectF(8, 8, 22, 22))
-
-
 class SubtitlePanel(QWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
         self.recognition = None
+        self._had_cues = False
         self.pending_text = None
         self.text_timer = QTimer(self, interval=260, singleShot=True)
         self.text_timer.timeout.connect(self.flush_text)
@@ -52,10 +36,7 @@ class SubtitlePanel(QWidget):
         form = QVBoxLayout(card)
         form.setContentsMargins(10, 9, 10, 10)
         form.setSpacing(8)
-        form.addWidget(QLabel('自动识别', objectName='SettingsSectionTitle'))
-        note = QLabel('从工程音频识别对白，在时间轴生成可编辑字幕。',
-                      objectName='SettingsHint', wordWrap=True)
-        form.addWidget(note)
+        form.addWidget(QLabel('语音识别', objectName='SettingsSectionTitle'))
         self.source = SelectControl()
         self.source.setAccessibleName('字幕音频来源')
         self.source.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -103,19 +84,8 @@ class SubtitlePanel(QWidget):
         row.addWidget(self.hint, 1)
         self.add_button = HomeReview.add_button(row, '在播放头添加字幕', 'plus', self.add)
         body.addLayout(row)
-        self.empty = QWidget()
-        empty_box = QVBoxLayout(self.empty)
-        empty_box.setContentsMargins(8, 16, 8, 18)
-        empty_box.setSpacing(6)
-        empty_box.addStretch()
-        empty_box.addWidget(EmptyCaptionMark(), 0, Qt.AlignHCenter)
-        empty_box.addWidget(QLabel('这里还没有字幕', objectName='SectionLabel', alignment=Qt.AlignCenter))
-        help_text = QLabel('从左侧识别字幕，或通过更多菜单导入 SRT。',
-                           objectName='SettingsHint', alignment=Qt.AlignCenter, wordWrap=True)
-        empty_box.addWidget(help_text)
-        empty_box.addStretch()
-        self.empty.setMinimumHeight(125)
-        body.addWidget(self.empty, 1)
+        self.show_recognition = HomeReview.add_button(row, '重新识别字幕', 'reset', self.toggle_recognition)
+        body.addWidget(self.recognition_page)
         self.rows = QTreeWidget(objectName='projectCaptionList')
         self.rows.setHeaderLabels(['入点', '字幕'])
         self.rows.setHeaderHidden(True)
@@ -123,7 +93,7 @@ class SubtitlePanel(QWidget):
         self.rows.setIndentation(0)
         self.rows.setUniformRowHeights(True)
         self.rows.setMinimumHeight(78)
-        self.rows.setMaximumHeight(154)
+        self.rows.setMaximumHeight(320)
         self.rows.header().setSectionResizeMode(0, QHeaderView.Fixed)
         self.rows.header().setSectionResizeMode(1, QHeaderView.Stretch)
         self.rows.setAccessibleName('工程字幕列表')
@@ -221,6 +191,9 @@ class SubtitlePanel(QWidget):
             signal.connect(self.apply_style)
         self.cue_controls = (self.start, self.end, self.text, remove)
 
+    def toggle_recognition(self):
+        self.recognition_page.setVisible(self.recognition_page.isHidden())
+
     def add_menu_actions(self, menu):
         self.import_button = menu.addAction('导入 SRT…', self.import_srt)
         self.export_button = menu.addAction('导出 SRT…', self.export_srt)
@@ -236,12 +209,15 @@ class SubtitlePanel(QWidget):
         has_voice = bool(document and any(
             self.audio_on_track(item) and item['volume'] > 0
             and document.data['media'][item['source']].get('has_audio')
-            for item in document.data['layers']))
+            for item, _, _ in enabled_layers(document.data)))
         self.auto_button.setEnabled(has_voice and self.recognition is None)
         self.auto_button.setToolTip('生成可编辑的字幕' if has_voice else '请选择包含声音的音轨。')
         self.cancel_button.setVisible(self.recognition is not None)
         self.recognition_settings.setEnabled(self.recognition is None)
         self.source.setEnabled(self.recognition is None)
+        self.show_recognition.setEnabled(self.recognition is None)
+        self.auto_button.setVisible(self.recognition is None)
+        self.auto_button.setText('识别字幕' if has_voice else '请先添加可听的音频')
 
     def recognition_paths(self):
         settings = self.editor.hub.preferences.get('project_transcription', {})
@@ -303,11 +279,16 @@ class SubtitlePanel(QWidget):
         elif not job.result['cues']:
             self.recognition_status.setText('未识别到可生成字幕的语音。')
         else:
+            reviewing = self.recognition_page.isVisible()
             count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
-            self.recognition_status.setText(f'已生成 {count} 条字幕，可在右侧校对。' if count is not None else '无法写入字幕。')
-            if count and self.recognition_page.isVisible():
+            if count and reviewing:
+                self.recognition_page.hide()
                 self.tabs.setCurrentIndex(0)
-                editor.select_item('')
+                cues = placed_cues(document.data)
+                if cues:
+                    editor.select_item(cues[0][0]['id'])
+                    editor.seek(cues[0][1])
+                editor.show_pane(editor.inspector, True)
                 editor.show_pane(editor.inspector, True)
 
     def refresh(self):
@@ -337,7 +318,12 @@ class SubtitlePanel(QWidget):
         self.hint.setText(f'字幕列表 · {len(cues)}')
         self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
         self.rows.setVisible(bool(cues))
-        self.empty.setVisible(not cues)
+        self.show_recognition.setVisible(bool(cues))
+        if not cues or self.recognition:
+            self.recognition_page.show()
+        elif not self._had_cues:
+            self.recognition_page.hide()
+        self._had_cues = bool(cues)
         self.load_style(data)
 
     def load_style(self, data):

@@ -98,9 +98,10 @@ class HardwareTests(unittest.TestCase):
     def test_qt_controls_persistence_history_and_task_encoder_details(self):
         data,_,_=self.document()
         with self.editor(data,'hardware-ui') as (editor,view,host,hub):
-            tabs=editor.right_tabs.tabBar()
-            self.assertEqual(tabs.tabText(2),'工程')
-            QTest.mouseClick(tabs,Qt.LeftButton,pos=tabs.tabRect(2).center())
+            editor.caption_button.click()
+            self.assertIs(editor.right_tabs.currentWidget(),editor.subtitle_panel)
+            editor.project_button.click()
+            self.assertEqual(editor.inspector_title.text(),'工程')
             self.assertTrue(editor.encoding.backend.isVisible())
             self.assertEqual(editor.encoding.value()['backend'],'auto')
             revision=editor.document.revision

@@ -14,7 +14,8 @@ from ddm import theme
 from .chat import load_events, write_json
 from .hls import input_options, read_segments
 from .media import Job, check_cancel, export_clip, probe, run_process, thumbnail
-from .project import duration, placed_clips, placed_layers, project_has_content, validate
+from .project import duration, placed_clips, project_has_content, validate
+from .project_track_state import enabled_layers
 from .subtitles import placed_cues
 from .subtitle_render import SubtitleGraphics
 from .subtitle_srt import srt_text
@@ -99,7 +100,7 @@ def tempo(speed):
 
 class ProjectGraphics:
     def __init__(self, project, width, height, layers=None):
-        self.layers = [(row, start, end) for row, start, end in (placed_layers(project) if layers is None else layers) if row['kind'] in ('text', 'image')]
+        self.layers = [(row, start, end) for row, start, end in (enabled_layers(project) if layers is None else layers) if row['kind'] in ('text', 'image')]
         self.layers.sort(key=lambda row: row[0]['track'])
         self.width, self.height = width, height
         self.images = {}
@@ -242,7 +243,7 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
                 chain += [f'[v{index}]', f'[a{index}]']
             filters.append(''.join(chain) + f'concat=n={len(chain)//2}:v=1:a=1[base][mainaudio]')
             video, audio = 'base', ['[mainaudio]']
-            layers = sorted(placed_layers(project), key=lambda row: row[0]['track'])
+            layers = sorted(enabled_layers(project), key=lambda row: row[0]['track'])
             visuals = [row for row in layers if row[0]['kind'] != 'audio' and row[1] < end and row[2] > begin]
             groups = {}
             for graphics, rows in groupby(visuals, key=lambda row: row[0]['kind'] != 'video'):

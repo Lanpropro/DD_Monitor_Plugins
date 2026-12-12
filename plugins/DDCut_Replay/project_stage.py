@@ -4,7 +4,7 @@ import math
 import re
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QTransform
-from .project import placed_layers
+from .project_track_state import enabled_layers
 from .project_assets import STICKER_MIME, dragged_sticker
 from .graphic_geometry import geometry
 
@@ -101,7 +101,7 @@ class ProjectStage(QObject):
     def layers(self):
         if not self.editor.document:
             return []
-        return sorted([item for item, start, end in placed_layers(self.editor.document.data, self.editor.inspector_draft)
+        return sorted([item for item, start, end in enabled_layers(self.editor.document.data, self.editor.inspector_draft)
                        if item['kind'] != 'audio' and start <= self.editor.position < end], key=lambda item: item['track'])
 
     def current(self):

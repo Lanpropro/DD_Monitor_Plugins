@@ -8,6 +8,8 @@ from pathlib import Path
 import time
 import uuid
 from .encoding import normalize as normalize_encoding
+from .project_linked import (can_link, linked_partner, migrate_links, pair_layers,
+                             prepare_removal, set_linked, update_layer)
 from .subtitles import validate_subtitles
 
 
@@ -125,6 +127,8 @@ def add_layer(project, kind, position, path=None, text='文字'):
             'source': path, 'in': 0, 'speed': 1, 'fade_in': 0, 'fade_out': 0, 'rotation': 0}
     if kind in ('audio', 'video'):
         item['duration'] = min(3, project['media'][path]['duration'])
+        if project.get('free_tracks'):
+            item['av_link'] = ''
     if kind == 'text':
         from .graphic_style import TEXT_DEFAULTS
         item['text_style'] = dict(TEXT_DEFAULTS)
@@ -151,6 +155,7 @@ def place_media(project, path, at, track=1, *, source_in=0, length=None, speed=1
             add_layer(project, 'audio', at, path)
             project['layers'][-1].update(track=min(track, 2), duration=item['duration'],
                                           speed=speed, volume=volume, **{'in': source_in})
+            pair_layers(item, project['layers'][-1])
     elif kind == 'image':
         width, height = info.get('video_width') or 1, info.get('video_height') or 1
         canvas = project['render']
@@ -162,6 +167,7 @@ def place_media(project, path, at, track=1, *, source_in=0, length=None, speed=1
 
 def use_free_tracks(project):
     if project.get('free_tracks'):
+        migrate_links(project)
         return
     from .subtitles import placed_cues
     clips, layers, cues = placed_clips(project), placed_layers(project), placed_cues(project)
@@ -174,14 +180,19 @@ def use_free_tracks(project):
         place_media(project, clip['source'], start, source_in=clip['start'], length=end-start,
                     speed=clip['speed'], volume=clip['volume'])
         project['layers'][offset]['id'] = clip['id']
+        if project['layers'][offset].get('av_link'):
+            project['layers'][offset+1]['av_link'] = clip['id']
     for layer, start, _ in layers:
         converted = dict(layer, at=start, track=min(999, layer['track']+1))
         converted.pop('anchor')
         converted.pop('source_at')
         if converted['kind'] == 'video' and converted['volume'] and project['media'][converted['source']].get('has_audio'):
             voice = dict(converted, id=identity(), kind='audio')
+            pair_layers(converted, voice)
             project['layers'].append(voice)
             converted['volume'] = 0
+        elif converted['kind'] in ('audio', 'video'):
+            converted['av_link'] = ''
         project['layers'].append(converted)
     project['subtitles'] = [{key: value for key, value in dict(cue, start=a, end=b).items() if key != 'anchor'}
                             for cue, a, b in cues]
@@ -226,10 +237,41 @@ def remove_item(project, item_id):
     remove_items(project, {item_id})
 
 
-def remove_items(project, ids):
+def remove_items(project, ids, close_gap=False):
+    if project.get('free_tracks'):
+        ids = prepare_removal(project, ids, close_gap)
     project['clips'] = [row for row in project['clips'] if row['id'] not in ids]
     for key in ('layers', 'subtitles'):
         project[key] = [row for row in project.get(key, []) if row['id'] not in ids and row.get('anchor') not in ids]
+
+
+def _copy_layers(project, item, cut=None):
+    other = linked_partner(project, item['id'])
+    copies = []
+    for row in (item, other) if other else (item,):
+        copy = dict(deepcopy(row), id=identity())
+        if cut is None:
+            copy['at'] += copy['duration']
+        else:
+            length = cut - row['at']
+            copy.update(at=cut, duration=row['duration']-length)
+            copy['in'] += length * row['speed']
+            row['duration'] = length
+            for half in (row, copy):
+                for key in ('fade_in', 'fade_out'):
+                    half[key] = min(half[key], half['duration'])
+        copies.append(copy)
+    if other:
+        pair_layers(*copies)
+    project['layers'].extend(copies)
+    return copies[0]['id']
+
+
+def split_layer(project, item_id, position):
+    item = next(row for row in project['layers'] if row['id'] == item_id)
+    if not item['at'] + .04 < position < item['at'] + item['duration'] - .04:
+        raise ValueError('分割点必须位于片段内部')
+    return _copy_layers(project, item, position)
 
 
 def duplicate_item(project, item_id):
@@ -244,9 +286,9 @@ def duplicate_item(project, item_id):
             return copy['id']
     for layer in project['layers']:
         if layer['id'] == item_id:
+            if 'at' in layer:
+                return _copy_layers(project, layer)
             copy = dict(deepcopy(layer), id=identity())
-            if 'at' in copy:
-                copy['at'] += copy['duration']
             project['layers'].append(copy)
             return copy['id']
     for cue in project.get('subtitles', []):
@@ -273,6 +315,8 @@ def settle_tracks(project):
 
 
 def validate(project):
+    from .project_track_state import validate_tracks
+    validate_tracks(project)
     free_tracks = project.get('free_tracks', False)
     if project.get('version') != (2 if free_tracks else 1) or (free_tracks and project['clips']):
         raise ValueError('不支持的工程版本')
@@ -403,6 +447,8 @@ def read_project(path):
                 row['track'] = order[(row['kind'] != 'video', row['track'])]
         data['visual_order'] = 'mixed'
     validate(data)
+    if data.get('free_tracks'):
+        migrate_links(data)
     return data
 
 
@@ -418,6 +464,8 @@ class ProjectDocument:
         try:
             result = change(self.data)
             settle_tracks(self.data)
+            from .project_track_state import protect_locked
+            protect_locked(before, self.data)
             validate(self.data)
         except Exception:
             self.data = before

@@ -8,7 +8,8 @@ import time
 import uuid
 
 from .hls import input_options
-from .project import duration, placed_clips, placed_layers
+from .project import duration, placed_clips
+from .project_track_state import enabled_layers
 from .project_media import tempo
 
 
@@ -18,7 +19,7 @@ def audio_signature(project):
         if not item['volume']:
             continue
         voices.append((item['source'], start, end, item['start'], item['speed'], item['volume'], 0, 0))
-    for item, start, end in placed_layers(project):
+    for item, start, end in enabled_layers(project):
         if item['kind'] in ('audio', 'video') and item['volume']:
             voices.append((item['source'], start, end, item['in'], item['speed'], item['volume'], item['fade_in'], item['fade_out']))
     return json.dumps([duration(project), voices, {voice[0]: project['media'][voice[0]].get('has_audio') for voice in voices}], sort_keys=True)
@@ -29,7 +30,7 @@ def audio_command(ffmpeg, project, begin, *, transcription_target=None):
     filters = [f'anullsrc=r=48000:cl=stereo,atrim=duration={span:.9f}[silence]']
     inputs, sounds = [], ['[silence]']
     voices = [(item, start, end, item['start']) for item, start, end in placed_clips(project)]
-    voices += [(item, start, end, item['in']) for item, start, end in placed_layers(project) if item['kind'] in ('audio', 'video')]
+    voices += [(item, start, end, item['in']) for item, start, end in enabled_layers(project) if item['kind'] in ('audio', 'video')]
     for item, start, end, source_in in voices:
         info = project['media'][item['source']]
         if end <= begin or not info.get('has_audio') or not item['volume']:
