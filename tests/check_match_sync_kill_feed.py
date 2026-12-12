@@ -39,6 +39,17 @@ def main():
         assert hud_state(frame) == HudState(1023, 1, 0)
         patch(y, 50, 570, 34, 10, 48)
         assert hud_state(frame) == HudState(1022, 1, 0)
+        if h == 1080:
+            # A two on the inward-shifted right card, with team icon.
+            digit = ['11110', '00110', '00110', '00110', '01100', '11110', '11111']
+            for row, bits in enumerate(digit):
+                for col, bit in enumerate(bits):
+                    if bit == '1':
+                        patch(y, 1663 + col * 2, 724 + row * 2, 2, 2, 225)
+            assert not hud_state(frame).badges
+            patch(v, 1662, 704, 12, 14, 160)
+            assert hud_state(frame).badges == ((7, 2),)
+            patch(v, 1662, 704, 12, 14, 128)
         # The red announcement covers both score panels but stops at its border.
         patch(v, 822, 46, 276, 68, 240)
         assert hud_state(frame) == HudState(1022, 1)
@@ -85,7 +96,7 @@ def main():
     for i, state in enumerate([(99, 0), (97, 0), (99, 0), (97, 1), (97, 1),
                                (33, 2), (33, 2), None, (33, 2), (None, 2)]):
         feed.observe(i * .125, HudState(*state) if state else None)
-    assert list(feed.events) == [GameEvent(.375, 'kill'), GameEvent(.625, 'kill'),
+    assert list(feed.events) == [GameEvent(.375, 'kill', team=2), GameEvent(.625, 'kill', team=1),
                                  GameEvent(.75, 'clutch', 2, .375),
                                  GameEvent(.75, 'clutch', 1, .625)]
     feed.observe(4, HudState(99, 0))
@@ -192,6 +203,67 @@ def main():
         old.observe(stamp, HudState(winner=1))
         old.observe(stamp + .25, HudState(winner=1))
         assert not clutches(old)
+
+    # A delayed badge can jump from zero to two. Match only unclaimed
+    # eliminations on that side, preserving the original group timestamp.
+    def replay_masks(steps):
+        feed = KillFeed()
+        marks = HighlightDetector()
+        for tick, step in enumerate(steps):
+            state = None if step is None else HudState(*step[:2], badges=step[2])
+            feed.observe(tick * .125, state)
+            while feed.events:
+                event = feed.events.popleft()
+                if event.kind == 'kill':
+                    marks._kill(event.pts, event, feed)
+                elif event.kind == 'credit':
+                    marks._credit(event, feed)
+        return marks
+
+    opening = [(1023, 0, ())] * 2
+    first = [(1022, 1, ((10, 1),))] * 2
+    second = [(1016, 3, ((10, 1), (7, 2)))] * 2
+    last = [(1008, 3, ((10, 2), (7, 2)))] * 3
+    mixed = replay_masks(opening + first + second + last)
+    marker, = mixed.markers
+    assert (marker.stamp, marker.kill_teams, marker.kills, marker.credits) == (
+        .25, 2, 4, ((7, 2, 2), (10, 2, 2)))
+    single = replay_masks(opening + first + [(1020, 2, ((10, 2),))] * 2)
+    assert single.last_kill.credits == ((10, 2, 2),)
+    # A personal double and a trade can occur in the same three seconds.
+    trade = replay_masks(opening + first + [(988, 3, ((10, 2), (3, 1)))] * 3)
+    assert (trade.last_kill.kill_teams, trade.last_kill.credits) == (3, ((3, 1, 1), (10, 2, 2)))
+    # A camera cut, a stale badge and a one-frame misread cannot inflate
+    # the group. A later kill in another group keeps its round total.
+    later = replay_masks(opening + first + [None, (1022, 0, ((10, 3),))] + first * 13
+                         + [(1020, 1, ((10, 2),))] * 2)
+    assert [m.credits for m in later.markers] == [((10, 1, 1),), ((10, 1, 2),)]
+    reset = replay_masks(opening + first + opening + first)
+    assert [m.credits for m in reset.markers] == [((10, 1, 1),), ((10, 1, 1),)]
+    # Already visible badges on joining are a baseline. A confirmed
+    # increment may precede a delayed loss, but cannot create a kill.
+    joined = [(1020, 1, ((9, 2),))] * 2 + [(1020, 1, ((9, 3),))] * 2
+    assert not replay_masks(joined).markers
+    partial = [(1019, 0, ((6, 1),))] * 2 + [(923, 2, ((2, 2), (6, 1)))] * 2
+    assert replay_masks(partial).last_kill.credits == ((2, 2, 2),)
+    assert replay_masks(joined + [(1016, 2, ((9, 3),))] * 2).last_kill.credits == ((9, 1, 3),)
+    assert not replay_masks(opening + [(1022, 1, ((10, 2),))] * 12).last_kill.credits
+    assert not replay_masks(opening + [(1022, 1, ((3, 1),))] * 3).last_kill.credits
+
+    # Backfill cannot cross a three-second boundary, playback history or
+    # eviction. The same media time on a new decoder is a separate group.
+    marks = HighlightDetector()
+    a, b = object(), object()
+    marks._kill(30, GameEvent(1, 'kill', team=1), a)
+    marks._kill(34, GameEvent(5, 'kill', team=1), a)
+    marks._credit(GameEvent(5.1, 'credit', start=1, slot=2, total=1), a)
+    marks._kill(34.1, GameEvent(5, 'kill', team=1), b)
+    update = GameEvent(5.2, 'credit', start=5, slot=2, total=2)
+    marks._credit(update, a)
+    assert len(marks.markers) == 3 and not any(m.credits for m in marks.markers)
+    marks.markers.clear()
+    marks._credit(update, b)
+    assert not marks.markers
 
     history = SimpleNamespace(origin=100)
     frames = PreviewFrames()

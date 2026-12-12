@@ -1,7 +1,7 @@
 """Live group highlights. Keep only short, anonymous per-source statistics."""
 from bisect import insort
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import sqrt
 
 from .engine import RATE, audioop
@@ -18,6 +18,8 @@ class Highlight:
     kills: int = 0
     opponents: int = 0
     outcome: str = ''
+    kill_teams: int = 0
+    credits: tuple = ()
 
 
 def _level(pcm):
@@ -98,6 +100,8 @@ class HighlightDetector:
         self.tick = self.cluster_start = float('-inf')
         self.main = None
         self.last_clutches = {}
+        self.kill_round = None
+        self.uncredited = []
         self.last_kill = self.last_signal = None
         self.samples = self.messages = 0
 
@@ -136,7 +140,9 @@ class HighlightDetector:
             if previews is not None:
                 for age, event in previews.take_events(active[primary], clock + shifts[primary]):
                     if event.kind == 'kill':
-                        self._kill(now - age)
+                        self._kill(now - age, event, active[primary])
+                    elif event.kind == 'credit':
+                        self._credit(event, active[primary])
                     elif event.kind == 'clutch':
                         self._clutch(event, active[primary], now - age, now - viewer.replay.seconds)
         signals = []
@@ -174,15 +180,37 @@ class HighlightDetector:
         self.last_clutches[event.opponents] = key, marker
         insort(self.markers, marker, key=lambda m: m.stamp)
 
-    def _kill(self, stamp):
+    def _kill(self, stamp, event=None, history=None):
         previous = self.last_kill
-        count = 1
-        if previous is not None and 0 <= stamp - previous.stamp <= 3:
+        team = event.team if event else 0
+        current = id(history), event.round_id if event else 0
+        if (previous is not None and self.kill_round == current
+                and 0 <= stamp - previous.stamp <= 3 and previous in self.markers):
             self.markers.remove(previous)
-            count = previous.kills + 1
-            stamp = previous.stamp
-        self.last_kill = Highlight(stamp, 'kill', 0, 1, 0, 0, count)
+            self.last_kill = replace(previous, kills=previous.kills + 1, kill_teams=previous.kill_teams | team)
+        else:
+            self.kill_round = current
+            self.uncredited.clear()
+            self.last_kill = Highlight(stamp, 'kill', 0, 1, 0, 0, 1, kill_teams=team)
+        if team:
+            self.uncredited.append((event.pts, team))
         insort(self.markers, self.last_kill, key=lambda marker: marker.stamp)
+
+    def _credit(self, event, history):
+        # Counter updates are delayed. Only credit the exact elimination in
+        # the current group, never an older group or a different decoder.
+        marker = self.last_kill
+        key = event.start, 1 if event.slot <= 5 else 2
+        if (self.kill_round != (id(history), event.round_id)
+                or key not in self.uncredited or marker not in self.markers):
+            return
+        self.uncredited.remove(key)
+        credits = {slot: (count, total) for slot, count, total in marker.credits}
+        count = credits.get(event.slot, (0, 0))[0]
+        credits[event.slot] = count + 1, event.total
+        updated = tuple((slot, *values) for slot, values in sorted(credits.items()))
+        self.last_kill = replace(marker, credits=updated)
+        self.markers[self.markers.index(marker)] = self.last_kill
 
     def _detect(self, now, signals):
         voices = []

@@ -150,6 +150,37 @@ def check(app, output):
             assert first[0] + 8 <= second[0] <= slider.width() - 5
             timeline.highlights.markers[:] = markers
             bar.refresh(force=True)
+            # The player's round total must never inflate the current group.
+            double = replace(multiple, kills=2, kill_teams=2, credits=((6, 2, 4),))
+            crossfire = replace(multiple, kill_teams=3, credits=((5, 2, 2), (10, 2, 3)))
+            teammates = replace(multiple, kill_teams=1, credits=((1, 2, 3), (3, 2, 2)))
+            cases = [
+                (double, '同一人双杀', '右方 1 号位 · 本组 2 次（双杀） · 本回合累计 4 次'),
+                (crossfire, '双方交火 · 含双杀', '右方 5 号位 · 本组 2 次（双杀） · 本回合累计 3 次'),
+                (teammates, '同队两人各双杀', '左方 3 号位 · 本组 2 次（双杀） · 本回合累计 2 次'),
+                (replace(multiple, kill_teams=3), '双方交火 · 4 次', ''),
+                (replace(multiple, kills=3, kill_teams=1, credits=((1, 2, 2), (3, 1, 1))),
+                 '多人击杀 · 含双杀', '本组合计 3 次击杀'),
+                (replace(multiple, credits=((1, 1, 2),)), '击杀 · 4 次', '本组另有 3 次未确认选手'),
+                (replace(multiple, kills=1, credits=((2, 1, 2),)), '击杀 · 1 次', '本组 1 次 · 本回合累计 2 次'),
+            ]
+            for count, title in ((3, '同一人三杀'), (4, '同一人四杀'), (5, '同一人五杀')):
+                cases.append((replace(multiple, kills=count, credits=((2, count, count),)), title, '左方 2 号位'))
+            with patch.object(bar.preview, 'show_target') as show:
+                move(kill_pos)
+                for marker, title, detail in cases:
+                    timeline.highlights.markers[:] = [lost, marker, match, reaction]
+                    bar.refresh(force=True)
+                    assert bar.hover_marker == marker
+                    assert show.call_args.args == (150, f'{title}  00:50')
+                    hint = tooltip.call_args.args[1]
+                    assert hint.splitlines()[0] == title and detail in hint
+                    if marker in (crossfire, teammates):
+                        assert hint.count('本组 2 次（双杀）') == 2 and '四杀' not in hint
+                        assert '本组合计 4 次击杀' in hint
+                move(QPoint(4, 3))
+            timeline.highlights.markers[:] = markers
+            bar.refresh(force=True)
 
         with patch.object(bar.preview, 'show_target') as preview, patch.object(bar.preview, 'dismiss') as dismiss:
             move(bottom)
@@ -210,7 +241,7 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                clutch_results=True, duels=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, duels=True, multikills=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():

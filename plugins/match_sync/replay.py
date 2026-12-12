@@ -167,6 +167,40 @@ class ReplayTimeline:
         return [dict(self.messages[index][1]) for index in range(first, last)]
 
 
+def _kill_description(marker):
+    names = {2: '双杀', 3: '三杀', 4: '四杀', 5: '五杀'}
+
+    def count(n):
+        return f'{n} 次（{names[n]}）' if n in names else f'{n} 次'
+
+    title = f'击杀 · {marker.kills} 次'
+    best = max((n for _, n, _ in marker.credits), default=0)
+    if marker.kill_teams == 3:
+        title = f'双方交火 · {marker.kills} 次'
+        if best in names:
+            title = f'双方交火 · 含{names[best]}'
+    elif len(marker.credits) > 1:
+        title = f'多人击杀 · {marker.kills} 次'
+        if marker.kills == 4 and [n for _, n, _ in marker.credits] == [2, 2]:
+            title = '同队两人各双杀'
+        elif best in names:
+            title = f'多人击杀 · 含{names[best]}'
+    elif best == marker.kills and best in names:
+        title = f'同一人{names[best]}'
+
+    lines = [title]
+    if best in names and best != marker.kills:
+        lines.append(f'本组合计 {marker.kills} 次击杀')
+    uncredited = marker.kills
+    for slot, group, total in marker.credits:
+        player = f'左方 {slot} 号位' if slot <= 5 else f'右方 {slot - 5} 号位'
+        lines.append(f'{player} · 本组 {count(group)} · 本回合累计 {total} 次')
+        uncredited -= group
+    if marker.credits and uncredited:
+        lines.append(f'本组另有 {uncredited} 次未确认选手')
+    return title, '\n'.join(lines)
+
+
 class TimelineSlider(QSlider):
     dragging = False
     pressed_marker = None
@@ -463,8 +497,7 @@ class ReplayBar(QWidget):
                 title += f' · {result}'
             hint = title if result else f'{title}\n胜负未确认'
         elif marker.kind == 'kill':
-            title = f'击杀 · {marker.kills} 次'
-            hint = title
+            title, hint = _kill_description(marker)
         else:
             title = '比赛高光候选' if marker.kind == 'match' else '主播反应候选'
             evidence = [f'{marker.rooms} 路响应']
@@ -607,7 +640,8 @@ class ReplayBar(QWidget):
                 if hovered is not None:
                     marker = self.slider.marker_at(self.hover_pos)
                     if marker != hovered:
-                        if marker and marker.kind == hovered.kind == 'clutch' and marker.stamp == hovered.stamp:
+                        if (marker and marker.kind == hovered.kind and marker.kind in ('clutch', 'kill')
+                                and marker.stamp == hovered.stamp):
                             self.hover_highlight(self.hover_pos)
                         else:
                             self.clear_marker_preview()
