@@ -17,7 +17,6 @@
   let anchor;
   function close() {
     list.hidePopover();
-    anchor?.setAttribute('aria-expanded','false');
   }
   function variant(key) {
     close();
@@ -48,13 +47,19 @@
       return (page==='inputs'||page==='library'?'<hr>':'')+
         `<button data-page="${page}" ${current?'aria-current="page"':''}>${icon(glyph,17)}${title}${current?icon('check',16):''}</button>`;
     }).join('');
+    // Register the invoker so light dismissal doesn't reopen it on the same click.
+    button.popoverTargetElement=list;
     list.showPopover({source:button});
     list.style.left=Math.min(innerWidth-list.offsetWidth-10,side?rect.right+10:rect.left)+'px';
     list.style.top=Math.max(8,Math.min(innerHeight-list.offsetHeight-8,side?rect.top:rect.bottom+6))+'px';
     button.setAttribute('aria-expanded','true');
+    list.querySelector('[aria-current]').focus();
   }
   list.addEventListener('beforetoggle',e=>{
-    if(e.newState==='closed')anchor?.setAttribute('aria-expanded','false');
+    if(e.newState==='closed' && anchor) {
+      anchor.setAttribute('aria-expanded','false');
+      anchor.popoverTargetElement=null;
+    }
   });
   list.addEventListener('keydown',e=>{
     e.stopPropagation();
@@ -73,16 +78,23 @@
   document.addEventListener('click',e=>{
     const button=e.target.closest('[data-switch-page], #host-rail [data-host=home]');
     if(!button || (button.hasAttribute('data-host')&&document.body.dataset.mode!=='C'))return;
+    e.preventDefault();
     e.stopPropagation();
     open(button);
   },true);
   window.addEventListener('resize',close);
 
   function decorate(root) {
-    const heading=root.querySelector('.dd-top h1,.ut-left h3,.ut-nav h2,.ut-inputs header h2,.rv-list .rv-head strong,.ed-left .ed-head h3');
-    if(!heading)return;
+    let heading=root.querySelector('.dd-top h1,.ut-left h3,.ut-nav h2,.ut-inputs header h2,.rv-list .rv-head strong,.ed-left .ed-head h3');
     const home=state.page==='home';
     const title=home?'录制与切片':pages[state.page][0];
+    if(!heading) {
+      const empty=root.querySelector('.page-root > :is(.rv-empty,.ed-empty)');
+      if(!empty)return;
+      heading=document.createElement('h2');
+      heading.textContent=title;
+      empty.before(heading);
+    }
     const back=home?'':`<button data-route-home data-page="home" aria-label="返回总览" title="返回总览">${icon('arrow-left',17)}</button>`;
     const switcher='<button data-switch-page aria-haspopup="true" aria-expanded="false" title="切换页面" aria-label="切换页面">';
     const normal=home?title:heading.textContent;

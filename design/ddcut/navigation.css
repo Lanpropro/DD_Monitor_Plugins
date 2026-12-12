@@ -11,6 +11,8 @@ body.solo {--title:22px}
 .solo #compare {margin:0;border:0}
 
 .route-title {display:flex;align-items:center;gap:5px;white-space:nowrap}
+.page-root > .route-title {margin:var(--edge)}
+.page-root > :is(.rv-empty,.ed-empty) {text-align:center;color:var(--muted)}
 .route-title :is([data-route-home],[data-switch-page]) {display:none}
 body[data-mode=A] [data-route-home],
 body[data-mode=B] [data-switch-page],
@@ -29,7 +31,7 @@ body[data-mode=C]:not(.solo) .route-extra {display:none}
 .route-extra [data-switch-page] {color:var(--accent);background:var(--tint);height:28px}
 .rv .rv-count {white-space:nowrap}
 .ut-nav h2.route-title {margin-inline:4px}
-.ut-nav h2 button {margin:0}
+.ut-nav h2 button {margin:0;width:auto}
 .ut-inputs h2.route-title {margin:0}
 .dd-top .route-actions {display:flex;align-items:center;gap:4px}
 .route-actions .sep {margin-inline:8px}
@@ -58,4 +60,9 @@ body[data-mode=C] #host-rail [data-host=home]::after {
   .route-actions button {padding-inline:6px}
   .dd-top {gap:6px}
   .dd-top .btn {padding-inline:10px}
+}
+@container(max-width:660px) {
+  .ut-nav .route-title {display:flex;position:sticky;left:0;background:var(--panel);margin:0}
+  .ut-nav .route-title svg {display:block}
+  .ut-nav .route-name {display:none}
 }
