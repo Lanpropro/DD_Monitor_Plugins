@@ -37,6 +37,8 @@
 | CHZZK 直播 | [1.0](RELEASE-chzzk-live-v1.0.md) | [chzzk-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
 
 
+2026-12-13 修订「B站稍后再看」1.3 的发布说明，补充倍速操作、播放列表同步、升级方式和验证范围。源码标签及安装包保持不变。
+
 ## 替代版本的核验归档
 
 - [实时翻译 0.1 开发预览](RELEASE-live-translate-v0.1.md) · 贡献者曾在 fork 中提供的试用版。
