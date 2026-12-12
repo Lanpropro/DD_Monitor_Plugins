@@ -179,16 +179,36 @@
     {
       "tag": "bili-watchlater-v1.3",
       "file": "RELEASE-bili-watchlater-v1.3.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "962fa9522c941991413c4976fbf67a3fccc26e1e",
-      "last_edit_verified": false,
-      "sha256": "cc5d80f660457a757cfc368ddd347b6aee547e16584918778f0feba870b73eb3"
+      "last_edit_verified": true,
+      "sha256": "cc5d80f660457a757cfc368ddd347b6aee547e16584918778f0feba870b73eb3",
+      "release_id": 479676152,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.3",
+      "raw_body_sha256": "cc5d80f660457a757cfc368ddd347b6aee547e16584918778f0feba870b73eb3",
+      "release_name": "B站稍后再看 v1.3",
+      "release_author": "Lanpropro",
+      "plugin_author": "Mrhaimian",
+      "release_created_at": "2026-12-12T17:13:24Z",
+      "release_published_at": "2026-12-12T17:26:49Z",
+      "release_updated_at": "2026-12-12T17:26:49Z",
+      "source_commit": "962fa9522c941991413c4976fbf67a3fccc26e1e",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 871060114,
+          "name": "bili_watchlater-1.3.zip",
+          "size": 333815,
+          "sha256": "2a7cbd1a21e0f4fefe7df26f689a1d8176629ec3700e978559255ad4a8684df0",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.3/bili_watchlater-1.3.zip"
+        }
+      ]
     },
     {
       "tag": "bili-watchlater-v1.2",
       "file": "RELEASE-bili-watchlater-v1.2.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "release_id": 463583695,
       "release_updated_at": "2026-11-30T15:47:30Z",
@@ -210,7 +230,10 @@
           "sha256": "af35a4d0bea72fe3eac0fe9918140db24297464f979bedd104f3a9214c97a30d",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.2/bili_watchlater-1.2.zip"
         }
-      ]
+      ],
+      "plugin_author": "Mrhaimian",
+      "superseded_by": "bili-watchlater-v1.3",
+      "archived_at": "2026-12-12T17:30:23Z"
     },
     {
       "tag": "bili-watchlater-v1.1",
