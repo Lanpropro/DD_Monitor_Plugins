@@ -485,8 +485,10 @@ class TilePresentation:
             action.setChecked(speed == binding.speed)
             action.triggered.connect(lambda _checked=False, value=speed:
                                      self._select_speed(tile, binding, value))
-        button.set_popup_open(True)
-        menu.aboutToHide.connect(lambda: button.set_popup_open(False))
+        set_open = getattr(button, 'set_popup_open', None)
+        if callable(set_open):
+            set_open(True)
+            menu.aboutToHide.connect(lambda: set_open(False))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(button.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
 

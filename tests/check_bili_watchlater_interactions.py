@@ -490,6 +490,16 @@ class BottomBarLayoutTests(unittest.TestCase):
             next(a for a in menu.actions() if a.text() == '2×').trigger()
             self.assertEqual(binding.speed, 1.75)
 
+    def test_speed_menu_without_host_popup_state(self):
+        from PySide6.QtWidgets import QMenu
+        binding = SimpleNamespace(state='playing', speed=1.)
+        with patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
+                patch.object(self.speed, 'set_popup_open', None, create=True), \
+                patch.object(QMenu, 'popup') as popup:
+            self.plugin.presentation.show_speed_menu(self.tile)
+            popup.assert_called_once()
+            self.speed.findChild(QMenu).aboutToHide.emit()
+
     def test_both_speed_menus_use_host_glass_and_follow_live_settings(self):
         from ddm import ui
         if not hasattr(ui, 'PlaybackSettingsMenu'):

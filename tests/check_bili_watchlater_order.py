@@ -69,7 +69,7 @@ class OrderTests(unittest.TestCase):
 
     def test_restore_sync_follows_gallery_sort_and_keeps_local_exclusions(self):
         from dataclasses import replace
-        from ddm.ui import NavigationButton
+        from ddm.ui import BarIconButton
         items = [replace(item, add_at=i) for i, item in enumerate(self.items)]
         page = self.page()
         self.order.update(items, 'account-A', models.SORT_OLDEST)
@@ -81,8 +81,8 @@ class OrderTests(unittest.TestCase):
         self.addCleanup(panel.deleteLater)
         panel.refresh()
         self.assertFalse(panel.sync_button.isHidden())
-        self.assertIsInstance(panel.sync_button, NavigationButton)
-        self.assertEqual(panel.sync_button.kind, 'replace')
+        self.assertIsInstance(panel.sync_button, BarIconButton)
+        self.assertFalse(panel.sync_button.grab().isNull())
         self.assertEqual(panel.sync_button.text(), '')
         self.assertEqual(panel.sync_button.accessibleName(), '恢复同步')
         self.assertIn('取消手动排序', panel.sync_button.toolTip())
