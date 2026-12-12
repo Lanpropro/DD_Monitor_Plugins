@@ -1,5 +1,6 @@
 """Read the two five-player rosters and event feed in the PGL CS2 broadcast."""
 from collections import deque
+from typing import NamedTuple
 
 from .engine import np
 
@@ -23,10 +24,12 @@ def hud_state(frame):
         delta = u[rows, cols].astype(np.int16) - v[rows, cols]
         return (delta > 32).mean(), (delta < -32).mean()
 
-    # Opposing score colours must be present. Reject camera cuts and desk shots.
+    # The round announcement temporarily replaces both scores with a red
+    # banner. Require its neutral lower edge to reject full-screen red cuts.
     a, b = colors(822, 46, 908, 114), colors(1012, 46, 1098, 114)
     if max(min(a[0], b[1]), min(a[1], b[0])) < .055:
-        return None
+        if min(a[1], b[1]) < .4 or colors(822, 126, 1098, 132)[1] > .2:
+            return None
     # Require the full-width name cards. The director's replay uses compact
     # portraits, and a low-HP player can have red instead of white digits.
     alive = names = 0
@@ -51,6 +54,16 @@ def hud_state(frame):
             feed += 1
     roster = alive | names if names.bit_count() >= 2 else None
     return roster, feed
+
+
+class GameEvent(NamedTuple):
+    pts: float
+    kind: str
+    opponents: int = 0
+
+
+def _counts(roster):
+    return (roster & 31).bit_count(), (roster >> 5).bit_count()
 
 
 class KillFeed:
@@ -78,13 +91,13 @@ class KillFeed:
         if self.duel_rows is not None:
             # The animated camera transition briefly looks like fresh cards.
             if feed > self.duel_rows:
-                self.events.append(pts)
+                self.events.append(GameEvent(pts, 'kill'))
                 self.previous = self.duel_rows = None
             else:
                 self.duel_rows = feed
             return
         if alive is None:
-            if self.previous is not None and (self.roster & 31).bit_count() == (self.roster >> 5).bit_count() == 1:
+            if self.previous is not None and _counts(self.roster) == (1, 1):
                 self.duel_rows = feed
             return
         if self.previous is None:
@@ -92,6 +105,8 @@ class KillFeed:
             return
         if alive == self.previous == 0b11111_11111:
             self.roster = alive
+        before = self.roster
+        last_kill = None
         lost = self.roster & ~alive
         for i in range(10):
             bit = 1 << i
@@ -101,7 +116,15 @@ class KillFeed:
             first = self.pending.setdefault(bit, pts)
             if pts - first > 1.25:
                 self.roster &= ~bit
+                before &= ~bit
             elif feed and not (self.previous & bit):
-                self.events.append(first)
+                self.events.append(GameEvent(first, 'kill'))
                 self.roster &= ~bit
+                last_kill = first if last_kill is None else max(first, last_kill)
+        # Start once, on the confirmed elimination that leaves a lone player.
+        # A cut back into an existing 1vN or its later 1v1 is not a new clutch.
+        if last_kill is not None and min(_counts(before)) > 1:
+            remaining = _counts(self.roster)
+            if min(remaining) == 1:
+                self.events.append(GameEvent(last_kill, 'clutch', max(remaining)))
         self.previous = alive

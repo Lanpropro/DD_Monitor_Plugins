@@ -13,7 +13,7 @@ def main():
     import av
     import numpy as np
     from plugins.match_sync.highlights import HighlightDetector
-    from plugins.match_sync.kill_feed import KillFeed, hud_state
+    from plugins.match_sync.kill_feed import GameEvent, KillFeed, hud_state
     from plugins.match_sync.preview_frames import PreviewFrames
 
     # Synthetic colour patches exercise geometry, including padded AV planes.
@@ -39,18 +39,23 @@ def main():
         assert hud_state(frame) == (1023, True)
         patch(y, 50, 570, 34, 10, 48)
         assert hud_state(frame) == (1022, True)
+        # The red announcement covers both score panels but stops at its border.
+        patch(v, 822, 46, 276, 68, 240)
+        assert hud_state(frame) == (1022, True)
+        patch(v, 822, 120, 276, 20, 240)
+        assert hud_state(frame) is None
 
     feed = KillFeed()
     for i, state in enumerate([(1023, False), (1022, False), (1023, False),
                                (1020, False), (1020, True), (1020, True), None, (1000, True)]):
         feed.observe(i * .125, state)
-    assert list(feed.events) == [.375, .375]
+    assert [e.pts for e in feed.events] == [.375, .375]
     feed.observe(5, (33, True))
     feed.observe(5.2, (None, True))
     feed.observe(5.4, (None, False))
     feed.observe(5.6, (None, True))
     feed.observe(5.8, (None, True))
-    assert list(feed.events) == [.375, .375, 5.6]
+    assert [e.pts for e in feed.events] == [.375, .375, 5.6]
 
     # The second feed entry can arrive before the first one disappears.
     feed.observe(8, (72, 1))
@@ -59,17 +64,46 @@ def main():
     feed.observe(8.7, (192, 1))
     feed.observe(8.9, (None, 2))
     feed.observe(9.1, (None, 2))
-    assert list(feed.events)[-2:] == [5.6, 8.9]
+    assert [e.pts for e in feed.events][-2:] == [5.6, 8.9]
+    assert all(e.kind == 'kill' for e in feed.events)
+
+    # Only a confirmed change into 1vN starts a clutch. 1v2 -> 1v1,
+    # temporary card loss and resuming an existing duel cannot start one.
+    feed = KillFeed()
+    for i, state in enumerate([(99, 0), (97, 0), (99, 0), (97, 1), (97, 1),
+                               (33, 2), (33, 2), None, (33, 2), (None, 2)]):
+        feed.observe(i * .125, state)
+    assert list(feed.events) == [GameEvent(.375, 'kill'), GameEvent(.375, 'clutch', 2),
+                                 GameEvent(.625, 'kill')]
+    feed.observe(4, (99, 0))
+    feed.observe(4.25, (33, 2))
+    feed.observe(4.5, (33, 2))
+    assert list(feed.events)[-1] == GameEvent(4.25, 'clutch', 1)
+    # No clutch on round end, missing feed or a long gap.
+    feed = KillFeed()
+    for i, state in enumerate([(99, 0), (96, 2), (96, 2), None, (99, 0)] + [(35, 0)] * 14):
+        feed.observe(i * .125, state)
+    feed.observe(5, (35, 1))
+    assert not any(e.kind == 'clutch' for e in feed.events)
 
     history = SimpleNamespace(origin=100)
     frames = PreviewFrames()
     frames.select(SimpleNamespace(history=history))
-    frames.kills.events.extend([2., 6., 7.])
-    assert frames.take_kills(history, 105) == []
-    assert frames.take_kills(history, 106.25) == [.25]
-    assert frames.take_kills(history, 106.25) == []
+    frames.kills.events.extend([GameEvent(2., 'kill'), GameEvent(6., 'kill'),
+                                GameEvent(6., 'clutch', 3), GameEvent(7., 'kill')])
+    assert frames.take_events(history, 105) == []
+    history.pcm_at = lambda stamp, frames: bytes(frames * 4)
+    decoder = SimpleNamespace(history=history, preview_frames=frames)
+    row = SimpleNamespace(decoder=decoder, paused=False, sync_state='已同步')
+    viewer = SimpleNamespace(rows={'A': row}, alignment=SimpleNamespace(reference='A'),
+                             replay=SimpleNamespace(seconds=60), independent_playback={}, sync_waiting=False)
+    detector = HighlightDetector()
+    detector.update(viewer, 200, 105.25, {'A': 1})
+    assert [(m.stamp, m.kind, m.opponents) for m in detector.markers] == [
+        (199.75, 'kill', 0), (199.75, 'clutch', 3)]
+    assert frames.take_events(history, 106.25) == []
     frames.select(None)
-    assert not frames.take_kills(history, 107)
+    assert not frames.take_events(history, 107)
 
     detector = HighlightDetector()
     detector._detect(20, [(None, False, 6, True, False, 0)])
