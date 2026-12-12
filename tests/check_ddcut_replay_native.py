@@ -20,9 +20,9 @@ os.environ['QT_QPA_PLATFORM'] = 'windows'
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication
 from ddm.app import MainWindow
 from ddm.config import DEFAULT_SETTINGS
@@ -124,7 +124,28 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         app.processEvents()
         second = item_for_path(assets, str(other))
         assert assets.itemWidget(second).image.height() >= 100
-        QTest.mouseClick(assets.viewport(), Qt.LeftButton, pos=assets.visualItemRect(second).center())
+        viewport = assets.viewport()
+        point = assets.visualItemRect(second).topLeft() + QPoint(48, 40)
+        app.sendEvent(viewport, QMouseEvent(QEvent.MouseMove, point, viewport.mapToGlobal(point),
+                                          Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        hover = view.home.hover_preview
+        wait_for(lambda: hover.isVisible() and hover.session.position > .15)
+        session, job = hover.session, hover.job
+        assert hover.path == str(other) and session.core.mute
+        assert hover.slider.isEnabled() and not session.image.isNull()
+        QTest.mouseClick(hover.mute, Qt.LeftButton)
+        wait_for(lambda: not session.core.mute)
+        slider = hover.slider
+        QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(10, 10))
+        QTest.mouseMove(slider, slider.rect().center())
+        wait_for(lambda: session.core.pause and abs(session.position - session.duration / 2) < .5)
+        QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(round(slider.width() * .75), 10))
+        wait_for(lambda: not session.core.pause and session.position > session.duration * .7)
+        assert view.current['path'] == str(source) and abs(quick.position - 2) < .2
+        QTest.mouseClick(hover, Qt.LeftButton, pos=QPoint(30, 26))
+        wait_for(job.done)
+        job.result()
+        assert session.core is None and not hover.isVisible()
         wait_for(lambda: (plugin.poll() or True) and quick.ready and quick.preview.core.time_pos is not None)
         assert view.library_review.currentWidget() is view.home and view.current['path'] == str(other)
         assert quick.preview.core.pause and quick.preview.position() < .1

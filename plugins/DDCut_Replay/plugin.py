@@ -444,6 +444,7 @@ class DDCutReplay(api.Plugin):
                 except (OSError,RuntimeError) as error:
                     print('DDCut快捷链接清理失败：'+str(error),file=sys.stderr)
         if self.workspace:
+            self.workspace.home.hover_preview.shutdown()
             self.workspace.close()
             self.workspace.deleteLater()
             self.workspace = None

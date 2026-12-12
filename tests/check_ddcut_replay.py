@@ -26,8 +26,8 @@ sys.path.insert(0, str(args.host.resolve()))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QPalette, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QMouseEvent, QPalette, QWheelEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
@@ -593,9 +593,11 @@ class DDCutReplayTests(unittest.TestCase):
                 APP.processEvents()
                 self.assertEqual(view.category.value(), 'archive')
                 self.assertEqual(panel.count.text(), '6 项录制 · 2 项监控')
-                self.assertEqual(len(panel.rows), 2)
+                self.assertEqual(len(panel.rows), 4)
                 self.assertTrue(panel.more.isVisible())
-                self.assertLess(panel.rows[0].y(), panel.rows[1].y())
+                self.assertEqual(panel.rows[0].y(), panel.rows[1].y())
+                self.assertLess(panel.rows[0].geometry().right(), panel.rows[1].x())
+                self.assertLess(panel.rows[0].geometry().bottom(), panel.rows[2].y())
                 self.assertTrue(panel.rows[1].action.accessibleName().startswith('回看'))
                 self.assertTrue(panel.rows[0].action.accessibleName().startswith('回看'))
                 panel.all_button.click()
@@ -612,7 +614,7 @@ class DDCutReplayTests(unittest.TestCase):
                 panel.dialog.close()
                 self.assertLessEqual(max(row.height() for row in panel.rows), 48)
                 self.assertGreater(panel.rows[0].width(), 222)
-                self.assertEqual(panel.more.count.text(), '+6')
+                self.assertEqual(panel.more.count.text(), '+4')
                 self.assertEqual(len(panel.more.stack.findChildren(ui.QLabel)), 3)
                 self.assertGreater(panel.more.width(), panel.more.stack.width())
                 self.assertTrue(panel.more.rect().contains(panel.more.count.geometry().bottomRight()))
@@ -649,6 +651,36 @@ class DDCutReplayTests(unittest.TestCase):
                 if args.screenshots:
                     args.screenshots.mkdir(parents=True, exist_ok=True)
                     host.grab().save(str(args.screenshots / f'ddcut-home-{mode}.png'))
+            records = panel.records
+            monitor, *details = records[-2]
+            panel.set_records(tuple((dict(monitor, room=dict(monitor['room'], uname='监控长名字' * 8 + str(i))),
+                                     *details) for i in range(4)))
+            APP.processEvents()
+            self.assertEqual(len(panel.rows), 4)
+            self.assertFalse(panel.more.isVisible())
+            self.assertTrue(all(row.width() <= 336 for row in panel.rows))
+            for row in panel.rows:
+                name = row.findChild(ui.QLabel, 'replayMediaTitle')
+                self.assertNotEqual(name.text(), name.toolTip())
+                self.assertLess(name.geometry().right(), row.status.x())
+            cards = panel.rows.copy()
+            host.resize(1750, 1152)
+            APP.processEvents()
+            self.assertEqual(panel.rows, cards)
+            host.resize(1060, 760)
+            APP.processEvents()
+            self.assertEqual(len(panel.rows), 2)
+            self.assertLess(panel.rows[0].geometry().bottom(), panel.rows[1].y())
+            self.assertEqual(panel.more.count.text(), '+2')
+            host.resize(2048, 1152)
+            APP.processEvents()
+            self.assertEqual(len(panel.rows), 4)
+            panel.set_records(records[-1:])
+            APP.processEvents()
+            self.assertLessEqual(panel.rows[0].width(), 336)
+            self.assertEqual(panel.rows[0].x(), 0)
+            panel.set_records(records)
+            APP.processEvents()
             with patch.object(view, 'prepare_review') as review:
                 home_height = panel.height()
                 view.home.tiles[1].click()
@@ -682,6 +714,96 @@ class DDCutReplayTests(unittest.TestCase):
             host.close()
             host.deleteLater()
             APP.processEvents()
+
+    def test_recent_hover_is_independent_muted_and_cancelled_on_navigation(self):
+        host = QMainWindow()
+        host.setAttribute(Qt.WA_DontShowOnScreen)
+        owner = SimpleNamespace(context=SimpleNamespace(window=host), hub=self.hub,
+            service=SimpleNamespace(sources=lambda: [], options=lambda: {}), preview_server=SimpleNamespace(source_url=str))
+        view = ui.Workspace(owner)
+        host.setCentralWidget(view)
+        host.resize(1280, 960)
+        host.show()
+        home = view.home
+        grid, hover = home.assets, home.hover_preview
+        viewport = grid.viewport()
+        entries = [dict(self.entry, path=str(self.root / f'{i}.mp4'), created_at=100-i) for i in range(18)]
+        entries[0] = dict(self.entry, created_at=100)
+
+        def move(index):
+            point = grid.visualItemRect(grid.item(index)).topLeft() + QPoint(36, 30)
+            APP.sendEvent(viewport, QMouseEvent(QEvent.MouseMove, point, viewport.mapToGlobal(point),
+                                               Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+
+        def start(index):
+            move(index)
+            self.assertTrue(hover.delay.isActive())
+            hover.delay.stop()
+            hover.start()
+            self.assertTrue(hover.session.muted)
+            hover.session.duration = 10.
+            hover.session.image = QImage(160, 90, QImage.Format_RGB32)
+            hover.tick()
+            self.assertTrue(hover.isVisible())
+            return hover.session
+
+        try:
+            home.set_entries(entries, set(), {})
+            APP.processEvents()
+            home.watch.update_position(1.25, paused=True)
+            with patch.object(hover.pool, 'submit') as submit:
+                submit.return_value.done.return_value = False
+                move(0)
+                move(1)
+                APP.sendEvent(viewport, QEvent(QEvent.Leave))
+                self.assertFalse(hover.delay.isActive())
+                submit.assert_not_called()
+                session = start(1)
+                self.assertEqual(hover.path, entries[1]['path'])
+                QTest.mouseClick(hover.mute, Qt.LeftButton)
+                self.assertFalse(session.muted)
+                self.assertEqual(hover.mute.kind, 'speaker')
+                slider = hover.slider
+                QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(8, 10))
+                QTest.mouseMove(slider, slider.rect().center())
+                self.assertTrue(session.target[1])
+                QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(slider.width()-8, 10))
+                self.assertGreater(session.target[0], 9.)
+                self.assertFalse(session.target[1])
+                self.assertIs(home.watch.entry, entries[0])
+                self.assertEqual(home.watch.position, 1.25)
+                self.assertEqual(grid.currentRow(), 0)
+                QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(8, 10))
+                QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(slider.width() + 95, 10))
+                self.assertTrue(session.stopped.is_set())
+                second = start(2)
+                grid.verticalScrollBar().setValue(20)
+                self.assertTrue(second.stopped.is_set())
+                self.assertFalse(hover.isVisible())
+                grid.verticalScrollBar().setValue(0)
+                third = start(1)
+                home.list_button.click()
+                self.assertTrue(third.stopped.is_set())
+                APP.processEvents()
+                for i in range(4):
+                    item = grid.item(i)
+                    card = grid.itemWidget(item)
+                    self.assertGreater(card.width(), viewport.width() * .9)
+                    self.assertEqual(card.x(), grid.itemWidget(grid.item(0)).x())
+                    self.assertLess(card.image.geometry().right(), card.title.x())
+                fourth = start(0)
+                self.assertLessEqual(hover.width(), 96)
+                home.search.setText('过滤全部')
+                self.assertTrue(fourth.stopped.is_set())
+                home.search.clear()
+                APP.processEvents()
+                fifth = start(0)
+                view.show_library()
+                self.assertTrue(fifth.stopped.is_set())
+                self.assertFalse(hover.refresh.isActive())
+        finally:
+            view.close()
+            host.close()
 
     def test_recent_refresh_reuses_cards_and_preserves_the_visible_recording(self):
         host = QMainWindow()

@@ -293,6 +293,7 @@ class HomeReview(OverviewCard):
             #replayHomeTransport {background:#07090f; border:none;
                 border-bottom-left-radius:9px; border-bottom-right-radius:9px;}
             #replayHomeTransport QLabel {color:#d7deec;}
+            #replayHomeEdits {background:palette(window); border-radius:6px;}
             #replayHomePlayer #replayHomePlaceholder {background:#0c1017; color:#a9b2c0;}
             #replayHomePlayer #replayHomeOpen {color:white; background:transparent;
                 border:none; padding:0 4px; border-radius:6px;}
@@ -316,18 +317,6 @@ class HomeReview(OverviewCard):
         self.title = ElidedLabel()
         self.title.setObjectName('SettingsHint')
         header.addWidget(self.title, 1)
-        self.marks = self.add_button(header, '添加标记', 'pin', lambda: view.add_marker(instant=True))
-        self.in_point = self.add_button(header, '设为入点', 'in_point', lambda: view.set_home_point(0))
-        self.out_point = self.add_button(header, '设为出点', 'out_point', lambda: view.set_home_point(1))
-        self.delete_points = self.add_button(header, '清除所选', 'clear', lambda: view.clear_home_annotations())
-        self.clear_all = self.add_button(header, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
-        self.clear_all.setToolTip('清除全部标记与当前选区')
-        self.edit_selection = self.add_button(header, '用当前选区新建剪辑工程', 'rename', view.open_project_from_home)
-        self.chat = self.add_button(header, '画面弹幕', 'chat', view.toggle_home_chat)
-        self.chat.setCheckable(True)
-        self.heat = self.add_button(header, '弹幕热度', 'monitor', view.sync_home_review)
-        self.heat.setCheckable(True)
-        self.heat.setChecked(True)
         self.hide_button = self.add_button(header, '隐藏快捷回看', 'close', lambda: view.set_home_watch_visible(False))
         box.addWidget(self.tools)
         self.tools.hide()
@@ -342,6 +331,7 @@ class HomeReview(OverviewCard):
         preview.clicked.connect(view.toggle_home_play)
         box.addWidget(self.surface, 1)
         self.transport = transport = QFrame(objectName='replayHomeTransport')
+        transport.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         strip = QVBoxLayout(transport)
         strip.setContentsMargins(0, 0, 0, 7)
         strip.setSpacing(0)
@@ -354,10 +344,30 @@ class HomeReview(OverviewCard):
         controls = QHBoxLayout()
         controls.setContentsMargins(12, 0, 12, 0)
         controls.setSpacing(2)
+        self.leading = QHBoxLayout()
+        self.leading.setSpacing(12)
+        controls.addLayout(self.leading, 1)
         self.stamp = ElidedLabel()
         self.stamp.setObjectName('SettingsHint')
-        self.stamp.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        controls.addWidget(self.stamp, 1)
+        self.leading.addWidget(self.stamp)
+        self.edits = QFrame(objectName='replayHomeEdits')
+        edits = QHBoxLayout(self.edits)
+        edits.setContentsMargins(3, 0, 3, 0)
+        edits.setSpacing(2)
+        self.marks = self.add_button(edits, '添加标记', 'pin', lambda: view.add_marker(instant=True))
+        self.in_point = self.add_button(edits, '设为入点', 'in_point', lambda: view.set_home_point(0))
+        self.out_point = self.add_button(edits, '设为出点', 'out_point', lambda: view.set_home_point(1))
+        self.delete_points = self.add_button(edits, '清除所选', 'clear', lambda: view.clear_home_annotations())
+        self.clear_all = self.add_button(edits, '清除全部', 'clear_all', lambda: view.clear_home_annotations(all_items=True))
+        self.clear_all.setToolTip('清除全部标记与当前选区')
+        self.edit_selection = self.add_button(edits, '用当前选区新建剪辑工程', 'rename', view.open_project_from_home)
+        edits.addSpacing(8)
+        self.chat = self.add_button(edits, '画面弹幕', 'chat', view.toggle_home_chat)
+        self.chat.setCheckable(True)
+        self.heat = self.add_button(edits, '弹幕热度', 'monitor', view.sync_home_review)
+        self.heat.setCheckable(True)
+        self.heat.setChecked(True)
+        self.leading.addStretch()
         self.back = self.add_button(controls, '后退 5 秒', 'skip_back', lambda: view.seek_home(max(0, self.position - 5)))
         self.play = self.add_button(controls, '播放', 'play', view.toggle_home_play)
         self.forward = self.add_button(controls, '前进 5 秒', 'skip_forward',
@@ -381,12 +391,13 @@ class HomeReview(OverviewCard):
         self.full.setObjectName('replayHomeOpen')
         self.full.clicked.connect(view.open_full_from_home)
         audio.addWidget(self.full)
-        self.more = self.add_button(audio, '标记、选区与弹幕工具', 'more', self.toggle_tools)
+        self.more = self.add_button(audio, '回看详情与隐藏选项', 'more', self.toggle_tools)
         self.more.setCheckable(True)
         for control in (self.back, self.play, self.forward, self.mute, self.more):
             control.setProperty('homeTransport', True)
         self.set_audio(True, view.home_volume())
         strip.addLayout(controls)
+        strip.addWidget(self.edits, 0, Qt.AlignHCenter)
         self.details = ElidedLabel()
         self.details.setObjectName('SettingsHint')
         self.feedback = ElidedLabel()
@@ -396,12 +407,13 @@ class HomeReview(OverviewCard):
         footer.setContentsMargins(16, 0, 16, 0)
         footer.addWidget(self.details, 1)
         footer.addWidget(self.feedback)
-        box.addWidget(self.annotations)
+        strip.insertWidget(1, self.annotations)
         self.annotations.hide()
         self.has_annotations = False
         self.feedback_timer = QTimer(self)
         self.feedback_timer.setSingleShot(True)
         self.feedback_timer.timeout.connect(self.feedback.hide)
+        self.feedback_timer.timeout.connect(self.update_lanes)
         self.set_candidate(None)
 
     @staticmethod
@@ -434,8 +446,14 @@ class HomeReview(OverviewCard):
     def toggle_tools(self, visible):
         self.more.setChecked(visible)
         self.tools.setVisible(visible)
-        self.annotations.setVisible(visible)
-        self.timeline.setFixedHeight(59 if visible else 24)
+        self.update_lanes()
+
+    def update_lanes(self):
+        expanded = self.has_annotations or self.more.isChecked()
+        self.annotations.setVisible(expanded or self.feedback_timer.isActive())
+        height = 59 if expanded else 37 if self.ready and self.timeline.heat_points else 24
+        if self.timeline.height() != height:
+            self.timeline.setFixedHeight(height)
 
     def set_active(self, ready):
         self.ready = ready
@@ -448,9 +466,9 @@ class HomeReview(OverviewCard):
         self.edit_selection.setEnabled(False)
         self.delete_points.setEnabled(False)
         self.clear_all.setEnabled(False)
-        self.timeline.select_annotation()
         self.feedback_timer.stop()
         self.feedback.hide()
+        self.timeline.select_annotation()
         if not ready:
             self.chat.setChecked(False)
         self.placeholder.setText('等待载入录像' if self.entry else '暂无录像素材')
@@ -458,6 +476,18 @@ class HomeReview(OverviewCard):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # Leave equal space beside playback. On small players use a second row
+        # rather than dropping the editing shortcuts into the overflow menu.
+        leading_width = self.stamp.sizeHint().width() + self.edits.sizeHint().width() + self.leading.spacing()
+        inline = self.width() >= 2 * leading_width + 124  # three playback buttons, gaps and side margins
+        if inline != (self.leading.indexOf(self.edits) >= 0):
+            strip = self.transport.layout()
+            if inline:
+                strip.removeWidget(self.edits)
+                self.leading.insertWidget(1, self.edits)
+            else:
+                self.leading.removeWidget(self.edits)
+                strip.addWidget(self.edits, 0, Qt.AlignHCenter)
         self.volume_label.setVisible(self.width() >= 720)
         self.volume.setVisible(self.width() >= 580)
         self.transport.layout().activate()
@@ -491,6 +521,7 @@ class HomeReview(OverviewCard):
         self.feedback.setText(text)
         self.feedback.show()
         self.feedback_timer.start(1400)
+        self.update_lanes()
 
     def selection_span(self):
         start, end = self.draft
@@ -500,18 +531,16 @@ class HomeReview(OverviewCard):
 
     def update_annotation_controls(self):
         timeline = self.timeline
-        annotated = self.ready and (bool(timeline.markers) or any(value is not None for value in timeline.endpoints))
-        if annotated and not self.has_annotations:
-            self.toggle_tools(True)
-        self.has_annotations = annotated
+        self.has_annotations = self.ready and (bool(timeline.markers)
+                                                or any(value is not None for value in timeline.endpoints))
+        self.update_lanes()
         timeline.selected_markers.intersection_update(range(len(timeline.markers)))
         timeline.selected_endpoints.intersection_update(index for index, value in enumerate(timeline.endpoints)
                                                         if value is not None)
         count = len(timeline.selected_markers) + len(timeline.selected_endpoints)
         self.delete_points.setEnabled(self.ready and bool(count))
         self.delete_points.setToolTip(f'清除所选（{count} 项）' if count else '左键选中，Ctrl＋左键多选后清除')
-        self.clear_all.setEnabled(self.ready and (bool(timeline.markers)
-                                                  or any(value is not None for value in timeline.endpoints)))
+        self.clear_all.setEnabled(self.has_annotations)
         self.edit_selection.setEnabled(self.selection_span() is not None)
         if self.ready:
             start, end = timeline.endpoints

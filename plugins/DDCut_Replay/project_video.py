@@ -29,7 +29,7 @@ class VideoFrames:
         except Exception:
             self.close()
             raise
-        self.image, self.buffer, self.size = None, None, None
+        self.image, self.size = None, None
         self.target = None
         self.has_frame = False
         self.initialized = False
@@ -52,7 +52,8 @@ class VideoFrames:
             # PRESENT without REDRAW identifies a queued video frame, even if black.
             queued_frame = bool(flags & 1 and (self.initialized or not flags & 2))
             if self.has_frame or queued_frame:
-                self.render_frame(size)
+                self.size = size
+                self.image = render_image(self.mpv, self.context, size)
             if queued_frame:
                 self.has_frame = self.initialized = True
         # Synchronous property reads can wait for the demuxer during an exact
@@ -92,24 +93,6 @@ class VideoFrames:
         ready = self.has_frame and not seeking and self.target is None and (self.precise or abs(drift) <= tolerance)
         return self.image, ready and self.image is not None
 
-    def render_frame(self, size):
-        self.size = size
-        stride = (size[0]*4+63)//64*64
-        self.buffer = ctypes.create_string_buffer(stride*size[1]+64)
-        address = (ctypes.addressof(self.buffer)+63)//64*64
-        dimensions = (ctypes.c_int*2)(*size)
-        fmt = ctypes.create_string_buffer(b'bgr0')
-        pitch = ctypes.c_size_t(stride)
-        params = (self.mpv.MpvRenderParam*5)()
-        for index, (kind, pointer) in enumerate([(17, ctypes.addressof(dimensions)), (18, ctypes.addressof(fmt)),
-                                                (19, ctypes.addressof(pitch)), (20, address)]):
-            params[index].type_id, params[index].data = kind, pointer
-        self.mpv._mpv_render_context_render(self.context.handle, params)
-        content = bytearray(ctypes.string_at(address, stride*size[1]))
-        # libmpv's bgr0 padding byte is undefined; Qt RGB32 requires opaque alpha.
-        content[3::4] = b'\xff'*(len(content)//4)
-        self.image = QImage(content, *size, stride, QImage.Format_RGB32).copy()
-
     def close(self):
         if self.context:
             self.context.free()
@@ -117,4 +100,23 @@ class VideoFrames:
         if self.core:
             self.core.terminate()
             self.core = None
-        self.image, self.buffer = None, None
+        self.image = None
+
+
+def render_image(mpv, context, size):
+    """Copy one software frame for Qt before the aligned mpv buffer is released."""
+    stride = (size[0]*4+63)//64*64
+    buffer = ctypes.create_string_buffer(stride*size[1]+64)
+    address = (ctypes.addressof(buffer)+63)//64*64
+    dimensions = (ctypes.c_int*2)(*size)
+    fmt = ctypes.create_string_buffer(b'bgr0')
+    pitch = ctypes.c_size_t(stride)
+    params = (mpv.MpvRenderParam*5)()
+    for index, (kind, pointer) in enumerate([(17, ctypes.addressof(dimensions)), (18, ctypes.addressof(fmt)),
+                                            (19, ctypes.addressof(pitch)), (20, address)]):
+        params[index].type_id, params[index].data = kind, pointer
+    mpv._mpv_render_context_render(context.handle, params)
+    content = bytearray(ctypes.string_at(address, stride*size[1]))
+    # libmpv's bgr0 padding byte is undefined; Qt RGB32 requires opaque alpha.
+    content[3::4] = b'\xff'*(len(content)//4)
+    return QImage(content, *size, stride, QImage.Format_RGB32).copy()

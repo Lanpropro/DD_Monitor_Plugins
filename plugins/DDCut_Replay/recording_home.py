@@ -2,7 +2,7 @@
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ddm import streamer_monitor_panel, theme
@@ -70,8 +70,8 @@ class RecordingRow(QFrame):
         self.elapsed = QLabel(objectName='AppSubtitle')
         self.elapsed.setAccessibleName('录制时长')
         self.elapsed.setVisible(bool(self.start))
-        status = QHBoxLayout() if compact else QVBoxLayout()
-        status.setSpacing(8 if compact else 1)
+        status = QVBoxLayout()
+        status.setSpacing(1)
         status.setAlignment(Qt.AlignVCenter)
         room_state, live = entry['state'], entry.get('live')
         apply_badge = getattr(streamer_monitor_panel, 'apply_monitor_status_badge', None)
@@ -91,18 +91,15 @@ class RecordingRow(QFrame):
             apply_badge(self.status, room_state, live=live)
         detail = self.status.accessibleDescription() if apply_badge else state
         self.setToolTip(' · '.join(filter(None, (title, identifier, mode if action else '', detail))))
-        if compact:
-            status.addWidget(self.elapsed)
-            status.addWidget(self.status)
-        else:
-            status.addWidget(self.status, 0, Qt.AlignRight)
-            status.addWidget(self.elapsed, 0, Qt.AlignRight)
+        status.addWidget(self.status, 0, Qt.AlignRight)
+        status.addWidget(self.elapsed, 0, Qt.AlignRight)
         row.addLayout(status)
         if not compact and action:
             self.action = ActionButton(action)
             self.action.clicked.connect(opened)
             row.addWidget(self.action)
         if compact:
+            self.setMaximumWidth(336)
             self.setFixedHeight(48)
         self.tick()
 
@@ -155,7 +152,7 @@ class MonitorOverflow(ActionButton):
 
 
 class RecordingPanel(QWidget):
-    """Two recent sources and a scrollable dialog for the full list."""
+    """Two rows of compact sources and a scrollable dialog for the full list."""
 
     def __init__(self, open_source):
         super().__init__()
@@ -173,8 +170,9 @@ class RecordingPanel(QWidget):
         self.count.setObjectName('SettingsHint')
         heading.addWidget(self.count, 1)
         box.addLayout(heading)
-        self.cards = QVBoxLayout()
-        self.cards.setSpacing(5)
+        self.columns = 1
+        self.cards = QGridLayout()
+        self.cards.setSpacing(8)
         self.more = MonitorOverflow()
         self.more.clicked.connect(lambda: self.show_all())
         self.more.hide()
@@ -184,7 +182,11 @@ class RecordingPanel(QWidget):
         self.all_button.setAccessibleName('全部录制与监控')
         self.all_button.clicked.connect(lambda: self.show_all())
         heading.addWidget(self.all_button)
-        box.addLayout(self.cards)
+        strip = QHBoxLayout()
+        strip.setSpacing(0)
+        strip.addLayout(self.cards, 1)
+        strip.addStretch()
+        box.addLayout(strip)
         self.empty = HintLabel('暂无录制或监控中的主播')
         self.empty.setAlignment(Qt.AlignCenter)
         self.recording_settings = ActionButton('录制设置')
@@ -227,6 +229,16 @@ class RecordingPanel(QWidget):
         for row in self.rows + self.dialog_rows:
             row.tick()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        gap = self.cards.horizontalSpacing()
+        columns = max(1, (event.size().width() + gap) // (256 + gap))
+        if columns != self.columns:
+            reflow = len(self.records) > min(columns, self.columns)
+            self.columns = columns
+            if reflow:
+                self.fill_rows()
+
     def fill_rows(self):
         for row in self.rows:
             self.cards.removeWidget(row)
@@ -234,13 +246,17 @@ class RecordingPanel(QWidget):
             row.deleteLater()
         recording = [row for row in self.records if row[3]]
         monitored = [row for row in self.records if not row[3]]
-        visible = (recording + monitored)[:2]
+        ordered = recording + monitored
+        visible = ordered[:2 * self.columns]
         self.rows = [self.make_row(row) for row in visible]
+        used = min(self.columns, len(self.rows))
+        for column in range(max(self.cards.columnCount(), used)):
+            self.cards.setColumnStretch(column, int(column < used))
         for index, row in enumerate(self.rows):
-            self.cards.insertWidget(index, row, 1)
+            self.cards.addWidget(row, index // self.columns, index % self.columns)
         self.count.setText(f'{len(recording)} 项录制 · {len(monitored)} 项监控' if self.records else '')
         self.count.setToolTip(self.count.text())
-        hidden = [record for record in self.records if record not in visible]
+        hidden = ordered[len(visible):]
         if hidden:
             self.more.set_rows(hidden)
         self.more.setVisible(bool(hidden))

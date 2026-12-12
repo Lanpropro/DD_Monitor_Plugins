@@ -14,6 +14,7 @@ from ddm.ui.progress import SettingsProgressBar
 from .library_data import human_size
 from .library_widgets import MediaCard, MediaTool, RecentMediaGrid, media_kind, size_header_action, view_buttons
 from .home_review import HomeReview
+from .recent_preview import RecentPreview
 from .home_appearance import OverviewCard, OverviewCardMaterial, overview_appearance, overview_controls_style
 from .recording_home import RecordingPanel
 from .timeline import timecode
@@ -198,7 +199,8 @@ class RecordingHome(QScrollArea):
         self.watch_visible = bool(view.hub.preferences.get('home_watch_visible', True))
         for key, control in (('play', self.watch.play), ('mark', self.watch.marks),
                              ('in', self.watch.in_point), ('out', self.watch.out_point)):
-            view.keyboard.bind(key, self, lambda button=control: self.use_watch_shortcut(button))
+            view.keyboard.bind(key, self, lambda button=control: self.use_watch_shortcut(button),
+                               hint=control if key != 'play' else None)
         self.watch.timeline.bind_seek_shortcuts(view.keyboard)
         self.lower.addWidget(self.watch, 2)
 
@@ -216,7 +218,11 @@ class RecordingHome(QScrollArea):
         self.search_toggle.setCheckable(True)
         heading.addWidget(self.search_toggle)
         self.assets = RecentMediaGrid(max_columns=5)
+        self.hover_preview = RecentPreview(self.assets, preview.source_url)
+        self.verticalScrollBar().valueChanged.connect(self.hover_preview.stop)
         self.grid_button, self.list_button = view_buttons(heading, self.assets)
+        for control in (self.grid_button, self.list_button):
+            control.clicked.connect(self.hover_preview.stop)
         self.archive = action('全部素材  ›', lambda: view.browse_library('archive'), heading)
         self.archive.setAccessibleName('全部素材')
         box.addLayout(heading)
@@ -258,6 +264,8 @@ class RecordingHome(QScrollArea):
         theme.signals().changed.connect(self.apply_overview_appearance)
         self.search.textChanged.connect(self.filter_assets)
         self.kind.currentIndexChanged.connect(self.filter_assets)
+        self.search.textChanged.connect(self.hover_preview.stop)
+        self.kind.currentIndexChanged.connect(self.hover_preview.stop)
 
     def toggle_filters(self, visible):
         self.filters.setVisible(visible)
@@ -323,6 +331,7 @@ class RecordingHome(QScrollArea):
         self.tiles[1].value.setText(f'{len(records) - recordings} 项')
 
     def update_recent_cards(self, recent, signature):
+        self.hover_preview.stop()
         grid = self.assets
         items = {row[0]: grid.item(i) for i, row in enumerate(self.signature)}
         previous = {row[0]: row for row in self.signature}
@@ -429,6 +438,7 @@ class RecordingHome(QScrollArea):
             button.click()
 
     def open_item(self, item):
+        self.hover_preview.stop()
         self.view.select_home_entry(self.assets_by_path[item.data(Qt.UserRole)])
 
     def highlight_current(self):

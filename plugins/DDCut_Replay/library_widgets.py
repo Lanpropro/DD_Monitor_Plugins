@@ -47,6 +47,7 @@ def view_buttons(layout, grid):
         rows.setChecked(list_mode)
         grid.list_mode = list_mode
         grid.reflow()
+        grid.doItemsLayout()
 
     cards.clicked.connect(lambda: switch(False))
     rows.clicked.connect(lambda: switch(True))
@@ -185,7 +186,8 @@ class MediaCover(QWidget):
         painter.fillRect(area.adjusted(0, max(0, area.height()-44), 0, 0), shadow)
         caption = area.adjusted(9, 0, -9, -6)
         painter.setPen(Qt.white)
-        painter.drawText(caption, Qt.AlignBottom | Qt.AlignLeft, self.kind)
+        if caption.width() > self.fontMetrics().horizontalAdvance(self.kind + '  ' + self.duration):
+            painter.drawText(caption, Qt.AlignBottom | Qt.AlignLeft, self.kind)
         painter.drawText(caption, Qt.AlignBottom | Qt.AlignRight, self.duration)
 
 
@@ -291,6 +293,7 @@ class MediaCard(QWidget):
             return
         self.list_mode = enabled
         self.layout().setDirection(QBoxLayout.LeftToRight if enabled else QBoxLayout.TopToBottom)
+        self.image.setSizePolicy(QSizePolicy.Fixed if enabled else QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.image.setMinimumWidth(96 if enabled else 0)
         self.image.setMaximumWidth(96 if enabled else 16777215)
         self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
