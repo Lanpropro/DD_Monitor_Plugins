@@ -117,7 +117,69 @@ def check(app, output):
             if output:
                 output.mkdir(parents=True, exist_ok=True)
                 assert picture.status_label.grab().save(str(output / f'highlights-{width}.png'))
-            timeline.highlights.markers[clutch_index] = clutch
+            # The original clutch and the 1v1 can map to the same pixel.
+            # Moving their artwork apart must not change either seek target.
+            duel = replace(lost, stamp=150.01, opponents=1)
+            left = replace(duel, stamp=125, outcome='left')
+            right = replace(duel, stamp=175, outcome='right')
+            timeline.highlights.markers[:] = [left, lost, multiple, match, reaction, duel, right]
+            bar.refresh(force=True)
+            pair = {marker: px for px, marker in slider.marker_points()}
+            assert pair[duel] - pair[lost] >= 8 and pair[multiple] == x
+            assert slider.marker_at(kill_pos) == multiple and slider.marker_at(bottom) == reaction
+            with patch.object(bar.preview, 'show_target') as show:
+                for marker, title in ((left, '1v1 · 左方获胜'), (right, '1v1 · 右方获胜'),
+                                      (lost, '1v3 · 失败'), (duel, '1v1 · 失败')):
+                    pos = QPoint(pair[marker], 8)
+                    move(pos)
+                    assert bar.hover_marker == marker and title in tooltip.call_args.args[1]
+                    assert show.call_args.args[0] == marker.stamp
+                    QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
+                    viewer.seek_replay.assert_called_once_with(marker.stamp - 8)
+                    viewer.seek_replay.reset_mock()
+                move(QPoint(4, 3))
+            pixels = slider.grab().toImage()
+            for marker, dx in ((left, -2), (right, 2)):
+                winner = pixels.pixelColor(round((pair[marker] + dx) * scale), round(8 * scale))
+                assert winner.green() > winner.red()
+            if output:
+                assert picture.status_label.grab().save(str(output / f'duels-{width}.png'))
+            timeline.highlights.markers[:] = [replace(lost, stamp=199.98), replace(duel, stamp=199.99)]
+            bar.refresh(force=True)
+            first, second = slider.marker_points()
+            assert first[0] + 8 <= second[0] <= slider.width() - 5
+            timeline.highlights.markers[:] = markers
+            bar.refresh(force=True)
+            # The player's round total must never inflate the current group.
+            double = replace(multiple, kills=2, kill_teams=2, credits=((6, 2, 4),))
+            crossfire = replace(multiple, kill_teams=3, credits=((5, 2, 2), (10, 2, 3)))
+            teammates = replace(multiple, kill_teams=1, credits=((1, 2, 3), (3, 2, 2)))
+            cases = [
+                (double, '同一人双杀', '右方 1 号位 · 本组 2 次（双杀） · 本回合累计 4 次'),
+                (crossfire, '双方交火 · 含双杀', '右方 5 号位 · 本组 2 次（双杀） · 本回合累计 3 次'),
+                (teammates, '同队两人各双杀', '左方 3 号位 · 本组 2 次（双杀） · 本回合累计 2 次'),
+                (replace(multiple, kill_teams=3), '双方交火 · 4 次', ''),
+                (replace(multiple, kills=3, kill_teams=1, credits=((1, 2, 2), (3, 1, 1))),
+                 '多人击杀 · 含双杀', '本组合计 3 次击杀'),
+                (replace(multiple, credits=((1, 1, 2),)), '击杀 · 4 次', '本组另有 3 次未确认选手'),
+                (replace(multiple, kills=1, credits=((2, 1, 2),)), '击杀 · 1 次', '本组 1 次 · 本回合累计 2 次'),
+            ]
+            for count, title in ((3, '同一人三杀'), (4, '同一人四杀'), (5, '同一人五杀')):
+                cases.append((replace(multiple, kills=count, credits=((2, count, count),)), title, '左方 2 号位'))
+            with patch.object(bar.preview, 'show_target') as show:
+                move(kill_pos)
+                for marker, title, detail in cases:
+                    timeline.highlights.markers[:] = [lost, marker, match, reaction]
+                    bar.refresh(force=True)
+                    assert bar.hover_marker == marker
+                    assert show.call_args.args == (150, f'{title}  00:50')
+                    hint = tooltip.call_args.args[1]
+                    assert hint.splitlines()[0] == title and detail in hint
+                    if marker in (crossfire, teammates):
+                        assert hint.count('本组 2 次（双杀）') == 2 and '四杀' not in hint
+                        assert '本组合计 4 次击杀' in hint
+                move(QPoint(4, 3))
+            timeline.highlights.markers[:] = markers
             bar.refresh(force=True)
 
         with patch.object(bar.preview, 'show_target') as preview, patch.object(bar.preview, 'dismiss') as dismiss:
@@ -179,7 +241,7 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                clutch_results=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, duels=True, multikills=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():
