@@ -9,14 +9,16 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 try:
     from .text_policy import clean_translation, repeats_context, translation_matches
-    from .prompt_policy import (CONTEXT_RULE, direct_local_japanese, local_context, translation_prompt,
-                                translation_source, translation_terms)
+    from .prompt_policy import (CONTEXT_RULE, direct_local_japanese, direct_local_korean,
+                                hy_korean_instruction, local_context, translation_prompt, translation_source,
+                                translation_terms)
     from .quality_policy import repetitive
     from .translation_response import InvalidCompletion, display_text, read_completion
 except ImportError:
     from text_policy import clean_translation, repeats_context, translation_matches
-    from prompt_policy import (CONTEXT_RULE, direct_local_japanese, local_context, translation_prompt,
-                               translation_source, translation_terms)
+    from prompt_policy import (CONTEXT_RULE, direct_local_japanese, direct_local_korean,
+                               hy_korean_instruction, local_context, translation_prompt, translation_source,
+                               translation_terms)
     from quality_policy import repetitive
     from translation_response import InvalidCompletion, display_text, read_completion
 
@@ -70,8 +72,10 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
         return '', '未配置翻译接口，仅显示原文'
     terms = translation_terms(options, text, context)
     allow_source_noun = direct_local_japanese(options)
+    allow_source_acronym = direct_local_korean(options)
     source = translation_source(options, text, question_evidence, terms)
-    prompt = translation_prompt(options, context, terms, source=source)
+    hy_instruction = hy_korean_instruction(options, terms)
+    prompt = hy_instruction or translation_prompt(options, context, terms, source=source)
     body = {
         'model': options.model,
         'messages': [
@@ -86,8 +90,15 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     retry_rule = retry_instruction + '只翻译当前句一次，不重复前文或续写。'
     instructions = (prompt, prompt.removesuffix('/no_think'), retry_instruction, retry_rule,
                     '只翻译当前句一次，不重复前文或续写。')
+    if hy_instruction:
+        # The single user message can include multiple lines before the
+        # source. Suppress echoes even while one of those lines is streaming.
+        instructions += tuple(line for line in prompt.splitlines() if line)
     headers = {'Content-Type': 'application/json'}
-    if options.translation_mode == 'local':
+    if hy_instruction:
+        body['messages'] = [{'role': 'user', 'content': prompt + '\n\n' + source}]
+        body.update(top_k=20, top_p=.6, repeat_penalty=1.05, temperature=.7, seed=42)
+    elif options.translation_mode == 'local':
         body['chat_template_kwargs'] = {'enable_thinking': False}
     if api_key:
         headers['Authorization'] = 'Bearer ' + api_key
@@ -103,11 +114,14 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
     def rejection(content):
         if not content:
             return 'empty_translation'
+        if hy_instruction and any(rule in content for rule in instructions):
+            return 'instruction_echo'
         if content in instructions or (CONTEXT_RULE in prompt and CONTEXT_RULE in content and CONTEXT_RULE not in text):
             return 'instruction_echo'
         if options.translation_mode == 'local' and repeats_context(content, text, local_context(context)):
             return 'context_echo'
-        if not translation_matches(content, text, options.target_language, terms, allow_source_noun=allow_source_noun):
+        if not translation_matches(content, text, options.target_language, terms,
+                                   allow_source_noun=allow_source_noun, allow_source_acronym=allow_source_acronym):
             return 'wrong_language'
         if repetitive(content) and not repetitive(text):
             return 'repeated_translation'
@@ -149,7 +163,10 @@ def translate(text, options, api_key='', opener=None, context=(), *, current=Non
             if previewed:
                 preview('')
             review['reasons'].append(reason)
-            body['messages'][0]['content'] += '\n' + retry_rule
+            if hy_instruction:
+                body['messages'][0]['content'] = retry_rule + '\n' + prompt + '\n\n' + source
+            else:
+                body['messages'][0]['content'] += '\n' + retry_rule
         return '', '译文未满足目标语言或正文要求，当前句仅显示原文'
     except urllib.error.HTTPError as error:
         return '', f'翻译接口 HTTP {error.code}，已保留原文'

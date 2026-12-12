@@ -15,6 +15,115 @@ from text_policy import translation_matches
 from prompt_policy import translation_prompt, translation_source, translation_terms
 
 
+class HyKoreanRequestTests(unittest.TestCase):
+    options = Options(endpoint='http://localhost/v1', source_language='韩语',
+                      local_model='models/HY-MT1.5-1.8B-Q4_K_M.gguf')
+    sampling = dict(temperature=.7, top_k=20, top_p=.6, repeat_penalty=1.05, seed=42, max_tokens=256)
+    source = '바다가 예뻐요.'
+    context = ('어제 이야기예요.',)
+    instruction = '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：'
+    retry = '必须改写为简体中文，不得返回原文或说明文字。只输出译文。只翻译当前句一次，不重复前文或续写。'
+
+    def request(self, options, *answers, stream=False):
+        self.requests, self.previews, self.review = [], [], {}
+        replies = iter(answers)
+
+        def opener(request, timeout):
+            self.requests.append(json.loads(request.data))
+            answer = next(replies)
+            if stream:
+                data = ''.join('data: ' + json.dumps({'choices': [{'delta': {'content': piece}}]}) + '\n\n'
+                               for piece in answer)
+                return io.BytesIO((data + 'data: [DONE]\n\n').encode())
+            return io.BytesIO(json.dumps({'choices': [{'message': {'content': answer}}]}).encode())
+
+        return translate(self.source, options, context=self.context, opener=opener, diagnostics=self.review,
+                         on_partial=self.previews.append if stream else None)
+
+    def test_single_user_request_uses_only_current_source_and_known_model_sampling(self):
+        for options in (self.options, replace(self.options, local_model=self.options.local_model.lower(),
+                                              target_language='中文', local_prompt='  ')):
+            self.assertEqual(self.request(options, '大海很美。'), ('大海很美。', ''))
+            message = dict(role='user', content=self.instruction + '\n\n' + self.source)
+            self.assertEqual(self.requests, [dict(self.sampling, model=options.model, messages=[message], stream=False)])
+
+    def test_stream_rejects_split_instruction_and_retries_with_only_matching_terms(self):
+        options = replace(self.options, glossary_language='简体中文', glossary=(('바다', '大海'), ('산', '山')))
+        echo = (self.instruction[:5], self.instruction[5:] + '大海很美。')
+        self.assertEqual(self.request(options, echo, ('大海', '很美。'), stream=True), ('大海很美。', ''))
+        self.assertEqual(self.previews, ['大海', '大海很美。'])
+        self.assertEqual(self.review, dict(attempts=2, reasons=['instruction_echo']))
+        first, second = self.requests
+        prompt = '参考下面的翻译：\n바다 翻译成 大海\n\n' + self.instruction + '\n\n' + self.source
+        self.assertEqual(first, dict(self.sampling, model=options.model, stream=True,
+                                     messages=[dict(role='user', content=prompt)]))
+        self.assertEqual(second, dict(first, messages=[dict(role='user', content=self.retry + '\n' + prompt)]))
+
+    def test_echo_of_glossary_or_retry_rule_never_becomes_a_caption(self):
+        options = replace(self.options, glossary_language='简体中文', glossary=(('바다', '大海'),))
+        text, warning = self.request(options, ('바다 翻译成 大海',), (self.retry, '大海很美。'), stream=True)
+        self.assertFalse(text)
+        self.assertTrue(warning)
+        self.assertEqual(self.previews, [])
+        self.assertEqual(self.review, dict(attempts=2, reasons=['instruction_echo', 'instruction_echo']))
+
+    def test_other_profiles_keep_their_two_messages_and_sampling(self):
+        for change in (dict(local_model=DEFAULT_TRANSLATION_FILE), dict(local_model='HY-MT1.5-1.8B-Q8_0.gguf'),
+                       dict(local_prompt='自选风格'), dict(translation_mode='api'), dict(source_language='日语'),
+                       dict(translation_mode='api', api_prompt='自选风格'),
+                       dict(target_language='繁体中文'), dict(target_language='英语')):
+            with self.subTest(change=change):
+                options = replace(self.options, **change)
+                answer = 'Beautiful sea.' if options.target_language == '英语' else '大海很美。'
+                self.assertEqual(self.request(options, answer), (answer, ''))
+                prompt = translation_prompt(options, self.context, source=self.source)
+                expected = dict(model=options.model, temperature=0, max_tokens=256, stream=False,
+                                messages=[dict(role='system', content=prompt), dict(role='user', content=self.source)])
+                if options.translation_mode == 'local':
+                    expected['chat_template_kwargs'] = {'enable_thinking': False}
+                self.assertEqual(self.requests, [expected])
+
+
+class KoreanAcronymTests(unittest.TestCase):
+    def test_only_one_verbatim_source_acronym_in_chinese_prose(self):
+        source = 'USB를 다시 연결해 주세요.'
+        def matches(text, original=source):
+            return translation_matches(text, original, '简体中文', allow_source_acronym=True)
+
+        self.assertTrue(matches('请重新连接USB。'))
+        self.assertTrue(matches('请问你的MBTI是什么？', 'MBTI가 뭐예요?'))
+        for text in ('USB', '请USB', '请重新连接CPU。', '请重新连接USB3。', '请重新连接usb。',
+                     '请重新连接USB please。', '请重新连接USB和USB。', 'USB를 다시 연결해 주세요.', '请连接USB를。'):
+            self.assertFalse(matches(text), text)
+        for original in ('XUSB를 연결해요.', 'USB2를 연결해요.', 'Use USB please.', 'usb를 연결해요.'):
+            self.assertFalse(matches('请重新连接USB。', original))
+        self.assertFalse(translation_matches('请重新连接USB。', source, '简体中文'))
+
+    def test_acronym_stream_is_limited_to_the_bundled_korean_default(self):
+        opts = Options(endpoint='http://localhost/v1', local_model=DEFAULT_TRANSLATION_FILE,
+                       source_language='韩语')
+        def opener(request, timeout):
+            pieces = ('请重新连接', 'US', 'B', '。')
+            data = ''.join('data: ' + json.dumps({'choices': [{'delta': {'content': part}}]}) + '\n\n'
+                           for part in pieces)
+            return io.BytesIO((data + 'data: [DONE]\n\n').encode())
+
+        for change in ({}, dict(local_prompt='只翻译'), dict(translation_mode='api'),
+                       dict(source_language='日语'), dict(local_model='other.gguf')):
+            previews, review = [], {}
+            result, warning = translate('USB를 다시 연결해 주세요.', replace(opts, **change),
+                                        opener=opener, diagnostics=review, on_partial=previews.append)
+            self.assertNotIn('请重新连接US', previews)
+            if change:
+                self.assertEqual(result, '')
+                self.assertTrue(warning)
+                self.assertNotIn('请重新连接USB。', previews)
+            else:
+                self.assertEqual(result, '请重新连接USB。')
+                self.assertEqual(review['attempts'], 1)
+                self.assertIn(result, previews)
+
+
 class GlossaryTests(unittest.TestCase):
     def test_korean_lists_require_distinct_titles_and_respect_user_vocabulary(self):
         options = Options(local_model=DEFAULT_TRANSLATION_FILE, source_language='韩语')
