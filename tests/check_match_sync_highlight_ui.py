@@ -1,5 +1,6 @@
 """Offline replay marker painting, hover, seeking and recording safeguards."""
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -55,7 +56,8 @@ def check(app, output):
     single = Highlight(125, 'kill', 0, 0, 0, 0, kills=1)
     multiple = Highlight(150, 'kill', 0, 0, 0, 0, kills=4)
     clutch = Highlight(150, 'clutch', 0, 0, 0, 0, opponents=3)
-    isolated = Highlight(175, 'clutch', 0, 0, 0, 0, opponents=4)
+    lost = replace(clutch, outcome='lost')
+    isolated = Highlight(175, 'clutch', 0, 0, 0, 0, opponents=4, outcome='won')
     close = Highlight(154, 'kill', 0, 0, 0, 0, kills=1)
     markers = [single, clutch, multiple, match, reaction, close, isolated]
     timeline.highlights.markers.extend([Highlight(99, 'match', 80, 1, 1, 0), *markers])
@@ -93,9 +95,30 @@ def check(app, output):
             violet = pixels.pixelColor(round(x * scale), round(8 * scale))
             assert violet.blue() > 215 and 150 < violet.red() < 220
             assert pixels.pixelColor(round(x * scale), round(10 * scale)).green() > 180
+            # Settle the hovered clutch in place without a mouse move. Both
+            # completed results must still share the original clutch lane.
+            with patch.object(bar.preview, 'show_target') as show:
+                move(clutch_pos)
+                assert '胜负未确认' in tooltip.call_args.args[1]
+                clutch_index = timeline.highlights.markers.index(clutch)
+                timeline.highlights.markers[clutch_index] = lost
+                bar.refresh(force=True)
+                assert bar.hover_marker == lost
+                assert show.call_args.args == (150, '残局 · 1v3 · 失败  00:50')
+                assert tooltip.call_args.args[1].splitlines()[0] == '残局 · 1v3 · 失败'
+                move(QPoint(points[isolated], 8))
+                assert show.call_args.args == (175, '残局 · 1v4 · 获胜  01:15')
+                assert '胜负未确认' not in tooltip.call_args.args[1]
+                move(QPoint(4, 3))
+            pixels = slider.grab().toImage()
+            loss = pixels.pixelColor(round((x + 2) * scale), round(8 * scale))
+            win = pixels.pixelColor(round((points[isolated] + 2) * scale), round(8 * scale))
+            assert loss.red() > loss.blue() and win.green() > win.red()
             if output:
                 output.mkdir(parents=True, exist_ok=True)
                 assert picture.status_label.grab().save(str(output / f'highlights-{width}.png'))
+            timeline.highlights.markers[clutch_index] = clutch
+            bar.refresh(force=True)
 
         with patch.object(bar.preview, 'show_target') as preview, patch.object(bar.preview, 'dismiss') as dismiss:
             move(bottom)
@@ -109,7 +132,7 @@ def check(app, output):
             assert tooltip.call_args.args[1].splitlines() == ['击杀 · 4 次', '点击提前最多 8 秒回看']
             move(clutch_pos)
             assert preview.call_args.args == (150, '残局 · 1v3  00:50')
-            assert tooltip.call_args.args[1].splitlines() == ['残局 · 1v3', '点击提前最多 8 秒回看']
+            assert tooltip.call_args.args[1].splitlines() == ['残局 · 1v3', '胜负未确认', '点击提前最多 8 秒回看']
             move(QPoint(4, 3))
             assert bar.hover_marker is None and dismiss.called and preview.call_count == 5
             viewer.seek_replay.assert_not_called()
@@ -126,7 +149,7 @@ def check(app, output):
             viewer.seek_replay.assert_called_once_with(117)
             viewer.seek_replay.reset_mock()
             viewer.multi_recorder = object()
-            for pos in (kill_pos, clutch_pos):
+            for pos in (kill_pos, clutch_pos, QPoint(points[isolated], 8)):
                 move(pos)
                 assert '录制中' in tooltip.call_args.args[1]
                 QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
@@ -156,7 +179,7 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():
