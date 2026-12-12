@@ -105,12 +105,12 @@ def main():
                                (33, 2), (33, 2), None, (33, 2), (None, 2)]):
         feed.observe(i * .125, HudState(*state) if state else None)
     assert list(feed.events) == [GameEvent(.375, 'kill', team=2), GameEvent(.625, 'kill', team=1),
-                                 GameEvent(.75, 'clutch', 2, .375),
-                                 GameEvent(.75, 'clutch', 1, .625)]
+                                 GameEvent(.75, 'clutch', 2, .375, slot=1),
+                                 GameEvent(.75, 'clutch', 1, .625, slot=1, duel_slots=(1, 6))]
     feed.observe(4, HudState(99, 0))
     feed.observe(4.25, HudState(33, 2))
     feed.observe(4.5, HudState(33, 2))
-    assert feed.events[-1] == GameEvent(4.5, 'clutch', 1, 4.25)
+    assert feed.events[-1] == GameEvent(4.5, 'clutch', 1, 4.25, round_id=1, duel_slots=(1, 6))
     # No clutch on round end, missing feed or a long gap.
     feed = KillFeed()
     for i, state in enumerate([(99, 0), (96, 2), (96, 2), None, (99, 0)] + [(35, 0)] * 14):
@@ -132,10 +132,10 @@ def main():
     # winner to the displayed team, even for a duel lasting under five seconds.
     for color, result in [(0, 'right'), (1, 'left')]:
         direct = run_round([(99, 0), (33, 2), (33, 2), (None, 2), (None, 3)])
-        assert clutches(direct) == [GameEvent(.5, 'clutch', 1, .25)]
+        assert clutches(direct) == [GameEvent(.5, 'clutch', 1, .25, duel_slots=(1, 6))]
         direct.observe(1.25, HudState(winner=color))
         direct.observe(1.5, HudState(winner=color))
-        assert clutches(direct)[1:] == [GameEvent(1.5, 'clutch', 1, .25, result)]
+        assert clutches(direct)[1:] == [GameEvent(1.5, 'clutch', 1, .25, result, duel_slots=(1, 6))]
 
     # Joining mid-duel needs two identical rosters. Never backdate before
     # the first visible pair or add a second marker after the camera returns.
@@ -143,14 +143,14 @@ def main():
     joined.observe(.75, None)
     joined.observe(1, HudState(33, 0, 1))
     joined.observe(1.25, HudState(33, 0, 1))
-    assert clutches(joined) == [GameEvent(.25, 'clutch', 1, 0.)]
+    assert clutches(joined) == [GameEvent(.25, 'clutch', 1, 0., duel_slots=(1, 6))]
     assert not clutches(run_round([(99, 0), (33, 1), (99, 0)]))
     assert not clutches(run_round([(33, 0), (34, 0), (None, 1)]))
 
     # A later duel still gets its own point when 1v2 was already marked.
     late = run_round([(99, 0)] + [(35, 1)] * 22 + [(33, 1)] * 3)
-    assert clutches(late) == [GameEvent(5.25, 'clutch', 2, .25),
-                              GameEvent(6, 'clutch', 1, 5.75)]
+    assert clutches(late) == [GameEvent(5.25, 'clutch', 2, .25, slot=6),
+                              GameEvent(6, 'clutch', 1, 5.75, slot=6, duel_slots=(6, 1))]
     late.observe(6.5, HudState(winner=0))
     late.observe(6.75, HudState(winner=0))
     assert [(e.start, e.outcome) for e in clutches(late)[2:]] == [(.25, 'won'), (5.75, 'won')]
@@ -162,11 +162,11 @@ def main():
     # Two replies in under five seconds qualify even if the lone player
     # subsequently falls. The banner, not the last elimination, settles it.
     fast = run_round(start + [(225, 2)] * 3 + [(97, 3)] * 3 + [(96, 3)] * 2)
-    assert clutches(fast) == [GameEvent(1.75, 'clutch', 4, .25)]
+    assert clutches(fast) == [GameEvent(1.75, 'clutch', 4, .25, slot=1)]
     fast.observe(2.75, HudState(winner=0))
     assert len(clutches(fast)) == 1
     fast.observe(3, HudState(winner=0))
-    assert clutches(fast)[-1] == GameEvent(3, 'clutch', 4, .25, 'lost')
+    assert clutches(fast)[-1] == GameEvent(3, 'clutch', 4, .25, 'lost', slot=1)
     # A short win needs neither a kill nor five seconds. One frame of
     # another team colour must not decide the outcome.
     win = run_round(start)
@@ -174,12 +174,12 @@ def main():
     win.observe(1, HudState(winner=1))
     assert not clutches(win)
     win.observe(1.25, HudState(winner=1))
-    assert clutches(win) == [GameEvent(1.25, 'clutch', 4, .25, 'won')]
+    assert clutches(win) == [GameEvent(1.25, 'clutch', 4, .25, 'won', slot=1)]
     # Cross the five-second boundary without a kill. Keep the original time.
     long = run_round(start + [(481, 0)] * 18)
     assert not clutches(long)
     long.observe(5.25, HudState(481, 0, blue_side=1))
-    assert clutches(long) == [GameEvent(5.25, 'clutch', 4, .25)]
+    assert clutches(long) == [GameEvent(5.25, 'clutch', 4, .25, slot=1)]
     for i in range(3):
         long.observe(5.5 + i * .25, HudState(winner=0))
     assert len(clutches(long)) == 2 and clutches(long)[1].outcome == 'lost'
@@ -191,18 +191,18 @@ def main():
     # Even eliminating the other team would not guarantee a win.
     duel = run_round([(99, 0), (35, 1), (35, 1), (33, 2), (33, 2),
                       (None, 2), (None, 3)])
-    assert clutches(duel) == [GameEvent(1, 'clutch', 2, .25), GameEvent(1, 'clutch', 1, .75)]
+    assert clutches(duel) == [GameEvent(1, 'clutch', 2, .25, slot=6), GameEvent(1, 'clutch', 1, .75, slot=6, duel_slots=(6, 1))]
     duel.observe(1.75, HudState(winner=1))
     duel.observe(2, HudState(winner=1))
-    assert clutches(duel)[2:] == [GameEvent(2, 'clutch', 2, .25, 'lost'),
-                                  GameEvent(2, 'clutch', 1, .75, 'lost')]
+    assert clutches(duel)[2:] == [GameEvent(2, 'clutch', 2, .25, 'lost', slot=6),
+                                  GameEvent(2, 'clutch', 1, .75, 'lost', slot=6, duel_slots=(6, 1))]
     # A mirrored scoreboard reverses the side of the same winning colour.
     mirrored = KillFeed()
     for i, (mask, rows) in enumerate(start):
         mirrored.observe(i * .25, HudState(mask, rows, blue_side=0))
     mirrored.observe(.75, HudState(winner=0))
     mirrored.observe(1, HudState(winner=0))
-    assert clutches(mirrored) == [GameEvent(1, 'clutch', 4, .25, 'won')]
+    assert clutches(mirrored) == [GameEvent(1, 'clutch', 4, .25, 'won', slot=1)]
     # A new round, a seek or an unrelated later banner cannot resolve a
     # previously unfinished clutch.
     for reset in [[(1023, 0)] * 3, []]:
@@ -368,6 +368,20 @@ def main():
     assert [m.outcome for m in detector.markers if m.kind == 'clutch'] == ['lost', 'lost', '']
     detector._clutch(GameEvent(91, 'clutch', 3, 1., 'won'), history, 221, 161)
     assert len(detector.markers) == 4
+    # A 1v4 is already marked after two replies. Keep crediting the third
+    # kill that starts the duel and score only the original failed attempt.
+    detector = HighlightDetector()
+    frames.kills = KillFeed()
+    for i, (mask, total) in enumerate([(1023, 0), (207, 0), (79, 0), (78, 1),
+                                       (76, 2), (72, 3), (8, 3), (None, 0)]):
+        state = (HudState(mask, 2, blue_side=1, badges=((7, total),) if total else ())
+                 if mask else HudState(winner=1))
+        for step in (0., .125):
+            frames.kills.observe(i * .25 + step, state)
+        detector.update(viewer, 300 + i * .25, 100 + i * .25 + .125, {'A': 0})
+    assert [m.opponents for m in detector.markers if m.kind == 'clutch'] == [4, 1]
+    loss, = [m for m in detector.markers if m.kind == 'match']
+    assert (loss.reason, loss.outcome, loss.kills, loss.score) == ('1v4 惜败', 'lost', 3, 82)
     frames.select(None)
     assert not frames.take_events(history, 120)
 

@@ -141,8 +141,14 @@ class PreviewSizePicker(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
+def match_color(marker):
+    return QColor('#ffeb63' if marker.featured else '#ffb443')
+
+
 def _player_rows(marker):
-    if marker.kind == 'clutch':
+    if not marker.players:
+        return 0
+    if marker.opponents:
         return len(marker.players)  # One header and one row per opponent.
     missing = marker.kills - sum(n for _, n, _ in marker.credits)
     return (len(marker.credits) + 1) // 2 + int(missing > 0)
@@ -191,7 +197,7 @@ def _paint_players(painter, area, marker):
     font.setBold(True)
     painter.setFont(font)
     half = area.width() / 2
-    if marker.kind == 'clutch':
+    if marker.opponents:
         for side, players in enumerate((marker.players[:1], marker.players[1:])):
             heading = QRectF(area.left() + side * half, area.top(), half, line)
             label, color = _clutch_heading(marker, side)
@@ -261,7 +267,8 @@ class ReplayPreview(QWidget):
             # Reserve a legible footer even at the minimum preview setting.
             # Keep its bottom edge fixed and fit the video above it.
             rows = _player_rows(self.marker)
-            self.player_height = min(24 * rows + 8, max(0, parent.height() - 88))
+            if rows:
+                self.player_height = min(24 * rows + 8, max(0, parent.height() - 88))
             width = min(parent.width() - 40, max(268, geometry.width() - 24))
             video = min(round(width * 9 / 16), parent.height() - self.player_height - 64)
             geometry = QRect(8, 0, width + 24, max(1, video) + self.player_height + 48)
@@ -321,7 +328,7 @@ class ReplayPreview(QWidget):
             self.requested_at = time.monotonic()
             self.pending = True
         self.caption = caption
-        self.marker = marker if marker and marker.players else None
+        self.marker = marker if marker and (marker.players or marker.reason) else None
         self.reposition()
         self.show()
         self.raise_()
@@ -428,8 +435,8 @@ def paint_preview(painter, bounds, image, caption, placeholder='正在读取预�
     else:
         painter.setPen(QColor('#c4c8d0'))
         painter.drawText(picture, Qt.AlignCenter, placeholder)
-    painter.setPen(QColor('#f1f2f5'))
-    if player_height and painter.fontMetrics().horizontalAdvance(caption) > rect.width() - 12:
+    painter.setPen(match_color(marker) if marker and marker.reason else QColor('#f1f2f5'))
+    if marker and painter.fontMetrics().horizontalAdvance(caption) > rect.width() - 12:
         font = painter.font()
         font.setPixelSize(12)
         painter.setFont(font)
