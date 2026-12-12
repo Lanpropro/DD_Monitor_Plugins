@@ -1,0 +1,61 @@
+/* Comparison controls occupy the existing host caption, outside DDCut. */
+#compare {display:flex;align-items:center;gap:4px;margin-left:12px;padding-left:12px;border-left:1px solid #494d53;font:12px/18px "Microsoft YaHei UI",sans-serif;color:var(--muted)}
+#compare button {width:25px;border-radius:4px;font:600 12px/18px "Segoe UI",sans-serif}
+#compare button:hover {color:white;background:#ffffff17}
+#compare [aria-pressed=true] {background:#1b485a;color:#59d8ff}
+#compare output {margin-left:4px;color:#d8dce2}
+body.solo div#window-title {display:flex;height:22px}
+body.solo {--title:22px}
+.solo #window-title {font-size:0}
+.solo #window-title>:not(#compare) {display:none}
+.solo #compare {margin:0;border:0}
+
+.route-title {display:flex;align-items:center;gap:5px;white-space:nowrap}
+.route-title :is([data-route-home],[data-switch-page]) {display:none}
+body[data-mode=A] [data-route-home],
+body[data-mode=B] [data-switch-page],
+body.solo[data-mode=C] [data-switch-page] {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;
+  min-height:28px;padding:2px 5px;flex:none
+}
+body[data-mode=B] .route-name,body.solo[data-mode=C] .route-name {display:none}
+.route-title [data-switch-page] {font:inherit;line-height:inherit;margin-left:-5px}
+.route-title [data-switch-page] svg {color:var(--accent)}
+[data-route-home] {color:#c1cad5}
+button:is([data-route-home],[data-switch-page]):hover,
+[data-switch-page][aria-expanded=true] {background:var(--tint);color:var(--accent)}
+.ed:not(.no-left) .route-extra,.rv:not(.rv-left-hidden) .route-extra {display:none}
+body[data-mode=C]:not(.solo) .route-extra {display:none}
+.route-extra [data-switch-page] {color:var(--accent);background:var(--tint);height:28px}
+.rv .rv-count {white-space:nowrap}
+.ut-nav h2.route-title {margin-inline:4px}
+.ut-nav h2 button {margin:0}
+.ut-inputs h2.route-title {margin:0}
+.dd-top .route-actions {display:flex;align-items:center;gap:4px}
+.route-actions .sep {margin-inline:8px}
+.route-actions button {width:auto;gap:6px;padding-inline:8px;font-size:13px}
+body:has(#bar .pending) :is(.route-actions,#page-list) [data-page=tasks]::after {
+  content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)
+}
+body[data-mode=C] #host-rail [data-host=home] {position:relative}
+body[data-mode=C] #host-rail [data-host=home]::after {
+  content:"";position:absolute;right:3px;bottom:3px;width:6px;height:6px;
+  background:#008cb8;clip-path:polygon(0 100%,100% 0,100% 100%)
+}
+#page-list {
+  position:fixed;inset:auto;margin:0;width:232px;max-height:calc(100dvh - 36px);
+  background:#292d34;color:var(--text);border:1px solid #454b55;border-radius:11px;
+  box-shadow:0 14px 42px #0008,0 2px 5px #0003;padding:7px;font-size:14px
+}
+#page-list header {padding:6px 11px 9px;font-size:12px;color:var(--muted)}
+#page-list button {display:flex;width:100%;align-items:center;gap:12px;padding:9px 11px;border-radius:6px;color:#e0e6ec}
+#page-list button:hover,#page-list button:focus-visible {background:#ffffff0e}
+#page-list button[aria-current] {background:#17b9ee1c;color:var(--accent)}
+#page-list button svg:last-child:not(:first-child) {margin-left:auto}
+#page-list hr {border:none;border-top:1px solid #ffffff14;margin:6px 7px}
+@container(max-width:930px) {
+  .route-actions button span,.rv .rv-count {display:none}
+  .route-actions button {padding-inline:6px}
+  .dd-top {gap:6px}
+  .dd-top .btn {padding-inline:10px}
+}

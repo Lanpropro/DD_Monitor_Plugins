@@ -2,6 +2,7 @@
   'use strict';
   const $ = selector => document.querySelector(selector);
   const pages = {};
+  const storageKey = document.body.dataset.storage || 'ddcut.preview.v1';
   const cache = new Map();
   function icon(name, size = 18) {
     const key = name + ':' + size;
@@ -63,7 +64,7 @@
       !p.edit?.media?.some(id=>!allDemo(id)) &&
       !p.edit?.clips?.some(c => c.media && !allDemo(c.media)));
     try {
-      localStorage.setItem('ddcut.preview.v1',JSON.stringify({
+      localStorage.setItem(storageKey,JSON.stringify({
         settings:state.settings, projects, project:state.project?.id, recent:state.recent
       }));
     } catch {
@@ -218,7 +219,7 @@
   }
   function start() {
     let saved = {};
-    try {saved=JSON.parse(localStorage.getItem('ddcut.preview.v1')) || {};} catch {}
+    try {saved=JSON.parse(localStorage.getItem(storageKey)) || {};} catch {}
     const prefs=state.settings;
     const mergedKeys=Object.assign(prefs.keys,saved.settings?.keys);
     Object.assign(prefs,saved.settings,{keys:mergedKeys});

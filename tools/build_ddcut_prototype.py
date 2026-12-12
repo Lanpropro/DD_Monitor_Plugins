@@ -1,16 +1,16 @@
 """Bundle the DDCut browser prototype as a local, self-contained HTML file."""
 
+import argparse
 import base64
 from pathlib import Path
 import re
-import sys
 
 
 ROOT = Path(__file__).resolve().parents[1] / "design" / "ddcut"
 
 
-def bundle() -> str:
-    html = (ROOT / "index.html").read_text(encoding="utf-8")
+def bundle(*, navigation=False) -> str:
+    html = (ROOT / ("navigation.html" if navigation else "index.html")).read_text(encoding="utf-8")
 
     def include(match):
         filename = match.group(1)
@@ -30,7 +30,11 @@ def bundle() -> str:
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1] if len(sys.argv) > 1 else "dist/DDCut.html")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", type=Path)
+    parser.add_argument("--navigation", action="store_true", help="Build the navigation comparison instead of the main preview.")
+    args = parser.parse_args()
+    target = args.output or Path("dist/DDCut-navigation.html" if args.navigation else "dist/DDCut.html")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(bundle(), encoding="utf-8")
+    target.write_text(bundle(navigation=args.navigation), encoding="utf-8")
     print(target.resolve())
