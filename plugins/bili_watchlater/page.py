@@ -375,6 +375,8 @@ class WatchLaterPage(BrowserWindow):
     closed = Signal()
     preferences_changed = Signal(object)
     items_changed = Signal(object)
+    refreshing_changed = Signal(bool)
+    sort_changed = Signal()
     #: v1.0 需求：：选片模式的取消出口。v1.0 删掉了横幅上的「退出选片」
     #: 按钮（需求：），页面侧不再主动 emit；信号本身必须保留——plugin.py
     #: 仍连接它，删掉会让插件在挂接页面时 AttributeError。
@@ -473,6 +475,7 @@ class WatchLaterPage(BrowserWindow):
         self._grow_settle_timer.timeout.connect(self._grow_page)
 
         self._build_ui()
+        self.list_controller.clearing.connect(self._cancel_placement)
         self.browse_state = BrowseState(self)
         self.card_preview = CardPreview(self)
         self.removal_undo = RemovalUndo(self)
@@ -511,6 +514,12 @@ class WatchLaterPage(BrowserWindow):
         theme.signals().changed.connect(self._sync_browser_palette)
         self._sync_browser_palette()
 
+        self.browser_toolbar = QWidget(self.column.body)
+        toolbar = QVBoxLayout(self.browser_toolbar)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(body.spacing())
+        body.addWidget(self.browser_toolbar)
+        self.window_header.fold.toggled.connect(self._fold_toolbar)
         header = QHBoxLayout()
         self.header_layout = header  # v1.0 需求 12：便于对齐回归断言
         # v1.0 需求 12：头部按钮与网格卡片内容共用同一套左右边距/间距。
@@ -567,7 +576,7 @@ class WatchLaterPage(BrowserWindow):
 
         self.view_switch = ViewModeSwitch(self, self._view_mode)
         self.view_switch.mode_changed.connect(self._on_view_mode_changed)
-        body.addLayout(header)
+        toolbar.addLayout(header)
 
         # v1.0 选片模式提示：右键「选择稍后再看视频…」进入时显示目标格。
         # v1.0 需求：：删除顶部整条蓝 bar —— 改为内联进 header 的一行普通
@@ -648,6 +657,7 @@ class WatchLaterPage(BrowserWindow):
         self.sort_combo.currentIndexChanged.connect(
             self._browse_filter_changed
         )
+        self.sort_combo.currentIndexChanged.connect(lambda _index: self.sort_changed.emit())
         filters.addWidget(self.sort_combo, 0)
 
         # v1.0 需求 10：排序「最近添加」(sort_combo) 旁的垃圾桶 →
@@ -680,7 +690,7 @@ class WatchLaterPage(BrowserWindow):
         self.settings_button.setAccessibleName('稍后再看设置')
         self.settings_button.clicked.connect(self._open_settings)
         filters.addWidget(self.settings_button)
-        body.addLayout(filters)
+        toolbar.addLayout(filters)
         self.placement = PlacementSelector(self.browse_tools)
         self.placement.changed.connect(self._sync_placement_actions)
         self.placement.hide()  # Retain destination state for the context-menu entry.
@@ -731,13 +741,11 @@ class WatchLaterPage(BrowserWindow):
         self.grid_scroll.setFrameShape(QScrollArea.NoFrame)
         self.grid_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.grid_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.grid_scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget > QWidget { background: transparent; }"
-        )
+        self.grid_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         self.grid_scroll.viewport().setAutoFillBackground(False)
         self.grid_widget = QWidget(self.grid_scroll)
-        self.grid_widget.setAutoFillBackground(False)
+        # 不透明背景让 Qt 滚动时复用已有像素。向下追加行时只需补画新增区域。
+        self.grid_widget.setAttribute(Qt.WA_StaticContents)
         self.grid_layout = QGridLayout(self.grid_widget)
         # v1.0 需求 12：右 margin 归零，最右列卡片内容右边缘正好等于
         # header/filters 的右边缘（两边都只内缩 PAGE_CONTENT_MARGIN）。
@@ -750,7 +758,8 @@ class WatchLaterPage(BrowserWindow):
             self.grid_layout.setColumnStretch(col, 1 if col < self._grid_columns else 0)
         self.grid_scroll.setWidget(self.grid_widget)
         self._wheel_scrollers = tuple(WheelScrollAccumulator(
-            scroll, on_wheel=self._wheel_cancel_autoscroll, wheel_speed=self._host_wheel_speed)
+            scroll, on_wheel=self._wheel_cancel_autoscroll, wheel_speed=self._host_wheel_speed,
+            loading_more=self._grow_settle_timer.isActive)
                                       for scroll in (self.list_scroll, self.grid_scroll))
 
         self.loading_view = SkeletonLoadingView(self)
@@ -828,6 +837,27 @@ class WatchLaterPage(BrowserWindow):
 
         self._update_header(0, 0)
 
+    def _fold_toolbar(self, folded):
+        # Move the same controls so filter state, busy animation and shortcuts stay in sync.
+        if folded:
+            compact = self.window_header.compact_tools
+            compact.insertWidget(0, self.filter_tabs)
+            compact.addWidget(self.fab_refresh)
+            compact.addWidget(self.settings_button)
+        else:
+            self.filters_layout.insertWidget(0, self.filter_tabs)
+            self.header_layout.addWidget(self.fab_refresh)
+            self.filters_layout.insertWidget(self.filters_layout.indexOf(self.fab_top), self.settings_button)
+        self.browser_toolbar.setVisible(not folded)
+        self.layout_hint.setVisible(not folded)
+        self.browse_tools.setVisible(not folded or bool(self._pick_label))
+
+    def _sync_grid_background(self):
+        palette = self.grid_widget.palette()
+        palette.setColor(QPalette.Window, theme.qcolor(background_color()))
+        self.grid_widget.setPalette(palette)
+        self.grid_widget.setAutoFillBackground(True)
+
     def _sync_browser_palette(self):
         self.setProperty('appearanceLight', theme.is_light())
         palette = self.palette()
@@ -847,6 +877,8 @@ class WatchLaterPage(BrowserWindow):
             QFrame#WatchLaterSettingsDivider {{background: {theme.BORDER}; border: none;}}
             QLabel#WatchLaterSettingTitle {{font-weight: 500;}}
         """)
+        if hasattr(self, 'grid_widget'):
+            self._sync_grid_background()
         self.update()
 
     def _show_inline_panel(self, panel, title):
@@ -857,6 +889,7 @@ class WatchLaterPage(BrowserWindow):
         self._refresh_shortcut.setEnabled(False)
         self._multi_cancel_shortcut.setEnabled(True)
         self._cover_scroll_timer.stop()
+        self.renderer._warm_timer.stop()
         self._grow_settle_timer.stop()
         self._grow_pending = False
         self._pause_covers()
@@ -880,11 +913,12 @@ class WatchLaterPage(BrowserWindow):
             (self.settings_button if isinstance(panel, WatchLaterSettings) else self.search).setFocus(Qt.OtherFocusReason)
 
     def _back_to_browser(self):
+        self._cancel_placement()
         if self._inline_panel is not None:
             self._inline_panel.reject()
 
     def _escape_navigation(self):
-        if self._inline_panel is not None:
+        if self._inline_panel is not None or self._placement_picker is not None:
             self._back_to_browser()
         else:
             self._cancel_multiselect()
@@ -907,8 +941,6 @@ class WatchLaterPage(BrowserWindow):
             self._sync_card_action(card)
 
     def _select_item(self, item):
-        self._selected_key = item.key
-        self._sync_placement_actions()
         self._open_placement_picker(item)
 
     def _open_settings(self):
@@ -935,6 +967,12 @@ class WatchLaterPage(BrowserWindow):
         if trace is not None:
             trace.mark('attach')
             trace.watch(dialog)
+
+    def set_hold_speed(self, speed):
+        # A tile menu can change the preference while the settings panel is open.
+        self.preferences = dict(self.preferences, hold_speed=speed)
+        if self._settings_dialog is not None:
+            self._settings_dialog.reopen(self.preferences)
 
     def _apply_preferences(self, values):
         previous = self.preferences
@@ -966,23 +1004,47 @@ class WatchLaterPage(BrowserWindow):
 
     def _open_placement_picker(self, item):
         self.card_preview.stop()
-        if not callable(self._layout_provider):
-            return
-        if self._placement_picker is not None:
+        if self._placement_picker is not None and self._placement_picker.item.key == item.key:
             return
         self._back_to_browser()
+        self._selected_key = item.key
+        self._sync_placement_actions()
+        if not callable(self._layout_provider):
+            return
+        card = self.sender()
+        if not isinstance(card, (GridCard, RowCard)):
+            views = self._cards_by_key if self._view_mode == 'grid' else self._rows_by_key
+            card = views.get(item.key)
+            if card is not None and card.cover.visibleRegion().isEmpty():
+                card = None
         snapshot = self._layout_provider()
-        picker = PlacementPicker(item, snapshot, self.placement.target(), self)
+        picker = PlacementPicker(item, snapshot, self.placement.target(),
+                                 card.cover if card is not None else self.stack, on_cover=card is not None)
         self._placement_picker = picker
         picker.cell_chosen.connect(lambda index: self._commit_placement(item, picker, index))
-        picker.finished.connect(lambda _result: setattr(self, '_placement_picker', None))
-        self._show_inline_panel(picker, '选择置入位置')
+        picker.finished.connect(lambda _result: self._finish_placement(picker))
+        picker.show()
+        picker.raise_()
+        self._refresh_multi_button()
+
+    def _cancel_placement(self):
+        if self._placement_picker is not None:
+            self._placement_picker.reject()
+
+    def _finish_placement(self, picker):
+        self._placement_picker = None
+        self._selected_key = None
+        self._sync_placement_actions()
+        picker.deleteLater()
+        self._refresh_multi_button()
+        self._schedule_visible_covers()
 
     def _commit_placement(self, item, picker, index):
+        if self._placement_picker is not picker:
+            return
         snapshot = self._layout_provider()
         if snapshot.signature() != picker.map.snapshot.signature():
-            picker.map.set_snapshot(snapshot)
-            picker.hint.setText('布局或格子内容已变化，请重新选择位置')
+            picker.refresh_layout(snapshot, changed=True)
             return
         cell = next((cell for cell in snapshot.cells if cell.index == index), None)
         if cell is None or cell.target is None:
@@ -1076,6 +1138,8 @@ class WatchLaterPage(BrowserWindow):
         self._update_fabs()
 
     def _scroll_to_top(self) -> None:
+        for scroller in self._wheel_scrollers:
+            scroller.cancel()
         self._active_scroll().verticalScrollBar().setValue(0)
 
     def changeEvent(self, event) -> None:  # type: ignore[override]
@@ -1148,6 +1212,7 @@ class WatchLaterPage(BrowserWindow):
 
     def _clear_filters(self) -> None:
         self._search_timer.stop()
+        reset_sort = self.sort_combo.currentIndex() != 0
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
@@ -1157,6 +1222,8 @@ class WatchLaterPage(BrowserWindow):
             combo.blockSignals(False)
         self.filter_tabs.setValue(self.filter_combo.currentData())
         self._render(reset_scroll=True)
+        if reset_sort:
+            self.sort_changed.emit()
 
     def _flash_status(self, text: str) -> None:
         self.status_label.set_full_text(text)
@@ -1194,6 +1261,7 @@ class WatchLaterPage(BrowserWindow):
         self.refresh_button.setEnabled(ready)
         self.fab_refresh.set_busy(active)
         self.fab_refresh.setEnabled(ready)
+        self.refreshing_changed.emit(active)
         self._refresh_shortcut.setEnabled(ready)
         self._update_fabs()
 
@@ -1411,6 +1479,7 @@ class WatchLaterPage(BrowserWindow):
     def set_pick_target(self, label) -> None:
         """选片模式横幅；label=None 退出选片模式（与侧栏浏览同一窗口）。"""
         self._pick_label = str(label) if label else None
+        self.browse_tools.setVisible(not self.window_header.fold.isChecked() or bool(self._pick_label))
         if self._pick_label:
             short = self._pick_label
             if len(short) > 14:
@@ -1457,7 +1526,8 @@ class WatchLaterPage(BrowserWindow):
     # -------------------------------------------------- v1.0 多选快速删除 UI
     def _refresh_multi_button(self) -> None:
         confirming = multiselect_is_confirming(self._multiselect_state)
-        self._multi_cancel_shortcut.setEnabled(confirming or self._inline_panel is not None)
+        self._multi_cancel_shortcut.setEnabled(
+            confirming or self._inline_panel is not None or self._placement_picker is not None)
         self.multi_cancel_button.setVisible(confirming)
         self.multi_confirm_button.setVisible(confirming)
         count = len(self._multi_selected_keys)
@@ -1475,6 +1545,7 @@ class WatchLaterPage(BrowserWindow):
             self._enter_multiselect()
 
     def _enter_multiselect(self) -> None:
+        self._cancel_placement()
         self._multi_selected_keys = set()
         self._apply_multiselect_to_views()
         self._refresh_multi_button()
@@ -1643,7 +1714,11 @@ class WatchLaterPage(BrowserWindow):
     # ------------------------------------------------------------------ wall
     def _publish_to_wall(self) -> None:
         """Push the current list and session state to the tile controller."""
-        self.items_changed.emit(self.items_snapshot())
+        items = self.items_snapshot()
+        picker = self._placement_picker
+        if picker is not None and not any(item.key == picker.item.key for item in items):
+            self._cancel_placement()
+        self.items_changed.emit(items)
         wall = self.wall
         if wall is None or self.list_controller.closing:
             return
@@ -1710,6 +1785,7 @@ class WatchLaterPage(BrowserWindow):
         if changed:
             return
         self._visible = True
+        self._sync_grid_background()
         self.browse_state.prepare()
         self.placement.refresh()
         self._update_fabs()
@@ -2020,8 +2096,8 @@ class WatchLaterPage(BrowserWindow):
         self._entrance_anim.stop()
         if self._danmaku is not None:
             for signal, slot in (
-                (self._danmaku.count_ready, self._danmaku_ready),
-                (self._danmaku.view_ready, self._view_count_ready),
+                (self._danmaku.count_ready, self.renderer.danmaku_ready),
+                (self._danmaku.view_ready, self.renderer.view_count_ready),
             ):
                 try:
                     signal.disconnect(slot)
