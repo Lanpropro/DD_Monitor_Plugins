@@ -103,7 +103,7 @@ class PreviewFrames:
                 continue
             generation, pts, frame = work
             work_started = time.perf_counter()
-            state = hud_state(frame)
+            state = hud_state(frame, self.kills)
             self.timings.record('kill_feed', time.perf_counter() - work_started)
             image = image_from_frame(frame, self.timings, width=240)
             data = QByteArray()

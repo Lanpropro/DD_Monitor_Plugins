@@ -1,5 +1,6 @@
 """Offline CS2 broadcast signal checks. No platform connection or real media."""
 import argparse
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -50,6 +51,13 @@ def main():
             patch(v, 1662, 704, 12, 14, 160)
             assert hud_state(frame).badges == ((7, 2),)
             patch(v, 1662, 704, 12, 14, 128)
+            tracker = KillFeed()
+            tracker.scores.fallen[1] = 0
+            y[623:642, 181:197] = y[722:741, 1660:1676]
+            assert not hud_state(frame, tracker).badges
+            patch(u, 170, 626, 12, 12, 180)
+            assert hud_state(frame, tracker).badges == ((1, 2),)
+            assert not hud_state(frame).badges
         # The red announcement covers both score panels but stops at its border.
         patch(v, 822, 46, 276, 68, 240)
         assert hud_state(frame) == HudState(1022, 1)
@@ -264,6 +272,68 @@ def main():
     marks.markers.clear()
     marks._credit(update, b)
     assert not marks.markers
+
+    # Nameplates carry the broadcast's lettering, including mixed-case IDs.
+    # Keep a compact immutable alpha mask, never a reference to the video.
+    from plugins.match_sync.player_names import read_players
+    for scale in (1., 2 / 3):
+        y = np.full((round(1080 * scale), round(1920 * scale)), 45, dtype=np.uint8)
+        for x in (52, 1832):
+            for offset in (0, 11, 22, 33):
+                left = round((x + offset) * scale)
+                y[round(571 * scale):round(587 * scale), left:left + round(5 * scale)] = 224
+        tags = read_players(y, scale, 33, {})
+        assert [tag[0] for tag in tags] == [1, 6]
+        assert read_players(y, scale, 33, {1: tags[0]}) == tags[1:]
+        y[:] = 160
+        assert not read_players(y, scale, 33, {})
+        for slot, width, height, mask in tags:
+            assert len(mask) == width * height and min(mask) == 0 and max(mask) == 255
+
+    # The right-side solo player comes first. Preserve each starting lineup
+    # through a camera cut, a late result and a subsequent round reset.
+    tags = tuple((slot, 2, 2, bytes([slot]) * 4) for slot in (1, 2, 6, 7))
+    feed = KillFeed()
+    for i, state in enumerate([HudState(99, blue_side=1, players=tags)] * 2
+                              + [HudState(35, 1)] * 2 + [HudState(34, 2)] * 2
+                              + [HudState(None, 2), HudState(None, 3)]
+                              + [HudState(winner=1, badges=((2, 1),))] * 2):
+        feed.observe(i * .125, state)
+    attempts = clutches(feed)
+    assert [(m.opponents, [tag[0] for tag in m.players], m.outcome) for m in attempts] == [
+        (2, [6, 1, 2], ''), (1, [6, 2], ''), (2, [6, 1, 2], 'lost'), (1, [6, 2], 'lost')]
+    feed.observe(1.25, HudState(1023))
+    assert not feed.players and not feed.scores.fallen and not feed.scores.duel
+
+    # Distinguish the last duel kill from the winner banner. Only a new
+    # counter for a known participant can claim it. Names stay out of MCP.
+    feed = KillFeed()
+    marks = HighlightDetector()
+    for i, state in enumerate([HudState(99, blue_side=1, badges=((2, 1),), players=tags)] * 2
+                              + [HudState(34, 2)] * 2 + [HudState(None, 2)] * 23
+                              + [HudState(None, 3)] + [HudState(winner=1, badges=((2, 2),))] * 2):
+        feed.observe(i * .125, state)
+        while feed.events:
+            event = feed.events.popleft()
+            if event.kind == 'kill':
+                marks._kill(event.pts, event, feed)
+            elif event.kind == 'credit':
+                marks._credit(event, feed)
+            else:
+                marks._clutch(event, feed, event.pts, 0)
+    assert marks.last_kill.credits == ((2, 1, 2),) and marks.last_kill.players == (tags[1],)
+    assert next(m for m in marks.markers if m.kind == 'clutch').players == (tags[1], tags[2])
+    assert 'players' not in json.dumps(marks.snapshot())
+
+    # A late grey-card counter may claim an earlier trade but cannot claim
+    # another teammate's later kill. One transient plate is never enough.
+    late = KillFeed()
+    for i, state in enumerate([HudState(1023, players=tags), HudState(1023)]
+                              + [HudState(991, 1)] * 2 + [HudState(989, 2)] * 7
+                              + [HudState(989, 2, badges=((2, 1),))] * 2):
+        late.observe(i * .125, state)
+    assert not late.players
+    assert [(m.start, m.slot) for m in late.events if m.kind == 'credit'] == [(.25, 2)]
 
     history = SimpleNamespace(origin=100)
     frames = PreviewFrames()

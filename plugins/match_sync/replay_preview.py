@@ -141,12 +141,101 @@ class PreviewSizePicker(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
+def _player_rows(marker):
+    if marker.kind == 'clutch':
+        return len(marker.players)  # One header and one row per opponent.
+    missing = marker.kills - sum(n for _, n, _ in marker.credits)
+    return (len(marker.credits) + 1) // 2 + int(missing > 0)
+
+
+def _paint_name(painter, area, player):
+    slot, width, height, alpha = player
+    if not alpha:
+        painter.setPen(QColor('#aeb6c4'))
+        painter.drawText(area, Qt.AlignCenter, f'左方{slot}号位' if slot <= 5 else f'右方{slot - 5}号位')
+        return
+    glyph = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+    glyph.fill(QColor('#f5f7fc'))
+    glyph.setAlphaChannel(QImage(alpha, width, height, width, QImage.Format_Alpha8))
+    scale = min(1., area.width() / width, (area.height() - 3) / height)
+    target = QRectF(0, 0, width * scale, height * scale)
+    target.moveCenter(area.center())
+    painter.drawImage(target, glyph)
+
+
+def _clutch_heading(marker, side):
+    if marker.opponents > 1 or marker.outcome in ('won', 'lost'):
+        label = ('独守方', '对手')[side]
+        result = ('won', 'lost')[side]
+    else:
+        # An unresolved duel keeps the original solo player first, even
+        # when that player was on the right side of the scoreboard.
+        left = marker.players[side][0] <= 5
+        label = '左方' if left else '右方'
+        result = 'left' if left else 'right'
+    if not marker.outcome:
+        return label, '#c7a7ff'
+    if marker.outcome == result:
+        return label + ' · 获胜', '#60e694'
+    return label + ' · 失败', '#ff9689'
+
+
+def _paint_players(painter, area, marker):
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.fillRect(area, QColor('#1e232d'))
+    area.adjust(6, 3, -6, -5)
+    rows = _player_rows(marker)
+    line = area.height() / rows
+    font = painter.font()
+    font.setPixelSize(min(13, max(10, int(line - 2))))
+    font.setBold(True)
+    painter.setFont(font)
+    half = area.width() / 2
+    if marker.kind == 'clutch':
+        for side, players in enumerate((marker.players[:1], marker.players[1:])):
+            heading = QRectF(area.left() + side * half, area.top(), half, line)
+            label, color = _clutch_heading(marker, side)
+            painter.setPen(QColor(color))
+            painter.drawText(heading, Qt.AlignCenter, label)
+            for i, player in enumerate(players):
+                offset = (1 + i + (rows - 1 - len(players)) / 2) * line
+                _paint_name(painter, heading.translated(0, offset).adjusted(8, 0, -8, 0), player)
+        painter.setPen(QColor('#939cad'))
+        painter.drawText(area, Qt.AlignCenter, 'VS')
+        return
+
+    players = {item[0]: item for item in marker.players}
+    missing = marker.kills
+    credits = sorted(marker.credits, key=lambda item: -item[1])
+    for i, (slot, count, _) in enumerate(credits):
+        # Anchor each name and action together, even for a very short tag.
+        player = players.get(slot, (slot, 0, 0, b''))
+        width = min(player[1] or 68, half - 44) + 36
+        cell = QRectF(0, area.top() + (i // 2) * line, width, line)
+        if i % 2:
+            cell.moveLeft(area.center().x() + 9)
+        elif i + 1 < len(credits):
+            cell.moveRight(area.center().x() - 9)
+        else:
+            cell.moveLeft(area.center().x() - width / 2)
+        _paint_name(painter, cell.adjusted(0, 0, -36, 0), player)
+        painter.setPen(QColor('#ff8db6' if count > 1 else '#cbd3df'))
+        label = {1: '击杀', 2: '双杀', 3: '三杀', 4: '四杀', 5: '五杀'}.get(count, f'{count} 次')
+        painter.drawText(cell, Qt.AlignRight | Qt.AlignVCenter, label)
+        missing -= count
+    if missing:
+        painter.setPen(QColor('#aeb6c4'))
+        painter.drawText(area.adjusted(0, area.height() - line, 0, 0), Qt.AlignCenter, f'另有 {missing} 次未确认选手')
+
+
 class ReplayPreview(QWidget):
     def __init__(self, viewer):
         super().__init__(viewer.picture.video)
         self.viewer = viewer
         self.image = QImage()
         self.caption = ''
+        self.marker = None
+        self.player_height = 0
         self.request = None
         self.requested_at = 0.
         self.pending = False
@@ -166,7 +255,18 @@ class ReplayPreview(QWidget):
 
     def reposition(self):
         parent = self.parentWidget()
-        self.setGeometry(preview_geometry(parent.width(), parent.height(), self.viewer.replay_preview_ratio))
+        geometry = preview_geometry(parent.width(), parent.height(), self.viewer.replay_preview_ratio)
+        self.player_height = 0
+        if self.marker:
+            # Reserve a legible footer even at the minimum preview setting.
+            # Keep its bottom edge fixed and fit the video above it.
+            rows = _player_rows(self.marker)
+            self.player_height = min(24 * rows + 8, max(0, parent.height() - 88))
+            width = min(parent.width() - 40, max(268, geometry.width() - 24))
+            video = min(round(width * 9 / 16), parent.height() - self.player_height - 64)
+            geometry = QRect(8, 0, width + 24, max(1, video) + self.player_height + 48)
+            geometry.moveBottom(parent.height() - 9)
+        self.setGeometry(geometry)
 
     def set_retention(self, replay_seconds):
         # Session start sets the limits before any decoder submits frames.
@@ -187,7 +287,7 @@ class ReplayPreview(QWidget):
         if source is not None:
             source.preview_frames = self.frames
 
-    def show_target(self, stamp, caption):
+    def show_target(self, stamp, caption, *, marker=None):
         started = time.perf_counter()
         self.sync_source()
         key = self.viewer.alignment.reference or self.viewer.main.currentData()
@@ -221,6 +321,7 @@ class ReplayPreview(QWidget):
             self.requested_at = time.monotonic()
             self.pending = True
         self.caption = caption
+        self.marker = marker if marker and marker.players else None
         self.reposition()
         self.show()
         self.raise_()
@@ -272,6 +373,8 @@ class ReplayPreview(QWidget):
         self.metrics.dismiss()
         self.hide()
         self.timer.stop()
+        self.marker = None
+        self.player_height = 0
         self.request = None
         self.pending = False
         self.image = QImage()
@@ -298,12 +401,13 @@ class ReplayPreview(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        paint_preview(painter, self.rect(), self.image, self.caption)
+        paint_preview(painter, self.rect(), self.image, self.caption,
+                      marker=self.marker, player_height=self.player_height)
         if not self.image.isNull():
             self.metrics.paint()
 
 
-def paint_preview(painter, bounds, image, caption, placeholder='正在读取预览…'):
+def paint_preview(painter, bounds, image, caption, placeholder='正在读取预览…', *, marker=None, player_height=0):
     painter.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(bounds).adjusted(12, 8, -12, -12)
     painter.setPen(Qt.NoPen)
@@ -314,7 +418,7 @@ def paint_preview(painter, bounds, image, caption, placeholder='正在读取预�
     clip.addRoundedRect(rect, 9, 9)
     painter.setClipPath(clip)
     painter.fillRect(rect, QColor('#15181e'))
-    picture = rect.adjusted(0, 0, 0, -28)
+    picture = rect.adjusted(0, 0, 0, -28 - player_height)
     if not image.isNull():
         size = image.size().scaled(picture.size().toSize(), Qt.KeepAspectRatio)
         destination = QRectF(0, 0, size.width(), size.height())
@@ -325,4 +429,10 @@ def paint_preview(painter, bounds, image, caption, placeholder='正在读取预�
         painter.setPen(QColor('#c4c8d0'))
         painter.drawText(picture, Qt.AlignCenter, placeholder)
     painter.setPen(QColor('#f1f2f5'))
-    painter.drawText(QRectF(rect.left(), rect.bottom() - 28, rect.width(), 28), Qt.AlignCenter, caption)
+    if player_height and painter.fontMetrics().horizontalAdvance(caption) > rect.width() - 12:
+        font = painter.font()
+        font.setPixelSize(12)
+        painter.setFont(font)
+    painter.drawText(QRectF(rect.left(), picture.bottom(), rect.width(), 28), Qt.AlignCenter, caption)
+    if player_height:
+        _paint_players(painter, QRectF(rect.left(), rect.bottom() - player_height, rect.width(), player_height), marker)

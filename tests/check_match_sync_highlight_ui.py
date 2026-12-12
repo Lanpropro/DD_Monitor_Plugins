@@ -11,10 +11,10 @@ from unittest.mock import Mock, patch
 
 def check(app, output):
     from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtGui import QImage, QMouseEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QToolTip, QWidget
-    from plugins.match_sync import replay
+    from plugins.match_sync import replay, replay_preview
     from plugins.match_sync.highlights import Highlight
     from plugins.match_sync.chat_control import live_chat_events, replay_chat_events
     from collections import deque
@@ -45,11 +45,17 @@ def check(app, output):
     timeline = replay.ReplayTimeline()
     history = SimpleNamespace(origin=100, bounds_at=lambda stamp: (100, 200),
                               audio=SimpleNamespace(end=101 * replay.RATE, capacity=101 * replay.RATE))
+    history.frame_at = lambda stamp: (stamp, stamp - 100)
+    history.segment_at = lambda stamp: None
+    frame = QImage(240, 135, QImage.Format_RGB32)
+    frame.fill(Qt.black)
     histories = {'main': history}
     for stamp in range(100, 201):
         timeline.observe(stamp, stamp, {'main': 0})
     viewer = SimpleNamespace(picture=picture, replay=timeline, replay_histories=lambda: histories,
-                             rows=histories, running=True, return_live=Mock(), seek_replay=Mock(),
+                             rows={'main': SimpleNamespace(decoder=SimpleNamespace(history=history))},
+                             alignment=SimpleNamespace(reference='main'), running=True,
+                             return_live=Mock(), seek_replay=Mock(),
                              multi_recorder=None, replay_preview_ratio=.2)
     match = Highlight(150, 'match', 89, 3, 2, 4.2)
     reaction = Highlight(150, 'reaction', 71, 1, 1, 0)
@@ -74,6 +80,14 @@ def check(app, output):
         def move(pos, button=Qt.NoButton):
             app.sendEvent(slider, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(slider.mapToGlobal(pos)),
                                                Qt.NoButton, button, Qt.NoModifier))
+
+        # Keep only the geometry and alpha masks. Retaining the paint-event
+        # QPainter in call_args would outlive the native paint device.
+        paint_name = replay_preview._paint_name
+
+        def collect_names(painter, rect, player):
+            drawn.append((rect, player))
+            paint_name(painter, rect, player)
 
         for width in (1280, 260):
             picture.status_label.resize(width, 48)
@@ -189,6 +203,68 @@ def check(app, output):
             timeline.highlights.markers[:] = markers
             bar.refresh(force=True)
 
+            # Render the actual preview, including a tight, unaligned alpha
+            # mask, late player details, missing positions and drag cleanup.
+            picture.video.resize(width, 720 if width > 260 else 180)
+            viewer.replay_preview_ratio = .1
+            preview_card = bar.preview
+            mask = (2, 67, 19, bytes([255]) * (67 * 19))
+            feed = replace(multiple, credits=((1, 1, 2), (2, 2, 2)), players=(mask,))
+            timeline.highlights.markers[:] = [feed]
+            bar.refresh(force=True)
+            with patch.object(preview_card.frames, 'get', return_value=(150, frame)):
+                move(kill_pos)
+                assert preview_card.marker == feed and '多人击杀' in preview_card.caption
+                assert '本组另有 1 次未确认选手' in tooltip.call_args.args[1]
+                assert picture.video.rect().contains(preview_card.geometry())
+                drawn = []
+                with patch.object(replay_preview, '_paint_name', collect_names):
+                    image = preview_card.grab()
+                    assert [player for _, player in drawn] == [mask, (1, 0, 0, b'')]
+                    center = drawn[0][0].center() * image.devicePixelRatio()
+                    assert image.toImage().pixelColor(center.toPoint()).red() > 220
+                line = replace(clutch, opponents=1, players=((6, 0, 0, b''), mask))
+                timeline.highlights.markers[:] = [line]
+                bar.refresh(force=True)
+                move(clutch_pos)
+                assert replay_preview._clutch_heading(line, 0)[0] == '右方'
+                assert replay_preview._clutch_heading(line, 1)[0] == '左方'
+                initial = preview_card.geometry()
+                assert picture.video.rect().contains(initial)
+                settled = replace(line, outcome='lost')
+                timeline.highlights.markers[:] = [settled]
+                bar.refresh(force=True)
+                assert preview_card.geometry() == initial and preview_card.marker == settled
+                assert '1v1 · 失败' in preview_card.caption
+                assert replay_preview._clutch_heading(settled, 0)[0] == '独守方 · 失败'
+                assert replay_preview._clutch_heading(settled, 1)[0] == '对手 · 获胜'
+                direct = replace(line, outcome='right', players=line.players[::-1])
+                timeline.highlights.markers[:] = [direct]
+                bar.refresh(force=True)
+                assert preview_card.geometry() == initial and '1v1 · 右方获胜' in preview_card.caption
+                assert replay_preview._clutch_heading(direct, 1)[0] == '右方 · 获胜'
+                preview_card.grab()
+                # Highest roster count at the narrowest preview setting.
+                crowded = replace(line, opponents=5, outcome='won',
+                                  players=tuple((i, *mask[1:]) for i in (6, 1, 2, 3, 4, 5)))
+                timeline.highlights.markers[:] = [crowded]
+                bar.refresh(force=True)
+                assert '1v5 · 获胜' in preview_card.caption
+                assert picture.video.rect().contains(preview_card.geometry())
+                drawn = []
+                with patch.object(replay_preview, '_paint_name', collect_names):
+                    preview_card.grab()
+                    assert len(drawn) == 6
+                    for rect, _ in drawn:
+                        assert preview_card.rect().contains(rect.toAlignedRect()) and rect.height() >= 13
+                preview_card.show_target(150, '00:50 / 01:40')
+                assert preview_card.marker is None and not preview_card.player_height
+                assert preview_card.geometry() == replay_preview.preview_geometry(width, picture.video.height(), .1)
+                move(QPoint(4, 3))
+                assert preview_card.isHidden()
+            timeline.highlights.markers[:] = markers
+            bar.refresh(force=True)
+
         with patch.object(bar.preview, 'show_target') as preview, patch.object(bar.preview, 'dismiss') as dismiss:
             move(bottom)
             assert preview.call_args.args[0] == 150 and '主播反应' in tooltip.call_args.args[1]
@@ -248,7 +324,7 @@ def check(app, output):
         picture.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
     return dict(passed=True, narrow=True, simultaneous=True, kills=True, clutch=True, hover=True, preroll=8,
-                clutch_results=True, duels=True, multikills=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
+                clutch_results=True, duels=True, multikills=True, player_preview=True, recording_protected=True, expired_rejected=True, drag_preserved=True)
 
 
 def main():
