@@ -1,12 +1,12 @@
 """The compact controls for playback on the recording home page."""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from ddm import theme
 from ddm.dock_feedback import icon_color
 from ddm.sidebar_navigation import NavigationButton
-from ddm.ui import ActionButton, ElidedLabel, SettingsSlider, SettingsValueLabel, TitleLabel
+from ddm.ui import ActionButton, ElidedLabel, SettingsSlider, SettingsValueLabel
 
 from .home_appearance import OverviewCard
 from .home_overlay import HomeOverlay
@@ -199,12 +199,6 @@ class ReviewToolButton(NavigationButton):
         if self.kind == 'location_pin':
             draw_location_pin(painter, 0, -2, icon_color(self))
             return
-        if self.kind == 'more' and self.property('homeTransport'):
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor('#f4f6fa'))
-            for x in (-5, 0, 5):
-                painter.drawEllipse(QPointF(x, 0), 1.2, 1.2)
-            return
         if self.kind not in ('play', 'pause', 'skip_back', 'skip_forward', 'in_point', 'out_point',
                              'chat', 'speaker', 'speaker_muted', 'clear_all', 'zoom_in', 'zoom_out', 'zoom_fit',
                              'move_up', 'move_down', 'range_saved', 'save_range', 'cut'):
@@ -303,7 +297,7 @@ class HomeReview(OverviewCard):
                 border:none; padding:0 4px; border-radius:6px;}
             #replayHomePlayer #replayHomeOpen:hover {background:#28313e;}
         """)
-        self.view, self.preview = view, preview
+        self.preview = preview
         self.overlay = HomeOverlay(preview)
         self.entry = None
         self.ready = False
@@ -312,18 +306,6 @@ class HomeReview(OverviewCard):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
-        self.tools = QWidget()
-        header = QHBoxLayout(self.tools)
-        header.setContentsMargins(12, 2, 8, 2)
-        header.setSpacing(2)
-        header.addWidget(TitleLabel('快捷回看'))
-        header.addSpacing(8)
-        self.title = ElidedLabel()
-        self.title.setObjectName('SettingsHint')
-        header.addWidget(self.title, 1)
-        self.hide_button = self.add_button(header, '隐藏快捷回看', 'close', lambda: view.set_home_watch_visible(False))
-        box.addWidget(self.tools)
-        self.tools.hide()
         self.surface = QStackedWidget()
         self.surface.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.surface.setMinimumHeight(96)
@@ -395,9 +377,7 @@ class HomeReview(OverviewCard):
         self.full.setObjectName('replayHomeOpen')
         self.full.clicked.connect(view.open_full_from_home)
         audio.addWidget(self.full)
-        self.more = self.add_button(audio, '回看详情与隐藏选项', 'more', self.toggle_tools)
-        self.more.setCheckable(True)
-        for control in (self.back, self.play, self.forward, self.mute, self.more):
+        for control in (self.back, self.play, self.forward, self.mute):
             control.setProperty('homeTransport', True)
         self.set_audio(True, view.home_volume())
         strip.addLayout(controls)
@@ -415,14 +395,6 @@ class HomeReview(OverviewCard):
     def set_candidate(self, entry, position=0):
         self.entry, self.position, self.ready = entry, position, False
         self.draft = [None, None]
-        if entry:
-            room = entry.get('room') or {}
-            title = room.get('title') or entry['title']
-            self.title.setText(title)
-            self.title.setToolTip(title)
-        else:
-            self.title.clear()
-            self.title.setToolTip('')
         self.timeline.markers = []
         self.timeline.selected_range = -1
         self.timeline.endpoints = (None, None)
@@ -430,10 +402,6 @@ class HomeReview(OverviewCard):
         self.timeline.set_duration((entry.get('duration') or 0) if entry else 0, reset=True)
         self.set_active(False)
         self.update_position(position, paused=True)
-
-    def toggle_tools(self, visible):
-        self.more.setChecked(visible)
-        self.tools.setVisible(visible)
 
     def set_active(self, ready):
         self.ready = ready
@@ -453,8 +421,7 @@ class HomeReview(OverviewCard):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Leave equal space beside playback. On small players use a second row
-        # rather than dropping the editing shortcuts into the overflow menu.
+        # Keep playback centered and wrap editing controls on narrow players.
         leading_width = self.stamp.sizeHint().width() + self.edits.sizeHint().width() + self.leading.spacing()
         inline = self.width() >= 2 * leading_width + 124  # three playback buttons, gaps and side margins
         if inline != (self.leading.indexOf(self.edits) >= 0):

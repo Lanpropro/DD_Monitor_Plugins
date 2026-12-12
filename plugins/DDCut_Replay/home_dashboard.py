@@ -277,7 +277,7 @@ class RecordingHome(QScrollArea):
                 background: transparent; border: none; border-top: 1px solid {theme.BORDER};
                 border-radius: 0; padding: 0;
             }}
-            QPushButton#replayHomeDisk:hover {{background: {theme.CONTENT_HOVER};}}
+            QPushButton#replayHomeDisk:hover, QPushButton#replayHomeDisk:focus {{border-top-color: {theme.ACCENT};}}
             #replayDashboard QPushButton[homeLink="true"] {{
                 background: transparent; color: {theme.TEXT2}; padding: 0 4px; border: none;
             }}

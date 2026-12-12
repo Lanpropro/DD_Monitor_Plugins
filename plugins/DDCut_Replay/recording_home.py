@@ -88,7 +88,6 @@ class RecordingRow(QFrame):
         status.addWidget(self.status, 0, Qt.AlignRight)
         status.addWidget(self.elapsed, 0, Qt.AlignRight)
         row.addLayout(status)
-        self.setMaximumWidth(336)
         self.setFixedHeight(48)
         self.tick()
 
@@ -138,6 +137,7 @@ class RecordingPanel(QWidget):
         strip = QHBoxLayout(content)
         strip.setContentsMargins(0, 0, 0, 0)
         strip.setSpacing(0)
+        strip.addStretch()
         strip.addLayout(self.cards, 1)
         strip.addStretch()
         self.scroll.setWidget(content)
@@ -191,6 +191,8 @@ class RecordingPanel(QWidget):
         for column in range(max(self.cards.columnCount(), used)):
             self.cards.setColumnStretch(column, int(column < used))
         for index, row in enumerate(self.rows):
+            # Let two cards fill the strip right up to the three-column breakpoint.
+            row.setMaximumWidth(388 if used > 1 else 336)
             self.cards.addWidget(row, index // self.columns, index % self.columns)
             row.show()
 

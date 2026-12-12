@@ -27,7 +27,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QMouseEvent, QPalette, QWheelEvent
+from PySide6.QtGui import QColor, QEnterEvent, QFont, QFontDatabase, QImage, QKeySequence, QMouseEvent, QPalette, QWheelEvent
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QPushButton
 from PySide6.QtTest import QTest
 from ddm.plugins import PluginContext, PluginManager
@@ -90,7 +90,8 @@ class RecordingOverviewStatusTests(unittest.TestCase):
 
     def test_recent_list_preserves_author_next_to_reserved_hover_controls(self):
         widgets = sys.modules['ddcut_test_plugin.library_widgets']
-        entry = dict(title='素材' * 60, path='test.mp4', room=dict(uname='小夏'))
+        entry = dict(title='素材' * 60, path='test.mp4', room=dict(uname='小夏'),
+                     created_at=datetime(2026, 11, 29, 19, 52).timestamp())
         card = widgets.MediaCard(entry, None)
         self.addCleanup(card.close)
         card.setAttribute(Qt.WA_DontShowOnScreen)
@@ -102,7 +103,43 @@ class RecordingOverviewStatusTests(unittest.TestCase):
         self.assertEqual(author.text(), '小夏')
         self.assertGreaterEqual(author.width(), author.sizeHint().width())
         self.assertLess(author.geometry().right(), card.file_info.x())
-        self.assertGreaterEqual(card.file_info.width(), 164)
+        self.assertEqual(card.file_info.text(), '11-29 19:52')
+        self.assertLess(card.file_info.geometry().right(), card.width() - card.list_controls_width)
+        card.set_list_mode(False)
+        card.resize(223, widgets.RecentMediaGrid().card_height(223))
+        APP.processEvents()
+        self.assertTrue(card.file_info.isVisible())
+        self.assertEqual(card.file_info.text(), '11-29 19:52')
+        self.assertLess(card.title.geometry().bottom(), card.file_info.y())
+        self.assertLess(author.geometry().right(), card.file_info.x())
+
+    def test_partial_recent_card_keeps_scroll_position_until_keyboard_navigation(self):
+        widgets = sys.modules['ddcut_test_plugin.library_widgets']
+        grid = widgets.RecentMediaGrid(max_columns=2)
+        self.addCleanup(grid.close)
+        grid.setAttribute(Qt.WA_DontShowOnScreen)
+        grid.setMouseTracking(True)
+        grid.resize(524, 285)
+        grid.addItems([str(i) for i in range(16)])
+        grid.show()
+        grid.reflow()
+        grid.doItemsLayout()
+        grid.setCurrentRow(0)
+        bar = grid.verticalScrollBar()
+        bar.setValue(58)
+        before = grid.visualItemRect(grid.item(2))
+        self.assertGreater(before.bottom(), grid.viewport().height())
+        point = before.topLeft() + QPoint(48, 32)
+        QTest.mouseMove(grid.viewport(), point)
+        self.assertEqual(bar.value(), 58)
+        QTest.mouseClick(grid.viewport(), Qt.LeftButton, pos=point)
+        QTest.mouseMove(grid.viewport(), point + QPoint(10, 0))
+        QTest.qWait(APP.doubleClickInterval() + 150)
+        self.assertEqual(grid.currentRow(), 2)
+        self.assertEqual(grid.visualItemRect(grid.item(2)), before)
+        QTest.keyClick(grid, Qt.Key_Down)
+        self.assertEqual(grid.currentRow(), 4)
+        self.assertTrue(grid.viewport().rect().contains(grid.visualItemRect(grid.item(4))))
 
     def test_recent_media_scrolls_by_lines_and_honors_pixel_deltas(self):
         widgets = sys.modules['ddcut_test_plugin.library_widgets']
@@ -643,6 +680,15 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertIs(view.library_review.currentWidget(), view.home)
                 self.assertFalse(view.filters.isVisible())
                 self.assertEqual([tile.value.text() for tile in view.home.tiles[:2]], ['6 项', '2 项'])
+                disk = view.home.disk_button
+                disk.setAttribute(Qt.WA_UnderMouse, False)
+                background = disk.grab().toImage().pixelColor(4, 4)
+                disk.setAttribute(Qt.WA_UnderMouse, True)
+                self.assertEqual(disk.grab().toImage().pixelColor(4, 4), background)
+                disk.setAttribute(Qt.WA_UnderMouse, False)
+                with patch.object(ui.QMessageBox, 'information') as info:
+                    QTest.mouseClick(disk, Qt.LeftButton)
+                    self.assertEqual(info.call_args.args[1], '录制磁盘')
                 self.assertTrue(view.home.title.isVisible())
                 self.assertLess(view.shortcuts.buttons[0].y(), view.shortcuts.buttons[2].y())
                 self.assertTrue(all(action.isVisible() and action.height() >= 50 for action in view.shortcuts.buttons))
@@ -693,6 +739,14 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertNotEqual(name.text(), name.toolTip())
                 self.assertLess(name.geometry().right(), row.status.x())
             cards = panel.rows.copy()
+            for width in (780, 820):
+                host.resize(host.width() + 3 * (width - panel.width()), 1152)
+                APP.processEvents()
+                self.assertAlmostEqual(panel.width(), width, delta=1)
+                columns = 2 if width == 780 else 3
+                self.assertEqual(panel.rows[columns - 1].geometry().right(), panel.scroll.viewport().rect().right())
+                self.assertEqual(panel.rows[0].x(), 0)
+                self.assertAlmostEqual(panel.rows[0].width(), panel.rows[1].width(), delta=1)
             host.resize(1750, 1152)
             APP.processEvents()
             self.assertEqual(panel.rows, cards)
@@ -718,7 +772,7 @@ class DDCutReplayTests(unittest.TestCase):
             panel.set_records(records[-1:])
             APP.processEvents()
             self.assertLessEqual(panel.rows[0].width(), 336)
-            self.assertEqual(panel.rows[0].x(), 0)
+            self.assertAlmostEqual(panel.rows[0].geometry().center().x(), panel.scroll.viewport().rect().center().x(), delta=1)
             panel.set_records(records)
             APP.processEvents()
             with patch.object(view, 'prepare_review') as review:
@@ -786,7 +840,8 @@ class DDCutReplayTests(unittest.TestCase):
             first, second = (grid.itemWidget(grid.item(i)) for i in (0, 1))
             self.assertGreaterEqual(second.x() - first.geometry().right(), 20)
             self.assertFalse(first.image.kind)
-            self.assertFalse(first.file_info.isVisible())
+            self.assertTrue(first.file_info.isVisible())
+            self.assertEqual(first.file_info.text(), first.stamp)
             self.assertIn('本地视频', first.accessibleName())
             with patch.object(hover.pool, 'submit') as submit:
                 submit.return_value.done.return_value = False
@@ -797,18 +852,33 @@ class DDCutReplayTests(unittest.TestCase):
                 submit.assert_not_called()
                 session = start(1)
                 self.assertEqual(hover.path, entries[1]['path'])
-                self.assertLess(hover.controls.geometry().bottom(), hover.y() + hover.slider.y())
+                self.assertTrue(hover.geometry().contains(hover.controls.geometry()))
+                for button in (hover.chat, hover.heat, hover.mute):
+                    self.assertLess(hover.slider.geometry().right(), button.x())
+                    self.assertEqual(button.geometry().center().y(), hover.slider.geometry().center().y())
                 self.assertFalse(hover.chat.isEnabled())
                 self.assertFalse(hover.heat.isEnabled())
+                self.assertFalse(hover.volume.isVisible())
+                p = hover.mute.rect().center()
+                APP.sendEvent(hover.mute, QEnterEvent(p, hover.mute.mapTo(host, p), hover.mute.mapToGlobal(p)))
+                self.assertTrue(hover.volume.isVisible())
+                self.assertEqual(hover.volume.orientation(), Qt.Vertical)
+                self.assertTrue(viewport.rect().contains(hover.volume_panel.geometry()))
+                self.assertEqual(hover.volume_label.text(), '50%')
                 QTest.mouseClick(hover.mute, Qt.LeftButton)
                 self.assertFalse(session.muted)
                 self.assertEqual(hover.mute.kind, 'speaker')
-                QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(7, 10))
+                height = hover.volume.height()
+                QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(13, height - 7))
                 self.assertTrue(session.muted)
                 self.assertEqual(session.volume, 0)
-                QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(22, 10))
+                self.assertEqual(hover.volume_label.text(), '0%')
+                QTest.mousePress(hover.volume, Qt.LeftButton, pos=QPoint(13, 7))
+                self.assertEqual(hover.volume_label.text(), '100%')
+                QTest.mouseRelease(hover.volume, Qt.LeftButton, pos=QPoint(13, round(height * .7)))
                 self.assertFalse(session.muted)
                 self.assertEqual(session.volume, hover.volume.value())
+                self.assertEqual(hover.volume_label.text(), f'{session.volume}%')
                 self.assertGreater(session.volume, 0)
                 self.assertLess(session.volume, 50)
                 self.assertEqual(home.watch.volume.value(), 50)
@@ -823,8 +893,9 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertEqual(home.watch.position, 1.25)
                 self.assertEqual(grid.currentRow(), 0)
                 QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(8, 10))
-                QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(slider.width() + 95, 10))
+                QTest.mouseRelease(slider, Qt.LeftButton, pos=QPoint(slider.width() + 145, 10))
                 self.assertTrue(session.stopped.is_set())
+                self.assertFalse(hover.volume_panel.isVisible())
                 second = start(2)
                 self.assertEqual(session.volume, second.volume)
                 self.assertTrue(second.muted)
@@ -847,8 +918,8 @@ class DDCutReplayTests(unittest.TestCase):
                 self.assertTrue(hover.controls.isVisible())
                 self.assertGreater(hover.controls.x(), hover.geometry().right())
                 date = first.file_info
-                self.assertGreaterEqual(hover.controls.x(), date.mapTo(viewport, QPoint()).x())
-                self.assertTrue(hover.controls.geometry().contains(date.mapTo(viewport, date.rect().center())))
+                self.assertGreater(hover.controls.x(), date.mapTo(viewport, date.rect().topRight()).x())
+                self.assertEqual(date.text(), first.stamp)
                 home.search.setText('过滤全部')
                 self.assertTrue(fourth.stopped.is_set())
                 self.assertFalse(hover.controls.isVisible())
@@ -993,17 +1064,18 @@ class DDCutReplayTests(unittest.TestCase):
             self.assertIsNone(home.watch.preview.core)
             self.assertEqual(home.watch.surface.currentWidget(), home.watch.placeholder)
             self.assertIn('进入预览', home.watch.full.text())
-            self.assertTrue(home.watch.tools.isHidden())
-            home.watch.more.click()
-            self.assertTrue(home.watch.tools.isVisible())
-            home.watch.more.click()
-            self.assertTrue(home.watch.tools.isHidden())
+            labels = {control.accessibleName() for control in home.watch.findChildren(QPushButton)}
+            self.assertNotIn('回看详情与隐藏选项', labels)
+            self.assertNotIn('隐藏快捷回看', labels)
+            with patch.object(view, 'load_entry') as load:
+                QTest.mouseClick(home.watch.full, Qt.LeftButton)
+                load.assert_called_once_with(home.watch.entry, start=home.watch.position, paused=True)
             for control in (home.watch.play, home.watch.mute, home.watch.marks,
                             home.watch.in_point, home.watch.out_point, home.watch.chat, home.watch.heat):
                 self.assertEqual(control.text(), '')
                 self.assertTrue(control.accessibleName())
             height_before = home.assets.height()
-            home.watch.hide_button.click()
+            view.set_home_watch_visible(False)
             APP.processEvents()
             self.assertFalse(home.watch.isVisible())
             self.assertTrue(home.show_watch.isVisible())

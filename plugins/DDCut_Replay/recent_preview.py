@@ -6,7 +6,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ddm import theme
 from ddm.ui import SettingsSlider, continuous_path
@@ -117,7 +117,11 @@ class HoverSlider(SettingsSlider):
 
     def mouseMoveEvent(self, event):
         if self.isSliderDown():
-            self.setSliderPosition(round(self.maximum() * (event.position().x() - 7) / max(1, self.width() - 14)))
+            if self.orientation() == Qt.Vertical:
+                fraction = (self.height() - 7 - event.position().y()) / max(1, self.height() - 14)
+            else:
+                fraction = (event.position().x() - 7) / max(1, self.width() - 14)
+            self.setSliderPosition(round(self.maximum() * fraction))
             event.accept()
         else:
             super().mouseMoveEvent(event)
@@ -132,6 +136,25 @@ class HoverSlider(SettingsSlider):
 
     def wheelEvent(self, event):
         event.ignore()
+
+
+class HoverProgress(HoverSlider):
+    def __init__(self, preview):
+        super().__init__(fixed_width=False)
+        self.preview = preview
+
+    def paintEvent(self, event):
+        density = self.preview.density
+        if density and self.preview.heat.isChecked():
+            painter = QPainter(self)
+            width = (self.width() - 14) / len(density)
+            for i, value in enumerate(density):
+                if value:
+                    height = 2 + 9 * value
+                    painter.fillRect(QRectF(7 + i * width, self.height()/2 - 2 - height, width - .5, height),
+                                     QColor(43, 194, 241, 190))
+            painter.end()
+        super().paintEvent(event)
 
 
 class RecentPreview(QWidget):
@@ -149,24 +172,29 @@ class RecentPreview(QWidget):
         self.delay.timeout.connect(self.start)
         self.refresh = QTimer(self, interval=33)
         self.refresh.timeout.connect(self.tick)
-        self.slider = HoverSlider(self, fixed_width=False)
-        self.slider.setRange(0, 1000)
-        self.slider.setFocusPolicy(Qt.NoFocus)
-        self.slider.setAccessibleName('悬停预览进度')
-        self.slider.sliderMoved.connect(self.seek)
-        self.slider.releasedAt.connect(self.release)
         # In list view the controls sit at the end of the row, outside its tiny cover.
         self.controls = QFrame(grid.viewport(), objectName='replayHoverControls')
         self.controls.hide()
         self.controls.setStyleSheet('''
-            #replayHoverControls {background:#11151c; border-radius:7px;}
+            #replayHoverControls {background:rgba(10,13,19,208); border-radius:7px;}
+            #replayHoverControls QLabel {color:white; font-size:12px; background:transparent;}
             #replayHoverControls QPushButton {padding:0; border:0; border-radius:5px; background:transparent;}
             #replayHoverControls QPushButton:hover {background:rgba(255,255,255,35);}
             #replayHoverControls QPushButton:checked {background:rgba(0,158,209,180);}
         ''')
         row = QHBoxLayout(self.controls)
-        row.setContentsMargins(3, 1, 6, 1)
+        row.setContentsMargins(7, 2, 3, 2)
         row.setSpacing(3)
+        self.elapsed = QLabel('00:00:00')
+        row.addWidget(self.elapsed)
+        self.slider = HoverProgress(self)
+        self.slider.setRange(0, 1000)
+        self.slider.setFocusPolicy(Qt.NoFocus)
+        self.slider.setAccessibleName('悬停预览进度')
+        self.slider.setFixedHeight(26)
+        self.slider.sliderMoved.connect(self.seek)
+        self.slider.releasedAt.connect(self.release)
+        row.addWidget(self.slider, 1)
         self.chat = ReviewToolButton('悬停预览弹幕', 'chat')
         self.heat = ReviewToolButton('悬停预览弹幕热度', 'monitor')
         self.mute = ReviewToolButton('开启预览声音', 'speaker_muted')
@@ -179,24 +207,51 @@ class RecentPreview(QWidget):
             button.setCheckable(True)
             button.toggled.connect(self.request_chat)
         self.mute.clicked.connect(self.toggle_sound)
-        self.volume = HoverSlider(fixed_width=False)
+        self.volume_panel = QFrame(grid.viewport(), objectName='replayHoverVolume')
+        self.volume_panel.hide()
+        self.volume_panel.setStyleSheet('''
+            #replayHoverVolume {background:rgba(10,13,19,235); border-radius:8px;}
+            #replayHoverVolume QLabel {color:white; font-size:12px; font-weight:600; background:transparent;}
+        ''')
+        column = QVBoxLayout(self.volume_panel)
+        column.setContentsMargins(5, 5, 5, 7)
+        column.setSpacing(4)
+        self.volume_label = QLabel()
+        self.volume_label.setAlignment(Qt.AlignCenter)
+        column.addWidget(self.volume_label)
+        self.volume = HoverSlider(orientation=Qt.Vertical)
         self.volume.setAccessibleName('悬停预览音量')
         self.volume.setRange(0, 100)
         self.volume.setValue(50)
         self.volume.setFocusPolicy(Qt.NoFocus)
         self.volume.valueChanged.connect(self.set_volume)
         self.volume.releasedAt.connect(self.release)
-        row.addWidget(self.volume)
-        self.controls.setFixedSize(164, 28)
+        self.volume.setFixedWidth(26)
+        column.addWidget(self.volume, 1, Qt.AlignHCenter)
+        self.hide_volume = QTimer(self, interval=140, singleShot=True)
+        self.hide_volume.timeout.connect(self.volume_panel.hide)
+        self.mute.installEventFilter(self)
+        self.volume_panel.installEventFilter(self)
         self.setMouseTracking(True)
         grid.setMouseTracking(True)
         grid.viewport().installEventFilter(self)
         grid.verticalScrollBar().valueChanged.connect(self.stop)
 
-    def eventFilter(self, viewport, event):
+    def eventFilter(self, watched, event):
         kind = event.type()
+        if watched is self.mute or watched is self.volume_panel:
+            if kind == QEvent.Enter:
+                self.hide_volume.stop()
+                if watched is self.mute and self.session:
+                    self.show_volume()
+            elif kind == QEvent.Leave and not self.volume.isSliderDown():
+                self.hide_volume.start()
+            return False
         if kind == QEvent.MouseMove and not event.buttons():
-            item = self.grid.itemAt(event.position().toPoint())
+            point = event.position().toPoint()
+            if self.volume_panel.isVisible() and self.volume_panel.geometry().contains(point):
+                return False
+            item = self.grid.itemAt(point)
             path = item.data(Qt.UserRole) if item else None
             if path != self.path:
                 self.stop()
@@ -218,7 +273,8 @@ class RecentPreview(QWidget):
         if not item or item.isHidden() or not viewport.isVisible():
             self.stop()
             return
-        cover = self.grid.itemWidget(item).image
+        card = self.grid.itemWidget(item)
+        cover = card.image
         rect = QRect(cover.mapTo(viewport, cover.rect().topLeft()), cover.size())
         # The overview itself also scrolls on short windows.
         visible = rect.intersected(viewport.visibleRegion().boundingRect())
@@ -227,12 +283,12 @@ class RecentPreview(QWidget):
             return
         self.setGeometry(rect)
         self.bottom = visible.bottom() - rect.top()
-        self.slider.setGeometry(5, self.bottom - 20, rect.width() - 10, 20)
         if self.grid.list_mode:
-            right = self.grid.visualItemRect(item).right()
-            self.controls.move(right - self.controls.width() - 8, visible.center().y() - 14)
+            self.controls.setGeometry(card.geometry().right() - card.list_controls_width - 5,
+                                      visible.center().y() - 15, card.list_controls_width, 30)
         else:
-            self.controls.move(rect.right() - self.controls.width() - 6, visible.bottom() - 49)
+            self.controls.setGeometry(visible.left() + 4, visible.bottom() - 33, visible.width() - 8, 30)
+        self.elapsed.setVisible(self.controls.width() >= 270)
         self.slider.setValue(0)
         self.entry = self.home.assets_by_path[self.path]
         self.session = HoverPlayback(self.volume.value())
@@ -255,6 +311,8 @@ class RecentPreview(QWidget):
         self.path = self.session = self.job = None
         self.slider.setSliderDown(False)
         self.volume.setSliderDown(False)
+        self.hide_volume.stop()
+        self.volume_panel.hide()
         self.controls.hide()
         self.hide()
 
@@ -283,9 +341,13 @@ class RecentPreview(QWidget):
                 self.scene, self.density = None, []
             self.chat_job = None
             self.enable_chat(self.scene is not None, bool(self.density))
+            self.slider.update()
         self.slider.setEnabled(session.duration > 0)
         if session.duration and not self.slider.isSliderDown():
             self.slider.setValue(round(self.slider.maximum() * session.position / session.duration))
+        stamp = (session.duration * self.slider.value() / self.slider.maximum()
+                 if self.slider.isSliderDown() else session.position)
+        self.elapsed.setText(timecode(stamp))
         self.update()
 
     def enable_chat(self, chat, heat):
@@ -300,7 +362,20 @@ class RecentPreview(QWidget):
             self.chat_job = self.home.view.hub.pool.submit(
                 read_preview_chat, self.entry, (self.width(), self.height()),
                 self.session.duration or self.entry.get('duration') or 0)
+        self.slider.update()
         self.update()
+
+    def show_volume(self):
+        viewport = self.grid.viewport()
+        bounds = viewport.visibleRegion().boundingRect()
+        center = self.mute.mapTo(viewport, self.mute.rect().center())
+        top, bottom = self.controls.y(), self.controls.geometry().bottom() + 1
+        above, below = top - bounds.top(), bounds.bottom() + 1 - bottom
+        height = min(120, max(above, below))
+        x = max(bounds.left(), min(center.x() - 24, bounds.right() - 47))
+        self.volume_panel.setGeometry(x, top - height if above >= height else bottom, 48, height)
+        self.volume_panel.show()
+        self.volume_panel.raise_()
 
     def toggle_sound(self):
         if self.volume.value() == 0:
@@ -315,11 +390,11 @@ class RecentPreview(QWidget):
         self.update_sound()
 
     def update_sound(self):
-        self.volume.setToolTip(f'预览音量 {self.volume.value()}%')
+        self.volume_label.setText(f'{self.volume.value()}%')
         muted = self.session.muted
         label = '开启预览声音' if muted else '预览静音'
         self.mute.setAccessibleName(label)
-        self.mute.setToolTip(label)
+        self.mute.setToolTip('')
         self.mute.kind = 'speaker_muted' if muted else 'speaker'
         self.mute.update()
 
@@ -332,11 +407,14 @@ class RecentPreview(QWidget):
         viewport = self.grid.viewport()
         slider = self.sender()
         pos = slider.mapTo(viewport, point)
+        if slider is self.volume and self.volume_panel.geometry().contains(pos):
+            self.set_volume(slider.value())
+            return
         item = self.grid.itemAt(pos)
         if not item or item.data(Qt.UserRole) != self.path or not viewport.visibleRegion().contains(pos):
             self.stop()
         elif slider is self.volume:
-            self.set_volume(slider.value())
+            self.hide_volume.start()
         elif self.session:
             self.seek(self.slider.value())
 
@@ -355,16 +433,3 @@ class RecentPreview(QWidget):
         shadow.setColorAt(0, Qt.transparent)
         shadow.setColorAt(1, QColor(0, 0, 0, 230))
         painter.fillRect(0, self.bottom - 68, self.width(), 69, shadow)
-        if self.density and self.heat.isChecked():
-            width = (self.slider.width() - 14) / len(self.density)
-            for i, value in enumerate(self.density):
-                if value:
-                    height = 2 + 10 * value
-                    painter.fillRect(QRectF(12 + i * width, self.bottom - 12 - height, width - .5, height),
-                                     QColor(43, 194, 241, 190))
-        if self.width() >= 255:
-            stamp = (self.session.duration * self.slider.value() / self.slider.maximum()
-                     if self.slider.isSliderDown() else self.session.position)
-            painter.setPen(Qt.white)
-            painter.drawText(QRect(9, self.bottom - 48, self.width() - 184, 24),
-                             Qt.AlignLeft | Qt.AlignVCenter, timecode(stamp))

@@ -192,6 +192,8 @@ class MediaCover(QWidget):
 
 
 class MediaCard(QWidget):
+    list_controls_width = 224
+
     def __init__(self, entry, opened, folder=None, menu=None):
         super().__init__()
         self.preview_only = folder is None
@@ -212,15 +214,20 @@ class MediaCard(QWidget):
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         author = QHBoxLayout()
         if self.preview_only:
+            caption = QVBoxLayout()
+            caption.setSpacing(3)
+            caption.addWidget(self.title)
+            caption.addLayout(author)
+            box.addLayout(caption)
             author.setSpacing(6)
-            author.addWidget(self.title, 3)
         else:
             box.addWidget(self.title)
         face = picture(entry, 'avatar_path', room)
         if face is not None:
             avatar = QLabel()
-            avatar.setFixedSize(22, 22)
-            avatar.setPixmap(circular_pixmap(face, 22))
+            size = 20 if self.preview_only else 22
+            avatar.setFixedSize(size, size)
+            avatar.setPixmap(circular_pixmap(face, size))
             author.addWidget(avatar)
         if room and not self.preview_only:
             add_platform_logos(author, [room], self)
@@ -235,10 +242,9 @@ class MediaCard(QWidget):
         self.file_info = ElidedLabel(self.stamp)
         self.file_info.setObjectName('SettingsHint')
         if self.preview_only:
-            # The hover toolbar replaces this space without moving the title or author.
-            self.file_info.setFixedWidth(174)
-            self.file_info.setAlignment(Qt.AlignCenter)
-            self.file_info.hide()
+            self.file_info.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+            self.file_info.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.file_info.setAccessibleName('录制时间 ' + self.stamp)
             author.addWidget(label, 1)
             author.addWidget(self.file_info)
         else:
@@ -272,7 +278,8 @@ class MediaCard(QWidget):
             author.addWidget(self.actions)
         else:
             self.actions.hide()
-        box.addLayout(author)
+        if not self.preview_only:
+            box.addLayout(author)
         extension = Path(entry.get('path', '')).suffix.upper().lstrip('.')
         self.setToolTip('\n'.join([self.title.text(), name, media_type(entry) + (' · ' + extension if extension else ''),
                                   date_range(entry), str(entry.get('path') or '')]))
@@ -313,7 +320,8 @@ class MediaCard(QWidget):
         self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
         self.layout().setStretch(1, int(enabled))
         if self.preview_only:
-            self.file_info.setVisible(enabled)
+            # Leave room beside the caption so hovering never covers the timestamp.
+            self.layout().setContentsMargins(5, 5, 5 + (self.list_controls_width + 10 if enabled else 0), 5)
         else:
             self.layout().setStretch(2, int(enabled))
 
@@ -366,8 +374,20 @@ class RecentMediaGrid(MediaGrid):
     column_width = 244
     card_gap = QSize(22, 22)
 
+    def __init__(self, max_columns=5):
+        super().__init__(max_columns)
+        # Qt otherwise schedules a reveal of a partially visible current item.
+        # It can run after the pointer has already moved to another preview.
+        self.setAutoScroll(False)
+
+    def keyPressEvent(self, event):
+        previous = self.currentRow()
+        super().keyPressEvent(event)
+        if self.currentRow() != previous and self.currentItem() is not None:
+            self.scrollToItem(self.currentItem())
+
     def card_height(self, width):
-        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 20 + max(22, self.fontMetrics().height())
+        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 22 + 2 * max(20, self.fontMetrics().height())
 
     def reflow(self):
         super().reflow()

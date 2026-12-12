@@ -39,11 +39,12 @@ class HomeReviewTests(unittest.TestCase):
             with self.subTest(width=width):
                 self.window.resize(width, 1024)
                 QTest.qWait(30)
-                self.assertFalse(watch.tools.isVisible())
+                self.assertEqual(watch.surface.y(), 0)
+                self.assertLess(watch.transport.rect().right() - watch.full.geometry().right(), watch.mute.width())
                 self.assertTrue(watch.stamp.text().endswith('00:01:00'), watch.stamp.text())
                 self.assertTrue(watch.rect().contains(watch.transport.geometry()))
                 for button in (watch.marks, watch.in_point, watch.out_point, watch.delete_points, watch.clear_all,
-                               watch.edit_selection, watch.chat, watch.heat, watch.play, watch.mute, watch.full, watch.more):
+                               watch.edit_selection, watch.chat, watch.heat, watch.play, watch.mute, watch.full):
                     self.assertTrue(button.isVisibleTo(watch), button.accessibleName())
                     center = button.mapTo(watch, button.rect().center())
                     self.assertIs(watch.childAt(center), button, button.accessibleName())
@@ -79,10 +80,6 @@ class HomeReviewTests(unittest.TestCase):
         watch.timeline.endpoints = tuple(watch.draft)
         watch.timeline.select_annotation(marker=0)
         self.assertEqual(geometry(), original)
-        watch.more.click()
-        watch.more.click()
-        self.assertEqual(geometry(), original)
-        self.assertTrue(watch.tools.isHidden())
         self.assertIn('标记 2 项', watch.stamp.toolTip())
         self.assertTrue(watch.edit_selection.isEnabled())
         self.assertTrue(watch.delete_points.isEnabled())

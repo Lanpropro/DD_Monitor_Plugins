@@ -22,7 +22,7 @@ os.environ['PATH'] = str(args.host.resolve()) + os.pathsep + os.environ['PATH']
 
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap
+from PySide6.QtGui import QEnterEvent, QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication
 from ddm.app import MainWindow
 from ddm.config import DEFAULT_SETTINGS
@@ -133,10 +133,14 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         session, job = hover.session, hover.job
         assert hover.path == str(other) and session.core.mute
         assert hover.slider.isEnabled() and not session.image.isNull()
+        point = hover.mute.rect().center()
+        app.sendEvent(hover.mute, QEnterEvent(point, hover.mute.mapTo(window, point), hover.mute.mapToGlobal(point)))
+        assert hover.volume.isVisible() and hover.volume.orientation() == Qt.Vertical
         QTest.mouseClick(hover.mute, Qt.LeftButton)
         wait_for(lambda: not session.core.mute)
-        QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(22, 10))
+        QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(13, round(hover.volume.height() * .7)))
         wait_for(lambda: 0 < session.core.volume < 50 and round(session.core.volume) == hover.volume.value())
+        assert hover.volume_label.text() == f'{hover.volume.value()}%'
         assert hover.chat.isEnabled() and hover.heat.isEnabled()
         hover.chat.click()
         hover.heat.click()
@@ -174,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         paused_frame = QImage(str(paused_picture))
         assert paused_frame.size() == image.size()
         assert paused_frame.pixelColor(20, 20) != paused_frame.pixelColor(280, 20)
-        quick.hide_button.click()
+        view.set_home_watch_visible(False)
         assert quick.preview.core is None and quick.isHidden()
         assert view.home.assets.max_columns == 5
         assert view.home.show_watch.isVisible()
