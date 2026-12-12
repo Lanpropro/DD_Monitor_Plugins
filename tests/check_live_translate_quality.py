@@ -23,8 +23,8 @@ class RecognitionReviewTests(unittest.TestCase):
         from dataclasses import replace
         pipeline = self.pipeline()
         pipeline.options = replace(pipeline.options, source_language='韩语')
-        first = SpeechJob(3, 3, False, 0, np.zeros(56927), 'speech')
-        later = replace(first, revision=4, samples=np.zeros(76383))
+        first = SpeechJob(3, 3, False, 0, np.ones(19200), 'speech')
+        later = replace(first, revision=4, samples=np.ones(38400))
         final = replace(later, final=True, revision=5, reason='pause')
         previous = '제가 원신도 해보고 명조도 조금 먹어.'
         unrelated = ('주요 기업들은 주가가 상승하는 기간에 주가 상승률이 높은 기업을 선정하고, '
@@ -33,9 +33,65 @@ class RecognitionReviewTests(unittest.TestCase):
             self.assertEqual(pipeline.process(first, lambda: True)['text'], previous)
             self.assertIsNone(pipeline.process(later, lambda: True))
             pipeline.translator.run.assert_not_called()
-            self.assertEqual(pipeline.process(final, lambda: True)['text'], unrelated)
+            self.assertEqual(decode.call_count, 2)
+            result = pipeline.process(final, lambda: True)
+            self.assertTrue(result['asr_cached'])
+            self.assertEqual(result['text'], unrelated)
             self.assertEqual(decode.call_count, 2)
         pipeline.translator.run.assert_called_once_with(unrelated)
+
+    def test_korean_silence_ignores_onset_noise_but_keeps_quiet_speech(self):
+        pipeline = self.pipeline()
+        pipeline.options = Options(source_language='韩语')
+        audio = np.zeros(12000, dtype=np.float32)
+        audio[:6400] = .001
+        draft = SpeechJob(3, 1, False, 0, audio, 'speech', onset_samples=6400)
+        final = SpeechJob(3, 2, True, 0, audio, 'hold_limit', onset_samples=6400)
+        with patch('recognition.recognize', return_value='네.') as decode:
+            self.assertIsNone(pipeline.process(draft, lambda: True))
+            self.assertIsNone(pipeline.process(final, lambda: True))
+            decode.assert_not_called()
+            pipeline.translator.run.assert_not_called()
+            self.assertIsNone(pipeline.cached)
+            self.assertFalse(pipeline.previous)
+            audio[7000:] = 1 / 32768
+            self.assertEqual(pipeline.process(final, lambda: True)['text'], '네.')
+            decode.assert_called_once()
+            pipeline.translator.run.assert_called_once_with('네.')
+
+    def test_korean_late_draft_skips_decode_but_final_still_runs(self):
+        pipeline = self.pipeline()
+        pipeline.options = Options(source_language='韩语')
+        early = SpeechJob(2, 1, False, 0, np.ones(38400), 'speech')
+        late = SpeechJob(2, 2, False, 0, np.ones(57600), 'speech')
+        final = SpeechJob(2, 3, True, 0, late.samples, 'pause')
+        with patch('recognition.recognize', side_effect=['오늘은', '오늘은 좋은 날이에요.']) as decode:
+            self.assertEqual(pipeline.process(early, lambda: True)['text'], '오늘은')
+            self.assertIsNone(pipeline.process(late, lambda: True))
+            decode.assert_called_once()
+            pipeline.translator.run.assert_not_called()
+            result = pipeline.process(final, lambda: True)
+            self.assertEqual(decode.call_count, 2)
+            self.assertIs(decode.call_args.args[1], final.samples)
+            self.assertEqual(result['text'], '오늘은 좋은 날이에요.')
+        pipeline.translator.run.assert_called_once_with(result['text'])
+
+    def test_late_draft_needs_nonempty_korean_text_from_this_segment_to_skip(self):
+        for language, segment, previous in (('韩语', 2, None), ('韩语', 3, '앞 문장'),
+                                            ('Korean', 2, ''), ('日语', 2, '前の文')):
+            with self.subTest(language=language, segment=segment):
+                pipeline = self.pipeline()
+                pipeline.options = Options(source_language=language)
+                first = SpeechJob(2, 1, False, 0, np.ones(19200), 'speech')
+                late = SpeechJob(segment, 2, False, 0, np.ones(64000), 'speech')
+                with patch('recognition.recognize', return_value=previous) as decode:
+                    if previous is not None:
+                        pipeline.process(first, lambda: True)
+                    decode.reset_mock()
+                    decode.return_value = 'next'
+                    self.assertEqual(pipeline.process(late, lambda: True)['text'], 'next')
+                    decode.assert_called_once()
+                    np.testing.assert_array_equal(decode.call_args.args[1], late.samples)
 
     def test_korean_draft_growth_needs_both_an_extreme_rate_and_a_complete_rewrite(self):
         previous = '게임을 해봤어요.'
@@ -48,13 +104,13 @@ class RecognitionReviewTests(unittest.TestCase):
 
     def test_korean_draft_guard_is_local_to_one_utterance_and_language(self):
         from dataclasses import replace
-        first = SpeechJob(2, 1, False, 0, np.zeros(19200), 'speech')
+        first = SpeechJob(2, 1, False, 0, np.ones(19200), 'speech')
         rapid = '다시 한 번 이 부분에 대해 설명하고 싶은 게 정말 많이 있어요.'
         for language, segment in (('日语', 2), ('韩语', 3)):
             with self.subTest(language=language, segment=segment):
                 pipeline = self.pipeline()
                 pipeline.options = replace(pipeline.options, source_language=language)
-                later = replace(first, segment_id=segment, revision=2, samples=np.zeros(32000))
+                later = replace(first, segment_id=segment, revision=2, samples=np.ones(32000))
                 with patch('recognition.recognize', side_effect=['게임을 해봤어요.', rapid]):
                     pipeline.process(first, lambda: True)
                     self.assertEqual(pipeline.process(later, lambda: True)['text'], rapid)

@@ -4,11 +4,11 @@ from collections import deque
 
 try:
     from .japanese_intonation import restore_negative_question
-    from .speech_segments import MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
+    from .speech_segments import DRAFT_INTERVAL, MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
     from .quality_policy import improves_recognition, recognition_issues, unrelated_korean_expansion
 except ImportError:
     from japanese_intonation import restore_negative_question
-    from speech_segments import MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
+    from speech_segments import DRAFT_INTERVAL, MIN_SPEECH_SECONDS, SAMPLE_RATE, SpeechSegments
     from quality_policy import improves_recognition, recognition_issues, unrelated_korean_expansion
 
 
@@ -73,6 +73,17 @@ class SpeechPipeline:
             return None
         if not job.final and not can_review():
             return None
+        korean = self.options.source_language in ('韩语', 'Korean')
+        # A cut to digital silence can trip VAD. Do not transcribe the
+        # leading context alone, even when that context has room noise.
+        if korean and not self.np.any(job.samples[job.onset_samples:]):
+            return None
+        # Late growing snapshots re-decode the entire utterance and can starve
+        # the next sentence. Keep early previews and always decode the final.
+        if (korean and not job.final and job.reason == 'speech'
+                and len(job.samples) >= 3 * DRAFT_INTERVAL
+                and self.cached and self.cached[0][0] == job.segment_id and self.cached[1]):
+            return None
         # A forced cut can leave only a few milliseconds at the end of
         # speech. Allow continuation first, but never decode this tail alone.
         if (job.reason in ('short_hold', 'hold_limit', 'gap') and not job.onset_samples
@@ -82,8 +93,7 @@ class SpeechPipeline:
         key = (job.segment_id, job.start, len(job.samples))
         # A fresh onset gives the long utterance its own acoustic context.
         # Continuations starting mid-word keep the original VAD assembly.
-        continuous = (job.reason == 'max_wait' and job.onset_samples > 0
-                      and self.options.source_language in ('韩语', 'Korean'))
+        continuous = korean and job.reason == 'max_wait' and job.onset_samples > 0
         waveform = self.segments.captured_samples(job) if continuous else job.samples
         cached = not continuous and self.cached is not None and self.cached[0] == key
         if cached:
@@ -99,7 +109,7 @@ class SpeechPipeline:
             previous_decode = self.cached
             self.cached = (key, text, asr_ms)
             # Preserve the decode for an identical final, even if this interim rewrite is withheld.
-            if (not job.final and self.options.source_language in ('韩语', 'Korean')
+            if (not job.final and korean
                     and previous_decode and previous_decode[0][:2] == key[:2]
                     and unrelated_korean_expansion(text, previous_decode[1], len(job.samples) / 16000)):
                 return None
