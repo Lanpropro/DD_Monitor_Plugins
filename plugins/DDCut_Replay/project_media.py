@@ -15,6 +15,7 @@ from .chat import load_events, write_json
 from .hls import input_options, read_segments
 from .media import Job, check_cancel, export_clip, probe, run_process, thumbnail
 from .project import duration, placed_clips, project_has_content, validate
+from .project_effects import effect_filters, transition_map
 from .project_track_state import enabled_layers
 from .subtitles import placed_cues
 from .subtitle_render import SubtitleGraphics
@@ -244,6 +245,7 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
             filters.append(''.join(chain) + f'concat=n={len(chain)//2}:v=1:a=1[base][mainaudio]')
             video, audio = 'base', ['[mainaudio]']
             layers = sorted(enabled_layers(project), key=lambda row: row[0]['track'])
+            transitions = transition_map(layers)
             visuals = [row for row in layers if row[0]['kind'] != 'audio' and row[1] < end and row[2] > begin]
             groups = {}
             for graphics, rows in groupby(visuals, key=lambda row: row[0]['kind'] != 'video'):
@@ -294,8 +296,9 @@ def render_project(job, ffmpeg, project, target, work, *, begin=0, length=None, 
                     rotated_h = max(2, math.ceil(abs(w * math.sin(rotation)) + abs(h * math.cos(rotation)) - 1e-7))
                     scale = (f'scale={w}:{h}:force_original_aspect_ratio=decrease,'
                              f'pad={w}:{h}:(ow-iw)/2:(oh-ih)/2' if item.get('contain') else f'scale={w}:{h}')
+                    effects = effect_filters(item, transitions, max(0, begin-start), fps, offset)
                     filters.append(f'[{stream}:v]setpts=(PTS-STARTPTS)/{item["speed"]}+{offset:.6f}/TB,{scale},'
-                                   f'setsar=1,format=rgba,rotate={rotation:.10f}:ow={rotated_w}:oh={rotated_h}:c=none,'
+                                   f'setsar=1,format=rgba,{effects}rotate={rotation:.10f}:ow={rotated_w}:oh={rotated_h}:c=none,'
                                    f'colorchannelmixer=aa={item["opacity"]}[pip{stream}]')
                     name = f'picture{stream}'
                     x, y = round(item['x']*width + (w-rotated_w)/2), round(item['y']*height + (h-rotated_h)/2)

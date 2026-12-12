@@ -98,7 +98,7 @@ class HardwareTests(unittest.TestCase):
     def test_qt_controls_persistence_history_and_task_encoder_details(self):
         data,_,_=self.document()
         with self.editor(data,'hardware-ui') as (editor,view,host,hub):
-            editor.caption_button.click()
+            editor.asset_tabs.setCurrentIndex(tuple(editor.asset_sections).index('字幕'))
             self.assertIs(editor.right_tabs.currentWidget(),editor.subtitle_panel)
             editor.project_button.click()
             self.assertEqual(editor.inspector_title.text(),'工程')

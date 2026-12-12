@@ -99,12 +99,13 @@ class ClipEdits:
                 edits[coord] = max(-1, min(2, item[coord]+(item[size]-edits[size])/2))
         else:
             value = editor.fields[key].value()
-            if key in ('x', 'y', 'w', 'h', 'opacity', 'volume'):
+            if key in ('x', 'y', 'w', 'h', 'opacity', 'volume', 'effect_strength'):
                 value /= 100
             edits[key] = round(value) if key == 'track' else value
         self.timer.start()
         editor.saved.setText('编辑中')
-        if item['kind'] != 'audio' and key in ('x', 'y', 'w', 'h', 'opacity', 'rotation', 'scale', 'flip', 'font_size', 'text'):
+        if item['kind'] != 'audio' and key in ('x', 'y', 'w', 'h', 'opacity', 'rotation', 'scale', 'flip',
+                                               'font_size', 'text', 'transition_duration', 'effect_strength'):
             editor.inspector_draft = dict(item, **edits)
             if not start <= editor.position < end:
                 editor.seek(start+min((end-start)/2, .02))

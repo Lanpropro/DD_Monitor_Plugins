@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 import uuid
 from .encoding import normalize as normalize_encoding
+from .project_effects import validate_effects
 from .project_linked import (can_link, linked_partner, migrate_links, pair_layers,
                              prepare_removal, set_linked, update_layer)
 from .subtitles import validate_subtitles
@@ -258,6 +259,9 @@ def _copy_layers(project, item, cut=None):
             copy.update(at=cut, duration=row['duration']-length)
             copy['in'] += length * row['speed']
             row['duration'] = length
+            # The transition stays on the original clip end, now on the second half.
+            row.pop('transition', None)
+            row.pop('transition_duration', None)
             for half in (row, copy):
                 for key in ('fade_in', 'fade_out'):
                     half[key] = min(half[key], half['duration'])
@@ -365,6 +369,7 @@ def validate(project):
                 raise ValueError('动态贴纸样式无效')
         if layer['kind'] == 'image' and not isinstance(layer.get('flip', False), bool):
             raise ValueError('贴纸翻转开关无效')
+        validate_effects(layer)
         if layer['kind'] in ('audio', 'video'):
             if not .25 <= layer['speed'] <= 4 or not 0 <= layer['in'] < project['media'][layer['source']]['duration']:
                 raise ValueError('轨道来源时间或速度无效')

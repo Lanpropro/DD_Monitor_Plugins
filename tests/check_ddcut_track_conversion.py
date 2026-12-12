@@ -337,6 +337,7 @@ class TrackTests(unittest.TestCase):
             self.assertEqual({row[0]['id'] for row in timeline.blocks}, wanted | {sticker})
             global_delete.setEnabled(False)
             editor.select_item(sticker)
+            editor.project_button.click()
             editor.title.setFocus()
             editor.title.setText('AB')
             editor.title.setCursorPosition(0)

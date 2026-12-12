@@ -1,4 +1,5 @@
 """Project time ruler and editable video, audio and caption tracks."""
+from bisect import bisect_right
 from html import escape
 from math import ceil, floor
 
@@ -19,6 +20,9 @@ from .review_timeline import WHEEL_MODIFIERS, audio_waveform_path, timeline_whee
 HEADER_WIDTH = 108
 RULER_HEIGHT = 30
 ROW_HEIGHT = 54
+MIN_ROW_HEIGHT = 40
+MAX_ROW_HEIGHT = 180
+RESIZE_MARGIN = 4
 CUT_SNAP_DISTANCE = 8
 DARK_TRACKS = {
     'video': ('#18516b', '#2a7896'),
@@ -58,6 +62,7 @@ class ProjectTimeline(QWidget):
     cutRequested = Signal(str, float)
     cutModeChanged = Signal(bool)
     trackAction = Signal(str, int, str)
+    trackHeightsChanged = Signal()
     sourceRequested = Signal(str, float)
 
     def __init__(self, preferences=None):
@@ -74,6 +79,8 @@ class ProjectTimeline(QWidget):
         self.zoom = 1
         self.snap = True
         self.rows = []
+        self._row_offsets = [RULER_HEIGHT]
+        self.resize_hover = self.resize_drag = None
         self.blocks = []
         self.drag = None
         self.scrubbing = False
@@ -101,7 +108,7 @@ class ProjectTimeline(QWidget):
     def set_project(self, project, selected=()):
         if project is not self.project:
             self.cancel_drag()
-        self.edge_hover = self.control_hover = self.cut_hover = None
+        self.edge_hover = self.control_hover = self.cut_hover = self.resize_hover = None
         self.project = project
         self.reflow()
         ids = {selected} if isinstance(selected, str) else set(selected)
@@ -132,19 +139,37 @@ class ProjectTimeline(QWidget):
         self.rows.extend(('audio', track) for track in audio)
         if next_audio <= 999 and not self.project.get('free_tracks'):
             self.rows.append(('audio_new', next_audio))
-        self.setMinimumHeight(max(180, RULER_HEIGHT + len(self.rows) * ROW_HEIGHT))
-        positions = {row: self.row_top(index) for index, row in enumerate(self.rows)}
         self.blocks = []
         for items, lane in ((clips, 'main'), (layers, 'layer'), (captions, 'subtitle')):
             for item, start, end in items:
-                row = (lane, 0)
-                if lane == 'layer':
-                    row = ('audio' if item['kind'] == 'audio' else 'visual', item['track'])
-                elif lane == 'subtitle':
+                if lane == 'subtitle':
                     item = dict(item, kind='subtitle')
-                main = lane == 'main'
-                rect = QRectF(self.x(start), positions[row], max(5, (end - start) * self.scale), ROW_HEIGHT - (4 if main else 6))
-                self.blocks.append((item, start, end, rect, main))
+                rect = QRectF(self.x(start), 0, max(5, (end - start) * self.scale), 0)
+                self.blocks.append((item, start, end, rect, lane == 'main'))
+        self.layout_rows()
+
+    def layout_rows(self):
+        # Track height is a workspace preference. Keep an in-progress resize out of project edits.
+        saved = self.preferences.get('project_layout', {}).get('track_heights', {})
+        self._row_offsets = [RULER_HEIGHT]
+        positions = {}
+        for index, (lane, track) in enumerate(self.rows):
+            height = saved.get(f'{lane}:{track}') if isinstance(saved, dict) else None
+            if self.resize_drag and self.resize_drag['row'] == (lane, track):
+                height = self.resize_drag['height']
+            if not isinstance(height, int) or not MIN_ROW_HEIGHT <= height <= MAX_ROW_HEIGHT:
+                height = ROW_HEIGHT
+            positions[lane, track] = index
+            self._row_offsets.append(self._row_offsets[-1] + height)
+        for item, _, _, rect, main in self.blocks:
+            if main or item['kind'] == 'subtitle':
+                row = ('main' if main else 'subtitle', 0)
+            else:
+                row = ('audio' if item['kind'] == 'audio' else 'visual', item['track'])
+            index = positions[row]
+            rect.moveTop(self.row_top(index))
+            rect.setHeight(self.row_height(index) - (4 if main else 6))
+        self.setMinimumHeight(max(180, self._row_offsets[-1]))
         self.update()
 
     def refresh_annotations(self):
@@ -185,7 +210,9 @@ class ProjectTimeline(QWidget):
             yield QRectF(left+54, top+2, 26, 26), 'heat', tip, self.show_heat, None
         for i in range(self.row_index(top + RULER_HEIGHT), self.row_index(visible.bottom()) + 1):
             lane, track = self.rows[i]
-            y = self.row_top(i) + 25
+            height = self.row_height(i)
+            compact = height < ROW_HEIGHT
+            y = self.row_top(i) + (height - 26)//2 + (0 if compact else 10)
             if lane not in ('visual', 'audio') or y < top + RULER_HEIGHT:
                 continue
             state = self.track_state(lane, track)
@@ -194,7 +221,8 @@ class ProjectTimeline(QWidget):
                            ('hidden', 'eye', 'hidden', '隐藏轨道', '显示轨道'))
             for index, (action, off, on, enable, disable) in enumerate(actions):
                 active = bool(state.get(action))
-                yield (QRectF(left + 13 + index*40, y, 34, 26), on if active else off,
+                x, width = (49 + index*28, 26) if compact else (13 + index*40, 34)
+                yield (QRectF(left + x, y, width, 26), on if active else off,
                        disable if active else enable, active, (lane, track, action))
 
     def control_at(self, point):
@@ -225,10 +253,44 @@ class ProjectTimeline(QWidget):
         return max(0, (x - HEADER_WIDTH) / self.scale)
 
     def row_top(self, index):
-        return RULER_HEIGHT + index * ROW_HEIGHT
+        return self._row_offsets[index]
+
+    def row_height(self, index):
+        return self._row_offsets[index+1] - self._row_offsets[index]
 
     def row_index(self, y):
-        return max(0, min(len(self.rows) - 1, floor((y - RULER_HEIGHT) / ROW_HEIGHT)))
+        return max(0, min(len(self.rows) - 1, bisect_right(self._row_offsets, y) - 1))
+
+    def resize_row_at(self, point):
+        visible = self.visible_window()
+        if not self.rows or not visible.left() <= point.x() < visible.left()+HEADER_WIDTH:
+            return None
+        index = self.row_index(point.y() - RESIZE_MARGIN)
+        edge = self.row_top(index+1)
+        if (min(edge, point.y()) > visible.top() + RULER_HEIGHT and abs(point.y()-edge) <= RESIZE_MARGIN
+                and not self.rows[index][0].endswith('_new')):
+            return index
+        return None
+
+    def update_resize(self, event):
+        drag = self.resize_drag
+        height = drag['initial'] + round(event.globalPosition().y() - drag['origin'])
+        height = min(MAX_ROW_HEIGHT, max(MIN_ROW_HEIGHT, height))
+        if height != drag['height']:
+            drag['height'] = height
+            self.layout_rows()
+
+    def save_height(self, row, height):
+        layout = self.preferences.setdefault('project_layout', {})
+        if not isinstance(layout.get('track_heights'), dict):
+            layout['track_heights'] = {}
+        key = f'{row[0]}:{row[1]}'
+        if height == ROW_HEIGHT:
+            layout['track_heights'].pop(key, None)
+        else:
+            layout['track_heights'][key] = height
+        self.layout_rows()
+        self.trackHeightsChanged.emit()
 
     def snapped(self, stamp, exclude='', *, include_playhead=True):
         fps = self.project['render']['fps']
@@ -258,9 +320,10 @@ class ProjectTimeline(QWidget):
         painter.setClipRect(lanes)
         for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
             y = self.row_top(index)
-            painter.fillRect(QRectF(lanes.left(), y, lanes.width(), ROW_HEIGHT), alternate if index % 2 else base)
+            height = self.row_height(index)
+            painter.fillRect(QRectF(lanes.left(), y, lanes.width(), height), alternate if index % 2 else base)
             painter.setPen(theme.qcolor(theme.BORDER if theme.is_light() else '#202429'))
-            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT - 1), QPointF(lanes.right(), y + ROW_HEIGHT - 1))
+            painter.drawLine(QPointF(lanes.left(), y + height - 1), QPointF(lanes.right(), y + height - 1))
         painter.setClipRect(canvas)
         if self.media_tools:
             self.media_tools.begin_paint()
@@ -319,20 +382,26 @@ class ProjectTimeline(QWidget):
         for index in range(self.row_index(lanes.top()), self.row_index(lanes.bottom()) + 1):
             kind, track = self.rows[index]
             y = self.row_top(index)
+            height = self.row_height(index)
             color = theme.ACCENT if kind.endswith('_new') else theme.TEXT1 if kind == 'main' else theme.TEXT2
             painter.setPen(theme.qcolor(color))
             label = names.get(kind) or ('音频 ' if kind == 'audio' else '视频 ') + str(track)
             offset = 12
-            height = ROW_HEIGHT
-            if kind in ('audio', 'visual', 'subtitle'):
-                height = ROW_HEIGHT if kind == 'subtitle' else 26
+            label_y = y + height/2
+            if height < ROW_HEIGHT and kind in ('audio', 'visual'):
+                label = ('A' if kind == 'audio' else 'V') + str(track)
+                offset = 8
+            elif kind in ('audio', 'visual', 'subtitle'):
+                if kind != 'subtitle':
+                    label_y -= 12
                 icon = {'audio': 'music', 'visual': 'film', 'subtitle': 'captions'}[kind]
                 ProjectToolButton.draw_icon(painter, icon, theme.qcolor(color),
-                                            QRectF(lanes.left()+12, y+(height-16)/2, 16, 16))
+                                            QRectF(lanes.left()+12, label_y-8, 16, 16))
                 offset = 34
-            painter.drawText(QRectF(lanes.left()+offset, y, HEADER_WIDTH-offset, height), Qt.AlignVCenter, label)
-            painter.setPen(theme.qcolor(theme.BORDER))
-            painter.drawLine(QPointF(lanes.left(), y + ROW_HEIGHT), QPointF(left, y + ROW_HEIGHT))
+            painter.drawText(QRectF(lanes.left()+offset, label_y-12, HEADER_WIDTH-offset, 24), Qt.AlignVCenter, label)
+            active = self.resize_hover == (kind, track)
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT if active else theme.BORDER), 2 if active else 1))
+            painter.drawLine(QPointF(lanes.left(), y + height - 1), QPointF(left, y + height - 1))
         painter.restore()
         painter.setPen(theme.qcolor(theme.BORDER))
         painter.drawLine(QPointF(left, lanes.top()), QPointF(left, lanes.bottom()))
@@ -408,13 +477,14 @@ class ProjectTimeline(QWidget):
             wave = QColor(theme.qcolor(color))
             wave.setAlpha(175)
             if kind == 'audio':
-                lane = rect.adjusted(1, 17, -1, -2).intersected(canvas)
+                lane = rect.adjusted(1, 17, -1, -2)
+                visible = lane.intersected(canvas)
                 rate = len(peaks) / max(.001, info['duration'])
                 pixels = self.scale / (item['speed'] * rate)
                 origin = rect.left() - item['in'] * rate * pixels
-                first = max(0, floor((lane.left() - origin) / pixels))
-                last = min(len(peaks), ceil((lane.right() - origin) / pixels))
-                painter.setClipRect(lane)
+                first = max(0, floor((visible.left() - origin) / pixels))
+                last = min(len(peaks), ceil((visible.right() - origin) / pixels))
+                painter.setClipRect(visible)
                 bars = theme.qcolor(theme.ACCENT)
                 if not theme.is_light():
                     bars = QLinearGradient(0, 0, 2, 0)
@@ -436,7 +506,15 @@ class ProjectTimeline(QWidget):
                                                    'audio': '音频', 'subtitle': '字幕'}[kind]
         if kind in ('text', 'subtitle'):
             label += ' · ' + item['text']
-        label_rect = rect.adjusted(7, 4, -5, -4).intersected(canvas)
+        label_rect = rect.adjusted(7, 3, -7, -4)
+        label_rect.setLeft(max(label_rect.left(), canvas.left()))
+        label_rect.setRight(min(label_rect.right(), canvas.right()))
+        if kind in ('main', 'video') and rect.right() <= canvas.right():
+            for icon in ('transition', 'effect'):
+                if item.get(icon, 'none') != 'none' and label_rect.width() >= 54:
+                    ProjectToolButton.draw_icon(painter, icon, theme.qcolor(theme.TEXT1),
+                                                QRectF(label_rect.right()-16, rect.top()+3, 16, 16))
+                    label_rect.adjust(0, 0, -20, 0)
         painter.setPen(theme.qcolor(theme.TEXT1))
         painter.drawText(label_rect, Qt.AlignTop | Qt.AlignLeft,
                          painter.fontMetrics().elidedText(label, Qt.ElideRight, max(0, int(label_rect.width()))))
@@ -460,6 +538,7 @@ class ProjectTimeline(QWidget):
             draft.setRight(max(x, draft.left() + 5))
         else:
             draft.moveTo(x, self.row_top(move['row']))
+            draft.setHeight(self.row_height(move['row']) - (4 if move['main'] else 6))
         return draft
 
     def scrub(self, event):
@@ -471,8 +550,8 @@ class ProjectTimeline(QWidget):
     def new_track_at(self, point):
         visible = self.visible_window()
         if self.rows and point.x() < visible.left() + HEADER_WIDTH and point.y() >= visible.top() + RULER_HEIGHT:
-            index = floor((point.y() - RULER_HEIGHT) / ROW_HEIGHT)
-            if index < len(self.rows):
+            index = self.row_index(point.y())
+            if point.y() < self.row_top(len(self.rows)):
                 lane = self.rows[index][0]
                 if lane.endswith('_new'):
                     return lane.removesuffix('_new')
@@ -483,7 +562,7 @@ class ProjectTimeline(QWidget):
         if self.cut_mode == active:
             return
         self.cut_mode, self.cut_hover = active, None
-        self.edge_hover = self.control_hover = None
+        self.edge_hover = self.control_hover = self.resize_hover = None
         self.cancel_drag()
         self.scrubbing = False
         self.setCursor(ProjectToolButton.cut_cursor() if active else Qt.ArrowCursor)
@@ -491,6 +570,10 @@ class ProjectTimeline(QWidget):
         self.update()
 
     def cancel_drag(self):
+        if self.resize_drag:
+            self.resize_drag = self.resize_hover = None
+            self.layout_rows()
+            self.setCursor(ProjectToolButton.cut_cursor() if self.cut_mode else Qt.ArrowCursor)
         if self.box_origin is not None:
             self.box_origin = self.selection_box = None
             self.update()
@@ -548,6 +631,13 @@ class ProjectTimeline(QWidget):
 
     def mouseDoubleClickEvent(self, event):
         point, visible = event.position(), self.visible_window()
+        index = self.resize_row_at(point)
+        if event.button() == Qt.LeftButton and index is not None:
+            self.cancel_drag()
+            if self.row_height(index) != ROW_HEIGHT:
+                self.save_height(self.rows[index], ROW_HEIGHT)
+            self.update_hover(point)
+            return
         if (event.button() == Qt.LeftButton and not self.cut_mode and point.x() >= visible.left() + HEADER_WIDTH
                 and point.y() >= visible.top() + RULER_HEIGHT):
             hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
@@ -564,6 +654,13 @@ class ProjectTimeline(QWidget):
         visible = self.visible_window()
         point = event.position()
         if point.x() < visible.left() + HEADER_WIDTH:
+            index = self.resize_row_at(point)
+            if index is not None:
+                self.update_hover(point)
+                height = self.row_height(index)
+                self.resize_drag = {'row': self.rows[index], 'origin': event.globalPosition().y(),
+                                    'initial': height, 'height': height}
+                return
             control = self.control_at(point)
             if control:
                 _, icon, _, _, track_action = control
@@ -630,7 +727,9 @@ class ProjectTimeline(QWidget):
             move['target_kind'], move['track'] = self.rows[move['row']]
 
     def mouseMoveEvent(self, event):
-        if self.box_origin is not None:
+        if self.resize_drag:
+            self.update_resize(event)
+        elif self.box_origin is not None:
             self.update_box(event.position())
         elif self.scrubbing:
             self.scrub(event)
@@ -643,12 +742,16 @@ class ProjectTimeline(QWidget):
 
     def update_hover(self, point):
         visible = self.visible_window()
-        control = self.control_at(point)
-        previous = self.control_hover, self.edge_hover, self.cut_hover
+        index = self.resize_row_at(point)
+        control = self.control_at(point) if index is None else None
+        previous = self.control_hover, self.edge_hover, self.cut_hover, self.resize_hover
+        self.resize_hover = self.rows[index] if index is not None else None
         self.control_hover = control[0] if control else None
         self.edge_hover = self.cut_hover = None
         cursor = Qt.ArrowCursor
-        if control or self.new_track_at(point) or self.marker_at(point):
+        if self.resize_hover:
+            cursor = Qt.SizeVerCursor
+        elif control or self.new_track_at(point) or self.marker_at(point):
             cursor = Qt.PointingHandCursor
         elif self.cut_mode:
             self.cut_hover = self.cut_target(point)
@@ -664,13 +767,19 @@ class ProjectTimeline(QWidget):
                     cursor = Qt.SizeHorCursor
         if cursor is not None:
             self.setCursor(cursor)
-        if previous != (self.control_hover, self.edge_hover, self.cut_hover):
+        if previous != (self.control_hover, self.edge_hover, self.cut_hover, self.resize_hover):
             self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton:
             return super().mouseReleaseEvent(event)
-        if self.box_origin is not None:
+        if self.resize_drag:
+            self.update_resize(event)
+            drag, self.resize_drag = self.resize_drag, None
+            if drag['height'] != drag['initial']:
+                self.save_height(drag['row'], drag['height'])
+            self.update_hover(event.position())
+        elif self.box_origin is not None:
             self.update_box(event.position())
             if self.selection_box is not None:
                 self.selection = self.box_selection()
@@ -694,7 +803,10 @@ class ProjectTimeline(QWidget):
             self.update()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape and self.cut_mode:
+        if event.key() == Qt.Key_Escape and self.resize_drag:
+            self.cancel_drag()
+            event.accept()
+        elif event.key() == Qt.Key_Escape and self.cut_mode:
             self.set_cut_mode(False)
             event.accept()
         elif event.key() == Qt.Key_Escape and (self.drag or self.scrubbing or self.box_origin is not None):
@@ -705,8 +817,8 @@ class ProjectTimeline(QWidget):
             super().keyPressEvent(event)
 
     def leaveEvent(self, event):
-        if self.cut_hover or self.edge_hover or self.control_hover:
-            self.cut_hover = self.edge_hover = self.control_hover = None
+        if not self.resize_drag and (self.cut_hover or self.edge_hover or self.control_hover or self.resize_hover):
+            self.cut_hover = self.edge_hover = self.control_hover = self.resize_hover = None
             self.update()
         super().leaveEvent(event)
 
@@ -720,6 +832,9 @@ class ProjectTimeline(QWidget):
 
     def event(self, event):
         if event.type() == QEvent.ToolTip:
+            if self.resize_row_at(event.pos()) is not None:
+                QToolTip.showText(event.globalPos(), '上下拖动调整轨道高度，双击恢复默认高度', self)
+                return True
             marker = self.marker_at(event.pos())
             control = self.control_at(event.pos())
             if marker:
@@ -729,11 +844,15 @@ class ProjectTimeline(QWidget):
             if control:
                 QToolTip.showText(event.globalPos(), control[2], self)
                 return True
-        if event.type() in (QEvent.UngrabMouse, QEvent.FocusOut) and (self.drag or self.box_origin is not None):
+        if (event.type() in (QEvent.UngrabMouse, QEvent.FocusOut)
+                and (self.drag or self.resize_drag or self.box_origin is not None)):
             self.cancel_drag()
         return super().event(event)
 
     def wheelEvent(self, event):
+        if self.resize_drag:
+            event.accept()
+            return
         pixel, angle = event.pixelDelta(), event.angleDelta()
         steps = (pixel.y() or pixel.x()) / 60 if not pixel.isNull() else (angle.y() or angle.x()) / 120
         modifiers = event.modifiers()

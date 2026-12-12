@@ -163,7 +163,7 @@ class TimelineMedia:
             image = self.frames.get(key)
             if key in self.frames:
                 self.frames.move_to_end(key)
-            elif not self.job and rect.width() >= 18:
+            elif not self.job and not self.timeline.resize_drag and rect.width() >= 18:
                 self.request('frame', key, read_frame, self.ffmpeg, self.work, *key)
             if image is None or image.isNull():
                 image = self.nearest_frame(*key, origin, stop)

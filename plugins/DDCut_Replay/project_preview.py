@@ -12,6 +12,7 @@ from .chat import load_events
 from .chat_scene import ChatScene
 from .project import duration, placed_clips, validate
 from .project_track_state import enabled_layers
+from .project_effects import effect_frame, transition_map
 from .project_audio import AudioClock, audio_signature
 from .project_media import ProjectGraphics
 from .project_video import VideoFrames
@@ -101,6 +102,7 @@ class ProjectPreview(QObject):
         self.sources, self.images, self.scenes = {}, {}, {}
         self.main_source_keys = {}
         self.layer_source_keys, self.following_video = {}, {}
+        self.transitions = {}
         self.audio_key = None
         self.trim = self.trim_source = None
         self.ready, self.preparing, self.closed = False, True, False
@@ -134,7 +136,9 @@ class ProjectPreview(QObject):
         self.project = deepcopy(project)
         self.main_source_keys = main_source_keys(self.project['clips'])
         self.layer_source_keys, self.following_video = {}, {}
-        videos = sorted((row for row in enabled_layers(self.project) if row[0]['kind'] == 'video'),
+        layers = enabled_layers(self.project)
+        self.transitions = transition_map(layers)
+        videos = sorted((row for row in layers if row[0]['kind'] == 'video'),
                         key=lambda row: (row[0]['track'], row[1]))
         for _, rows in groupby(videos, key=lambda row: row[0]['track']):
             previous = None
@@ -266,8 +270,13 @@ class ProjectPreview(QObject):
             return
         render = self.project['render']
         frame = self.editor.stage.frame()
-        width = max(2, min(960, round(frame.width()) or 640))
-        height = max(2, round(width*render['height']/render['width']))
+        quality = getattr(self.editor, 'preview_quality', None)
+        limit = quality.currentData() if quality is not None else 960
+        # Keep the stage geometry and the audio clock intact when changing the render budget.
+        scale = min(limit / max(render['width'], render['height']),
+                    (frame.width() or 640) / render['width'], 1.)
+        width = max(2, round(render['width'] * scale))
+        height = max(2, round(render['height'] * scale))
         if self.trim is not None:
             self.draw_trim(frame, width, height)
             return
@@ -291,7 +300,9 @@ class ProjectPreview(QObject):
                 active.add(key)
                 self.source_frame(key, self.project['media'][following['source']], following['start'], following['speed'], width, height, contain=True)
         visuals, image_layout = [], []
-        for item, start, stop in sorted(enabled_layers(self.project, draft), key=lambda row: row[0]['track']):
+        layers = enabled_layers(self.project, draft)
+        transitions = transition_map(layers) if draft and draft['kind'] == 'video' else self.transitions
+        for item, start, stop in sorted(layers, key=lambda row: row[0]['track']):
             if item['kind'] == 'audio' or not start <= stamp < stop:
                 continue
             visuals.append((item, start, stop))
@@ -362,7 +373,7 @@ class ProjectPreview(QObject):
                         painter.translate((item['x']+item['w']/2)*width, (item['y']+item['h']/2)*height)
                         painter.rotate(item.get('rotation',0))
                         bounds = QRectF(-w/2, -h/2, w, h)
-                        painter.drawImage(bounds, video)
+                        chat = None
                         if self.project.get('free_tracks') and self.project.get('danmaku'):
                             info = self.project['media'][item['source']]
                             if info.get('danmaku_path') and not info.get('chat_burned'):
@@ -371,7 +382,8 @@ class ProjectPreview(QObject):
                                     self.scenes[key] = ChatScene(load_events(info), video.width(), video.height(),
                                                                 info.get('chat_size', 36), info.get('chat_opacity', 80))
                                 source_time = item['in'] + (stamp-start)*item['speed']
-                                painter.drawImage(bounds, self.scenes[key].frame_at(source_time-info.get('danmaku_offset', 0)))
+                                chat = self.scenes[key].frame_at(source_time-info.get('danmaku_offset', 0))
+                        painter.drawImage(bounds, effect_frame(video, item, stamp-start, transitions, chat))
                         painter.restore()
             if self.project.get('subtitles'):
                 painter.drawImage(0, 0, SubtitleGraphics(self.project, width, height).frame_at(stamp))

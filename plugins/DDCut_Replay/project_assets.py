@@ -334,7 +334,7 @@ class GraphicChoices(QWidget):
             header.setSpacing(5)
             self.group = SelectControl()
             self.group.setAccessibleName('贴纸分类')
-            self.group.addItems(list(EMOJI_GROUPS))
+            self.group.addItems(['全部', *EMOJI_GROUPS])
             self.mode = SelectControl()
             self.mode.setAccessibleName('Emoji 贴纸类型')
             self.mode.addItem('静态 Emoji', False)
@@ -378,7 +378,7 @@ class GraphicChoices(QWidget):
             button.hide()
             button.deleteLater()
         self.buttons.clear()
-        for text in EMOJI_GROUPS[self.group.currentText()]:
+        for text in EMOJI_GROUPS.get(self.group.currentText(), EMOJI):
             button = StickerButton(text, self)
             button.setAccessibleName(f'添加 {text}')
             button.setToolTip(f'点击添加 {text}，或拖到画面')

@@ -14,7 +14,7 @@ from .project import duration
 from .project_asr_worker import REQUIRED, transcribe
 from .project_audio import audio_command
 from .project_translation import TARGETS, translate_cues, translation_files
-from .subtitles import anchor_cues
+from .subtitles import ASR_STYLE, anchor_cues
 
 
 def live_translate_paths(root):
@@ -105,6 +105,12 @@ def apply_transcript(data, cues):
     manual = [cue for cue in data.get('subtitles', []) if cue.get('origin') != 'auto']
     rows = [dict(cue, origin='auto') for cue in anchor_cues(data, cues)
             if not any(cue['start'] < other['end'] and cue['end'] > other['start'] for other in manual)]
+    if rows and not data.get('subtitle_style'):
+        if manual:
+            for row in rows:
+                row['style'] = dict(ASR_STYLE)
+        else:
+            data['subtitle_style'] = dict(ASR_STYLE)
     data['subtitles'] = manual + rows
     return len(rows)
 

@@ -50,7 +50,9 @@ class ProjectMaterialsTests(unittest.TestCase):
         self.addCleanup(panel.close)
         panel.mode.setCurrentIndex(1)
         mime = QMimeData()
-        for index, group in enumerate(EMOJI_GROUPS.values()):
+        self.assertEqual(panel.group.currentText(), '全部')
+        self.assertEqual([button.emoji for button in panel.buttons], EMOJI)
+        for index, group in enumerate(EMOJI_GROUPS.values(), start=1):
             panel.group.setCurrentIndex(index)
             self.assertEqual([button.emoji for button in panel.buttons], group)
             button = panel.buttons[-1]
@@ -73,7 +75,7 @@ class ProjectMaterialsTests(unittest.TestCase):
         for stickers in (False, True):
             choices = GraphicChoices(editor, stickers=stickers)
             if stickers:
-                choices.group.setCurrentIndex(1)
+                self.assertEqual(choices.group.currentIndex(), 0)
             else:
                 choices.buttons[-1].click()
                 editor.add_styled_text.assert_called_once_with(TEXT_PRESETS[-1][1])

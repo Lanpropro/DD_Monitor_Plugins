@@ -6,15 +6,17 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from check_ddcut_ranges_chat import app, args, ffmpeg, remainder, run, until
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QScrollArea
+from ddcut_ranges_test import project_timeline
 from ddcut_ranges_test.project import ProjectDocument, add_project_track, new_project, place_media
-from ddcut_ranges_test.project_timeline import HEADER_WIDTH, ProjectTimeline, ROW_HEIGHT, RULER_HEIGHT
+from ddcut_ranges_test.project_timeline import (HEADER_WIDTH, MAX_ROW_HEIGHT, MIN_ROW_HEIGHT, ProjectTimeline,
+                                               ROW_HEIGHT, RULER_HEIGHT)
 from ddcut_ranges_test.project_timeline_media import project_annotations
 
 
@@ -75,6 +77,131 @@ class LiveTimelineTests(unittest.TestCase):
         button = next(rect for rect, kind, _, _, action in self.timeline.controls()
                       if kind == icon and (not track or action[1] == track))
         QTest.mouseClick(self.timeline, Qt.LeftButton, pos=button.center().toPoint())
+
+    def drag_header(self, row, delta, cancel=False):
+        line = self.timeline
+        edge = QPoint(round(line.visible_window().left())+32, line.row_top(row+1)-2)
+        end = edge + QPoint(0, delta)
+        line.update_hover(edge)
+        self.assertEqual(line.cursor().shape(), Qt.SizeVerCursor)
+        QTest.mousePress(line, Qt.LeftButton, pos=edge)
+        app.sendEvent(line, QMouseEvent(QEvent.MouseMove, QPointF(end), QPointF(line.mapToGlobal(end)),
+                                       Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+        if cancel:
+            self.assertNotEqual(line.row_top(row+1)-2, edge.y())
+            QTest.keyClick(line, Qt.Key_Escape)
+        QTest.mouseRelease(line, Qt.LeftButton, pos=end)
+        app.processEvents()
+
+    def test_track_height_preferences_reorder_cancel_and_reset(self):
+        line = self.timeline
+        data = recording('saved.mp4')
+        identity = place_media(data, 'saved.mp4', 0, length=8)
+        before = deepcopy(data)
+        line.set_project(data, identity)
+        changes = []
+        line.trackHeightsChanged.connect(lambda: changes.append(True))
+        self.drag_header(0, -32)
+        self.drag_header(2, 42)
+        self.drag_header(1, 11, cancel=True)
+        heights = line.preferences['project_layout']['track_heights']
+        self.assertEqual(heights, {'subtitle:0': MIN_ROW_HEIGHT, 'visual:1': ROW_HEIGHT+42})
+        self.assertEqual(len(changes), 2)
+        self.assertEqual(line.selection, {identity})
+        self.assertEqual(data, before)
+        add_project_track(data, 'visual')
+        line.set_project(data)
+        reopened = ProjectTimeline(deepcopy(line.preferences))
+        reopened.set_project(data)
+        for widget in (line, reopened):
+            self.assertEqual([widget.row_height(i) for i in range(len(widget.rows))],
+                             [MIN_ROW_HEIGHT, ROW_HEIGHT, ROW_HEIGHT, ROW_HEIGHT+42, ROW_HEIGHT, ROW_HEIGHT])
+            self.assertEqual(widget.minimumHeight(), widget.row_top(len(widget.rows)))
+            for i in range(len(widget.rows)):
+                self.assertEqual(widget.row_index(widget.row_top(i)), i)
+                self.assertEqual(widget.row_index(widget.row_top(i+1)-.1), i)
+            video = next(block[3] for block in widget.blocks if block[0]['id'] == identity)
+            self.assertEqual(video.top(), widget.row_top(3))
+            self.assertEqual(video.height(), widget.row_height(3)-6)
+        reopened.deleteLater()
+        QTest.mouseDClick(line, Qt.LeftButton, pos=QPoint(24, line.row_top(4)-2))
+        self.assertEqual(line.row_height(3), ROW_HEIGHT)
+        self.assertEqual(heights, {'subtitle:0': MIN_ROW_HEIGHT})
+        self.assertEqual(len(changes), 3)
+
+    def test_resize_scrolled_header_and_drag_clip_between_tracks(self):
+        line = self.timeline
+        data = recording('saved.mp4')
+        identity = place_media(data, 'saved.mp4', 0, length=8)
+        line.zoom = 2
+        line.set_project(data)
+        app.processEvents()
+        self.scroll.horizontalScrollBar().setValue(125)
+        self.scroll.verticalScrollBar().setValue(35)
+        self.drag_header(1, -32)
+        self.drag_header(3, 210)
+        self.assertEqual(line.row_height(1), MIN_ROW_HEIGHT)
+        self.assertEqual(line.row_height(3), MAX_ROW_HEIGHT)
+        actions = []
+        line.trackAction.connect(lambda *args: actions.append(args))
+        self.click_control('eye', 2)
+        self.assertEqual(actions, [('visual', 2, 'hidden')])
+        video = next(block[3] for block in line.blocks if block[0]['id'] == identity)
+        edits = []
+        line.editRequested.connect(edits.append)
+        QTest.mousePress(line, Qt.LeftButton, pos=video.center().toPoint())
+        target = QPoint(round(video.center().x()), line.row_top(1)+12)
+        line.update_drag(QPointF(target))
+        self.assertEqual(line.drag_rect(video).height(), MIN_ROW_HEIGHT-6)
+        QTest.mouseRelease(line, Qt.LeftButton, pos=target)
+        self.assertEqual((edits[0]['target_kind'], edits[0]['track']), ('visual', 2))
+
+    def test_resized_media_badges_and_partial_waveform(self):
+        line = self.timeline
+        data = recording('saved.mp4')
+        place_media(data, 'saved.mp4', 0, length=8)
+        place_media(data, 'saved.mp4', 9, length=.4)
+        for item in data['layers']:
+            if item['kind'] == 'video':
+                item.update(effect='mono', transition='black')
+        self.scroll.resize(900, 434)
+        line.waveforms['saved.mp4'] = [.2, .7, .85, .56, .3, .1, .5, .25]*400
+        line.set_media_tools(None, 'ffmpeg', Path('.'))
+        for stamp in range(11):
+            frame = QImage(96, 54, QImage.Format_RGB32)
+            frame.fill(QColor('#498564' if stamp%4 else '#4671aa'))
+            line.media_tools.frames['saved.mp4', stamp] = frame
+        line.set_project(data)
+        app.processEvents()
+        self.drag_header(1, -26)
+        self.drag_header(2, 42)
+        self.drag_header(3, 84)
+        shot = self.scroll.viewport().grab()
+        image = shot.toImage()
+        dpr = image.devicePixelRatio()
+        videos = []
+        for item, _, _, rect, _ in line.blocks:
+            if item['kind'] == 'video':
+                videos.append(rect)
+                item.update(effect='none', transition='none')
+        plain = self.scroll.viewport().grab().toImage()
+        for offset in (23, 43):
+            icon = (round((videos[0].right()-offset)*dpr), round((videos[0].top()+3)*dpr),
+                    round(16*dpr), round(16*dpr))
+            self.assertNotEqual(image.copy(*icon), plain.copy(*icon))
+        small = (round(videos[1].left()*dpr), round(videos[1].top()*dpr), round(videos[1].width()*dpr), round(20*dpr))
+        self.assertEqual(image.copy(*small), plain.copy(*small))
+        for y in (line.row_top(2)+21, line.row_top(3)-9):
+            self.assertEqual(image.pixelColor(round((HEADER_WIDTH+8)*dpr), round(y*dpr)).name(), '#4671aa')
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=True)
+            shot.save(str(args.screenshots/'track-heights.png'))
+        self.scroll.resize(900, 150)
+        app.processEvents()
+        self.scroll.verticalScrollBar().setValue(line.row_top(3)+14)
+        with patch.object(project_timeline, 'audio_waveform_path', wraps=project_timeline.audio_waveform_path) as wave:
+            self.scroll.viewport().grab()
+        self.assertEqual(wave.call_args.args[1].height(), line.row_height(3)-6-17-2)
 
     def test_controls_lock_resize_hover_and_open_original(self):
         line = self.timeline
@@ -177,6 +304,9 @@ class LiveTimelineTests(unittest.TestCase):
         original = set(reader.frames)
         self.assertGreater(len(original), 5)
         self.assertIn(('saved.mp4', 3.25), original)
+        self.drag_header(2, -14, cancel=True)
+        self.assertIsNone(reader.job)
+        assert_red()
         line.zoom = 1.04
         line.reflow()
         assert_red()

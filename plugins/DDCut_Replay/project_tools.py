@@ -18,6 +18,8 @@ class ProjectToolButton(NavigationButton):
         'close_gap': '<path d="M2 12h7m-4-4 4 4-4 4M22 12h-7m4-4-4 4 4 4M12 4v16"/>',
         'cover': '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 6-5 4 4 3-4 5 5"/>',
         'pointer': '<path d="m5 3 14 11-7 1-3 6z"/>',
+        'transition': '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 6 18 12M3 18 21 6"/>',
+        'effect': '<path d="m4 21-1-1 12-12 2 2zM11 12l2 2M6 3v6M3 6h6M19 14v6M16 17h6m-3-15v4m-2-2h4"/>',
         'captions': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 10h5m3 0h4m-12 4h3m3 0h6"/>',
         'film': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
         'music': '<path d="M9 18V6l11-2v12m-11-6 11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>',

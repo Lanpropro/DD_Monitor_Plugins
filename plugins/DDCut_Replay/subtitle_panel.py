@@ -2,10 +2,10 @@
 from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, QTimer, Qt
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+from PySide6.QtWidgets import (QDoubleSpinBox, QFileDialog,
+    QFormLayout, QHBoxLayout, QLabel, QPlainTextEdit,
     QHeaderView, QSizePolicy, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from ddm.ui import ActionButton, FontSelectControl, SelectControl, SettingsSurface
+from ddm.ui import ActionButton, SelectControl, SettingsSurface
 from .home_review import HomeReview
 from .project_track_state import enabled_layers
 from .review_layout import inspector_page
@@ -13,7 +13,8 @@ from .timeline import timecode
 from .project_audio import audio_signature
 from .project_transcription import (TARGETS, RecognitionSetup, apply_transcript, recognition_paths,
                                     transcribe_project, validate_runtime)
-from .subtitles import anchor_cues, default_style, placed_cues, set_cue
+from .subtitles import anchor_cues, caption_style, placed_cues, set_cue, set_style
+from .subtitle_style_panel import SubtitleStyleControls
 from .subtitle_srt import parse_srt, srt_text
 
 
@@ -59,6 +60,7 @@ class SubtitlePanel(QWidget):
         self.output.currentIndexChanged.connect(lambda: fields.setRowVisible(
             self.target, self.output.currentData() != 'original'))
         fields.setRowVisible(self.target, False)
+        self.source.setToolTip('全部音轨会按工程中的音量、淡入淡出和静音设置混合后识别。也可以选择单条音轨。')
         self.source.currentIndexChanged.connect(self.update_recognition_actions)
         self.output.currentIndexChanged.connect(self.update_recognition_actions)
         self.output.currentIndexChanged.connect(self.update_model_label)
@@ -166,55 +168,13 @@ class SubtitlePanel(QWidget):
         body.addStretch()
         pages.addWidget(inspector_page(content))
 
-        style_page = QWidget()
-        form = QFormLayout(style_page)
-        form.setContentsMargins(0, 5, 2, 2)
-        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        form.addRow(QLabel('字幕样式', objectName='SectionLabel'))
-        presets = QGridLayout()
-        presets.setSpacing(6)
-        self.presets = {}
-        for index, (label, preset) in enumerate((
-                ('白字暗底', ('#ffffff', True)), ('白字描边', ('#ffffff', False)),
-                ('暖黄暗底', ('#ffe281', True)))):
-            control = ActionButton(label)
-            control.setObjectName('projectCaptionPreset')
-            control.setProperty('captionPresetGold', index == 2)
-            control.setCheckable(True)
-            control.setMinimumHeight(37)
-            control.clicked.connect(lambda _, preset=preset: self.apply_preset(preset))
-            presets.addWidget(control, index // 2, index % 2)
-            self.presets[preset] = control
-        form.addRow(presets)
-        self.fields = {}
-        self.font = FontSelectControl()
-        self.font.setAccessibleName('字幕字体')
-        for key, label, low, high in [('size', '字号(1080p)', 8, 200), ('outline', '描边(1080p)', 0, 12), ('margin', '边距 %', 0, 40)]:
-            field = QDoubleSpinBox()
-            field.setRange(low, high)
-            field.setDecimals(1)
-            field.setKeyboardTracking(False)
-            self.fields[key] = field
-            form.addRow(label, field)
-            if key == 'size':
-                form.addRow('字体', self.font)
-        for key, label in [('color', '文字颜色'), ('outline_color', '描边颜色')]:
-            self.fields[key] = field = QLineEdit()
-            form.addRow(label, field)
-        self.position = SelectControl()
-        self.position.setAccessibleName('字幕位置')
-        for title, value in [('下方居中', 'bottom'), ('画面居中', 'middle'), ('上方居中', 'top')]:
-            self.position.addItem(title, value)
-        form.addRow('字幕位置', self.position)
-        for key, label in [('bold', '加粗'), ('italic', '斜体'), ('background', '半透明背景')]:
-            self.fields[key] = field = QCheckBox(label)
-            form.addRow(field)
-        pages.addWidget(inspector_page(style_page))
-        self.font.currentFontChanged.connect(self.apply_style)
-        self.position.currentIndexChanged.connect(self.apply_style)
-        for field in self.fields.values():
-            signal = field.toggled if isinstance(field, QCheckBox) else field.editingFinished
-            signal.connect(self.apply_style)
+        self.style_page = SubtitleStyleControls()
+        self.fields, self.presets = self.style_page.fields, self.style_page.presets
+        self.font, self.position = self.style_page.font, self.style_page.position
+        self.scope = self.style_page.scope
+        self.scope.valueChanged.connect(lambda: self.load_style(self.editor.document.data))
+        self.style_page.changed.connect(self.apply_style)
+        pages.addWidget(inspector_page(self.style_page))
         self.cue_controls = (self.start, self.end, self.text, remove)
 
     def add_menu_actions(self, menu):
@@ -334,7 +294,7 @@ class SubtitlePanel(QWidget):
         track = self.source.currentData()
         with QSignalBlocker(self.source):
             self.source.clear()
-            self.source.addItem('工程混音', None)
+            self.source.addItem('全部音轨（混音）', None)
             for number in sorted({item['track'] for item in data['layers'] if item['kind'] == 'audio'}):
                 self.source.addItem(f'音频 {number}', number)
             self.source.setCurrentIndex(max(0, self.source.findData(track)))
@@ -359,27 +319,20 @@ class SubtitlePanel(QWidget):
         self.empty.setVisible(not cues)
         self.manual.setEnabled(self.add_button.isEnabled())
         self.from_file.setEnabled(self.import_button.isEnabled())
-        self.load_style(data)
+
+    def style_selection(self, data):
+        return [cue for cue in data.get('subtitles', []) if cue['id'] in self.editor.timeline.selection]
 
     def load_style(self, data):
-        style = {**default_style(), **data.get('subtitle_style', {})}
-        from PySide6.QtGui import QFont
-        from ddm import theme
-        controls = (self.font, self.position, *self.fields.values())
-        blockers = [QSignalBlocker(field) for field in controls]
-        self.font.setCurrentFont(QFont(style['font'] or theme.danmaku_font_family()))
-        for key, field in self.fields.items():
-            if isinstance(field, QLineEdit):
-                field.setText(style[key])
-            elif isinstance(field, QCheckBox):
-                field.setChecked(style[key])
-            else:
-                field.setValue(style[key])
-        self.position.setCurrentIndex(self.position.findData(style['position']))
-        selected = (style['color'].lower(), style['background']) if style['bold'] else None
-        for preset, button in self.presets.items():
-            button.setChecked(selected == preset)
-        del blockers
+        selection = self.style_selection(data)
+        self.scope.buttons['current'].setEnabled(len(selection) == 1)
+        self.scope.buttons['selected'].setEnabled(bool(selection))
+        self.scope.buttons['selected'].setText(f'已选 {len(selection)}')
+        if not self.scope.buttons[self.scope.value()].isEnabled():
+            with QSignalBlocker(self.scope):
+                self.scope.setValue('selected' if selection else 'all')
+        cue = None if self.scope.value() == 'all' else selection[0]
+        self.style_page.load(caption_style(data, cue))
 
     def select(self, identity):
         document = self.editor.document
@@ -387,6 +340,7 @@ class SubtitlePanel(QWidget):
         index = next((i for i, row in enumerate(cues) if row[0]['id'] == identity), None)
         row = cues[index] if index is not None else None
         self.rows.setCurrentItem(self.rows.topLevelItem(index) if row else None)
+        self.load_style(document.data)
         self.detail.setVisible(row is not None)
         for control in self.cue_controls:
             control.setEnabled(row is not None)
@@ -451,19 +405,12 @@ class SubtitlePanel(QWidget):
         identity = self.editor.selected_id
         self.editor.change(lambda data: data.update(subtitles=[row for row in data.get('subtitles', []) if row['id'] != identity]))
 
-    def apply_preset(self, preset):
-        self.editor.change(lambda data: data.update(subtitle_style={
-            **default_style(), **data.get('subtitle_style', {}), 'color': preset[0], 'background': preset[1],
-            'outline_color': '#000000', 'outline': 2, 'bold': True}))
-        self.load_style(self.editor.document.data)
-
-    def apply_style(self, *_):
-        if not self.editor.document:
+    def apply_style(self, changes=None):
+        if not self.editor.document or not changes:
             return
-        style = dict(font=self.font.currentFont().family(), position=self.position.currentData())
-        for key, field in self.fields.items():
-            style[key] = field.text() if isinstance(field, QLineEdit) else field.isChecked() if isinstance(field, QCheckBox) else field.value()
-        self.editor.change(lambda data: data.update(subtitle_style=style))
+        data = self.editor.document.data
+        selected = None if self.scope.value() == 'all' else {cue['id'] for cue in self.style_selection(data)}
+        self.editor.change(lambda project: set_style(project, changes, selected))
         self.load_style(self.editor.document.data)
 
     def import_srt(self):
