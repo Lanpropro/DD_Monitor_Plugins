@@ -12,8 +12,6 @@
 
 ## 待发布草稿
 
-- [抖音直播 1.1](RELEASE-douyin-live-v1.1.md)
-
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
 
 
@@ -32,7 +30,7 @@
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 网络代理 | [1.0](RELEASE-proxy-control-v1.0.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
 | 企鹅体育 | [1.1](RELEASE-qie-live-v1.1.md) | [qie-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
-| 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0) |
+| 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
 | 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
 | 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
 | Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
@@ -49,6 +47,7 @@
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.0) | [1.1](RELEASE-douyin-live-v1.1.md) |
 | 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [match-sync-v2.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.2) | [2.2.1](RELEASE-match-sync-v2.2.1.md) |
 | IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.1) | [1.2](RELEASE-m3u-live-v1.2.md) |
 | 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/tencent-video-live-v1.0) | [1.1](RELEASE-tencent-video-live-v1.1.md) |
