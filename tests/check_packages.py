@@ -148,9 +148,11 @@ def main():
                     assert 'proxy_control/flags/tw.svg' not in names
                     assert 'proxy_control/drawer.py' not in names
                     assert not any(name.endswith(('preferences.json', 'profiles.json')) for name in names)
+                if plugin_id in ('domestic_live', 'douyin_live'):
+                    for module in ('douyin_native.js', 'douyin_send_receipt.js', 'douyin_browser.py',
+                                   'douyin_danmaku.py', 'douyin_emoticons.py'):
+                        assert f'{plugin_id}/{module}' in names, module
                 if plugin_id == 'domestic_live':
-                    assert 'domestic_live/douyin_native.js' in names, 'Official native input requires its browser script'
-                    assert 'domestic_live/douyin_browser.py' in names
                     for module in ('platform_base', 'huya_protocol', 'douyin_errors', 'diagnostic_errors', 'huya_platform', 'douyu_platform',
                                    'douyin_platform', 'platform_logo', 'playback_diagnostics'):
                         assert f'domestic_live/{module}.py' in names, module

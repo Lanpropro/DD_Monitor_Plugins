@@ -1,12 +1,25 @@
 # 抖音直播增量记录
 
-插件ID：`douyin_live`。本插件尚未公开发布，当前为0.1开发候选。
+插件ID：`douyin_live`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0)。
 
-协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包当前没有自己的公开发布基线。
+协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
 
-### 2026-11-19｜1.0正式发布准备
+### 1.1（2026-12-13）
+
+- 修复独立包发送组件加载失败。主动点击输入框或编辑时预加载，空白输入框离焦或空闲超时释放。官网明确受理后恢复输入，以单个消息 ID 核对广播，第二层 ID 仅用于诊断。登录、验证、HTTP 403 或未确认时保留草稿，不自动重发。
+- 新增公开表情选择、连续插入与混排，使用宿主的播放弹窗底色。已验证开发版能加载 214 项，深浅主题在不同底色不透明度下均保持图标清晰。
+- 复用已验证的主播与房间映射。首次确认主页但尚无房间号时，使用账号引用先关注，后续刷新自动关联。真实离线主页及模拟开播切换已验收，未观察到真实开播切换。
+- 维护者在开发版确认重新登录后发言成功。官网受理与其他观众可见性分开处理。即时本地回显需要配套本体，正式本体 1.1.2 以接收广播为准。真实混排表情的发送效果仍待现场验证。
+- 定版源码 `3f93e0ac9b1c02aefe558a3c26124225a230671c`，来自开发候选 `583129c`。仅发布抖音独立包，见[发布说明](../releases/RELEASE-douyin-live-v1.1.md)。
+
+## 已发布 v1.0（2026-11-19）
+
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.0/douyin_live-1.0.zip)
+- 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 66960 字节，SHA-256 `572facc667e25df8420afeb92374b68ce3a8dd8a9955a30c15782f07aa0683bd`。
+
+### 2026-11-19｜1.0正式发布准备（历史记录）
 
 维护者要求随0.8热修复1发布，六个独立平台插件的版本统一为1.0，稍后再看保持1.0。保留最新develop中的海外播放、账号、音频同步和平台拆分修复；旧组合包版本及附件不覆盖。源码先经PR进入develop/main，再从标签Git对象构建并由受检工作流公开。尚未公开发布，最终包大小和SHA256在发布后核对记录。
 

@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "douyin-live-v1.1",
+      "file": "RELEASE-douyin-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3f93e0ac9b1c02aefe558a3c26124225a230671c",
+      "last_edit_verified": false,
+      "sha256": "8281e92caac6a6d4c5d41b08c528644a3ed5303d77be4b69db97f0fe5c3bc2a3"
+    },
+    {
       "tag": "qie-live-v1.1",
       "file": "RELEASE-qie-live-v1.1.md",
       "status": "online",
@@ -849,11 +858,25 @@
     {
       "tag": "douyin-live-v1.0",
       "file": "RELEASE-douyin-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "ae3d1c64763284a7f82930491aee684210dd719f",
-      "last_edit_verified": false,
-      "sha256": "62f935da98466353e17e0f08f329427611597c21098fd63997bbd3e8fb3202f4"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "62f935da98466353e17e0f08f329427611597c21098fd63997bbd3e8fb3202f4",
+      "release_id": 451099403,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0",
+      "release_updated_at": "2026-11-19T09:17:27Z",
+      "release_published_at": "2026-11-19T09:17:27Z",
+      "raw_body_sha256": "62f935da98466353e17e0f08f329427611597c21098fd63997bbd3e8fb3202f4",
+      "source_commit": "a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0",
+      "assets": [
+        {
+          "id": 766981993,
+          "name": "douyin_live-1.0.zip",
+          "size": 66960,
+          "sha256": "572facc667e25df8420afeb92374b68ce3a8dd8a9955a30c15782f07aa0683bd",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.0/douyin_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "twitch-live-v1.0",

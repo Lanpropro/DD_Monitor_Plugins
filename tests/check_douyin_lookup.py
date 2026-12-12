@@ -35,6 +35,82 @@ class LookupTests(unittest.TestCase):
         # Identity/stream tests already have an avatar, so their HTTP budgets stay focused.
         self.provider._follow_faces['101'] = 'https://p3.douyinpic.com/cached-avatar.jpg'
 
+    def test_offline_profile_reuses_verified_room_and_page_metadata(self):
+        self.provider.restore_follow_rooms([dict(room_id=self.canonical, anchor_uid='101')])
+        profile = {'uid': '101', 'nickname': 'fixture anchor', 'status': None,
+                   'avatar': {'url_list': ['https://p3.douyinpic.com/profile-avatar.jpg']}}
+        with patch.object(module.requests, 'get', return_value=response(payload={'status_code': 0, 'data': {}})) as get:
+            self.assertEqual(self.provider.profile_room_from_page(profile, lambda: False), self.canonical)
+            info = self.provider.room_info(self.canonical)
+        get.assert_called_once()
+        self.assertEqual(info.uname, 'fixture anchor')
+        self.assertEqual(info.face, 'https://p3.douyinpic.com/profile-avatar.jpg')
+        self.assertEqual(info.extra['anchor_uid'], '101')
+        self.assertTrue(info.extra['live_known'])
+        self.assertFalse(info.live)
+
+    def test_profile_without_mapping_explains_how_to_add(self):
+        for data in ({}, {'id_str': '90001', 'owner_user_id': '101', 'status': 4}):
+            with self.subTest(data=data), patch.object(module.requests, 'get',
+                    return_value=response(payload={'status_code': 0, 'data': data})) as get:
+                with self.assertRaisesRegex(RuntimeError, '直播记录.*直播间完整链接'):
+                    self.provider.profile_room_from_page({'uid': '101'}, lambda: False)
+                get.assert_called_once()
+        self.assertFalse(self.provider._anchor_uids)
+        self.assertFalse(self.provider._profile_additions)
+
+    def test_offline_profile_becomes_stable_reference_and_discovers_live_room(self):
+        reference = 'douyin:uid_101'
+        sec = 'MS4wLjAB' + 'r' * 20
+        profile = {'uid': '101', 'sec_uid': sec, 'nickname': 'fixture anchor',
+                   'avatar': {'url_list': ['https://p3.douyinpic.com/profile-avatar.jpg']}}
+        online = {'id_str': '90001', 'owner_user_id': '101', 'status': 2, 'title': 'fixture live',
+                  'owner': {'id_str': '101', 'web_rid': self.canonical.split(':')[1]}}
+        with patch.object(module.requests, 'get', side_effect=[
+                response(payload={'status_code': 0, 'data': {}}),
+                response(payload={'status_code': 0, 'data': online}),
+        ]) as get:
+            self.assertEqual(self.provider.profile_room_from_page(profile, lambda: False), reference)
+            first = self.provider.room_info(reference).as_dict()
+            self.assertEqual(first['room_id'], reference)
+            self.assertEqual(first['uname'], profile['nickname'])
+            self.assertEqual(first['face'], profile['avatar']['url_list'][0])
+            self.assertEqual(first['sec_uid'], sec)
+            self.assertTrue(first['follow_account_ref'])
+            self.assertFalse(first['live'])
+            self.assertEqual(first['resolved_room_id'], '')
+            get.assert_called_once()
+            self.assertTrue(self.provider.room_url(reference).endswith('/user/' + sec))
+            discovered = self.provider.rooms_status([reference])[reference]
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(discovered['room_id'], reference)
+        self.assertEqual(discovered['resolved_room_id'], self.canonical)
+        self.assertTrue(discovered['live'])
+        self.assertEqual(discovered['title'], 'fixture live')
+        self.assertEqual(self.provider.room_url(reference), 'https://live.douyin.com/439082987915')
+        restored = provider_type()
+        restored.restore_follow_rooms([discovered])
+        self.assertEqual(restored.normalize(reference), self.canonical)
+
+    def test_profile_lookup_failure_does_not_become_confirmed_offline(self):
+        with patch.object(module.requests, 'get', return_value=response(status=403)):
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 403'):
+                self.provider.profile_room_from_page({'uid': '101', 'sec_uid': 'MS4wLjAB' + 'r' * 20},
+                                                     lambda: False)
+        self.assertFalse(self.provider._profile_additions)
+
+    def test_profile_lookup_reuses_verified_live_room_metadata(self):
+        data = {'id_str': '90001', 'owner_user_id': '101', 'status': 2, 'title': 'fixture live',
+                'owner': {'id_str': '101', 'web_rid': self.canonical.split(':')[1]}}
+        with patch.object(module.requests, 'get',
+                return_value=response(payload={'status_code': 0, 'data': data})) as get:
+            self.assertEqual(self.provider.profile_room_from_page(
+                {'uid': '101', 'nickname': 'fixture anchor'}, lambda: False), self.canonical)
+            info = self.provider.room_info(self.canonical)
+        get.assert_called_once()
+        self.assertTrue(info.live)
+        self.assertEqual(info.title, 'fixture live')
+
     def test_offline_reference_fetches_verified_public_avatar_and_reuses_it(self):
         self.provider._follow_faces.clear()
         avatar = 'https://p3.douyinpic.com/public-avatar.jpg'
