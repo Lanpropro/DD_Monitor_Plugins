@@ -1,12 +1,18 @@
 # 抖音直播增量记录
 
-插件ID：`douyin_live`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0)。
+插件ID：`douyin_live`。当前公开基线为 [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
 
-### 1.1（2026-12-13）
+暂无新增条目。
+
+## 已发布 v1.1（2026-12-13）
+
+- [develop #219](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/219) · [main #220](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/220) · [发布校验](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/49008540895) · [官网部署](https://github.com/Lanpropro/DD_Monitor_Website/actions/runs/49008599117)
+- [正式 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.1/douyin_live-1.1.zip) 共 83901 字节，SHA-256 `8ebb12068c1b30092a6fa00978ec83c97bdfbccff87dbda3efe4a7b8c70ffbeb`。GitHub、官网国内平台分组和详情页、正式本体 1.1.2 标签源码的空缓存商店均已实际下载核对。商店验收中仅版本元数据使用 GitHub 认证，附件从公开地址下载。
+- 互动 158 项、隔离网页 79 项、查房 62 项、模块 5 项和关注检查通过。使用本体 0.8、1.1.2 标签源码与日常开发版验证从 1.0 正式包升级，保留原有文件。
 
 - 修复独立包发送组件加载失败。主动点击输入框或编辑时预加载，空白输入框离焦或空闲超时释放。官网明确受理后恢复输入，以单个消息 ID 核对广播，第二层 ID 仅用于诊断。登录、验证、HTTP 403 或未确认时保留草稿，不自动重发。
 - 新增公开表情选择、连续插入与混排，使用宿主的播放弹窗底色。已验证开发版能加载 214 项，深浅主题在不同底色不透明度下均保持图标清晰。
@@ -16,7 +22,7 @@
 
 ## 已发布 v1.0（2026-11-19）
 
-- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.0/douyin_live-1.0.zip)
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [归档说明](../releases/RELEASE-douyin-live-v1.0.md) · [源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.0)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 66960 字节，SHA-256 `572facc667e25df8420afeb92374b68ce3a8dd8a9955a30c15782f07aa0683bd`。
 
 ### 2026-11-19｜1.0正式发布准备（历史记录）

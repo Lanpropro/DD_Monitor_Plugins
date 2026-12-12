@@ -1,7 +1,7 @@
 # 国内直播平台 v2.0
 
 > **旧版兼容 · 已停止维护**
-> 此组合包的功能已由独立平台插件接替，附件保留供旧版用户兼容使用和回退。使用 DD监控室CE 0.8 或更新版本，可分别安装 [虎牙](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0)、[斗鱼](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0)、[抖音](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0)。
+> 此组合包的功能已由独立平台插件接替，附件保留供旧版用户兼容使用和回退。使用 DD监控室CE 0.8 或更新版本，可分别安装 [虎牙](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0)、[斗鱼](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0)、[抖音](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1)。
 >
 > 下方保留原发布说明。
 

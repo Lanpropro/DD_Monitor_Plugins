@@ -6,11 +6,31 @@
     {
       "tag": "douyin-live-v1.1",
       "file": "RELEASE-douyin-live-v1.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "3f93e0ac9b1c02aefe558a3c26124225a230671c",
-      "last_edit_verified": false,
-      "sha256": "8281e92caac6a6d4c5d41b08c528644a3ed5303d77be4b69db97f0fe5c3bc2a3"
+      "last_edit_verified": true,
+      "sha256": "8281e92caac6a6d4c5d41b08c528644a3ed5303d77be4b69db97f0fe5c3bc2a3",
+      "release_id": 479711343,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1",
+      "raw_body_sha256": "8281e92caac6a6d4c5d41b08c528644a3ed5303d77be4b69db97f0fe5c3bc2a3",
+      "release_name": "抖音直播 v1.1",
+      "release_author": "Lanpropro",
+      "plugin_author": "Lanpropro",
+      "release_created_at": "2026-12-12T17:51:37Z",
+      "release_published_at": "2026-12-12T18:13:17Z",
+      "release_updated_at": "2026-12-12T18:13:17Z",
+      "source_commit": "3f93e0ac9b1c02aefe558a3c26124225a230671c",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 871223331,
+          "name": "douyin_live-1.1.zip",
+          "size": 83901,
+          "sha256": "8ebb12068c1b30092a6fa00978ec83c97bdfbccff87dbda3efe4a7b8c70ffbeb",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.1/douyin_live-1.1.zip"
+        }
+      ]
     },
     {
       "tag": "qie-live-v1.1",
@@ -671,11 +691,11 @@
       "status": "online",
       "source_kind": "github_release",
       "last_edit_verified": true,
-      "sha256": "8ada2e00be40f23ac9424364ea3bfe0689f674fe75c923039bdfd2ecd239fb15",
+      "sha256": "9e66588e7d0b2e6b9b54ebbf31cb94cbe32ad2284ae6f55196b740ba115bd5a8",
       "release_id": 435290674,
-      "release_updated_at": "2026-12-02T08:58:25Z",
+      "release_updated_at": "2026-12-12T18:17:42Z",
       "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0",
-      "raw_body_sha256": "bf1b1ba1a84dd56c4e9922b4ab50baa30b9135ec7cb7e3a56c27dcca4639c2fa",
+      "raw_body_sha256": "c556db7819c94e00071664317a9379db8357f3793b8047565664beb1223b34d7",
       "release_name": "国内直播平台 v2.0（旧版兼容 · 已停止维护）",
       "release_author": "Lanpropro",
       "plugin_author": "Lanpropro",
@@ -858,7 +878,7 @@
     {
       "tag": "douyin-live-v1.0",
       "file": "RELEASE-douyin-live-v1.0.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "last_edit_verified": true,
       "sha256": "62f935da98466353e17e0f08f329427611597c21098fd63997bbd3e8fb3202f4",
@@ -876,7 +896,13 @@
           "sha256": "572facc667e25df8420afeb92374b68ce3a8dd8a9955a30c15782f07aa0683bd",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyin-live-v1.0/douyin_live-1.0.zip"
         }
-      ]
+      ],
+      "plugin_author": "Lanpropro",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-11-19T08:47:54Z",
+      "release_name": "抖音直播 v1.0",
+      "superseded_by": "douyin-live-v1.1",
+      "archived_at": "2026-12-12T18:19:09Z"
     },
     {
       "tag": "twitch-live-v1.0",
