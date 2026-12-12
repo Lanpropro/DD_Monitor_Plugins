@@ -136,6 +136,19 @@ def translation_terms(options, source, context=()):
     return tuple(result)
 
 
+def hy_korean_instruction(options, terms):
+    """Use the translation model's single-user format only for the tested GGUF."""
+    if (options.translation_mode != 'local' or options.local_prompt.strip()
+            or options.source_language != '韩语' or options.target_language not in ('简体中文', '中文')
+            or Path(options.local_model).name.casefold() != 'hy-mt1.5-1.8b-q4_k_m.gguf'):
+        return ''
+    instruction = '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：'
+    if terms:
+        entries = '\n'.join(f'{original} 翻译成 {target}' for original, target in terms)
+        instruction = f'参考下面的翻译：\n{entries}\n\n{instruction}'
+    return instruction
+
+
 def translation_prompt(options, context=(), terms=(), *, source=''):
     custom = options.local_prompt if options.translation_mode == 'local' else options.api_prompt
     template = custom.strip() or (LOCAL_PROMPT if options.translation_mode == 'local' else API_PROMPT)
