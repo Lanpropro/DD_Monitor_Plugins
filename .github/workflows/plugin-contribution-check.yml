@@ -15,5 +15,6 @@ jobs:
           python-version: '3.13'
       - run: python tests/check_contributing.py
       - run: python tests/check_plugin_release.py
+      - run: python tests/check_community.py
       - run: python -m compileall -q plugins tests tools
       - run: git diff --check

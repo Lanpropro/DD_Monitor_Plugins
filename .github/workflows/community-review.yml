@@ -1,0 +1,61 @@
+name: Community plugin review
+on:
+  issues:
+    types: [opened, edited]
+  schedule:
+    - cron: '17 3,15 * * *'
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: '首次收录的 Issue 编号。留空扫描已收录插件'
+        required: false
+        type: string
+      dry_run:
+        description: '只校验，不提交或创建 PR'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+jobs:
+  review:
+    if: >-
+      github.repository == 'Lanpropro/DD_Monitor_Plugins' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issues' ||
+      (startsWith(github.event.issue.title, '[社区插件]') && github.event.issue.state == 'open'))
+    concurrency:
+      group: community-review-${{ github.event.issue.number || inputs.issue || 'updates' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: develop
+          path: base
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check public release and prepare draft review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(--root base)
+          if [[ -n "$ISSUE_NUMBER" ]]; then
+            [[ "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
+            args+=(--issue "$ISSUE_NUMBER")
+          fi
+          if [[ "$DRY_RUN" == true ]]; then args+=(--dry-run); fi
+          python automation/tools/community_review.py "${args[@]}"
