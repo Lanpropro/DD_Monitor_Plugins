@@ -1,11 +1,11 @@
 """Host tile controls, geometry, drag/drop and chrome; media binding state stays external."""
 from __future__ import annotations
-import time
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton, QWidget
-from ddm import plugins as api
-from .playback_input import _SCREEN_CHANGE
+from ddm import plugins as api, ui
+from .playback_input import PLAYBACK_SPEEDS, _SCREEN_CHANGE
+from .preferences import HOLD_SPEEDS, read_preferences
+from .viewer_counts import ViewerCounts
 
 def _resolve_tile(tile_context, window=None):
     """Probe the host for the live ``Tile`` that owns this tile control.
@@ -47,13 +47,12 @@ class _TileEventFilter(QObject):
     """格子事件过滤：右键菜单 + 点播拖放 + 几何同步 + v1.0 播放交互。
 
     * ContextMenu：空房间格子弹插件选片菜单；**点播格**（watchlater_bvid）
-      弹插件自建的 4 项菜单（画质/视频流信息/声道/全屏，用户需求：）；
+      弹插件自建的菜单（画质/长按倍速/视频流信息/声道/全屏）；
       直播格一律放行，宿主菜单一个字节不动。
     * DragEnter/DragMove/Drop：只认插件自己的 ``VOD_MIME``（弹窗视频卡
       拖入），宿主 ROOM_MIME/TILE_MIME/DANMAKU_MIME 全部放行。
     * Resize/Move/Show/WinIdChange：排队同步进度条/状态卡几何与全屏态
       （全屏进出会 setWindowFlags → WinIdChange）。
-    * 徽章 Show：点播播放期间拦住 stream_badge 的显示（需求：「未开播」）。
     * video 左键 Release/DblClick：点播格按 B 站语义单击暂停/双击全屏
       （需求：）；Press/Move 不拦，宿主 TILE_MIME 拖拽不受影响。
     """
@@ -94,6 +93,8 @@ class _TileEventFilter(QObject):
                 except Exception:
                     pass  # 菜单失败就放行给宿主，绝不吞掉事件
             return False
+        if kind == QEvent.Type.DragLeave and plugin.presentation._grid_events is not None:
+            plugin.presentation._grid_events.clear_guide()
         if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             from .models import VOD_MIME
 
@@ -103,7 +104,10 @@ class _TileEventFilter(QObject):
                     return True
             if mime is None or not mime.hasFormat(VOD_MIME):
                 return False  # 不涉及点播的宿主拖拽，放行
+            grid_events = plugin.presentation._grid_events
             if kind == QEvent.Type.Drop:
+                if grid_events is not None:
+                    grid_events.clear_guide()
                 bvid = bytes(mime.data(VOD_MIME)).decode("utf-8", "ignore").strip()
                 event.acceptProposedAction()
                 try:
@@ -111,9 +115,11 @@ class _TileEventFilter(QObject):
                 except Exception:
                     pass
             else:
+                if grid_events is not None:
+                    grid_events.show_guide(watched)
                 event.acceptProposedAction()
             return True
-        # --- v1.0：以下分支只针对 tile 的子控件（video / stream_badge） ---
+        # 以下分支只针对 tile 的视频和暂停浮层。
         if getattr(watched, "room", None) is None:
             parent = None
             try:
@@ -121,29 +127,11 @@ class _TileEventFilter(QObject):
             except Exception:
                 parent = None
             if parent is not None and getattr(parent, "room", None) is not None:
-                if kind == QEvent.Type.Show and \
-                        getattr(parent, "stream_badge", None) is watched:
-                    binding = plugin._binding_for_tile(parent)
-                    if binding is not None and binding.state in (
-                        "resolving", "playing", "paused"
-                    ):
-                        # v1.0b：宿主药丸就是我们的「视频排序药丸」。
-                        # 播放态让它显示（显隐完全由宿主 _sync_stream_badge 决定，
-                        # 因此天然与标题同显同隐）；PiP/取流态仍退回 v1.0 的隐藏。
-                        plugin._sync_order_pill(binding)
-                        if watched.isHidden():
-                            return False
-                        if plugin._binding_for_tile(parent) is not None \
-                                and binding.state in ("playing", "paused") \
-                                and not plugin._tile_in_pip(parent):
-                            return False
-                        try:
-                            watched.hide()
-                        except RuntimeError:
-                            pass
-                        return True
                 if watched in (getattr(parent, "video", None),
                                getattr(parent, "pause_overlay", None)):
+                    if (kind == QEvent.Type.Hide and watched is parent.video
+                            and plugin.input.hold_tile is parent):
+                        plugin.input.cancel_hold()
                     # 需求：：video 的 Resize/Move 在宿主 _layout_areas 写完
                     # video.setGeometry 之后才触发，几何已是终值 → 立即同步
                     # 进度条/蓝线，不排队、不闪（Tile 级 Resize 会早一帧）。
@@ -172,6 +160,7 @@ class _TileEventFilter(QObject):
                     # 坐标 + 移动阈值判别点击/拖拽。
                     if kind == QEvent.Type.MouseButtonPress and \
                             event.button() == Qt.LeftButton:
+                        plugin.input.begin_hold(parent)
                         plugin._vod_press[id(parent)] = event.globalPosition().toPoint()
                         return False
                     if kind == QEvent.Type.MouseMove and \
@@ -181,10 +170,14 @@ class _TileEventFilter(QObject):
                                 (event.globalPosition().toPoint() - start).manhattanLength() \
                                 >= QApplication.startDragDistance():
                             plugin._vod_press.pop(id(parent), None)
+                            plugin.input.cancel_hold()
                         return False
                     if kind == QEvent.Type.MouseButtonRelease and \
                             event.button() == Qt.LeftButton:
                         start = plugin._vod_press.pop(id(parent), None)
+                        if plugin.input.hold_tile is parent and plugin.input.cancel_hold():
+                            event.accept()
+                            return True
                         binding = plugin._binding_for_tile(parent)
                         if binding is not None and binding.state in ("playing", "paused"):
                             moved = (
@@ -199,6 +192,7 @@ class _TileEventFilter(QObject):
             return False
         if kind == QEvent.Type.DynamicPropertyChange:
             if bytes(event.propertyName()) in (b"pictureInPicture", b"fullscreen"):
+                plugin.input.cancel_hold()
                 plugin._vod_press.clear()
                 plugin._queue_tile_sync(watched)
                 QTimer.singleShot(0, plugin._sync_pip_filter)
@@ -228,10 +222,12 @@ class TilePresentation:
         self._face_loader = None
         self._face_pixmaps = {}
         self._subtitle_controls: dict[int, dict] = {}
+        self._speed_controls: dict[int, dict] = {}
         self._overlay_keys: dict[int, tuple] = {}
         self._quality_connected: dict[int, tuple] = {}
         self._geometry_pending: set[int] = set()
         self._grid_events = None
+        self.viewer_counts = ViewerCounts()
 
     def watch_custom_grid(self, window):
         wall = getattr(window, 'wall', None)
@@ -240,7 +236,9 @@ class TilePresentation:
             self._grid_events = CustomGridEvents(self.owner, wall)
 
     def disconnect_tiles(self):
+        self.viewer_counts.shutdown()
         if self._grid_events is not None:
+            self._grid_events.clear_guide()
             self._grid_events.parent().removeEventFilter(self._grid_events)
             self._grid_events.deleteLater()
             self._grid_events = None
@@ -251,10 +249,10 @@ class TilePresentation:
                 pass
         self._quality_connected.clear()
         self._subtitle_controls.clear()
+        self._speed_controls.clear()
         if self._tile_filter is not None:
             for tile in self._cell_tiles.values():
                 for target in (tile, getattr(tile, "video", None),
-                               getattr(tile, "stream_badge", None),
                                getattr(tile, "pause_overlay", None)):
                     if target is None:
                         continue
@@ -362,10 +360,7 @@ class TilePresentation:
             self._watched_tiles.add(id(tile))
         except Exception:
             return
-        # v1.0：video（单击/双击，需求：）与 stream_badge（拦「未开播」
-        # 药丸的 Show，需求：）也装上同一个过滤器。后装的先执行，插件在
-        # 宿主自己的 video 过滤器之前拿到事件；只拦点播格的特定事件。
-        for name in ("video", "stream_badge", "pause_overlay"):
+        for name in ("video", "pause_overlay"):
             child = getattr(tile, name, None)
             if child is None:
                 continue
@@ -443,74 +438,90 @@ class TilePresentation:
         if binding is not None:
             self.owner._seek_binding(binding, seconds)
 
+    def make_speed_control(self, tile_context):
+        from .vod_status import VodSpeedButton
+        return self._bar_button(tile_context, VodSpeedButton(), self._speed_controls,
+                                self.show_speed_menu)
+
     def make_subtitle_control(self, tile_context):
-        """字幕开关的官方 TileControl（v1.0 需求：/2：回到容器里）。
-
-        v1.0 曾把它直接插进 ``tile.bottom`` 布局去「贴到弹幕右边」，代价是
-        宿主 ``_layout_bottom_controls`` 的宽度预算不认这个新控件 —— 实测
-        1920 宽底栏整行 1978px，容器把「弹幕」压住 46px，右侧四个按钮看着
-        就像消失了。v1.0 用户要求「字幕与弹幕互换位置」，正好把按钮收回
-        ``TileControls``：容器本身紧挨在「弹」左侧、宽度由宿主自己算，
-        溢出问题从根上不存在。
-
-        priority 59 让它在容器里排最后（progress 61 → cell 60 → 字幕 59），
-        因此紧贴「弹」的左边；``_allocate`` 把余量给首项，52px 也不会被拉长。
-        """
         from .vod_status import VodSubtitleButton
+        return self._bar_button(tile_context, VodSubtitleButton(), self._subtitle_controls,
+                                self.owner._toggle_subtitle)
 
-        plugin = self.owner
+    def _bar_button(self, tile_context, button, controls, clicked):
         tile = _resolve_tile(tile_context, self.owner._host_window())
 
-        class SubtitleControl(api.TileControl):
-            def __init__(self) -> None:
-                widget = VodSubtitleButton()
-                super().__init__(widget, minimum_width=52, preferred_width=52)
-                self.widget = widget
-                widget.hide()
-                widget.clicked.connect(
-                    lambda _checked=False, t=tile: plugin._toggle_subtitle(t)
-                )
-                if tile is not None:
-                    plugin._subtitle_controls[id(tile)] = {
-                        "widget": widget, "tile": tile, "ctx": tile_context,
-                        "visible": False,
-                    }
-
-            def set_room(self, room):
-                pass
-
+        class BarButton(api.TileControl):
             def interaction_active(self):
-                return False
+                return bool(button.property("playbackPopupOpen"))
 
             def shutdown(self):
-                entry = plugin._subtitle_controls.pop(id(tile), None)
-                if entry is not None:
-                    try:
-                        entry["widget"].hide()
-                    except RuntimeError:
-                        pass
+                controls.pop(id(tile), None)
+                button.hide()
 
-        return SubtitleControl()
+        button.hide()
+        button.clicked.connect(lambda _checked=False: clicked(tile))
+        if tile is not None:
+            controls[id(tile)] = {"widget": button, "ctx": tile_context, "visible": False}
+        return BarButton(button, minimum_width=button.width(), preferred_width=button.width())
+
+    def _speed_menu(self, parent):
+        menu_type = getattr(ui, 'PlaybackSettingsMenu', None)
+        owner = self.owner._host_window()
+        if menu_type is not None and owner is not None:
+            return menu_type(parent, settings_owner=owner)
+        return QMenu(parent)
+
+    def show_speed_menu(self, tile):
+        binding = self.owner._binding_for_tile(tile)
+        entry = self._speed_controls.get(id(tile))
+        if entry is None or binding is None or binding.state not in ("playing", "paused"):
+            return
+        button = entry["widget"]
+        menu = self._speed_menu(button)
+        for speed in reversed(PLAYBACK_SPEEDS):
+            action = menu.addAction(f"{speed:g}×")
+            action.setCheckable(True)
+            action.setChecked(speed == binding.speed)
+            action.triggered.connect(lambda _checked=False, value=speed:
+                                     self._select_speed(tile, binding, value))
+        set_open = getattr(button, 'set_popup_open', None)
+        if callable(set_open):
+            set_open(True)
+            menu.aboutToHide.connect(lambda: set_open(False))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(button.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
+
+    def _select_speed(self, tile, binding, speed):
+        if (self.owner._binding_for_tile(tile) is binding
+                and binding.state in ("playing", "paused")):
+            self.owner.input.set_speed(binding, speed)
+            self.sync_subtitle_control(tile)
 
     def sync_subtitle_control(self, tile) -> None:
-        entry = self._subtitle_controls.get(id(tile))
-        if entry is None:
-            return
         binding = self.owner._binding_for_tile(tile)
         visible = binding is not None and binding.state in ("resolving", "playing", "paused")
-        try:
-            widget = entry["widget"]
-            if visible != entry.get("visible"):
-                entry["visible"] = visible
-                widget.setVisible(visible)
-                # 官方通道：显隐翻转后让宿主重算一次底栏宽度预算。
-                entry["ctx"].invalidate_layout()
-            widget.setEnabled(binding.state in ("playing", "paused") and not binding._sub_pending if binding else False)
-            widget.set_checked(bool(binding and binding.subtitle_on))
-            widget.setToolTip("正在加载字幕…" if binding and binding._sub_pending
-                              else "B站字幕：优先中文（点击开关）")
-        except (RuntimeError, AttributeError):
-            pass
+        active = visible and binding.state in ("playing", "paused")
+        for controls in (self._speed_controls, self._subtitle_controls):
+            entry = controls.get(id(tile))
+            if entry is None:
+                continue
+            try:
+                widget = entry["widget"]
+                if visible != entry["visible"]:
+                    entry["visible"] = visible
+                    widget.setVisible(visible)
+                    entry["ctx"].invalidate_layout()
+                if controls is self._speed_controls:
+                    widget.setEnabled(active)
+                    widget.set_speed(binding.speed if visible else 1.0)
+                else:
+                    widget.setEnabled(active and not binding._sub_pending)
+                    widget.set_checked(bool(binding and binding.subtitle_on))
+                    widget.setToolTip("正在加载字幕…" if binding and binding._sub_pending
+                                      else "B站字幕：优先中文（点击开关）")
+            except (RuntimeError, AttributeError):
+                pass
 
     def build_empty_tile_menu(self, tile):
         """空格子右键菜单（需求 8：只留选片 + 宿主原有的切换为弹幕）。"""
@@ -565,7 +576,6 @@ class TilePresentation:
                 pass
         if self._tile_filter is not None:
             for target in (tile, getattr(tile, "video", None),
-                           getattr(tile, "stream_badge", None),
                            getattr(tile, "pause_overlay", None)):
                 if target is None:
                     continue
@@ -575,6 +585,9 @@ class TilePresentation:
                     pass
         self._watched_tiles.discard(key)
         self._subtitle_controls.pop(key, None)
+        self._speed_controls.pop(key, None)
+        if self.owner.input.hold_tile is tile:
+            self.owner.input.cancel_hold()
         self.owner.input.vod_press.pop(key, None)
         timer = self.owner.input.click_timers.pop(key, None)
         if timer is not None:
@@ -656,6 +669,7 @@ class TilePresentation:
     def swap_video_tiles(self, source, target) -> bool:
         if not (source.room.get('watchlater_bvid') or target.room.get('watchlater_bvid')):
             return False
+        self.owner.input.cancel_hold()
         if source is not target:
             from .tile_swap import swap_tiles_preserving_players
             if not swap_tiles_preserving_players(self.owner._host_window(), source, target):
@@ -875,7 +889,7 @@ class TilePresentation:
                 pass
         self.owner._sync_shortcut_hosts(host)
         if binding is not None:
-            # v1.0 任务 8：全屏进出立刻重排左上角位置徽章，不等下一拍。
+            # 全屏进出立刻同步左上角同看人数。
             self.sync_position_badge(binding)
 
     def fill_pip_choice_avatars(self, dialog) -> None:
@@ -940,11 +954,19 @@ class TilePresentation:
                     except Exception:
                         pass
 
+    def set_hold_speed(self, speed):
+        if self.owner._shutting_down:
+            return
+        self.owner.context.set_setting('hold_speed', speed)
+        page = self.owner.page
+        if page is not None:
+            page.set_hold_speed(speed)
+
     def show_vod_tile_menu(self, tile, global_pos) -> bool:
-        """点播格右键（需求：，已确认 4 项）：画质/视频流信息/声道/全屏。
+        """点播格右键菜单，长按倍速与插件设置同步。
 
         宿主 build_menu 无过滤钩子，插件在 ContextMenu 事件级拦截自建菜单
-        （实例级 eventFilter，不 patch 宿主类）。动作全部复用宿主信号/方法。
+        （实例级 eventFilter，不 patch 宿主类）。
         """
         binding = self.owner._binding_for_tile(tile)
         if binding is None:
@@ -968,6 +990,17 @@ class TilePresentation:
                     lambda _checked=False, b=binding, q=int(qn):
                     self.switch_quality(b, q)
                 )
+        speed_menu = self._speed_menu(menu)
+        speed_menu.setTitle("长按倍速")
+        menu.addMenu(speed_menu)
+        hold_speed = read_preferences(self.owner.context)['hold_speed']
+        for speed in HOLD_SPEEDS:
+            action = speed_menu.addAction(f"{speed:g}×")
+            action.setCheckable(True)
+            action.setChecked(speed == hold_speed)
+            action.triggered.connect(
+                lambda _checked=False, value=speed: self.set_hold_speed(value)
+            )
         info_signal = getattr(tile, "streamInfoRequested", None)
         if info_signal is not None:
             menu.addAction(
@@ -1126,6 +1159,7 @@ class TilePresentation:
             pass
 
     def ensure_tile_widgets(self, binding) -> None:
+        from .ended_removal import EndedRemovalMenu
         from .vod_status import VodStatusCard
 
         tile = binding.tile
@@ -1135,6 +1169,7 @@ class TilePresentation:
         if binding.card is None:
             try:
                 card = VodStatusCard(tile)
+                card.removal_menu = EndedRemovalMenu(self.owner, binding, card)
                 card.retry_requested.connect(lambda b=binding: self.owner._retry_binding(b))
                 card.replay_requested.connect(lambda b=binding: self.owner._replay_binding(b))
                 card.next_requested.connect(lambda b=binding: self.owner._next_binding(b))
@@ -1154,135 +1189,40 @@ class TilePresentation:
                 binding.line = line
             except Exception as error:
                 self.owner._log("line create failed type=" + type(error).__name__)
-        if binding.badge is None and self.owner.POSITION_BADGE_ENABLED:
-            # v1.0 任务 3/8：只补左上角的位置徽章，失败就当没这功能。
-            try:
-                from .vod_surface import VodPositionBadge
-
-                binding.badge = VodPositionBadge(tile)
-            except Exception as error:
-                self.owner._log("position badge create failed type=" + type(error).__name__)
 
     def sync_position_badge(self, binding) -> None:
-        """左上角「N/总数」：v1.0b 起复用宿主自己的 BadgeSurface。
-
-        用户反馈的那个「透出主窗口 / DD监控室CE 标题」的黑洞，本质是插件
-        在原生视频 HWND 之上又建了一个原生子窗口（位置徽章），它的遮罩/
-        分层区域是全透明的，于是把后面的窗口透了出来。修法不是调层级，
-        而是**不再建独立窗口**：直接把宿主的 stream_badge 重画成排序药丸。
-        BadgeSurface 自带逐像素 alpha 合成，显隐又由 _sync_stream_badge
-        统一控制 —— 正好满足「和视频标题一起出现一起消失」。
-        """
-        if self.owner._shutting_down or binding is None:
-            return
-        tile = binding.tile
-        if tile is None:
-            return
-        if not self.owner.POSITION_BADGE_ENABLED:
-            self.sync_order_pill(binding)
-            return
-        badge = binding.badge
-        if badge is None:
-            return
-        try:
-            if badge.isVisible():
-                badge.hide()
-        except RuntimeError:
-            binding.badge = None
-
-    def sync_order_pill(self, binding) -> None:
-        """把宿主左上角药丸改成排序药丸；PiP 与取流态退回 v1.0（不显示）。"""
+        """仅对当前分 P 的可见点播控件查询同看人数。"""
         if self.owner._shutting_down or binding is None:
             return
         tile = binding.tile
         badge = getattr(tile, "stream_badge", None)
-        if badge is None or not hasattr(badge, "_rebuild"):
-            return
-        active = (binding.state in ("playing", "paused")
-                  and tile.room.get("watchlater_bvid") == binding.bvid)
-        # v1.0 性能：N/总数 是 O(列表长度) 的线性扫描，每拍都算很贵。
-        # 位置极少变，这里最多 2 秒刷新一次；列表变动后由节拍自然收敛。
-        text = ""
-        if active:
-            now = time.monotonic()
-            if now - getattr(binding, "_pos_refreshed", 0.0) > 2.0 \
-                    or not hasattr(binding, "_pos_text"):
-                binding._pos_text = self.owner._list_position_text(binding.bvid)
-                binding._pos_refreshed = now
-            text = getattr(binding, "_pos_text", "")
-        if self.tile_in_pip(tile) or not text:
-            self.restore_order_pill(binding, badge, hide=tile.room.get("watchlater_bvid") == binding.bvid)
-            return
-        state = binding.order_pill
-        if state is not None and state["badge"] is not badge:
+        current = badge is not None and tile.room.get("watchlater_bvid") == binding.bvid
+        pill = binding.order_pill
+        if pill is not None and (not current or pill.badge is not badge):
             self.restore_order_pill(binding, None)
-            state = None
-        if state is None:
-            saved = {}
-            for name in ("_text", "paint_badge", "live", "viewers", "offline"):
-                if name in getattr(badge, "__dict__", {}):
-                    saved[name] = badge.__dict__[name]
-            state = {"badge": badge, "saved": saved, "label": [""], "installed": False}
-            binding.order_pill = state
-        if not state["installed"]:
-            holder = state["label"]
+            pill = None
+        if not current:
+            return
+        if pill is None:
+            from .vod_surface import ViewerBadge
 
-            def badge_text() -> str:
-                return holder[0]
-
-            def draw_pill(painter) -> None:
-                painter.setRenderHint(QPainter.Antialiasing, True)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(21, 23, 28, 238))
-                try:
-                    painter.drawPath(badge.badge_path)
-                except Exception:
-                    painter.drawRoundedRect(
-                        QRectF(0, 0, badge.width(), badge.height()), 12, 12)
-                # 左侧蓝点，区分于宿主的 LIVE 粉色圆环
-                painter.setBrush(QColor(74, 168, 255))
-                painter.drawEllipse(QPointF(12.0, badge.height() / 2.0), 3.4, 3.4)
-                font = QFont()
-                font.setPixelSize(13)
-                font.setBold(True)
-                painter.setFont(font)
-                painter.setPen(QColor(232, 236, 242, 242))
-                painter.drawText(
-                    QRectF(22, 0, max(20, badge.width() - 28), badge.height()),
-                    int(Qt.AlignVCenter | Qt.AlignLeft), holder[0])
-                painter.setBrush(Qt.NoBrush)
-
-            badge._text = badge_text
-            badge.paint_badge = draw_pill
-            badge.live = False
-            badge.viewers = ""
-            badge.offline = False
-            state["installed"] = True
-        if state["label"][0] != text:
-            state["label"][0] = text
-            try:
-                badge._rebuild()      # 按新文字重算宽度
-                badge.update()
-            except Exception:
-                pass
+            layout = getattr(tile, "presentation_control", None)
+            if not (hasattr(layout, "layout_status_badges") and hasattr(tile, "_sync_stream_badge")
+                    and hasattr(badge, "_rebuild") and hasattr(badge, "paint_badge")):
+                return
+            binding.order_pill = pill = ViewerBadge(tile, binding.bvid)
+        label = ""
+        if (binding.state in ("playing", "paused") and not self.tile_in_pip(tile)
+                and tile.room.get("watchlater_part", 0) == binding.part):
+            # Use a fresh cached count on the first hover frame without polling hidden tiles.
+            label = self.viewer_counts.get(binding.bvid, binding.cid, getattr(tile, "_overlay_visible", False))
+        pill.update(label)
 
     @staticmethod
     def restore_order_pill(binding, badge, hide: bool = False) -> None:
-        """还原宿主药丸（卸载/切房/PiP 时用），绝不留下插件的绘制钩子。"""
-        state = getattr(binding, "order_pill", None)
-        if state is not None and state.get("installed"):
-            owned = state["badge"]
-            for name in ("_text", "paint_badge"):
-                owned.__dict__.pop(name, None)
-            owned.__dict__.update(state["saved"])
-            try:
-                owned._rebuild()
-                owned.update()
-            except Exception:
-                pass
+        pill = binding.order_pill
+        if pill is not None:
             binding.order_pill = None
+            pill.restore()
         if hide and badge is not None:
-            try:
-                badge.hide()
-            except RuntimeError:
-                pass
+            badge.hide()

@@ -5,9 +5,8 @@ QAbstractScrollArea 的原生滚轮处理是「一个 Wheel 事件 → 一次 se
 一遍 QScrollArea 的滚动、可见行测量、分页判定，GUI 线程被布局测量占满，肉眼
 就是「滚一下卡一下」。
 
-这里改成 Chrome 的做法：Wheel 事件只**把滚动量累加进 ``_pending``**，由固定
-间隔（约一帧）的 QTimer 统一扫描，一帧把本帧累计量一次性应用到
-verticalScrollBar（不再人为只应用 35% 而留下拖尾惯性）。
+Wheel 先把滚动量累加进 ``_pending``。普通滚轮按有限帧数分摊位移，
+触控板像素输入、精细滚轮和关闭系统动画时直接应用本帧累计量。
 Wheel 被 ``accept()`` + ``return True`` 吞掉，QAbstractScrollArea 内部装在
 viewport 上的原生过滤器不会再执行一次，避免双重滚动。
 
@@ -18,23 +17,21 @@ MiddleDragScroller → WheelScrollAccumulator → QAbstractScrollArea 内部过�
 本模块才累计并吞掉。另外 ``on_wheel`` 回调（page._cancel_autoscroll）作为
 第二重保险，即使将来安装顺序被改动，滚轮也一定能结束中键 autoscroll。
 
-只依赖 PySide6，不引入第三方依赖、不联网、不读写磁盘。
+动画开关使用宿主设置。
 """
 from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QScrollArea
+from ddm import motion
 
 #: 扫描间隔：约一帧（60fps ≈ 16.7ms）。
 SCAN_INTERVAL_MS = 16
-#: 一帧内应用多少累计量：1.0 = 本帧收到的滚轮量全部落地，不留人为惯性。
-#: 旧值 0.35 会让连续滚轮时 _pending 稳定在约 3 帧的量上，松手后还要拖尾
-#: ~150ms，肉眼就是「滚轮滞后 / 不跟手」。仍保持「每个 Wheel 只累计、
-#: 一帧只 setValue 一次」的批处理语义，只是不再人为削弱每帧位移。
-FRAME_FRACTION = 1.0
+# 首次立即移动，普通一格在随后三个定时周期内到位。
+NOTCH_FRAMES = 4
 #: 单帧位移上限（像素）：一次猛甩的累计量超过它才分批，避免一帧跳一大段。
 MAX_STEP_PER_FRAME = 240
 #: 一个 notch（angleDelta=120）至少对应的像素数（Windows 默认 3 行×~20px）。
@@ -43,7 +40,7 @@ DEFAULT_NOTCH_PIXELS = 60.0
 DEFAULT_WHEEL_LINES = 3
 #: 取不到 QFontMetrics 时的单行像素兜底。
 DEFAULT_LINE_HEIGHT = 20
-#: 小于这个残量就视为收敛，直接清零，避免浮点尾数让定时器空转。
+#: 不超过半个像素就收敛，避免尾数反复取整造成来回移动。
 CONVERGE_EPSILON = 0.5
 
 
@@ -62,22 +59,27 @@ class WheelScrollAccumulator(QObject):
         parent: QObject | None = None,
         *,
         wheel_speed: Callable[[], int] | None = None,
+        loading_more: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent if parent is not None else area.viewport())
         self._area = area
         self._viewport = area.viewport()
         self._on_wheel = on_wheel
         self._wheel_speed = wheel_speed
+        self._loading_more = loading_more
         self._pending = 0.0
+        self._frames_left = 1
         self._enabled = True
         self._installed = False
+        self._frame = QElapsedTimer()
         self._timer = QTimer(self)
-        self._timer.setInterval(SCAN_INTERVAL_MS)
-        self._timer.setSingleShot(False)
+        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._scan)
         # 装在 viewport 上：Qt 会把未被子控件接受的 Wheel 沿父链上溯，
         # 因此卡片上的滚轮同样会到达这里（Qt 平滑滚动的通行做法）。
         self._viewport.installEventFilter(self)
+        area.verticalScrollBar().sliderPressed.connect(self.cancel)
         self._installed = True
 
     # ------------------------------------------------------------------ API
@@ -88,8 +90,13 @@ class WheelScrollAccumulator(QObject):
         """关掉后 Wheel 直接放行（退回宿主原生滚动），并把累计量清零。"""
         self._enabled = bool(enabled)
         if not self._enabled:
-            self._pending = 0.0
-            self._timer.stop()
+            self.cancel()
+
+    def cancel(self) -> None:
+        """拖动滚动条或回到顶部时，立即让出滚动位置。"""
+        self._timer.stop()
+        self._pending = 0.0
+        self._frames_left = 1
 
     def pending(self) -> float:
         """当前尚未应用的滚动量（像素，带符号）；测试/诊断可读取。"""
@@ -114,12 +121,12 @@ class WheelScrollAccumulator(QObject):
 
     def shutdown(self) -> None:
         """摘掉过滤器、停表、丢弃累计量（页面销毁前调用，幂等）。"""
-        self._timer.stop()
-        self._pending = 0.0
+        self.cancel()
         if self._installed:
             self._installed = False
             try:
                 self._viewport.removeEventFilter(self)
+                self._area.verticalScrollBar().sliderPressed.disconnect(self.cancel)
             except (RuntimeError, TypeError):
                 pass
 
@@ -187,10 +194,11 @@ class WheelScrollAccumulator(QObject):
         return bar.value() - old
 
     def _scan(self) -> None:
-        """一帧一次：本帧累计量全部落地，只有超出单帧上限的部分留到下一帧。"""
+        """按剩余帧数均分，最后一帧消化取整余量，保留大幅滚动的单帧上限。"""
         if not self._pending:
             self._timer.stop()
             return
+        self._frame.start()
         try:
             bar = self._area.verticalScrollBar()
         except RuntimeError:
@@ -198,7 +206,14 @@ class WheelScrollAccumulator(QObject):
             self._timer.stop()
             return
         pending = self._pending
-        step = pending * FRAME_FRACTION
+        step = pending / self._frames_left
+        if self._frames_left > 1:
+            # 125% / 150% / 175% 下半个物理像素的位移会使 Qt 整屏重绘。
+            # 只对齐滚轮动画的中间帧，余量由末帧补齐，触控板仍按原值移动。
+            unit = self._viewport.devicePixelRatioF().as_integer_ratio()[1]
+            if 1 < unit <= 4 and abs(step) >= unit:
+                step = round(step / unit) * unit
+        self._frames_left = max(1, self._frames_left - 1)
         if step > MAX_STEP_PER_FRAME:
             step = float(MAX_STEP_PER_FRAME)
         elif step < -MAX_STEP_PER_FRAME:
@@ -210,16 +225,16 @@ class WheelScrollAccumulator(QObject):
         if amount == 0:
             amount = 1 if pending > 0 else -1
         applied = self._apply(bar, amount)
-        if applied == 0:
-            # 已到顶 / 到底，剩余量永远无法生效 → 丢弃，避免累计无限堆积。
-            self._pending = 0.0
-            self._timer.stop()
-            return
         self._pending -= applied
-        if abs(self._pending) < CONVERGE_EPSILON:
+        if applied != amount and not (amount > 0 and self._loading_more and self._loading_more()):
+            # 已到真正的边界。分页正在补卡时保留未走完的距离，下一帧继续。
+            self._pending = 0.0
+        if abs(self._pending) <= CONVERGE_EPSILON:
             self._pending = 0.0
         if not self._pending:
             self._timer.stop()
+        else:
+            self._timer.start(SCAN_INTERVAL_MS)
 
     # --------------------------------------------------------------- filter
     def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
@@ -243,8 +258,13 @@ class WheelScrollAccumulator(QObject):
         if self._pending and ((delta > 0) != (self._pending > 0)):
             self._pending = 0.0
         self._pending += delta
+        notch = not event.pixelDelta().y() and abs(event.angleDelta().y()) >= 120
+        self._frames_left = NOTCH_FRAMES if notch and motion.enabled() else 1
         if not self._timer.isActive():
-            self._timer.start()
+            # 建卡和绘制可能已耗尽这一帧。只等剩余时间，空闲后的首批
+            # 也排到下一轮事件循环，保留同批 Wheel 合并和反向取消。
+            elapsed = self._frame.elapsed() if self._frame.isValid() else SCAN_INTERVAL_MS
+            self._timer.start(max(0, SCAN_INTERVAL_MS - elapsed))
         try:
             event.accept()
         except (AttributeError, RuntimeError):

@@ -10,6 +10,8 @@ from .danmaku_count import DanmakuCountProvider
 from .motion_trace import measure
 
 COVER_REFETCH_DEBOUNCE_MS = 200
+WIDE_GRID_REFETCH_MS = 80
+WIDE_GRID_COLUMNS = 4
 _VISIBLE_ROW_MARGIN = 2
 
 # v1.0 首屏分页：642 行全量构建约 1.2 s GUI 线程开销、约 7000 个 QObject，
@@ -32,10 +34,14 @@ GRID_TARGET_CELL_WIDTH = 300
 GRID_INITIAL_CARDS = 16
 GRID_PREFETCH_PX = 640
 GRID_KEEP_ROWS = 4
+GRID_WARM_ROWS = 16
+GRID_ATTACH_ROWS = 5
 GRID_BUILD_BATCH = 4
+GRID_GROW_BATCH = 2
+GRID_GROW_DELAY_MS = 8
 GROW_SETTLE_MS = 60
 GRID_VISIBLE_MARGIN = 1
-GRID_COVER_BUDGET = 32
+GRID_COVER_BUDGET = 48
 
 # v1.0 性能：冷启动全量构建时按批让出 GUI 线程。只在窗口可见时启用，
 # 离屏测试/基准仍走完整同步路径，保证 _render() 返回时行列表完整。
@@ -112,6 +118,7 @@ class GalleryRenderer(QObject):
         self._cards_by_cover: dict[str, list[GridCard]] = {}
         self._cover_views: set[RowCard | GridCard] = set()
         self._grid_columns = GRID_COLUMNS
+        self._last_grid_offset = 0
         self._grid_cell_size: tuple[int, int] | None = None
         self._filter_cache: tuple[tuple, list[WatchLaterItem]] | None = None
         self._scroll_refetch_connected = False
@@ -121,6 +128,9 @@ class GalleryRenderer(QObject):
         self._render_total = 0
         self._grow_pending = False
         self._grow_busy = False
+        self._warm_timer = QTimer(self)
+        self._warm_timer.setSingleShot(True)
+        self._warm_timer.timeout.connect(self._warm_card)
         self._avatars_by_url = {}
         self._danmaku: DanmakuCountProvider | None = None
 
@@ -245,6 +255,7 @@ class GalleryRenderer(QObject):
         height = round(width * 9 / 16) + 140
         size = (width, height)
         if size != self._grid_cell_size or columns_changed:
+            self._attach_cards()
             self._grid_cell_size = size
             for card in self._cards:
                 card.fit_cell(width, height)
@@ -305,13 +316,13 @@ class GalleryRenderer(QObject):
             self.page._update_destructive_controls()
             return
 
-        query = self.page.search.text()
-        filter_mode = self.page.filter_combo.currentData() or FILTER_ALL
-        sort_mode = self.page.sort_combo.currentData() or SORT_RECENT
+        self._warm_timer.stop()
+        self._attach_cards()
+        signature = self._filter_signature()
+        query, filter_mode, sort_mode, _ = signature
         # Cache the filtered/sorted view: repeated renders with unchanged inputs
         # (cover deliveries, status flashes, destructive-control refreshes) used
         # to re-run filter+sort over the whole list every time.
-        signature = (query, filter_mode, sort_mode, self.page.list_controller.items_version)
         cached = self._filter_cache
         prev_signature = cached[0] if cached is not None else None
         if cached is not None and cached[0] == signature:
@@ -347,24 +358,81 @@ class GalleryRenderer(QObject):
             self.prune_inactive_view(selected)
         self.page.browse_state.materialize()
         if self.page._view_mode == "grid":
-            self.rebuild_cards(selected)
+            self.rebuild_cards(selected, append_only=self._grow_busy and prev_signature == signature)
         else:
             self.rebuild_rows(selected)
         scroll = self.active_scroll()
         self.page.stack.setCurrentWidget(scroll)
+        if self._grow_busy and scroll is self.page.grid_scroll:
+            self._expand_grid()
         scroll.widget().layout().activate()
         if self.page._view_mode == "grid":
             self.fit_grid()
         self.page._update_destructive_controls()
         if reset_scroll:
-            scroll.verticalScrollBar().setValue(0)
+            self.page._scroll_to_top()
         self.page.browse_state.restore()
         self.page._update_fabs()
         # 分批构建期间被跳过的可见区补取，在整页落定后再排一次。
         if self.page._visible:
             self.schedule_visible_covers()
 
+    def _filter_signature(self):
+        return (self.page.search.text(), self.page.filter_combo.currentData() or FILTER_ALL,
+                self.page.sort_combo.currentData() or SORT_RECENT, self.page.list_controller.items_version)
+
+    def _expand_grid(self):
+        # 在下一轮 LayoutRequest 之前为新行留足高度，避免旧行短暂上挤。
+        grid = self.page.grid_widget
+        required = self.page.grid_layout.minimumSize().height()
+        if required > grid.height():
+            grid.resize(grid.width(), required)
+
+    def _attach_cards(self):
+        # 已接线的卡片按显示顺序存放，布局中只缺末尾尚未整批放入的几行。
+        layout = self.page.grid_layout
+        start = layout.count()
+        if start >= len(self._cards):
+            return
+        for index in range(start, len(self._cards)):
+            layout.addWidget(self._cards[index], *divmod(index, self._grid_columns))
+        self._expand_grid()
+        layout.activate()
+
+    def _grid_moved(self):
+        self._warm_timer.stop()
+        if (self._grid_columns >= WIDE_GRID_COLUMNS and self._render_limit < self._render_total
+                and self.page._wheel_scrollers[-1].pending() and not self._grow_settle_timer.isActive()):
+            self._warm_timer.start(1)
+
+    def _warm_card(self):
+        """每个滚轮动画帧最多准备一张卡，停留时继续分批准备，紧急分页优先。"""
+        self._warm_timer.stop()
+        page = self.page
+        if (not page._visible or page.list_controller.closing or page._inline_panel is not None
+                or page.stack.currentWidget() is not page.grid_scroll or self._building_rows
+                or self._grow_busy or self._grow_settle_timer.isActive()
+                or self._grid_columns < WIDE_GRID_COLUMNS or len(self._cards) < self._grid_columns
+                or not self._filter_cache or self._filter_cache[0] != self._filter_signature()):
+            return
+        stride = self._cards[0].height() + page.grid_layout.spacing()
+        bar = page.grid_scroll.verticalScrollBar()
+        bottom = bar.value() + page.grid_scroll.viewport().height()
+        limit = min(self._render_total, ((bottom + stride - 1) // stride + GRID_WARM_ROWS) * self._grid_columns)
+        if self._render_limit >= limit:
+            self._attach_cards()
+            return
+        self._render_limit += 1
+        self.rebuild_cards(self._filter_cache[1], append_only=True, warm=True)
+        batch_rows = 2 if bar.maximum() - bar.value() <= GRID_PREFETCH_PX else GRID_ATTACH_ROWS
+        if self._render_limit == limit or len(self._cards) - page.grid_layout.count() >= batch_rows * self._grid_columns:
+            self._attach_cards()
+        if self._render_limit < limit and not page._wheel_scrollers[-1].pending():
+            self._warm_timer.start(1)
+
     def release_covers(self) -> None:
+        self._warm_timer.stop()
+        self._last_grid_offset = 0
         self.page.card_preview.stop()
         for view in self._cover_views:
             view.cover.set_pixmap(None)
@@ -411,6 +479,10 @@ class GalleryRenderer(QObject):
 
     def clear_rows(self) -> None:
         self.release_covers()
+        # 预建的末尾卡片仍是 grid_widget 的子控件，清空时无需先触发布局。
+        for card in self._cards[self.page.grid_layout.count():]:
+            card.hide()
+            card.deleteLater()
         while self.page.grid_layout.count():
             entry = self.page.grid_layout.takeAt(0)
             widget = entry.widget()
@@ -465,14 +537,18 @@ class GalleryRenderer(QObject):
         return row
 
     @measure('grid_build')
-    def rebuild_cards(self, items: list[WatchLaterItem]) -> None:
-        wanted = {item.key for item in items[:self._render_limit] if item.key}
+    def rebuild_cards(self, items: list[WatchLaterItem], *, append_only=False, warm=False) -> None:
+        # 分页时筛选结果没变，只给新卡接线和排位，保留旧卡的索引、状态与封面。
+        start = len(self._cards) if append_only else 0
+        visible_items = items[start:self._render_limit]
+        wanted = {item.key for item in visible_items if item.key}
         existing = self._cards_by_key
-        for key in list(existing):
-            if key not in wanted:
-                self.drop_view(existing.pop(key), self.page.grid_layout)
-        ordered = []
-        visible_items = items[:self._render_limit]
+        if not append_only:
+            for key in list(existing):
+                if key not in wanted:
+                    self.drop_view(existing.pop(key), self.page.grid_layout)
+            self._cards_by_cover = {}
+        ordered = self._cards if append_only else []
         allow_yield = (
             self.page._visible
             and not self.page.list_controller.closing
@@ -502,19 +578,34 @@ class GalleryRenderer(QObject):
                 created += 1
                 if allow_yield and created % GRID_BUILD_BATCH == 0:
                     self.yield_during_build()
+            elif append_only:
+                continue
             else:
                 card.update_item(item)
             position = len(ordered)
             row, col = divmod(position, self._grid_columns)
-            slot = self.page.grid_layout.itemAtPosition(row, col)
-            if slot is None or slot.widget() is not card:
-                self.page.grid_layout.addWidget(card, row, col)
+            layout = self.page.grid_layout
+            if warm:
+                # 先在内容区下方按首行的列宽定位，避免每补一行都扩高并重绘视口。
+                cell = ordered[col].geometry()
+                card.setGeometry(cell.translated(0, row * (cell.height() + layout.spacing())))
+            else:
+                slot = layout.itemAtPosition(row, col)
+                if slot is None or slot.widget() is not card:
+                    layout.addWidget(card, row, col)
             card.show()
             ordered.append(card)
         self._cards = ordered
-        self._cards_by_cover = {}
         multi_active = multiselect_is_confirming(self.page._multiselect_state)
-        for card in ordered:
+        for card in ordered[start:]:
+            if append_only:
+                card.set_remove_available(self.page._destructive_ready)
+                # 下滚时缩略图可能先于控件入缓存，首绘直接使用已到达的图片。
+                if self._grid_columns >= WIDE_GRID_COLUMNS and (not warm or
+                        card.y() <= self.page.grid_scroll.verticalScrollBar().value()
+                        + self.page.grid_scroll.viewport().height() + GRID_PREFETCH_PX):
+                    self._cover_views.add(card)
+                    card.refresh_cover()
             card.set_multi_mode(
                 multi_active, card.item.key in self.page._multi_selected_keys
             )
@@ -529,7 +620,8 @@ class GalleryRenderer(QObject):
                     views = self._danmaku.cached_view(card.item.bvid)
                     if views is not None:
                         card.set_view_count(views)
-        self.page._destructive_ready = None
+        if not append_only:
+            self.page._destructive_ready = None
 
     @measure('list_build')
     def rebuild_rows(self, items: list[WatchLaterItem]) -> None:
@@ -711,11 +803,14 @@ class GalleryRenderer(QObject):
             scroll.verticalScrollBar().valueChanged.connect(self.schedule_visible_covers)
             scroll.verticalScrollBar().valueChanged.connect(self.page._update_fabs)
             scroll.verticalScrollBar().rangeChanged.connect(self.schedule_visible_covers)
+        self.page.grid_scroll.verticalScrollBar().valueChanged.connect(self._grid_moved)
         self._scroll_refetch_connected = True
 
     def disconnect_scroll_refetch(self) -> None:
+        self._warm_timer.stop()
         if not self._scroll_refetch_connected:
             return
+        self.page.grid_scroll.verticalScrollBar().valueChanged.disconnect(self._grid_moved)
         for scroll in (self.page.list_scroll, self.page.grid_scroll):
             bar = scroll.verticalScrollBar()
             for signal, slot in ((bar.valueChanged, self.schedule_visible_covers),
@@ -732,8 +827,15 @@ class GalleryRenderer(QObject):
             return
         # Deliveries and scrollbar signals must not indefinitely reset refill.
         if not self._cover_scroll_timer.isActive():
-            self._cover_scroll_timer.start(COVER_REFETCH_DEBOUNCE_MS)
+            wide_grid = self.page._view_mode == "grid" and self._grid_columns >= WIDE_GRID_COLUMNS
+            self._cover_scroll_timer.start(WIDE_GRID_REFETCH_MS if wide_grid else COVER_REFETCH_DEBOUNCE_MS)
         self.maybe_grow_page()
+
+    def _growth_delay(self, bar) -> int:
+        if self.page._view_mode != "grid":
+            return GROW_SETTLE_MS
+        # 快速滚动追上建卡时仍按两张一批让出事件循环，缩短临近末行的等待。
+        return 1 if bar.maximum() - bar.value() <= GRID_PREFETCH_PX // 2 else GRID_GROW_DELAY_MS
 
     def maybe_grow_page(self) -> None:
         """接近底部时排一次追加；**不重启**排队中的定时器（节流，不是去抖）。
@@ -741,10 +843,9 @@ class GalleryRenderer(QObject):
         旧实现在每个 bar.valueChanged 里 ``timer.start()``：`start()` 会重置
         计时，于是只要还在滚，settle 就永远不会到期 —— 表现就是「滚到底就没了，
         必须停一下才长出下一批」，一边滚一边等永远等不到。现在改成节流：
-        已经在排队就直接返回，让它到期后追加一批；持续滚动时每
-        GROW_SETTLE_MS 追加一批，用户不必停手。
+        已经在排队就直接返回，让它到期后追加一批，用户不必停手。
 
-        网格一次补一行，避免滚动时连续构建多行并嵌套处理绘制事件。
+        网格分批补齐一行，避免六列时同时构建整行并阻塞滚轮事件。
         """
         if (
             self.page.list_controller.closing
@@ -760,10 +861,13 @@ class GalleryRenderer(QObject):
             return
         bar = self.active_scroll().verticalScrollBar()
         threshold = GRID_PREFETCH_PX if self.page._view_mode == "grid" else PAGE_PREFETCH_PX
+        if self.page._view_mode == "grid" and self._grid_columns >= WIDE_GRID_COLUMNS:
+            # 有逐帧补卡时，等临近末行再启用紧急分页，避免两路同时抢占绘制时间。
+            threshold = GRID_PREFETCH_PX // 4
         if bar.maximum() - bar.value() > threshold:
             return
         self._grow_pending = True
-        self._grow_settle_timer.start(GROW_SETTLE_MS)
+        self._grow_settle_timer.start(self._growth_delay(bar))
 
     @measure('grow')
     def grow_page(self) -> None:
@@ -773,6 +877,7 @@ class GalleryRenderer(QObject):
             self.page.list_controller.closing
             or not self.page._visible
             or self.page._inline_panel is not None
+            or self.page._search_timer.isActive()
             or self._building_rows
             or self.page.stack.currentWidget() is not self.active_scroll()
             or self._render_limit >= self._render_total
@@ -780,30 +885,44 @@ class GalleryRenderer(QObject):
             return
         bar = self.active_scroll().verticalScrollBar()
         threshold = GRID_PREFETCH_PX if self.page._view_mode == "grid" else PAGE_PREFETCH_PX
-        if bar.maximum() - bar.value() > threshold:
+        grid = self.page._view_mode == "grid"
+        if grid and self.page.grid_layout.count() < len(self._cards):
+            self._attach_cards()
+            self.schedule_visible_covers()
+            return
+        partial = grid and self._render_limit > GRID_INITIAL_CARDS and self._render_limit % self._grid_columns
+        remaining = bar.maximum() - bar.value()
+        if not partial and remaining > threshold:
             return
         self._grow_busy = True
         try:
-            if self.page._view_mode == "grid":
-                grow = self._grid_columns - self._render_limit % self._grid_columns
+            if grid:
+                # 四列仍有滚动余量时，把建卡开销分给更多轮事件循环。
+                batch = 1 if self._grid_columns == 4 and remaining > threshold // 2 else GRID_GROW_BATCH
+                grow = min(batch, self._grid_columns - self._render_limit % self._grid_columns)
             else:
                 grow = PAGE_GROW_ROWS
             self._render_limit = min(self._render_total, self._render_limit + grow)
-            # keep_position=True：追加是"往下接一段"，不该顺手把隐藏视图里的
-            # 卡片全部 prune 一遍（那是给删除一条准备的路径）。滚动中每 60ms
-            # 追加一批，prune 会把隐藏视图的封面反复扔掉又装回来。
+            # 分页时保留隐藏视图的封面。
             self.render(keep_position=True)
         finally:
             self._grow_busy = False
+        if grid and self._render_limit < self._render_total and self._render_limit % self._grid_columns:
+            self._grow_pending = True
+            self._grow_settle_timer.start(self._growth_delay(bar))
+            return
         # 内容仍不足以产生滚动条时（超长窗口）继续补，避免用户永远无法
         # 触发追加；_render_limit 到达总数后自然停止，不会无限排队。
-        # 需求 3：此刻并没有滚动发生，不必等 settle，直接 0ms 续摊
-        # （改成直调 _grow_page，绕开 _maybe_grow_page 的 120ms 停稳闸门）。
+        # 使用页面已有的单次计时器，隐藏或销毁页面时可取消本轮补卡。
         if (
             self._render_limit < self._render_total
             and bar.maximum() == 0
         ):
-            QTimer.singleShot(0, self.grow_page)
+            self._grow_pending = True
+            self._grow_settle_timer.start(0)
+        elif grid:
+            # 填满已有末行时高度不变，不会收到 rangeChanged。主动续上下一行。
+            self.maybe_grow_page()
 
     @measure('visible_covers')
     def refetch_visible_covers(self) -> None:
@@ -838,8 +957,19 @@ class GalleryRenderer(QObject):
         keep_rows = GRID_KEEP_ROWS if grid else _VISIBLE_ROW_MARGIN + 2
         margin = stride * margin_rows
         offset = scroll.verticalScrollBar().value()
-        band_top = offset - margin
-        band_bottom = offset + viewport_rect.height() + margin
+        wide_grid = grid and self._grid_columns >= WIDE_GRID_COLUMNS
+        delta = offset - self._last_grid_offset if wide_grid else 0
+        self._last_grid_offset = offset if wide_grid else 0
+        if wide_grid and not delta and self._render_limit < self._render_total and not self._warm_timer.isActive():
+            self._warm_timer.start(1)
+        # 移动时优先补即将进入视口的一侧，单次扫过一行以上时借用
+        # 现有四行保留带提前取图，避免大步滚动直接跨过两行预取区。
+        if abs(delta) > stride:
+            margin_rows = keep_rows // 2
+            margin = stride * margin_rows
+        shift = margin if delta > 0 else -margin if delta < 0 else 0
+        band_top = offset - margin + shift
+        band_bottom = offset + viewport_rect.height() + margin + shift
 
         def _first_row_at(top: int) -> int:
             """Rows are stacked top-to-bottom, so their bottoms are monotonic."""
@@ -887,10 +1017,24 @@ class GalleryRenderer(QObject):
         for row in retain:
             if isinstance(row, GridCard) and row.avatar_url:
                 self._avatars_by_url.setdefault(row.avatar_url, []).append(row)
-        visible.sort(key=lambda row: not (row.geometry().bottom() >= offset
-            and row.geometry().top() <= offset + viewport_rect.height()))
-        self.page.covers.prioritize(self.page.removal_undo.notice.image_urls() + self.page.external_cover_urls() + [row.item.cover_url for row in visible] +
-                               [row.avatar_url for row in visible if isinstance(row, GridCard) and row.avatar_url])
+        if delta:
+            edge = offset + viewport_rect.height() if delta > 0 else offset
+            visible.sort(key=lambda row: abs(row.geometry().center().y() - edge))
+        else:
+            visible.sort(key=lambda row: not (row.geometry().bottom() >= offset
+                and row.geometry().top() <= offset + viewport_rect.height()))
+        # 快速下滚可能追上分页建卡。利用已筛选的数据提前排队下几行封面，
+        # 不为预取建控件，也不请求这些行的头像、弹幕数等附加数据。
+        prefetch = []
+        if wide_grid and delta >= 0 and self._filter_cache is not None:
+            selected = self._filter_cache[1]
+            end = ((offset + viewport_rect.height() + stride - 1) // stride + GRID_KEEP_ROWS) * self._grid_columns
+            prefetch = [item.cover_url for item in selected[index:end]]
+        self.page.covers.prioritize(
+            self.page.removal_undo.notice.image_urls() + [row.item.cover_url for row in visible]
+            + prefetch + self.page.external_cover_urls()
+            + [row.avatar_url for row in visible if isinstance(row, GridCard) and row.avatar_url],
+            wide_grid=wide_grid)
         provider = self.danmaku_provider()
         for row in visible:
             row.refresh_cover(self.page.covers.get)
@@ -898,7 +1042,7 @@ class GalleryRenderer(QObject):
                 row.refresh_avatar(self.page.covers.get)
             if provider is not None and row.item.bvid:
                 count = provider.get(row.item.bvid)
-                if count is not None:
+                if count is not None and row.item.danmaku_count != count:
                     row.set_danmaku_count(count)
                 # 播放量与弹幕数同批到达，缓存命中时一并刷新。
                 views = provider.cached_view(row.item.bvid)

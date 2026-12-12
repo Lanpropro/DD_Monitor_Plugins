@@ -41,13 +41,13 @@ class PlaybackMergeTests(unittest.TestCase):
             player._set.assert_called_once_with('time-pos', 100)
 
     def test_key_filter_dispatches_relative_seek(self):
-        event = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+        event = QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
         binding, tile = SimpleNamespace(progress=10), object()
-        with patch.object(self.plugin.input, 'vod_key_action', return_value=('right', tile, binding)), \
+        with patch.object(self.plugin.input, 'vod_key_action', return_value=('left', tile, binding)), \
                 patch.object(self.plugin.input, 'claim_key', return_value=True), \
                 patch.object(self.plugin.playback, 'seek_binding_relative') as relative:
             self.assertTrue(self.plugin._handle_vod_key(event))
-        relative.assert_called_once_with(binding, 5)
+        relative.assert_called_once_with(binding, -5)
 
     def test_host_shortcut_has_priority_without_broadcasting_to_other_windows(self):
         host, floating = QWidget(), QWidget()
@@ -142,6 +142,161 @@ class LayeredAlphaTests(unittest.TestCase):
 
 
 class ScrollingMergeTests(unittest.TestCase):
+    def test_explicit_position_cancels_unfinished_wheel_motion(self):
+        page = self.page()
+        page._view_mode = 'grid'
+        page.stack.setCurrentWidget(page.grid_scroll)
+        bar = page.grid_scroll.verticalScrollBar()
+        bar.setRange(0, 1500)
+        bar.setValue(200)
+        wheel = page._wheel_scrollers[1]
+        event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, -120),
+                            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        for take_over, expected in ((bar.sliderPressed.emit, 200), (page._scroll_to_top, 0)):
+            wheel.eventFilter(page.grid_scroll.viewport(), event)
+            self.assertTrue(wheel.is_scanning())
+            take_over()
+            self.assertFalse(wheel.is_scanning())
+            wheel._scan()
+            self.assertEqual(bar.value(), expected)
+
+    def test_temporary_page_end_keeps_only_unconsumed_wheel_distance(self):
+        area = QScrollArea()
+        loading = Mock(return_value=True)
+        from ddm_plugin_bili_watchlater.wheel_scroll import WheelScrollAccumulator
+        wheel = WheelScrollAccumulator(area, loading_more=loading)
+        bar = area.verticalScrollBar()
+        try:
+            bar.setRange(0, 20)
+            wheel._pending = 120
+            wheel._scan()
+            self.assertEqual((bar.value(), wheel.pending()), (20, 100))
+            self.assertTrue(wheel.is_scanning())
+            bar.setMaximum(180)
+            wheel._scan()
+            self.assertEqual((bar.value(), wheel.pending()), (120, 0))
+            loading.return_value = False
+            wheel._pending = 120
+            wheel._scan()
+            self.assertEqual((bar.value(), wheel.pending()), (180, 0))
+            self.assertFalse(wheel.is_scanning())
+            wheel._pending = -7.5
+            wheel._scan()
+            self.assertEqual(wheel.pending(), 0)
+        finally:
+            wheel.shutdown()
+            area.deleteLater()
+
+    def test_discrete_wheel_moves_in_bounded_steps_and_reverses_without_drift(self):
+        from ddm_plugin_bili_watchlater.wheel_scroll import WheelScrollAccumulator
+        area = QScrollArea()
+        wheel = WheelScrollAccumulator(area, wheel_speed=lambda: 2)
+        bar = area.verticalScrollBar()
+        bar.setRange(0, 3000)
+        bar.setValue(500)
+
+        def send(angle):
+            event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, angle),
+                                Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            self.assertTrue(wheel.eventFilter(area.viewport(), event))
+
+        try:
+            with patch('ddm.motion.enabled', return_value=True), patch.object(
+                    WheelScrollAccumulator, '_notch_pixels', return_value=60):
+                send(-120)
+                steps = []
+                for _ in range(4):
+                    before = bar.value()
+                    wheel._scan()
+                    steps.append(bar.value() - before)
+                self.assertEqual(sum(steps), 120)
+                self.assertTrue(all(0 < step < 60 for step in steps), steps)
+                self.assertFalse(wheel.is_scanning())
+                send(-120)
+                wheel._scan()
+                send(-120)
+                wheel.flush()
+                self.assertEqual(bar.value(), 860)
+                send(-120)
+                wheel._scan()
+                previous = bar.value()
+                send(120)
+                wheel._scan()
+                self.assertLess(bar.value(), previous)
+                wheel.flush()
+                self.assertEqual(bar.value(), previous - 120)
+                self.assertFalse(wheel.is_scanning())
+                bar.setValue(bar.maximum() - 5)
+                send(-120)
+                wheel._scan()
+                self.assertEqual(bar.value(), bar.maximum())
+                self.assertFalse(wheel.is_scanning())
+            with patch('ddm.motion.enabled', return_value=False):
+                send(120)
+                wheel._scan()
+                self.assertEqual(wheel.pending(), 0)
+        finally:
+            wheel.shutdown()
+            area.deleteLater()
+
+    def test_fractional_scale_keeps_wheel_frames_on_device_pixels_without_losing_distance(self):
+        from ddm_plugin_bili_watchlater.wheel_scroll import WheelScrollAccumulator
+        area = QScrollArea()
+        wheel = WheelScrollAccumulator(area)
+        bar = area.verticalScrollBar()
+        bar.setRange(0, 3000)
+        try:
+            for scale in (1.25, 1.5, 1.75, 2.0):
+                with self.subTest(scale=scale), patch.object(area.viewport(), 'devicePixelRatioF', return_value=scale):
+                    bar.setValue(501)
+                    for total in (123, -123, 120, -120, 60, -60, 63, -63):
+                        start = bar.value()
+                        wheel._pending, wheel._frames_left = total, 4
+                        for index in range(4):
+                            before = bar.value()
+                            wheel._scan()
+                            step = bar.value() - before
+                            self.assertGreater(step * total, 0)
+                            if index < 3:
+                                self.assertTrue((step * scale).is_integer(), (scale, step))
+                        self.assertEqual(bar.value() - start, total)
+                        self.assertFalse(wheel.is_scanning())
+                    wheel._pending, wheel._frames_left = 17, 1
+                    wheel._scan()
+                    self.assertEqual(bar.value(), 518)
+        finally:
+            wheel.shutdown()
+            area.deleteLater()
+
+    def test_wheel_coalesces_without_waiting_an_extra_frame_after_idle(self):
+        from ddm_plugin_bili_watchlater.wheel_scroll import SCAN_INTERVAL_MS, WheelScrollAccumulator
+        area = QScrollArea()
+        wheel = WheelScrollAccumulator(area)
+        bar = area.verticalScrollBar()
+        bar.setRange(0, 3000)
+        event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, -40), QPoint(),
+                            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        try:
+            wheel.eventFilter(area.viewport(), event)
+            self.assertEqual(wheel._timer.interval(), 0)
+            with patch.object(wheel._timer, 'start') as restart:
+                wheel.eventFilter(area.viewport(), event)
+                restart.assert_not_called()
+            self.assertEqual((bar.value(), wheel.pending()), (0, 80))
+            wheel._scan()
+            self.assertEqual((bar.value(), wheel.pending()), (80, 0))
+            self.assertFalse(wheel.is_scanning())
+            with patch.object(wheel._frame, 'elapsed', return_value=5):
+                wheel.eventFilter(area.viewport(), event)
+                self.assertEqual(wheel._timer.interval(), SCAN_INTERVAL_MS - 5)
+            wheel.flush()
+            with patch.object(wheel._frame, 'elapsed', return_value=30):
+                wheel.eventFilter(area.viewport(), event)
+                self.assertEqual(wheel._timer.interval(), 0)
+        finally:
+            wheel.shutdown()
+            area.deleteLater()
+
     def test_wheel_batch_clamp_reverse_flush_and_disposal(self):
         from ddm_plugin_bili_watchlater.wheel_scroll import WheelScrollAccumulator
         area, content = QScrollArea(), QWidget()
@@ -161,6 +316,7 @@ class ScrollingMergeTests(unittest.TestCase):
             wheel._pending = 500
             wheel._scan()
             self.assertEqual((bar.value(), wheel.pending()), (400, 260))
+            self.assertTrue(wheel.is_scanning())
             event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 30), QPoint(0, 120),
                                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
             wheel.eventFilter(area.viewport(), event)
@@ -217,8 +373,14 @@ class ScrollingMergeTests(unittest.TestCase):
     def page(self):
         page = pages.WatchLaterPage(SimpleNamespace(credentials=lambda _platform: None))
         page._geometry_settings = Mock()
-        self.addCleanup(page.deleteLater)
-        self.addCleanup(page.shutdown)
+        # Retire the page and its network manager before constructing the next
+        # fixture. unittest does not run a Qt event loop between test methods.
+        def dispose():
+            page.shutdown()
+            page.deleteLater()
+            APP.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(page))
+        self.addCleanup(dispose)
         return page
 
     def test_pagination_is_throttled_not_restarted_by_scroll(self):
@@ -233,11 +395,12 @@ class ScrollingMergeTests(unittest.TestCase):
         bar.setValue(500)
         bar.blockSignals(False)
 
+        page._grow_settle_timer.stop()
         page._maybe_grow_page()
-        first = page._grow_settle_timer.remainingTime()
-        QTest.qWait(20)
-        page._maybe_grow_page()
-        self.assertLess(page._grow_settle_timer.remainingTime(), first)
+        self.assertTrue(page._grow_settle_timer.isActive())
+        with patch.object(page._grow_settle_timer, 'start') as restart:
+            page._maybe_grow_page()
+            restart.assert_not_called()
         page._grow_settle_timer.stop()
 
     def test_grid_pagination_adds_one_row_without_reentering_event_loop(self):
@@ -255,6 +418,56 @@ class ScrollingMergeTests(unittest.TestCase):
         self.assertEqual(page._render_limit, before + columns - before % columns)
         self.assertEqual(len(page._cards), page._render_limit)
         yield_events.assert_not_called()
+
+    def test_growth_without_scrollbar_is_cancelled_on_shutdown(self):
+        page = self.page()
+        page._view_mode, page._visible = 'grid', True
+        page.stack.setCurrentWidget(page.grid_scroll)
+        page._render_limit, page._render_total = 16, 40
+        page.renderer._grid_columns = 6
+        page.grid_scroll.verticalScrollBar().setRange(0, 0)
+        page._grow_settle_timer.stop()
+        with patch.object(page.renderer, 'render'):
+            page.renderer.grow_page()
+        self.assertTrue(page._grow_settle_timer.isActive())
+        self.assertEqual(page._grow_settle_timer.interval(), 0)
+        page.shutdown()
+        self.assertFalse(page._grow_settle_timer.isActive())
+
+    def test_six_column_growth_slices_creation_and_preserves_existing_cards(self):
+        page = self.page()
+        page._view_mode, page._visible = 'grid', True
+        page.preferences['grid_columns'] = 6
+        page._items = [models.WatchLaterItem(aid=i+1, bvid=f'fixture{i}', title=f'Video {i}',
+                       cover_url=f'public/{i}') for i in range(37)]
+        page._items_version += 1
+        page._render_limit = 18
+        page._render(keep_position=True)
+        first = page._cards[0]
+        bar = page.grid_scroll.verticalScrollBar()
+        page._on_multi_delete_clicked()
+        with patch.object(first, 'update_item') as update, patch.object(first, 'set_remove_available') as availability:
+            for _ in range(6):
+                bar.setValue(bar.maximum())
+                page._grow_settle_timer.stop()
+                before = page._render_limit
+                page.renderer.grow_page()
+                self.assertIn(page._render_limit - before, (1, 2))
+                if page._render_limit == 24:
+                    break
+                self.assertTrue(page._grow_settle_timer.isActive())
+            update.assert_not_called()
+            availability.assert_not_called()
+        self.assertEqual(len(page._cards), 24)
+        self.assertIs(page._cards[0], first)
+        for index, card in enumerate(page._cards):
+            self.assertIs(page.grid_layout.itemAtPosition(*divmod(index, 6)).widget(), card)
+            self.assertEqual(page._cards_by_cover[card.item.cover_url], [card])
+            self.assertTrue(card._multi_active)
+            self.assertFalse(card.remove_button.isEnabled())
+        page.search.setText('Video 31')
+        page._render()
+        self.assertEqual([card.item.title for card in page._cards], ['Video 31'])
 
     def test_remove_keeps_expanded_page_and_inactive_view(self):
         page = self.page()

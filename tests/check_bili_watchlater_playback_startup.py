@@ -1,9 +1,10 @@
 """Paused startup readiness and bounded, credential-free audio evidence."""
 import json
+from concurrent.futures import Future
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from check_bili_watchlater import plugin_module, models
+from check_bili_watchlater import plugin_module, models, streams
 from ddm_plugin_bili_watchlater import acceptance_trace as trace
 
 
@@ -70,6 +71,21 @@ class StartupTests(unittest.TestCase):
         self.assertEqual((binding.pending_seek, binding.progress), (0., 0.))
         self.assertFalse(binding.seek_issued)
         owner.playback.mpv_command.assert_called_once_with(player, 'seek', 0., 'absolute')
+
+    def test_fullscreen_quality_handoff_uses_latest_pause_position_only_for_same_part(self):
+        from ddm_plugin_bili_watchlater.workers import VodResolveRequest
+        for quality, expected in ((80, 33.5), (None, 0.)):
+            with self.subTest(quality=quality):
+                owner, binding, tile, _, _ = self.make_playback(position=33.5)
+                owner._host_tiles = lambda: [tile]
+                owner._bindings[binding.bvid] = binding
+                playback = owner.playback
+                stream = object()
+                with patch.object(playback, 'cookie_snapshot', return_value={}), \
+                        patch.object(VodResolveRequest, 'start'), patch.object(playback, 'inject_playback') as inject:
+                    playback.start_resolution(binding, start=0., qn=quality)
+                    playback.on_vod_completed(binding.request_id, playback.account_generation, stream)
+                inject.assert_called_once_with(binding, stream, expected)
 
     def test_closed_reserved_slot_rejects_late_stream_even_with_same_empty_room_id(self):
         owner, binding, tile, _, _ = self.make_playback()
@@ -146,15 +162,69 @@ class StartupTests(unittest.TestCase):
         owner, binding, tile, player, props = self.make_playback(position=None, duration=0.)
         binding.audio_session = 'old'
         player.play_session = 'new'
-        owner.playback.mpv_command = command = Mock(return_value=True)
+        command = player.player.command_async
+        command.return_value = Future()
         with patch.object(trace, 'record'):
             owner.playback.tick_binding(binding, [tile])
             command.assert_not_called()
             props['time-pos'] = 0.
             owner.playback.tick_binding(binding, [tile])
+            command.return_value.set_result(None)
+            props['track-list'] = [dict(type='audio', selected=True, external=True)]
             owner.playback.tick_binding(binding, [tile])
-        command.assert_called_once_with(player, 'audio-add', binding.stream.audio_url, 'select')
+        command.assert_called_once_with('audio-add', binding.stream.audio_url, 'select')
         self.assertEqual(binding.pending_audio, '')
+
+    def test_dash_audio_uses_selected_track_backups_then_lower_bandwidth(self):
+        dash = dict(video=[dict(id=80, baseUrl='https://media/v')], audio=[
+            dict(id=30216, bandwidth=1, baseUrl='https://media/low'),
+            dict(id=30280, bandwidth=9, baseUrl='https://media/main',
+                 backupUrl=['https://media/main', 'file:///no', 'https://media/alt']),
+            dict(id=30250, bandwidth=10, baseUrl='https://media/dolby')])
+        stream = streams._from_dash(dict(dash=dash), 'test', 'fixture')
+        self.assertEqual(stream.audio_url, 'https://media/main')
+        self.assertEqual(stream.audio_backup_urls, ('https://media/alt','https://media/low'))
+
+    def test_failed_external_audio_tries_backup_without_pausing_or_adding_twice(self):
+        owner, binding, tile, player, props = self.make_playback()
+        binding.stream.audio_backup_urls = ('https://media/backup',)
+        owner._notify_warning = Mock()
+        player.play_session = 'session'
+        owner.playback.prepare_audio(binding, player.play_session)
+        failed, ready = Future(), Future()
+        command = player.player.command_async
+        command.side_effect = [failed, ready]
+        with patch.object(trace, 'record'):
+            for _ in range(6):
+                owner.playback.tick_binding(binding, [tile])
+            command.assert_called_once_with('audio-add', binding.stream.audio_url, 'select')
+            failed.set_exception(RuntimeError('network error'))
+            for _ in range(3):
+                owner.playback.tick_binding(binding, [tile])
+            command.assert_called_with('audio-add', 'https://media/backup', 'select')
+            ready.set_result(None)
+            props['track-list'] = [dict(type='audio', selected=True, external=True)]
+            for _ in range(3):
+                owner.playback.tick_binding(binding, [tile])
+        self.assertEqual(command.call_count, 2)
+        self.assertFalse(binding.pending_audio)
+        self.assertEqual(binding.progress, 30.)
+        self.assertEqual(binding.state, 'paused')
+        owner._notify_warning.assert_not_called()
+
+    def test_audio_failure_is_bounded_and_does_not_log_media_urls(self):
+        owner, binding, tile, player, props = self.make_playback()
+        player.play_session = 'session'
+        owner.playback.prepare_audio(binding, player.play_session)
+        owner._notify_warning = Mock()
+        player.player.command_async.side_effect = RuntimeError('secret')
+        with patch.object(trace, 'record') as record:
+            for _ in range(12):
+                owner.playback.tick_binding(binding, [tile])
+        self.assertEqual(player.player.command_async.call_count, 3)
+        self.assertFalse(binding.pending_audio)
+        owner._notify_warning.assert_called_once()
+        self.assertNotIn('secret', str(record.call_args_list)+str(owner._notify_warning.call_args_list))
 
     def test_new_decoder_session_leaves_muxed_audio_to_player(self):
         owner, binding, tile, player, _ = self.make_playback(position=0.)
@@ -165,6 +235,128 @@ class StartupTests(unittest.TestCase):
         with patch.object(trace, 'record'):
             owner.playback.tick_binding(binding, [tile])
         command.assert_not_called()
+
+    def watch_audio(self, *, dash=True):
+        owner, binding, tile, player, props = self.make_playback(duration=7210.)
+        tile.paused = False
+        binding.state = 'playing'
+        binding.stream.is_dash = dash
+        player.play_session = 'session'
+        owner.playback.prepare_audio(binding, player.play_session)
+        props['track-list'] = [dict(type='audio', selected=True, external=True, id=7)]
+        def sample(position, pts, **flags):
+            props.update({'time-pos': position, 'audio-pts': pts, **flags})
+            with patch.object(trace, 'record'):
+                owner.playback.tick_binding(binding, [tile])
+        return binding, player, sample
+
+    def test_detached_audio_clock_reloads_only_the_external_track_once(self):
+        for stalled_pts in (None, 1068.):
+            with self.subTest(stalled_pts=stalled_pts):
+                binding, player, sample = self.watch_audio()
+                sample(1067., 1067.)
+                sample(1068., 1068.)
+                for second in range(1069, 1071):
+                    sample(second, stalled_pts)
+                player.player.command_async.assert_not_called()
+                for second in range(1071, 1085):
+                    sample(second, stalled_pts)
+                player.player.command_async.assert_called_once_with('audio-reload', 7)
+                self.assertEqual(binding.progress, 1084.)
+                self.assertEqual(binding.state, 'playing')
+                sample(1085., 1085.)
+                sample(1086., 1086.)
+                self.assertEqual(player.player.command_async.call_count, 1)
+
+    def test_stalled_external_track_rearms_only_after_sustained_recovery(self):
+        _, player, sample = self.watch_audio()
+        sample(1., 1.)
+        sample(2., 2.)
+        for second in range(3, 15):
+            sample(second, None)
+        sample(15., 15.)
+        for second in range(16, 30):
+            sample(second, None)
+        player.player.command_async.assert_called_once_with('audio-reload', 7)
+        for second in range(30, 132):
+            sample(second, float(second))
+        for second in range(132, 144):
+            sample(second, None)
+        self.assertEqual(player.player.command_async.call_count, 2)
+
+    def test_watchdog_ignores_muxed_media_unstarted_and_unselected_tracks(self):
+        for mode in ('muxed', 'unstarted', 'unselected', 'internal', 'end'):
+            with self.subTest(mode=mode):
+                _, player, sample = self.watch_audio(dash=mode != 'muxed')
+                if mode != 'unstarted':
+                    sample(10., 10.)
+                    sample(11., 11.)
+                for second in range(12, 27):
+                    sample(second if mode != 'end' else 7206. + (second - 12) / 2., None,
+                           **{'track-list': [dict(type='audio', selected=mode != 'unselected',
+                                                   external=mode != 'internal', id=7)]})
+                player.player.command_async.assert_not_called()
+
+    def test_audio_watchdog_ignores_seeks_pauses_buffering_and_transient_gaps(self):
+        _, player, sample = self.watch_audio()
+        sample(10., 10.)
+        sample(11., 11.)
+        for key in ('seeking', 'pause', 'paused-for-cache'):
+            for second in range(12, 27):
+                sample(second, None, **{key: True})
+            sample(20., 20., **{key: False})
+        sample(200., None)
+        sample(201., None)
+        sample(202., 202.)
+        for _ in range(15):
+            sample(202., None)
+        player.player.command_async.assert_not_called()
+
+    def test_premature_eof_retries_current_part_from_interrupted_position_once(self):
+        owner, binding, tile, _, props = self.make_playback(position=1052.4, duration=7210.1)
+        binding.state = 'playing'
+        binding.part = 1
+        binding.progress = 1051.0
+        tile.paused = False
+        props['eof-reached'] = True
+        playback = owner.playback
+        with patch.object(playback, 'retry_binding') as retry, \
+                patch.object(playback, 'show_card_error') as show_error, \
+                patch.object(playback, 'enter_ended') as ended:
+            playback.tick_binding(binding, [tile])
+            retry.assert_called_once_with(binding)
+            self.assertEqual(binding.progress, 1052.4)
+            self.assertEqual(binding.state, 'error')
+            binding.state = 'playing'  # The replacement stream was loaded, then also ended early.
+            playback.tick_binding(binding, [tile])
+            retry.assert_called_once()
+            show_error.assert_called_once()
+            ended.assert_not_called()
+
+    def test_natural_eof_still_uses_existing_end_path(self):
+        owner, binding, tile, player, props = self.make_playback(position=59.8, duration=60.)
+        binding.state = 'playing'
+        tile.paused = False
+        props['eof-reached'] = True
+        with patch.object(owner.playback, 'retry_binding') as retry, \
+                patch.object(owner.playback, 'enter_ended') as ended:
+            owner.playback.tick_binding(binding, [tile])
+        retry.assert_not_called()
+        ended.assert_called_once_with(binding, tile, player)
+
+    def test_resumed_stream_clears_transient_error_when_the_host_starts_playing(self):
+        owner, binding, tile, _, _ = self.make_playback()
+        binding.state = 'playing'
+        binding.eof_recovery_part = binding.part
+        binding.card = Mock()
+        with patch.object(owner.playback, 'cancel_host_retries') as cancel, \
+                patch.object(owner, '_ensure_tile_widgets'):
+            owner.playback.on_host_player_state(binding, 'error')
+            cancel.assert_called_once_with(tile)
+            self.assertEqual(binding.state, 'error')
+        owner.playback.on_host_player_state(binding, 'playing')
+        self.assertEqual(binding.state, 'playing')
+        binding.card.hide.assert_called_once_with()
 
 
 if __name__ == '__main__':
