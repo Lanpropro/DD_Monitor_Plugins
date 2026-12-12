@@ -185,21 +185,6 @@ def list_position(items: Any, bvid: str) -> tuple[int, int] | None:
     return None
 
 
-def format_position(position: Any) -> str:
-    """``(序号, 总数)`` → ``"5/642"``；无效输入返回空串（徽章据此隐藏）。"""
-    if not position:
-        return ""
-    try:
-        index, total = position
-        index = int(index)
-        total = int(total)
-    except (TypeError, ValueError):
-        return ""
-    if index <= 0 or total <= 0:
-        return ""
-    return f"{index}/{total}"
-
-
 def format_added(timestamp: int, now: float | None = None) -> str:
     """Return a short relative time, or an empty string when unknown."""
     value = safe_int(timestamp)

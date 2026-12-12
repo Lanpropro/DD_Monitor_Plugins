@@ -177,6 +177,15 @@
       "plugin_author": "Lanpropro"
     },
     {
+      "tag": "bili-watchlater-v1.3",
+      "file": "RELEASE-bili-watchlater-v1.3.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "962fa9522c941991413c4976fbf67a3fccc26e1e",
+      "last_edit_verified": false,
+      "sha256": "cc5d80f660457a757cfc368ddd347b6aee547e16584918778f0feba870b73eb3"
+    },
+    {
       "tag": "bili-watchlater-v1.2",
       "file": "RELEASE-bili-watchlater-v1.2.md",
       "status": "online",

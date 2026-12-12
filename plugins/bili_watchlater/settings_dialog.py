@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 from ddm.ui import HintLabel, SelectControl, SettingsSurface, TitleLabel, ToggleSwitch
 from .page_shell import InlinePanel
+from .preferences import HOLD_SPEEDS
 
 
 class WatchLaterSettings(InlinePanel):
@@ -49,6 +50,8 @@ class WatchLaterSettings(InlinePanel):
         playback = self._section(body, '播放行为', '自动播放决定进入格子后的状态；自动连播决定结束后的行为。')
         self.auto_play = self._toggle(values['auto_play'], '自动播放')
         self._row(playback, '自动播放', '视频进入格子后立即播放；关闭后保持暂停，手动点击播放。', self.auto_play)
+        self.hold_speed = self._select([(f'{speed:g}×', speed) for speed in HOLD_SPEEDS], values['hold_speed'])
+        self._row(playback, '长按倍速', '长按右方向键或画面时临时加速，松开恢复到底栏选定的倍速。', self.hold_speed)
         self.autoplay = self._toggle(values['autoplay'], '自动连播')
         self._row(playback, '自动连播', '自然播放结束后先下一 P，再列表下一条；列表末尾停止。', self.autoplay)
         self.prefetch_next = self._toggle(values['prefetch_next'], '提前加载下一条')
@@ -116,7 +119,7 @@ class WatchLaterSettings(InlinePanel):
 
     def _controls(self):
         return dict(default_view=self.view, grid_columns=self.columns, card_size=self.card_size,
-                    undo_expand_rows=self.undo_expand_rows,
+                    undo_expand_rows=self.undo_expand_rows, hold_speed=self.hold_speed,
                     **{key: getattr(self, key) for key in ('autoplay', 'video_preview', 'remember_state',
                                                          'auto_play', 'prefetch_next', 'resume_session', 'show_watch_order', 'order_include_finished')})
 

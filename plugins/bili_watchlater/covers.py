@@ -8,7 +8,8 @@ size was ~50x more CPU than needed.  ``models.cover_thumbnail_url`` asks the
 CDN for a 336x188 JPEG (still 1.5x of the widget, and the decoder only ever
 downscales), and ``_DecodeTask`` uses QImageReader scaled decode (JPEG DCT
 scaling) so even a non-thumbnail source never becomes a full-resolution
-QImage.  The cache stores display-size bitmaps only.
+QImage. A second, byte-bounded in-memory cache keeps compressed thumbnails
+for repeat scrolling without increasing the decoded bitmap limit.
 
 Covers are requested with a fixed Referer and User-Agent and never with the
 account cookies.
@@ -42,7 +43,10 @@ from .bili_api import UA
 from .models import normalize_cover_url
 
 MAX_ACTIVE = 4
+WIDE_GRID_MAX_ACTIVE = 8
 MAX_CACHE = 96
+MAX_PAYLOAD_BYTES = 12 * 1024 * 1024
+MAX_PAYLOADS = 512
 MAX_PENDING = 60
 MAX_FAILURES = 2
 TRANSFER_TIMEOUT_MS = 8000
@@ -184,11 +188,14 @@ class CoverLoader(QObject):
             except (AttributeError, TypeError):
                 self._has_transfer_timeout = False
         self._cache: OrderedDict[str, QPixmap] = OrderedDict()
+        self._payloads: OrderedDict[str, bytes] = OrderedDict()
+        self._payload_bytes = 0
         self._failed: set[str] = set()
         self._failures: dict[str, int] = {}
         self._pending: list[str] = []
         self._queued: set[str] = set()
         self._active: dict[QNetworkReply, tuple[str, QTimer | None]] = {}
+        self._active_limit = MAX_ACTIVE
         self._by_url: dict[str, QNetworkReply] = {}
         # v1.0：解码线程池（独立于全局池，最多 2 路，不和宿主抢线程）。
         self._decode_pool = QThreadPool(self)
@@ -254,13 +261,15 @@ class CoverLoader(QObject):
 
     def pause(self) -> None:
         self._paused = True
+        self._active_limit = MAX_ACTIVE
         self._pending.clear()
         self._queued.clear()
         self._timings = {url: times for url, times in self._timings.items()
                          if url in self._by_url or url in self._decoding}
 
-    def prioritize(self, urls: list[str]) -> None:
+    def prioritize(self, urls: list[str], *, wide_grid: bool = False) -> None:
         """Drop stale waiting rows, then queue current viewport before prefetch."""
+        self._active_limit = WIDE_GRID_MAX_ACTIVE if wide_grid else MAX_ACTIVE
         wanted = list(dict.fromkeys(filter(None, map(normalize_cover_url, urls))))
         previous = self._timings
         self._pending.clear()
@@ -279,11 +288,14 @@ class CoverLoader(QObject):
 
     def clear(self) -> None:
         self._cache.clear()
+        self._payloads.clear()
+        self._payload_bytes = 0
         self._failed.clear()
         self._failures.clear()
         self._pending.clear()
         self._queued.clear()
         self._abort_all()
+        self._decoding.clear()
         self._timings.clear()
 
     def shutdown(self) -> None:
@@ -291,13 +303,7 @@ class CoverLoader(QObject):
             return
         self._shutdown = True
         self._paused = True
-        self._cache.clear()
-        self._failed.clear()
-        self._failures.clear()
-        self._pending.clear()
-        self._queued.clear()
-        self._abort_all()
-        self._timings.clear()
+        self.clear()
         # 丢弃未开始的解码任务，短暂等待在跑的 1-2 个收尾（每个几十 ms），
         # 避免任务向已销毁的载体投结果。与 page.shutdown 的 worker join 同级。
         try:
@@ -305,7 +311,6 @@ class CoverLoader(QObject):
             self._decode_pool.waitForDone(3000)
         except RuntimeError:
             pass
-        self._decoding.clear()
         try:
             self._manager.deleteLater()
         except RuntimeError:
@@ -316,11 +321,33 @@ class CoverLoader(QObject):
         """True once a URL has used up its retries and must not be retried."""
         return url in self._failed or self._failures.get(url, 0) >= MAX_FAILURES
 
+    def _remember_payload(self, url: str, payload: bytes) -> None:
+        if not payload or len(payload) > MAX_PAYLOAD_BYTES:
+            return
+        self._payload_bytes -= len(self._payloads.pop(url, b""))
+        self._payloads[url] = payload
+        self._payload_bytes += len(payload)
+        while len(self._payloads) > MAX_PAYLOADS or self._payload_bytes > MAX_PAYLOAD_BYTES:
+            self._payload_bytes -= len(self._payloads.popitem(last=False)[1])
+
+    def _decode(self, url: str, payload: bytes) -> None:
+        self._decoding.add(url)
+        task = _DecodeTask(url, payload, _cover_target_size(), self._decode_signals)
+        try:
+            self._decode_pool.start(task)
+        except RuntimeError:
+            self._decoding.discard(url)
+
     def _pump(self) -> None:
         if self._paused or self._shutdown:
             return
-        while self._pending and len(self._active) < MAX_ACTIVE:
-            url = self._pending.pop(0)
+        # 即使网络槽位已满，回滚时仍能从内存重解码。只向线程池投递
+        # 有限数量，其余留在可由下一次视口变化重新排序的队列中。
+        for url in self._pending.copy():
+            payload = self._payloads.get(url)
+            if len(self._decoding if payload else self._active) >= self._active_limit:
+                continue
+            self._pending.remove(url)
             self._queued.discard(url)
             if (
                 not url
@@ -329,6 +356,11 @@ class CoverLoader(QObject):
                 or url in self._by_url
                 or url in self._decoding
             ):
+                continue
+            if payload:
+                self._payloads.move_to_end(url)
+                self._timings.pop(url, None)
+                self._decode(url, payload)
                 continue
             request = QNetworkRequest(QUrl(url))
             self._timings.setdefault(url, [time.monotonic()]).append(time.monotonic())
@@ -381,14 +413,8 @@ class CoverLoader(QObject):
             # v1.0（bug 4）：解码+缩放挪进线程池；v1.0 起由 QImageReader
             # 在解码时直接缩到目标尺寸。GUI 线程只读字节、投递任务，
             # 封面再多再大也不会卡住画面墙。
-            self._decoding.add(url)
-            task = _DecodeTask(
-                url, payload, _cover_target_size(), self._decode_signals
-            )
-            try:
-                self._decode_pool.start(task)
-            except RuntimeError:
-                self._decoding.discard(url)
+            self._remember_payload(url, payload)
+            self._decode(url, payload)
             # 网络槽位已空出，继续下载；解码完成后再发 image_ready。
             self._pump()
             return
@@ -420,6 +446,7 @@ class CoverLoader(QObject):
                 self._report_timing(url, 'ready')
                 self._pump()
                 return
+        self._payload_bytes -= len(self._payloads.pop(url, b""))
         self._failures[url] = self._failures.get(url, 0) + 1
         self._report_timing(url, 'decode_failed')
         if self._failures[url] >= MAX_FAILURES:

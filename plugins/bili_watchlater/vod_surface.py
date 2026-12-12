@@ -28,6 +28,88 @@ POSITION_BADGE_TEXT_RIGHT = 12  # 右侧内边距
 _SCREEN_CHANGE = getattr(QEvent.Type, 'ScreenChangeInternal', QEvent.Type.DevicePixelRatioChange)
 
 
+class _ViewerPainter:
+    """Keep the host's ring pen and background, tint only the dot and count."""
+
+    def __init__(self, painter):
+        self.painter = painter
+        self.blue = QColor("#4aa8ff")
+
+    def __getattr__(self, name):
+        return getattr(self.painter, name)
+
+    def setBrush(self, brush):
+        self.painter.setBrush(self.blue if isinstance(brush, QColor) else brush)
+
+    def setPen(self, pen):
+        self.painter.setPen(self.blue if isinstance(pen, QColor) else pen)
+
+
+class ViewerBadge:
+    """Use the tile's native alpha surface and reserve space only for a valid count."""
+
+    def __init__(self, tile, bvid):
+        self.tile = tile
+        self.bvid = bvid
+        self.badge = badge = tile.stream_badge
+        self.label = None
+        self._host_sync = tile._sync_stream_badge
+        self._host_text = badge._text
+        self._host_paint = badge.paint_badge
+        self._tooltip = badge.toolTip()
+        tile._sync_stream_badge = self._sync
+        badge._text = self._text
+        badge.paint_badge = self._paint
+
+    def _owns_room(self):
+        return self.tile.room.get("watchlater_bvid") == self.bvid
+
+    def _sync(self):
+        # Hiding during Show is too late: the host already reserved the native
+        # window and shifted the title even when there is nothing to paint.
+        if self._owns_room() and not self.label:
+            self.badge.hide()
+            return False
+        return self._host_sync()
+
+    def _text(self):
+        return (self.label or "") if self._owns_room() else self._host_text()
+
+    def _paint(self, painter):
+        if not self._owns_room():
+            return self._host_paint(painter)
+        if not self.label:
+            return
+        self._host_paint(_ViewerPainter(painter))
+
+    def _viewer_tooltip(self):
+        return f"{self.label}人正在看" if self.label else ""
+
+    def update(self, label):
+        if self.label == label:
+            return
+        self.label = label
+        self.badge.setToolTip(self._viewer_tooltip())
+        self.badge._rebuild()
+        self.tile.presentation_control.layout_status_badges()
+
+    def restore(self):
+        for obj, name, handler in ((self.tile, "_sync_stream_badge", self._host_sync),
+                                   (self.badge, "_text", self._host_text),
+                                   (self.badge, "paint_badge", self._host_paint)):
+            if getattr(getattr(obj, name, None), "__self__", None) is self:
+                obj.__dict__.pop(name, None)
+                if getattr(obj, name) != handler:
+                    setattr(obj, name, handler)
+        try:
+            if self.badge.toolTip() == self._viewer_tooltip():
+                self.badge.setToolTip(self._tooltip)
+            self.badge._rebuild()
+            self.tile.presentation_control.layout_status_badges()
+        except RuntimeError:
+            pass  # The tile was destroyed while leaving the layout.
+
+
 def video_geometry(tile) -> QRect:
     """格子视频区（宿主 Tile.video 是 VideoSurface，geometry 即画面区）。"""
     video = getattr(tile, "video", None)

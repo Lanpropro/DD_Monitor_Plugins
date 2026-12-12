@@ -27,6 +27,8 @@ class VodBinding:
             ) if hasattr(tile, name)
         }
         self.resume_paused = False
+        self.speed = 1.0
+        self.speed_pending = False
         self.cid = _as_int(getattr(item, "cid", 0))
         self.state = "resolving"  # resolving/playing/paused/error/ended
         self.stream = None
@@ -38,6 +40,7 @@ class VodBinding:
         self.seek_issued = False
         self.pending_audio = ""
         self.audio_session = None
+        self.audio_watch = None
         self.audio_attempts = 0
         self.strip = None
         self.card = None
@@ -55,14 +58,16 @@ class VodBinding:
         self.subtitles: list = []   # [(label, srt_path)]
         self.subtitle_on = False
         self.subtitle_loaded = False
+        self.subtitle_position = None
         self._sub_pending = False
-        #: v1.0b：复用宿主药丸时的状态（原文案/绘制钩子的存档）。
+        # 当前视频的同看人数徽章，退出点播时还原宿主显示。
         self.order_pill = None
         #: v1.0 需求：：多 P 视频当前播放的分 P（0 基）。
         self.part = 0
-        # --- v1.0 任务 3/8：左上角「N/总数」位置徽章 ---
+        # 兼容旧版单独创建的徽章控件。
         self.badge = None
         #: v1.0 任务 6：EOF 死锁存（一旦 ended 就不再接受续播/重连路径）。
         self.ended = False
+        self.eof_recovery_part = None
         self._state_slot = None   # stateChanged 连接句柄（重注入先断旧连接）
         self._state_player = None  # 连接时的播放器实例（重建后不对旧对象断连）
