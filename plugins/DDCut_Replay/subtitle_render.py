@@ -49,8 +49,10 @@ class SubtitleGraphics:
         if style['background']:
             painter.fillRect(path.boundingRect().adjusted(-4, -2, 4, 3), QColor(0, 0, 0, 170))
         outline = style['outline']*self.height/1080
-        painter.setPen(QPen(QColor(style['outline_color']), outline*2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin) if outline else Qt.NoPen)
-        painter.setBrush(QColor(style['color']))
-        painter.drawPath(path)
+        if outline:
+            painter.strokePath(path, QPen(QColor(style['outline_color']), outline*2,
+                                         Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        # Fill last so the inner half of the border cannot cover thin CJK strokes.
+        painter.fillPath(path, QColor(style['color']))
         painter.end()
         return image

@@ -135,6 +135,8 @@ class SubtitlePanel(QWidget):
         detail.addLayout(row)
         self.text = QPlainTextEdit()
         self.text.setFixedHeight(62)
+        self.text.document().blockCountChanged.connect(
+            lambda lines: self.text.setFixedHeight(112 if lines > 1 else 62))
         self.text.setAccessibleName('字幕文本')
         self.text.textChanged.connect(self.queue_text)
         detail.addWidget(self.text)

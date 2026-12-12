@@ -57,6 +57,22 @@ class SubtitleTests(unittest.TestCase):
         project.remove_item(restored, first)
         self.assertFalse(any(cue['anchor'] == first for cue in restored['subtitles']))
 
+    def test_default_bilingual_outline_keeps_foreground_on_both_lines(self):
+        data, _, _ = self.document()
+        captions.set_cue(data, '', .2, .8, '日本語の字幕テスト\n中文字幕测试')
+        def ink(outline):
+            data['subtitle_style'] = {'outline': outline}
+            frame = engine.SubtitleGraphics(data, 1280, 720).frame_at(.5)
+            return {(x, y) for y in range(500, 710) for x in range(400, 880)
+                    if (pixel := frame.pixelColor(x, y)).alpha() > 140 and pixel.red() > 170}
+        plain = ink(0)
+        bordered = ink(captions.default_style()['outline'])
+        self.assertTrue(plain)
+        center = sum((min(y for _, y in plain), max(y for _, y in plain))) / 2
+        for top in (True, False):
+            line = {p for p in plain if (p[1] < center) == top}
+            self.assertGreater(len(line & bordered), len(line)*.45)
+
     def test_caption_pixels_preview_export_sidecar_and_disabled_burn(self):
         data, first, _ = self.document()
         data['clips'] = data['clips'][:1]
@@ -185,6 +201,7 @@ assert not any(name.startswith('PySide6') for name in sys.modules)
             commit.setCommitString('手动打轴\n第二行')
             app.sendEvent(panel.text, commit)
             self.assertEqual(panel.text.toPlainText(), '手动打轴\n第二行')
+            self.assertGreater(panel.text.height(), 90)
             panel.end.setValue(1.5)
             panel.apply()
             stamp = {button.accessibleName(): button for button in panel.findChildren(QPushButton)}
