@@ -1,5 +1,5 @@
 """The compact controls for playback on the recording home page."""
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -13,6 +13,18 @@ from .home_overlay import HomeOverlay
 from .timeline import Timeline, timecode
 
 
+def draw_location_pin(painter, x, y, color, *, selected=False):
+    pin = QPainterPath(QPointF(x, y + 11))
+    pin.cubicTo(x - 2, y + 8, x - 6.5, y + 4, x - 6.5, y)
+    pin.cubicTo(x - 6.5, y - 8.5, x + 6.5, y - 8.5, x + 6.5, y)
+    pin.cubicTo(x + 6.5, y + 4, x + 2, y + 8, x, y + 11)
+    pin.closeSubpath()
+    pin.addEllipse(QPointF(x, y), 2.5, 2.5)
+    painter.setBrush(color)
+    painter.setPen(QPen(Qt.white, 1.3) if selected else Qt.NoPen)
+    painter.drawPath(pin)
+
+
 class HomeTimeline(Timeline):
     endpointMoved = Signal(int, float)
     annotationsChanged = Signal()
@@ -20,28 +32,33 @@ class HomeTimeline(Timeline):
     def __init__(self):
         super().__init__()
         self.setMinimumWidth(0)
-        self.setFixedHeight(24)
+        self.setFixedHeight(32)
         self.endpoints = (None, None)
         self.selected_markers = set()
         self.selected_endpoints = set()
-        self.setAccessibleName('快捷回看时间轴，上方拖动播放进度，下方拖动入出点')
-        self.setToolTip('上轨拖动播放进度，下轨拖动入出点。单击选中标记或端点，Ctrl＋单击可多选。')
+        self.setAccessibleName('快捷回看进度，拖动定位或调整入出点')
+        self.setToolTip('拖动定位或调整入出点。单击选中标记或端点，双击定位，Ctrl＋单击可多选。')
 
     def track(self):
-        return QRectF(18, 13 if self.height() > 24 else 3, max(1, self.width() - 36), 18)
+        return QRectF(18, 16, max(1, self.width() - 36), 14)
 
     def heat_track(self):
-        return QRectF(self.track().left(), 0, self.track().width(), 13)
+        return QRectF(self.track().left(), 1, self.track().width(), 20)
 
     def range_track(self):
-        return QRectF(self.track().left(), 31, self.track().width(), 15)
+        return self.track()
 
     def marker_y(self):
-        return 53
+        return 9
 
     def endpoint_at(self, point):
         lane = self.range_track()
         if not lane.top() <= point.y() <= lane.bottom():
+            return None
+        # Keep the knob draggable after setting an endpoint at the playhead.
+        # The bracket extends beyond the knob and remains selectable there.
+        if (lane == self.track() and abs(point.y() - lane.center().y()) < 5
+                and abs(point.x() - self.x_for(self.position)) < 5):
             return None
         hits = [(abs(point.x() - self.x_for(stamp)), index)
                 for index, stamp in enumerate(self.endpoints) if stamp is not None
@@ -77,18 +94,20 @@ class HomeTimeline(Timeline):
             return
         point = event.position()
         endpoint = self.endpoint_at(point)
+        marker = self.marker_at(point)
         additive = bool(event.modifiers() & Qt.ControlModifier)
         self.setFocus(Qt.MouseFocusReason)
         if endpoint is not None:
             self.select_annotation(endpoint=endpoint, additive=additive)
             if not additive:
                 self.dragging = 'start' if endpoint == 0 else 'end'
+        elif marker is not None:
+            self.select_annotation(marker=marker, additive=additive)
         elif self.track().top() <= point.y() <= self.track().bottom() or self.heat_track().contains(point):
             self.dragging = 'seek'
             self.seekRequested.emit(self.seconds_at(point.x()))
         else:
-            marker = self.marker_at(point)
-            self.select_annotation(marker=marker, additive=additive)
+            self.select_annotation(additive=additive)
         event.accept()
 
     def mouseDoubleClickEvent(self, event):
@@ -123,8 +142,7 @@ class HomeTimeline(Timeline):
         track, heat = self.track(), self.heat_track()
         accent = theme.qcolor(theme.ACCENT)
         painter.setPen(Qt.NoPen)
-        if self.heat_points and self.height() > 24:
-            painter.fillRect(heat, theme.qcolor(theme.BG))
+        if self.heat_points:
             painter.save()
             painter.setClipRect(heat)
             peak = max(point['count'] for point in self.heat_points)
@@ -133,7 +151,7 @@ class HomeTimeline(Timeline):
                 right = self.x_for(point['time'] + 2.5)
                 height = heat.height() * point['count'] / max(1, peak)
                 color = QColor(accent)
-                color.setAlpha(175 if point['level'] == 'core' else 96)
+                color.setAlpha(115 if point['level'] == 'core' else 64)
                 painter.fillRect(QRectF(left, heat.bottom() - height, max(1, right - left - 1), height), color)
             painter.restore()
         progress = QRectF(track.left(), track.center().y() - 2, track.width(), 4)
@@ -141,53 +159,36 @@ class HomeTimeline(Timeline):
         position = self.x_for(self.position)
         width = max(0, min(track.width(), position - track.left()))
         painter.fillRect(QRectF(progress.left(), progress.top(), width, progress.height()), accent)
+        start, end = self.endpoints
+        handle = QColor('#ffbd58')
+        if start is not None and end is not None and start < end:
+            left = max(track.left(), self.x_for(start))
+            right = min(track.right(), self.x_for(end))
+            if left < right:
+                painter.fillRect(QRectF(left, progress.top(), right - left, progress.height()), handle)
+        for index, (value, direction) in enumerate(((start, 1), (end, -1))):
+            if value is None or not track.left() <= self.x_for(value) <= track.right():
+                continue
+            x = self.x_for(value)
+            bracket = QPolygonF([QPointF(x + direction * 9, track.top()), QPointF(x, track.top()),
+                                 QPointF(x, track.bottom()), QPointF(x + direction * 9, track.bottom())])
+            painter.setPen(QPen(QColor('#07090f'), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPolyline(bracket)
+            painter.setPen(QPen(Qt.white if index in self.selected_endpoints else handle, 2.5,
+                                Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPolyline(bracket)
         if track.left() <= position <= track.right():
             painter.setBrush(Qt.white)
             painter.setPen(QPen(accent, 1.5))
             painter.drawEllipse(QPointF(position, track.center().y()), 6.5, 6.5)
-        lane = self.range_track()
-        start, end = self.endpoints
-        painter.setPen(Qt.NoPen)
-        if start is not None or end is not None:
-            band = lane.adjusted(0, 7, 0, -3)
-            painter.fillRect(band, theme.qcolor(theme.BG))
-            if start is not None and end is not None and start < end:
-                left = max(lane.left(), self.x_for(start))
-                right = min(lane.right(), self.x_for(end))
-                fill = QColor(accent)
-                fill.setAlpha(82)
-                if left < right:
-                    painter.fillRect(QRectF(left, band.top(), right - left, band.height()), fill)
-        painter.setBrush(accent)
-        selected_color = theme.qcolor(theme.TEXT1)
-        for index, (value, direction) in enumerate(((start, 1), (end, -1))):
-            if value is not None:
-                x, y = self.x_for(value), lane.top()
-                if lane.left() <= x <= lane.right():
-                    selected = index in self.selected_endpoints
-                    if selected:
-                        left = x if direction == 1 else x - 7
-                        painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
-                        painter.drawRoundedRect(QRectF(left - 3, y - 2, 13, lane.height() + 4), 3, 3)
-                    painter.setBrush(selected_color if selected else accent)
-                    painter.fillRect(QRectF(x - 1, y + 3, 2, lane.height() - 3),
-                                     selected_color if selected else accent)
-                    painter.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x + direction * 7, y + 4),
-                                                    QPointF(x, y + 8)]))
         for index, marker in enumerate(self.markers):
-            x, y = self.x_for(marker['time']), self.marker_y()
+            x = self.x_for(marker['time'])
             if track.left() <= x <= track.right():
-                painter.setBrush(accent)
-                if index in self.selected_markers:
-                    painter.setPen(QPen(selected_color, 1.7))
-                else:
-                    painter.setPen(Qt.NoPen)
-                painter.drawPolygon(QPolygonF([QPointF(x, y - 4), QPointF(x + 4, y),
-                                                QPointF(x, y + 4), QPointF(x - 4, y)]))
+                draw_location_pin(painter, x, self.marker_y(), accent, selected=index in self.selected_markers)
         if self.span < self.duration and not self.markers and start is None and end is None:
-            painter.setPen(theme.qcolor(theme.TEXT3))
-            painter.drawText(QRectF(track.left(), 34, 100, 20), Qt.AlignLeft, timecode(self.view_start))
-            painter.drawText(QRectF(track.right() - 100, 34, 100, 20), Qt.AlignRight,
+            painter.setPen(QColor('#d7deec'))
+            painter.drawText(QRectF(track.left(), 0, 100, 18), Qt.AlignLeft, timecode(self.view_start))
+            painter.drawText(QRectF(track.right() - 100, 0, 100, 18), Qt.AlignRight,
                              timecode(min(self.duration, self.view_start + self.span)))
 
 
@@ -195,6 +196,9 @@ class ReviewToolButton(NavigationButton):
     """Use the rail's icon treatment for playback and editing tools."""
 
     def _paint_icon(self, painter):
+        if self.kind == 'location_pin':
+            draw_location_pin(painter, 0, -2, icon_color(self))
+            return
         if self.kind == 'more' and self.property('homeTransport'):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor('#f4f6fa'))
@@ -354,7 +358,7 @@ class HomeReview(OverviewCard):
         edits = QHBoxLayout(self.edits)
         edits.setContentsMargins(3, 0, 3, 0)
         edits.setSpacing(2)
-        self.marks = self.add_button(edits, '添加标记', 'pin', lambda: view.add_marker(instant=True))
+        self.marks = self.add_button(edits, '添加标记', 'location_pin', lambda: view.add_marker(instant=True))
         self.in_point = self.add_button(edits, '设为入点', 'in_point', lambda: view.set_home_point(0))
         self.out_point = self.add_button(edits, '设为出点', 'out_point', lambda: view.set_home_point(1))
         self.delete_points = self.add_button(edits, '清除所选', 'clear', lambda: view.clear_home_annotations())
@@ -398,22 +402,6 @@ class HomeReview(OverviewCard):
         self.set_audio(True, view.home_volume())
         strip.addLayout(controls)
         strip.addWidget(self.edits, 0, Qt.AlignHCenter)
-        self.details = ElidedLabel()
-        self.details.setObjectName('SettingsHint')
-        self.feedback = ElidedLabel()
-        self.feedback.setObjectName('replayHomeFeedback')
-        self.annotations = QWidget()
-        footer = QHBoxLayout(self.annotations)
-        footer.setContentsMargins(16, 0, 16, 0)
-        footer.addWidget(self.details, 1)
-        footer.addWidget(self.feedback)
-        strip.insertWidget(1, self.annotations)
-        self.annotations.hide()
-        self.has_annotations = False
-        self.feedback_timer = QTimer(self)
-        self.feedback_timer.setSingleShot(True)
-        self.feedback_timer.timeout.connect(self.feedback.hide)
-        self.feedback_timer.timeout.connect(self.update_lanes)
         self.set_candidate(None)
 
     @staticmethod
@@ -446,14 +434,6 @@ class HomeReview(OverviewCard):
     def toggle_tools(self, visible):
         self.more.setChecked(visible)
         self.tools.setVisible(visible)
-        self.update_lanes()
-
-    def update_lanes(self):
-        expanded = self.has_annotations or self.more.isChecked()
-        self.annotations.setVisible(expanded or self.feedback_timer.isActive())
-        height = 59 if expanded else 37 if self.ready and self.timeline.heat_points else 24
-        if self.timeline.height() != height:
-            self.timeline.setFixedHeight(height)
 
     def set_active(self, ready):
         self.ready = ready
@@ -466,13 +446,10 @@ class HomeReview(OverviewCard):
         self.edit_selection.setEnabled(False)
         self.delete_points.setEnabled(False)
         self.clear_all.setEnabled(False)
-        self.feedback_timer.stop()
-        self.feedback.hide()
         self.timeline.select_annotation()
         if not ready:
             self.chat.setChecked(False)
         self.placeholder.setText('等待载入录像' if self.entry else '暂无录像素材')
-        self.details.clear()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -517,12 +494,6 @@ class HomeReview(OverviewCard):
         self.mute.kind = 'speaker_muted' if muted else 'speaker'
         self.mute.update()
 
-    def show_feedback(self, text):
-        self.feedback.setText(text)
-        self.feedback.show()
-        self.feedback_timer.start(1400)
-        self.update_lanes()
-
     def selection_span(self):
         start, end = self.draft
         if self.ready and start is not None and end is not None and end > start:
@@ -531,17 +502,16 @@ class HomeReview(OverviewCard):
 
     def update_annotation_controls(self):
         timeline = self.timeline
-        self.has_annotations = self.ready and (bool(timeline.markers)
-                                                or any(value is not None for value in timeline.endpoints))
-        self.update_lanes()
         timeline.selected_markers.intersection_update(range(len(timeline.markers)))
         timeline.selected_endpoints.intersection_update(index for index, value in enumerate(timeline.endpoints)
                                                         if value is not None)
         count = len(timeline.selected_markers) + len(timeline.selected_endpoints)
         self.delete_points.setEnabled(self.ready and bool(count))
         self.delete_points.setToolTip(f'清除所选（{count} 项）' if count else '左键选中，Ctrl＋左键多选后清除')
-        self.clear_all.setEnabled(self.has_annotations)
+        self.clear_all.setEnabled(self.ready and (bool(timeline.markers)
+                                                  or any(value is not None for value in timeline.endpoints)))
         self.edit_selection.setEnabled(self.selection_span() is not None)
+        parts = []
         if self.ready:
             start, end = timeline.endpoints
             parts = [f'标记 {len(timeline.markers)} 项',
@@ -549,4 +519,4 @@ class HomeReview(OverviewCard):
                      '出点 ' + (timecode(end) if end is not None else '未设')]
             if count:
                 parts.insert(0, f'已选 {count} 项')
-            self.details.setText(' · '.join(parts))
+        self.stamp.setToolTip(' · '.join(parts))

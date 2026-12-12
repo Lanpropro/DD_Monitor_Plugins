@@ -135,6 +135,18 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert hover.slider.isEnabled() and not session.image.isNull()
         QTest.mouseClick(hover.mute, Qt.LeftButton)
         wait_for(lambda: not session.core.mute)
+        QTest.mouseClick(hover.volume, Qt.LeftButton, pos=QPoint(22, 10))
+        wait_for(lambda: 0 < session.core.volume < 50 and round(session.core.volume) == hover.volume.value())
+        assert hover.chat.isEnabled() and hover.heat.isEnabled()
+        hover.chat.click()
+        hover.heat.click()
+        wait_for(lambda: hover.scene and any(hover.density))
+        wait_for(lambda: session.position > 2.3)
+        # Windows may skip queued paint events for the off-screen host.
+        assert not hover.grab().isNull() and hover.scene.cache
+        assert quick.preview.core.mute and quick.volume.value() == 50
+        hover.chat.click()
+        hover.heat.click()
         slider = hover.slider
         QTest.mousePress(slider, Qt.LeftButton, pos=QPoint(10, 10))
         QTest.mouseMove(slider, slider.rect().center())
@@ -183,11 +195,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         assert quick.preview.core.pause
         view.seek_home(2)
         wait_for(lambda: abs(quick.position - 2) < .1)
+        def review_geometry():
+            app.processEvents()
+            return quick.surface.geometry(), quick.transport.geometry(), quick.timeline.geometry()
+
+        geometry = review_geometry()
         quick.marks.click()
-        assert quick.feedback.isVisible() and quick.feedback.text().startswith('已添加标记')
+        quick.marks.click()
+        assert len(view.current['markers']) == 1 and review_geometry() == geometry
         assert quick.timeline.selected_markers == {0}
         quick.in_point.click()
-        assert quick.feedback.text().startswith('已设入点') and quick.timeline.selected_endpoints == {0}
+        assert quick.timeline.selected_endpoints == {0} and review_geometry() == geometry
         assert not quick.edit_selection.isEnabled()
         assert quick.timeline.endpoints[0] is not None and quick.timeline.endpoints[1] is None
         assert not view.current['ranges']
@@ -196,14 +214,13 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         shot = quick.timeline.grab()
         ratio = shot.devicePixelRatio()
         pixels = shot.toImage()
-        selected_color = ui.theme.qcolor(ui.theme.TEXT1).rgb()
-        assert any(pixels.pixelColor(x, y).rgb() == selected_color
-                   for x in range(round((marker_x - 3) * ratio), round((marker_x + 7) * ratio))
-                   for y in range(round(marker_y * ratio), round((marker_y + 12) * ratio)))
+        assert any(pixels.pixelColor(x, y).name() == '#ffffff'
+                   for x in range(round((marker_x + 3) * ratio), round((marker_x + 7) * ratio))
+                   for y in range(round((marker_y - 1) * ratio), round((marker_y + 1) * ratio)))
         view.seek_home(5)
         wait_for(lambda: abs(quick.position - 5) < .1)
         quick.out_point.click()
-        assert quick.feedback.text().startswith('已设出点') and quick.timeline.selected_endpoints == {1}
+        assert quick.timeline.selected_endpoints == {1} and review_geometry() == geometry
         assert quick.edit_selection.isEnabled()
         assert len(view.current['markers']) == 1 and len(view.current['ranges']) == 1
         timeline = quick.timeline
@@ -233,16 +250,17 @@ with tempfile.TemporaryDirectory(prefix='ddcut-native-') as directory, isolated_
         QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, pos=keep)
         QTest.mouseClick(timeline, Qt.LeftButton, Qt.ControlModifier, pos=out)
         assert timeline.selected_markers == {0} and timeline.selected_endpoints == {1}
-        assert quick.details.text().startswith('已选 2 项')
+        assert quick.stamp.toolTip().startswith('已选 2 项')
         assert abs(quick.position - 7) < .15
         quick.delete_points.click()
-        assert quick.feedback.text() == '已清除 2 项'
+        assert review_geometry() == geometry
         assert len(timeline.markers) == 1 and abs(timeline.markers[0]['time'] - 7) < .15
         assert not view.current['ranges'] and timeline.endpoints[0] is not None and timeline.endpoints[1] is None
         assert not quick.edit_selection.isEnabled()
         assert not quick.delete_points.isEnabled() and quick.clear_all.isEnabled()
         quick.clear_all.click()
         assert not timeline.markers and timeline.endpoints == (None, None) and not quick.clear_all.isEnabled()
+        assert review_geometry() == geometry
         stored = json.loads(plugin.hub.state_file.read_text(encoding='utf-8'))
         changed = next(item for item in stored['entries'] if item['path'] == str(other))
         assert not changed['markers'] and not changed['ranges']

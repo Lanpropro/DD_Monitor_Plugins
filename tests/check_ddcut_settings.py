@@ -279,6 +279,35 @@ class SettingsTests(unittest.TestCase):
             dialog.deleteLater()
             view.close()
 
+    def test_mouse_navigation_shows_live_settings_without_a_faded_snapshot(self):
+        from ddcut_settings_check.home_settings import HomeSettings
+        view = self.owner.workspace = module.Workspace(self.owner)
+        dialog = HomeSettings(view)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        try:
+            APP.processEvents()
+            rail = dialog.directory
+            stack = dialog.settings_pages
+            with patch('ddm.motion.enabled', return_value=True):
+                for key, item in rail.pages.items():
+                    rail.scrollToItem(item)
+                    point = rail.visualItemRect(item).center()
+                    QTest.mouseClick(rail.viewport(), Qt.LeftButton, pos=point)
+                    self.assertEqual((dialog.navigation.currentRow(), dialog.subnavigation.currentRow()), key)
+                    self.assertIsNone(stack.graphicsEffect(), key)
+                    self.assertTrue(stack.currentWidget().isVisible())
+                    self.assertTrue(stack.currentWidget().isEnabled())
+                    if key == (1, 0):
+                        before = dialog.super_chat.isChecked()
+                        QTest.mouseClick(dialog.super_chat, Qt.LeftButton)
+                        self.assertEqual(self.owner.hub.preferences['home_sc_enabled'], not before)
+            self.assertEqual(len(rail.pages), 9)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+            view.close()
+
     def test_switching_material_syncs_stepper_bounds_without_writing_preferences(self):
         from ddcut_settings_check.home_settings import HomeSettings
         view = self.owner.workspace = module.Workspace(self.owner)

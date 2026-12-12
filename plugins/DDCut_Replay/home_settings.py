@@ -314,7 +314,9 @@ class HomeSettings(SettingsWindow):
                 self.shortcut_options.body.addStretch(1)
                 self.settings_pages.addWidget(self.shortcut_options)
             widget = self.shortcut_options
-        self.settings_pages.show_page(self.settings_pages.indexOf(widget), animate=bool(QApplication.mouseButtons()))
+        # A reveal snapshot can capture lazy pages before the scroll area has laid
+        # out its contents and show a dimmed copy away from the actual controls.
+        self.settings_pages.setCurrentWidget(widget)
         with QSignalBlocker(self.directory):
             self.directory.setCurrentItem(self.directory.pages[category, index])
         self.sync_title()

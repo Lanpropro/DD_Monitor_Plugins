@@ -328,7 +328,6 @@ class Workspace(QWidget):
                 border-color: {theme.ACCENT};
             }}
             QLabel#replayHomePlaceholder {{background: {stage}; color: {theme.TEXT3};}}
-            QLabel#replayHomeFeedback {{color: {theme.ACCENT};}}
             QLabel#replayOverviewValue {{
                 color: {theme.TEXT1}; font-size: 23px; font-weight: 650;
             }}
@@ -1455,8 +1454,6 @@ class Workspace(QWidget):
         self.sync_home_review()
         if position is None:
             watch.timeline.select_annotation(endpoint=index)
-            label = '已设入点' if index == 0 else '已设出点'
-            watch.show_feedback(f'{label} · {timecode(watch.draft[index], milliseconds=True)}')
 
     def clear_home_annotations(self, *, all_items=False):
         watch = self.home.watch
@@ -1488,7 +1485,6 @@ class Workspace(QWidget):
         watch.draft = draft
         timeline.select_annotation()
         self.sync_home_review()
-        watch.show_feedback(f'已清除 {count} 项')
 
     def sync_home_review(self, *_):
         watch = self.home.watch
@@ -2701,6 +2697,13 @@ class Workspace(QWidget):
             return
         home = self.preview is self.home.watch.preview
         position = min(self.current['duration'], self.home.watch.position if instant and home else self.preview.position())
+        if instant and home:
+            # Match saved timestamps at millisecond precision without rewriting historical marks.
+            stamp = round(position * 1000)
+            for index, marker in enumerate(self.current.get('markers', [])):
+                if round(marker['time'] * 1000) == stamp:
+                    self.home.watch.timeline.select_annotation(marker=index)
+                    return
         if instant:
             title, accepted = f"标记 {len(self.current.get('markers', [])) + 1}", True
         else:
@@ -2711,9 +2714,7 @@ class Workspace(QWidget):
             self.refresh_markers()
             self.sync_home_review()
             if instant and home and self.home.watch.ready:
-                watch = self.home.watch
-                watch.timeline.select_annotation(marker=len(self.current['markers']) - 1)
-                watch.show_feedback(f'已添加标记 · {timecode(position, milliseconds=True)}')
+                self.home.watch.timeline.select_annotation(marker=len(self.current['markers']) - 1)
             elif instant:
                 self.timeline.select_annotation(marker=len(self.current['markers']) - 1)
                 self.report(f'已添加标记 · {clock(position)}')

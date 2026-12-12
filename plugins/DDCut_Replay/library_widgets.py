@@ -202,37 +202,51 @@ class MediaCard(QWidget):
         inset = 5 if self.preview_only else 10
         box.setContentsMargins(inset, inset, inset, inset)
         box.setSpacing(6)
-        self.image = MediaCover(picture(entry, 'cover_path', room), media_type(entry),
-                                timecode(entry['duration']) if entry.get('duration') else '待探测')
+        kind = media_type(entry)
+        duration = timecode(entry['duration']) if entry.get('duration') else ''
+        self.image = MediaCover(picture(entry, 'cover_path', room), '' if self.preview_only else kind,
+                                duration if self.preview_only else duration or '待探测')
         box.addWidget(self.image)
         self.title = ElidedLabel(str(room.get('title') or entry.get('title') or '未命名录像'))
         self.title.setObjectName('replayMediaTitle')
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        box.addWidget(self.title)
         author = QHBoxLayout()
+        if self.preview_only:
+            author.setSpacing(6)
+            author.addWidget(self.title, 3)
+        else:
+            box.addWidget(self.title)
         face = picture(entry, 'avatar_path', room)
         if face is not None:
             avatar = QLabel()
             avatar.setFixedSize(22, 22)
             avatar.setPixmap(circular_pixmap(face, 22))
             author.addWidget(avatar)
-        if room:
+        if room and not self.preview_only:
             add_platform_logos(author, [room], self)
         platform = room_platform(room) if room else ''
         name = ' · '.join(filter(None, [PLATFORM_NAMES.get(platform, platform), str(room.get('uname') or '本地视频')]))
-        info = QHBoxLayout() if self.preview_only else QVBoxLayout()
-        info.setSpacing(5 if self.preview_only else 1)
         label = ElidedLabel(name)
         if self.preview_only:
-            label.setText(str(room.get('uname') or '本地视频'))
+            label.setText(str(room.get('uname') or ''))
             label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         label.setObjectName('SettingsHint')
-        info.addWidget(label, 1 if self.preview_only else 0)
         self.stamp = datetime.fromtimestamp(entry['created_at']).strftime('%m-%d %H:%M') if entry.get('created_at') else '时间未知'
         self.file_info = ElidedLabel(self.stamp)
         self.file_info.setObjectName('SettingsHint')
-        info.addWidget(self.file_info)
-        author.addLayout(info, 1)
+        if self.preview_only:
+            # The hover toolbar replaces this space without moving the title or author.
+            self.file_info.setFixedWidth(174)
+            self.file_info.setAlignment(Qt.AlignCenter)
+            self.file_info.hide()
+            author.addWidget(label, 1)
+            author.addWidget(self.file_info)
+        else:
+            info = QVBoxLayout()
+            info.setSpacing(1)
+            info.addWidget(label)
+            info.addWidget(self.file_info)
+            author.addLayout(info, 1)
         self.actions = QWidget(self)
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -262,7 +276,7 @@ class MediaCard(QWidget):
         extension = Path(entry.get('path', '')).suffix.upper().lstrip('.')
         self.setToolTip('\n'.join([self.title.text(), name, media_type(entry) + (' · ' + extension if extension else ''),
                                   date_range(entry), str(entry.get('path') or '')]))
-        self.setAccessibleName(self.title.text() + ' · ' + name + ' · ' + self.image.kind)
+        self.setAccessibleName(self.title.text() + ' · ' + name + ' · ' + kind)
 
     def set_file_info(self, info):
         state = '文件缺失或不完整' if info.get('missing') else human_size(info.get('bytes', 0))
@@ -298,7 +312,10 @@ class MediaCard(QWidget):
         self.image.setMaximumWidth(96 if enabled else 16777215)
         self.image.setFixedHeight(54 if enabled else round((self.width() - 10) * 9 / 16))
         self.layout().setStretch(1, int(enabled))
-        self.layout().setStretch(2, int(enabled))
+        if self.preview_only:
+            self.file_info.setVisible(enabled)
+        else:
+            self.layout().setStretch(2, int(enabled))
 
 
 class MediaGrid(QListWidget):
@@ -324,10 +341,11 @@ class MediaGrid(QListWidget):
         # In IconMode a cell ending exactly on the viewport edge wraps to a new row.
         available = self.contentsRect().width() - self.verticalScrollBar().sizeHint().width() - 1
         columns = 1 if self.list_mode else min(self.max_columns, max(1, available // self.column_width))
-        width = max(24, available // columns - 10)
+        gap = QSize(10, 8) if self.list_mode else self.card_gap
+        width = max(24, available // columns - gap.width())
         size = QSize(width, self.card_height(width))
-        if self.gridSize() != size + QSize(10, 8):
-            self.setGridSize(size + QSize(10, 8))
+        if self.gridSize() != size + gap:
+            self.setGridSize(size + gap)
         for index in range(self.count()):
             item = self.item(index)
             if item.sizeHint() != size:
@@ -337,6 +355,7 @@ class MediaGrid(QListWidget):
                 card.set_list_mode(self.list_mode)
 
     column_width = 246
+    card_gap = QSize(10, 8)
 
     def card_height(self, width):
         label = self.fontMetrics().height()
@@ -344,10 +363,11 @@ class MediaGrid(QListWidget):
 
 
 class RecentMediaGrid(MediaGrid):
-    column_width = 222
+    column_width = 244
+    card_gap = QSize(22, 22)
 
     def card_height(self, width):
-        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 50 + self.fontMetrics().height()
+        return 66 if self.list_mode else round((width - 10) * 9 / 16) + 20 + max(22, self.fontMetrics().height())
 
     def reflow(self):
         super().reflow()

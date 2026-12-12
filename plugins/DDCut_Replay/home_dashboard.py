@@ -29,11 +29,9 @@ def section(material):
     return frame, box
 
 
-def action(text, callback, box, *, primary=False):
+def action(text, callback, box):
     button = ActionButton(text)
-    if primary:
-        button.setObjectName('PrimaryButton')
-    elif text.endswith('›'):
+    if text.endswith('›'):
         button.setProperty('homeLink', True)
     button.clicked.connect(callback)
     box.addWidget(button)
@@ -113,7 +111,7 @@ class RecordingHome(QScrollArea):
         header.setSpacing(10)
         self.title = QLabel('录制与切片', objectName='replayWorkspaceTitle')
         header.addWidget(self.title, 1)
-        self.task_button = view.add_page_actions(header, home=True)
+        self.task_button = view.add_page_actions(header)
         self.plugin_settings = self.task_button.settings_button
         self.import_button = ActionButton()
         self.import_button.setObjectName('replayOverviewUpload')
@@ -129,9 +127,6 @@ class RecordingHome(QScrollArea):
         upload.addWidget(caption)
         self.import_button.clicked.connect(view.import_media)
         header.addWidget(self.import_button)
-        self.new_project = action('＋  新建工程', view.new_project, header, primary=True)
-        self.new_project.setAccessibleName('新建工程')
-        size_header_action(self.new_project)
         box.addLayout(header)
 
         self.stats_panel = QWidget()
@@ -141,8 +136,8 @@ class RecordingHome(QScrollArea):
         self.recording_panel = RecordingPanel(view.open_recording_task)
         self.recording_panel.recording_settings.clicked.connect(lambda: view.open_plugin_settings(recording=True))
         self.tiles = [OverviewMetric(self.card_material, *item) for item in (
-            ('正在录制', 'record', lambda: self.recording_panel.show_all('recording')),
-            ('正在监控', 'monitor', lambda: self.recording_panel.show_all('monitoring')),
+            ('正在录制', 'record', lambda: self.recording_panel.scroll_to('recording')),
+            ('正在监控', 'monitor', lambda: self.recording_panel.scroll_to('monitoring')),
             ('录制磁盘剩余', 'disk', self.show_disk),
             ('已索引素材占用', 'archive', lambda: view.browse_library('archive')),
             ('录像已知时长', 'clock', lambda: view.browse_library('archive')),
@@ -159,8 +154,7 @@ class RecordingHome(QScrollArea):
         self.middle.setContentsMargins(0, 0, 0, 0)
         self.middle.setSpacing(14)
         sources, source_box = section(self.card_material)
-        source_box.addWidget(self.recording_panel)
-        source_box.addStretch()
+        source_box.addWidget(self.recording_panel, 1)
         self.disk_button = ActionButton()
         self.disk_button.setObjectName('replayHomeDisk')
         self.disk_button.setAccessibleName('查看录制磁盘容量')
@@ -218,7 +212,7 @@ class RecordingHome(QScrollArea):
         self.search_toggle.setCheckable(True)
         heading.addWidget(self.search_toggle)
         self.assets = RecentMediaGrid(max_columns=5)
-        self.hover_preview = RecentPreview(self.assets, preview.source_url)
+        self.hover_preview = RecentPreview(self, preview.source_url)
         self.verticalScrollBar().valueChanged.connect(self.hover_preview.stop)
         self.grid_button, self.list_button = view_buttons(heading, self.assets)
         for control in (self.grid_button, self.list_button):

@@ -23,14 +23,13 @@ def add_page_back(layout, callback, title='返回总览'):
 
 
 class TaskButton(ActionButton):
-    def __init__(self, home):
-        super().__init__('后台任务' if home else '')
+    def __init__(self):
+        super().__init__('')
         self.setAccessibleName('后台任务')
         self.setToolTip('后台任务')
         self.setCheckable(True)
-        self.setProperty('hasLabel', home)
         self.setObjectName('replayTaskButton')
-        self.setFixedSize(92 if home else 30, 30)
+        self.setFixedSize(30, 30)
         self.pending = 0
 
     def set_pending(self, count):
@@ -57,8 +56,8 @@ class TaskButton(ActionButton):
         painter.end()
 
 
-def add_page_actions(view, layout, *, home=False, section=''):
-    task = TaskButton(home)
+def add_page_actions(view, layout, *, section=''):
+    task = TaskButton()
     view.task_buttons.append(task)
     task.clicked.connect(view.toggle_tasks)
     layout.addWidget(task)
@@ -107,7 +106,6 @@ def page_style():
         #replayWorkspace #replayTaskButton {{
             padding:0; background:transparent;color:{theme.TEXT2};border:0;border-radius:6px;font-size:13px;
         }}
-        #replayWorkspace #replayTaskButton[hasLabel="true"] {{padding-left:22px;}}
         #replayWorkspace #replayTaskButton:hover {{background:{raised};}}
         #replayWorkspace #replayTaskButton:checked {{background:{theme.ACCENT_SOFT};color:{theme.ACCENT};}}
         #replayWorkspace #replayTaskButton:focus {{border:1px solid {theme.ACCENT};}}

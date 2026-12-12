@@ -25,17 +25,16 @@ def overview_controls_style(material):
     fill, hover = ((f'rgba({rgb}, 87)', f'rgba({rgb}, 179)') if material == 'glass'
                    else (color.name(), theme.qcolor(theme.ELEVATED).name()))
     return f'''
-        #replayRecordingRow[compactOverview="true"], #replayWorkspaceShortcut,
-        #replayMonitorOverflow, #replayOverviewUpload {{
+        #replayRecordingRow, #replayWorkspaceShortcut, #replayOverviewUpload {{
             background: {fill}; border: 1px solid {theme.BORDER}; border-radius: {theme.RADIUS_MD}px;
             padding: 0;
         }}
-        #replayRecordingRow[compactOverview="true"][overviewAction="true"]:hover,
-        #replayWorkspaceShortcut:hover, #replayWorkspaceShortcut:focus, #replayMonitorOverflow:hover,
-        #replayMonitorOverflow:focus, #replayOverviewUpload:hover, #replayOverviewUpload:focus {{
+        #replayRecordingRow[overviewAction="true"]:hover,
+        #replayWorkspaceShortcut:hover, #replayWorkspaceShortcut:focus,
+        #replayOverviewUpload:hover, #replayOverviewUpload:focus {{
             background: {hover}; border-color: {theme.ACCENT};
         }}
-        #replayWorkspaceShortcut:pressed, #replayMonitorOverflow:pressed, #replayOverviewUpload:pressed {{
+        #replayWorkspaceShortcut:pressed, #replayOverviewUpload:pressed {{
             background: {theme.ACCENT_SOFT};
         }}
         #replayOverviewStatus, #replayCompactRecordingAction {{
