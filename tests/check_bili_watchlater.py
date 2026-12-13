@@ -245,6 +245,42 @@ class HostTests(unittest.TestCase):
         self.assertNotIn(self.tile, self.window.players)
         self.assertEqual(self.plugin._bindings, {})
 
+    def test_vod_speed_is_independent_of_live_catchup(self):
+        from ddm.player import TilePlayer
+        if not hasattr(self.window.stream_playback, 'apply_live_catchup_default'):
+            self.skipTest('host has no global Bilibili catch-up setting')
+
+        def bind(player):
+            player.player = SimpleNamespace(
+                speed=1., time_pos=10., demuxer_cache_state={'cache-end': 20.},
+                vo_configured=True, command=Mock(), terminate=Mock())
+
+        self.window.settings['bili_live_catchup'] = True
+        binding = self.binding()
+        stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        with patch.object(TilePlayer, 'bind', bind), patch.object(workers.DanmakuRequest, 'start'):
+            self.plugin._inject_playback(binding, stream, 0)
+            player = self.window.players[self.tile]
+            player._check()
+            player._check_live_catchup()
+            self.assertEqual(player.player.speed, 1.)
+            player.player.speed = 1.5
+            for enabled in (False, True):
+                self.window.settings['bili_live_catchup'] = enabled
+                self.window.stream_playback.apply_live_catchup_default()
+                player._check_live_catchup()
+                self.assertFalse(player._catchup_watch.isActive())
+                self.assertEqual(player.player.speed, 1.5)
+
+            self.plugin._release_binding(binding, restart=False)
+            self.tile.set_live(True)
+            self.window._play_on(self.tile, 'https://cdn.example.test/live.flv', profile='web')
+            live = self.window.players[self.tile]
+            live._check()
+            live._check_live_catchup()
+            self.assertEqual(live.player.speed, 1.3)
+
     def test_paused_startup_acknowledges_real_tile_frame_without_resuming(self):
         binding = self.binding()
         binding.resume_paused = True
