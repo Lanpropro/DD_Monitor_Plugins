@@ -4,7 +4,9 @@
 
 插件 ID：`bili_watchlater`。当前公开基线为 [v1.3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.3)。
 
-## 待发布
+## 待发布 v1.3.1
+
+- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.3.1.md) · 源码 `622daee`。
 
 - 2026-12-13 修复开启「B 站直播默认开启自动追帧」后，稍后再看的视频被自动加速的问题。点播使用独立播放通道，保留底栏倍速和长按加速，直播继续按本体设置追帧。
 - 2026-12-13 修复切换画质或刷新时加载过慢，视频已恢复播放却仍显示错误、无法使用空格和长按右方向键的问题。
