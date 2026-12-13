@@ -743,7 +743,7 @@ class HostTests(unittest.TestCase):
                     image = bar.slider.grab().toImage()
                     x, y = image.width() // 2, image.height() // 2
                     self.assertEqual(image.pixelColor(x // 2, y), accent)
-                    self.assertEqual(image.pixelColor(x, y - 3), accent)
+                    self.assertEqual(image.pixelColor(x, y - 4), image.pixelColor(x // 2, y - 4))
                     self.assertNotEqual(image.pixelColor(x + x // 2, y), accent)
                     self.assertEqual(bar.slider.value(), 500)
                 self.assertEqual(line.grab().toImage().pixelColor(50, 1), accent)

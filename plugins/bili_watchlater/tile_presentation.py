@@ -421,7 +421,7 @@ class TilePresentation:
                 pass
 
             def interaction_active(self):
-                return False
+                return self.widget.slider.isSliderDown()
 
             def shutdown(self):
                 entry = plugin._bar_progress.pop(id(tile), None)

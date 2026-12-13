@@ -1,10 +1,10 @@
 """Video progress controls and preview interaction."""
 from __future__ import annotations
 from typing import Any
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QWidget
-from ddm import theme
+from ddm import motion, theme
 from .vod_surface import video_geometry
 
 STRIP_HEIGHT = 26
@@ -28,11 +28,127 @@ def format_clock(seconds: float) -> str:
     return "%02d:%02d" % (minutes, secs)
 
 
+class _VodSeekSlider(QSlider):
+    """预览和拖动均使用整条轨道。小电视缩放不影响布局和定位。"""
+
+    def __init__(self, parent):
+        super().__init__(Qt.Horizontal, parent)
+        self.setRange(0, 1000)
+        self.setTracking(False)
+        self.setPageStep(50)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
+        self.setToolTip("播放进度（拖动跳转）")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(22)
+        self.setStyleSheet("background: transparent;")
+        self._hovered = False
+        self._amount = 0.
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(140)
+        self._animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._animation.valueChanged.connect(self._frame)
+        self.sliderPressed.connect(self._sync_hover)
+        self.sliderReleased.connect(self._sync_hover)
+
+    def _frame(self, amount):
+        self._amount = amount
+        self.update()
+
+    def _sync_hover(self):
+        target = float(self._hovered or self.isSliderDown())
+        self._animation.stop()
+        if not motion.enabled() or self.isSliderDown():
+            self._frame(target)
+        elif self._amount != target:
+            self._animation.setStartValue(self._amount)
+            self._animation.setEndValue(target)
+            self._animation.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._hovered = True
+        self._sync_hover()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hovered = False
+        self._sync_hover()
+
+    def hideEvent(self, event):
+        # 拖动中换格或缩成底边细线，取消未提交的位置。
+        if self.isSliderDown():
+            self.setSliderPosition(self.value())
+            self.setSliderDown(False)
+        self._animation.stop()
+        self._hovered = False
+        self._amount = 0.
+        super().hideEvent(event)
+
+    def ratio_at(self, x):
+        # Qt 默认拖动会减去滑块宽度，与预览使用的时间轴不一致。
+        if x <= 0:
+            return 0.
+        if x >= self.width() - 1:
+            return 1.
+        return x / self.width()
+
+    def _move_thumb(self, event):
+        self.setSliderPosition(round(self.ratio_at(event.position().x()) * self.maximum()))
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.setSliderDown(True)
+            self._move_thumb(event)
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self._move_thumb(event)
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isSliderDown():
+            self._move_thumb(event)
+            self.setSliderDown(False)
+        else:
+            super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        amount = self._amount if self.isEnabled() else 0.
+        center = self.height() / 2
+        radius = 2 + amount
+        groove = QPainterPath()
+        groove.addRoundedRect(QRectF(0, center - radius, self.width(), 2 * radius), radius, radius)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.fillPath(groove, QColor(214, 218, 224, 70))
+            painter.save()
+            painter.setClipPath(groove)
+            width = self.width() * self.sliderPosition() / self.maximum()
+            painter.fillRect(QRectF(0, center - radius, width, 2 * radius), theme.qcolor(theme.ACCENT))
+            painter.restore()
+            if amount:
+                painter.translate(max(9., min(width, self.width() - 9.)), center)
+                painter.scale(amount, amount)
+                outline = QColor('#303034')
+                painter.setPen(QPen(outline, 2, Qt.SolidLine, Qt.RoundCap))
+                for side in (-1, 1):
+                    painter.drawLine(QPointF(side * 4.5, -8.5), QPointF(side * 2, -5))
+                painter.setBrush(Qt.white)
+                painter.drawRoundedRect(QRectF(-8, -5, 16, 12), 2.6, 2.6)
+                for x in (-3, 3):
+                    painter.drawLine(QPointF(x, -.8), QPointF(x, 2.5))
+
+
 class VodProgressStrip(QWidget):
     """视频区底部的 seek 条：当前时间 + 滑杆 + 总时长。
 
     原生子窗口（视频是 HWND，非原生控件会被盖住）。保留深色背景，
-    滑杆读取宿主调色板的强调色，不在调色板事件中重写样式表。
+    滑杆绘制时读取宿主强调色，不在调色板事件中重写样式表。
     """
 
     seek_requested = Signal(float)  # 绝对秒数
@@ -55,19 +171,6 @@ class VodProgressStrip(QWidget):
                 border-top: 1px solid rgba(255, 255, 255, 28);
             }
             QLabel { color: rgba(214, 218, 224, 220); background: transparent; }
-            QSlider { background: transparent; }
-            QSlider::groove:horizontal {
-                height: 4px; background: rgba(214, 218, 224, 70);
-                border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal {
-                background: palette(highlight); border-radius: 2px;
-            }
-            QSlider::handle:horizontal {
-                width: 10px; margin: -4px 0; border-radius: 5px;
-                border: none; background: palette(highlight);
-            }
-            QSlider::handle:horizontal:hover { background: #ffffff; }
         """)
         self.setAccessibleName("播放进度")
 
@@ -80,17 +183,9 @@ class VodProgressStrip(QWidget):
         self.current_label = QLabel("00:00", self)
         row.addWidget(self.current_label, 0)
 
-        self.slider = QSlider(Qt.Horizontal, self)
+        self.slider = _VodSeekSlider(self)
         self.slider.setObjectName("watchlaterSeek")
-        self.slider.setRange(0, 1000)
-        self.slider.setValue(0)
-        self.slider.setTracking(False)
-        self.slider.setPageStep(50)
-        self.slider.setFocusPolicy(Qt.NoFocus)
-        self.slider.setMouseTracking(True)
         self.slider.installEventFilter(self)
-        self.slider.setToolTip("播放进度（拖动跳转）")
-        self.slider.setCursor(Qt.PointingHandCursor)
         self.slider.sliderPressed.connect(self._pressed)
         self.slider.sliderMoved.connect(self._moved)
         self.slider.sliderReleased.connect(self._released)
@@ -159,7 +254,7 @@ class VodProgressStrip(QWidget):
         # tracking=False 时 sliderReleased 早于 value 提交，读取最终拖动位置。
         value = self.slider.sliderPosition()
         self._seeking = False
-        if self._duration > 0:
+        if self._duration > 0 and self.slider.isVisible():
             target = value / 1000.0 * self._duration
             self._position = target
             self.current_label.setText(format_clock(target))
@@ -191,8 +286,7 @@ class VodProgressStrip(QWidget):
         geo = self.slider.geometry()
         if geo.width() <= 0:
             return
-        ratio = (float(strip_x) - geo.x()) / geo.width()
-        ratio = max(0.0, min(1.0, ratio))
+        ratio = self.slider.ratio_at(strip_x - geo.x())
         seconds = ratio * self._duration
         anchor = QPoint(geo.x() + int(ratio * geo.width()), 0)
         try:
@@ -267,19 +361,6 @@ class VodBarProgress(QWidget):
         self.setStyleSheet("""
             QWidget#watchlaterBarProgress { background: transparent; }
             QLabel { color: rgba(214, 218, 224, 220); background: transparent; }
-            QSlider { background: transparent; }
-            QSlider::groove:horizontal {
-                height: 4px; background: rgba(214, 218, 224, 70);
-                border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal {
-                background: palette(highlight); border-radius: 2px;
-            }
-            QSlider::handle:horizontal {
-                width: 10px; margin: -4px 0; border-radius: 5px;
-                border: none; background: palette(highlight);
-            }
-            QSlider::handle:horizontal:hover { background: #ffffff; }
         """)
         self.setAccessibleName("全屏播放进度")
 
@@ -292,17 +373,9 @@ class VodBarProgress(QWidget):
         self.current_label = QLabel("00:00", self)
         row.addWidget(self.current_label, 0)
 
-        self.slider = QSlider(Qt.Horizontal, self)
+        self.slider = _VodSeekSlider(self)
         self.slider.setObjectName("watchlaterBarSeek")
-        self.slider.setRange(0, 1000)
-        self.slider.setValue(0)
-        self.slider.setTracking(False)
-        self.slider.setPageStep(50)
-        self.slider.setFocusPolicy(Qt.NoFocus)
-        self.slider.setMouseTracking(True)
         self.slider.installEventFilter(self)
-        self.slider.setToolTip("播放进度（拖动跳转）")
-        self.slider.setCursor(Qt.PointingHandCursor)
         self.slider.sliderPressed.connect(self._pressed)
         self.slider.sliderMoved.connect(self._moved)
         self.slider.sliderReleased.connect(self._released)
@@ -371,7 +444,7 @@ class VodBarProgress(QWidget):
         # tracking=False 时 sliderReleased 早于 value 提交，读取最终拖动位置。
         value = self.slider.sliderPosition()
         self._seeking = False
-        if self._duration > 0:
+        if self._duration > 0 and self.slider.isVisible():
             target = value / 1000.0 * self._duration
             self._position = target
             self.current_label.setText(format_clock(target))
@@ -399,8 +472,7 @@ class VodBarProgress(QWidget):
         geo = self.slider.geometry()
         if geo.width() <= 0:
             return
-        ratio = (float(bar_x) - geo.x()) / geo.width()
-        ratio = max(0.0, min(1.0, ratio))
+        ratio = self.slider.ratio_at(bar_x - geo.x())
         seconds = ratio * self._duration
         anchor = QPoint(geo.x() + int(ratio * geo.width()), 0)
         try:

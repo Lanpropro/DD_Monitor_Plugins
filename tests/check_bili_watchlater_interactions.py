@@ -552,6 +552,79 @@ class BottomBarLayoutTests(unittest.TestCase):
         entry = next(entry for entry in self.controls.entries if entry.key == 'progress')
         self.assertGreaterEqual(entry.control.minimum_width, self.progress.minimumSizeHint().width())
 
+    def test_progress_hover_and_drag_preserve_preview_and_bar_layout(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QEnterEvent, QMouseEvent, QColor
+        from ddm import theme
+
+        self.tile.resize(1100, 480)
+        self.tile.set_controls_visible(True)
+        self.controls.invalidate()
+        APP.processEvents()
+        bar = self.progress
+        slider = bar.slider
+        bar.set_duration(120)
+        bar.set_position(60)
+        preview, seeks = Mock(), []
+        bar.set_preview_provider(preview)
+        bar.seek_requested.connect(seeks.append)
+        size = slider.geometry()
+        self.assertTrue(slider.isVisible())
+        point = QPointF(slider.width() * .75, slider.height() / 2)
+        center = QPointF(slider.width() / 2, slider.height() / 2)
+
+        def sample(x, y):
+            image = slider.grab().toImage()
+            return image.pixelColor(round(x * image.width()),
+                                    image.height() // 2 + round(y * image.devicePixelRatio()))
+
+        with patch('ddm.motion.enabled', return_value=False):
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            idle = slider.grab().toImage()
+            self.assertEqual(sample(.5, -4), sample(.25, -4))
+            self.assertNotEqual(sample(.25, -3), QColor(theme.ACCENT))
+            APP.sendEvent(slider, QEnterEvent(point, point, point))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, point, point,
+                                              Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            self.assertAlmostEqual(preview.request_preview.call_args.args[1], 90)
+            self.assertEqual(sample(.25, -3), QColor(theme.ACCENT))
+            self.assertEqual(sample(.5, 0), QColor('#ffffff'))
+            self.assertEqual(slider.geometry(), size)
+            self.assertEqual(slider.value(), 500)
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            self.assertEqual(slider.grab().toImage(), idle)
+            self.assertEqual(seeks, [])
+
+            APP.sendEvent(slider, QEnterEvent(point, point, point))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseButtonPress, center, center,
+                                              Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertTrue(self.controls.interaction_active())
+            preview.cancel_preview.assert_called()
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            self.assertEqual(sample(.5, 0), QColor('#ffffff'))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, point, point,
+                                              Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(slider.sliderPosition(), 750)
+            self.assertEqual(bar.current_label.text(), '01:30')
+            end = QPointF(slider.width() - 1, center.y())
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, end, end,
+                                              Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(slider.sliderPosition(), 1000)
+            self.assertEqual(slider.value(), 500)
+            self.assertEqual(seeks, [])
+            QTest.mouseRelease(slider, Qt.LeftButton, pos=end.toPoint())
+            self.assertEqual(seeks, [120.])
+            self.assertFalse(self.controls.interaction_active())
+            self.assertEqual(slider.geometry(), size)
+
+            # A tile can switch to the compact line while the button is held.
+            QTest.mousePress(slider, Qt.LeftButton, pos=point.toPoint())
+            slider.hide()
+            self.assertFalse(slider.isSliderDown())
+            self.assertEqual(seeks, [120.])
+            bar.set_position(30)
+            self.assertEqual(slider.value(), 250)
+
     def test_narrow_tile_uses_line_then_restores_full_bar_when_widened(self):
         binding = SimpleNamespace(tile=self.tile, state='playing', line=Mock(), strip=None)
         with patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
