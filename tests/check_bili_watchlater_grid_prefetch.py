@@ -63,6 +63,7 @@ class GridPrefetchTests(unittest.TestCase):
                 with patch.object(page._wheel_scrollers[-1], 'pending', return_value=60):
                     bar.setValue(600)
                     self.assertTrue(renderer._warm_timer.isActive())
+                    self.assertGreater(renderer._warm_timer.interval(), 16)
                     renderer._warm_card()
                     self.assertFalse(renderer._warm_timer.isActive())
                 self.assertEqual(page.grid_layout.count(), len(page._cards)-1)
@@ -122,6 +123,7 @@ class GridPrefetchTests(unittest.TestCase):
                 with patch.object(page._wheel_scrollers[-1], 'pending', return_value=60):
                     bar.setValue(bar.maximum() - 500)
                     self.assertFalse(page._grow_settle_timer.isActive())
+                    self.assertEqual(page.renderer._warm_timer.interval(), 1)
                     page.renderer._warm_card()
                     self.assertEqual(page.grid_layout.count(), len(page._cards)-1)
                 bar.setValue(bar.maximum())
