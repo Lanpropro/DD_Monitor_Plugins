@@ -454,7 +454,10 @@ class ContributionGuideTests(unittest.TestCase):
                     self.assertIn('/tree/bili-watchlater-v1.2', source)
                     self.assertNotIn('/releases/download/bili-watchlater-v1.2/', source)
                     self.assertIn('## 已发布 v1.3', source)
-                    self.assertIn('/releases/tag/bili-watchlater-v1.3', source)
+                    self.assertIn('/tree/bili-watchlater-v1.3)', source)
+                    self.assertNotIn('/releases/download/bili-watchlater-v1.3/', source)
+                    self.assertIn('## 已发布 v1.3.1', source)
+                    self.assertIn('/releases/tag/bili-watchlater-v1.3.1)', source)
         self.assertIn('(docs/changes/README.md)', (ROOT / 'README.md').read_text(encoding='utf-8'))
         self.assertIn('(docs/changes/README.md)', (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8'))
 
