@@ -129,6 +129,12 @@ class _TileEventFilter(QObject):
             if parent is not None and getattr(parent, "room", None) is not None:
                 if watched in (getattr(parent, "video", None),
                                getattr(parent, "pause_overlay", None)):
+                    if (kind == QEvent.Type.Show and watched is getattr(parent, "pause_overlay", None)
+                            and getattr(parent, "_buffering", False)
+                            and isinstance(parent.room, dict) and parent.room.get("watchlater_bvid")):
+                        # 首次绘制前让位给加载提示，缓存就绪后由点播时钟恢复暂停图标。
+                        watched.hide()
+                        return True
                     if (kind == QEvent.Type.Hide and watched is parent.video
                             and plugin.input.hold_tile is parent):
                         plugin.input.cancel_hold()

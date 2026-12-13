@@ -1437,15 +1437,22 @@ class PlaybackCoordinator:
             monitor = binding.state == 'playing' and position_ready and not binding.pending_audio
             binding.audio_watch.sample(player, position if monitor else None,
                                        duration or binding.duration, self.owner._notify_warning)
-        # The host watchdog returns early while paused, so it cannot acknowledge
-        # a frame loaded in that state. Clear startup feedback only for a real
-        # configured video frame; metadata alone does not prove readiness.
-        if (paused and position_ready and prop("vo-configured", False)
-                and not getattr(tile, "_player_active", False)):
-            tile.set_video_active(True)
-            tile.set_buffering(False)
-            tile.set_status("")
-            tile.set_paused(True)
+        # 宿主暂停期间不检查播放时钟，首帧就绪和播放中途补缓冲都可能留下「连接中」。
+        if paused and binding.state == "paused":
+            active = getattr(tile, "_player_active", False)
+            buffering = getattr(tile, "_buffering", False)
+            if not active or buffering:
+                if (position_ready and prop("vo-configured", False)
+                        and not prop("paused-for-cache", False)
+                        and not prop("idle-active", False) and not prop("eof-reached", False)):
+                    if not active:
+                        tile.set_video_active(True)
+                    tile.set_buffering(False)
+                    tile.set_status("")
+                    tile.set_paused(True)
+                elif active and buffering:
+                    # 真正等待数据时只显示加载反馈，不解除用户暂停。
+                    self.hide_pause_overlay(tile)
         from .acceptance_trace import playback_sample
         playback_sample(binding, player)
         if position_ready:
