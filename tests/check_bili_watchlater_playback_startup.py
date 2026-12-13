@@ -344,6 +344,45 @@ class StartupTests(unittest.TestCase):
         retry.assert_not_called()
         ended.assert_called_once_with(binding, tile, player)
 
+    def test_slow_stream_restores_controls_when_the_same_session_starts_playing(self):
+        owner, binding, tile, player, _ = self.make_playback()
+        owner._bindings[binding.bvid] = binding
+        player.play_session = 'slow-load'
+        binding.state, tile.paused = 'playing', False
+        binding.card = Mock()
+        with patch.object(owner, '_ensure_tile_widgets'):
+            owner.playback.on_host_player_state(binding, 'error')
+            owner.playback.on_host_player_state(binding, 'buffering')
+            self.assertFalse(owner.input.can_pause(binding))
+            binding.card.hide.assert_not_called()
+            owner.playback.on_host_player_state(binding, 'playing')
+        self.assertTrue(owner.input.can_pause(binding))
+        binding.card.hide.assert_called_once_with()
+        owner.input.begin_hold(tile, right_key=True)
+        try:
+            self.assertIs(owner.input.hold_binding, binding)
+        finally:
+            owner.input.cancel_hold()
+
+    def test_late_playing_does_not_clear_replacement_or_resolution_errors(self):
+        for change in ('session', 'failed_retry', 'room'):
+            with self.subTest(change=change):
+                owner, binding, tile, player, _ = self.make_playback()
+                player.play_session = 'first'
+                binding.state = 'playing'
+                binding.card = Mock()
+                with patch.object(owner, '_ensure_tile_widgets'):
+                    owner.playback.on_host_player_state(binding, 'error')
+                    if change == 'session':
+                        player.play_session = 'second'
+                    elif change == 'room':
+                        tile.room = {'room_id': '90001'}
+                    else:
+                        owner.playback.show_card_error(binding, '取流失败')
+                    owner.playback.on_host_player_state(binding, 'playing')
+                self.assertEqual(binding.state, 'error')
+                binding.card.hide.assert_not_called()
+
     def test_resumed_stream_clears_transient_error_when_the_host_starts_playing(self):
         owner, binding, tile, _, _ = self.make_playback()
         binding.state = 'playing'
