@@ -91,7 +91,8 @@ class HostPlaybackAdapter:
         if start_paused:
             tile.muted = True  # Suppress audio until the host player has accepted pause.
         try:
-            play_on(tile, url, profile="web", headers=headers)
+            # 宿主将 web 视为 B 站直播，开启追帧后会误把点播预读当成直播延迟。
+            play_on(tile, url, profile="bili_watchlater", headers=headers)
             if start_paused:
                 tile.set_paused(True)
                 player = self.player(tile)

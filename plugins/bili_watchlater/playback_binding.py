@@ -31,6 +31,7 @@ class VodBinding:
         self.speed_pending = False
         self.cid = _as_int(getattr(item, "cid", 0))
         self.state = "resolving"  # resolving/playing/paused/error/ended
+        self.host_error_session = None
         self.stream = None
         self.warm_lease = None
         self.pending_warm_lease = None
