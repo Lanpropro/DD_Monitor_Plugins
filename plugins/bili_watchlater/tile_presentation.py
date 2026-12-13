@@ -386,12 +386,7 @@ class TilePresentation:
                 pass
 
     def make_progress_control(self, tile_context):
-        """全屏底栏进度条的官方 TileControl 载体（需求：/8）。
-
-        控件挂在 tile.bottom 布局里：底栏 3 秒 idle 自动隐藏（下滑+淡出）
-        时它跟着一起隐；鼠标唤醒底栏时一起显。非全屏/无点播时隐藏，
-        applicable() 把它排除，不占底栏宽度。
-        """
+        """将点播时间轴交给宿主底栏，旧宿主使用单行进度控件。"""
         from .vod_progress import VodBarProgress
 
         plugin = self.owner
@@ -399,14 +394,15 @@ class TilePresentation:
 
         class ProgressControl(api.TileControl):
             def __init__(self) -> None:
-                widget = VodBarProgress()
+                separate = hasattr(api.TileControl, "timeline")
+                widget = VodBarProgress(separate_timeline=separate)
                 widget.ensurePolished()
-                super().__init__(
-                    widget, minimum_width=max(plugin.BAR_PROGRESS_MIN_WIDTH,
-                                              widget.minimumSizeHint().width()),
-                    preferred_width=100000
-                )
-                self.widget = widget
+                minimum = widget.minimumSizeHint().width()
+                if not separate:
+                    minimum = max(plugin.BAR_PROGRESS_MIN_WIDTH, minimum)
+                super().__init__(widget, minimum_width=minimum, preferred_width=100000)
+                if separate:
+                    self.timeline = widget.slider
                 widget.hide()
                 widget.seek_requested.connect(
                     lambda sec, t=tile: plugin._seek_tile_vod(t, sec)
@@ -786,11 +782,14 @@ class TilePresentation:
         entry = self._bar_progress.get(id(tile))
         if entry is None:
             return 0
+        widget = entry["widget"]
+        if widget.separate_timeline:
+            # 窄格允许只留时间轴。底栏随视频淡出时依然需要同步播放时钟。
+            return 0 if widget.slider.isHidden() else widget.slider.width()
         controls = getattr(tile, "_plugin_controls", None)
         bar = getattr(tile, "bottom", None)
         layout = bar.layout() if bar is not None else None
-        widget = entry.get("widget")
-        wrapper = widget.parentWidget() if widget is not None else None
+        wrapper = widget.parentWidget()
         container = getattr(controls, "widget", None)
         if (layout is None or container is None or wrapper is None
                 or wrapper.parentWidget() is not container):
@@ -823,13 +822,7 @@ class TilePresentation:
         return max(0, wrapper.width()) if not wrapper.isHidden() else 0
 
     def sync_fullscreen_state(self, tile) -> None:
-        """按 tile.property('fullscreen') / PiP 切换进度控件形态（需求：/8/15）。
-
-        v1.0：**画面墙也把进度条放进底栏**（需求：），不再浮在画面上挡字幕；
-        底栏放不下（窄格）或处于多路小窗时退回视频底边 3px 蓝线。全屏/墙面
-        都由 :meth:`_fit_vod_bottom_bar` 把中间区让给进度条（需求：/2/3）。
-        空格快捷键跟随全屏窗口。
-        """
+        """在底栏时间轴与小窗底边细线之间切换，同步当前窗口的播放快捷键。"""
         if self.owner._shutting_down or tile is None:
             return
         try:
@@ -847,6 +840,8 @@ class TilePresentation:
             # for lack of space; widening the tile must restore it naturally.
             requested = bool(display and not pip)
             entry["widget"].setEnabled(active)
+            if entry["widget"].separate_timeline:
+                entry["widget"].slider.setEnabled(active)
             if entry["widget"].isHidden() == requested:
                 entry["widget"].setVisible(requested)
                 entry["ctx"].invalidate_layout()
