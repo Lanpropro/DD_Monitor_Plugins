@@ -4,6 +4,7 @@ from typing import Any
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QWidget
+from ddm import theme
 from .vod_surface import video_geometry
 
 STRIP_HEIGHT = 26
@@ -12,7 +13,7 @@ STRIP_HEIGHT = 26
 BAR_HEIGHT = 28   # 底栏进度条固定高（宿主 TileControls 约束 <= 30）
 
 
-LINE_HEIGHT = 3   # 视频区底边蓝色进度线
+LINE_HEIGHT = 3   # 视频区底边进度线
 
 
 _CLOCK_SAMPLE = "00:00:00"
@@ -30,8 +31,8 @@ def format_clock(seconds: float) -> str:
 class VodProgressStrip(QWidget):
     """视频区底部的 seek 条：当前时间 + 滑杆 + 总时长。
 
-    原生子窗口（视频是 HWND，非原生控件会被盖住）。样式固定深色，不随
-    调色板事件写样式表 —— v1.0 的 changeEvent 递归坑从结构上消失。
+    原生子窗口（视频是 HWND，非原生控件会被盖住）。保留深色背景，
+    滑杆读取宿主调色板的强调色，不在调色板事件中重写样式表。
     """
 
     seek_requested = Signal(float)  # 绝对秒数
@@ -60,11 +61,11 @@ class VodProgressStrip(QWidget):
                 border-radius: 2px;
             }
             QSlider::sub-page:horizontal {
-                background: #00a1d6; border-radius: 2px;
+                background: palette(highlight); border-radius: 2px;
             }
             QSlider::handle:horizontal {
                 width: 10px; margin: -4px 0; border-radius: 5px;
-                border: none; background: #00a1d6;
+                border: none; background: palette(highlight);
             }
             QSlider::handle:horizontal:hover { background: #ffffff; }
         """)
@@ -272,11 +273,11 @@ class VodBarProgress(QWidget):
                 border-radius: 2px;
             }
             QSlider::sub-page:horizontal {
-                background: #00a1d6; border-radius: 2px;
+                background: palette(highlight); border-radius: 2px;
             }
             QSlider::handle:horizontal {
                 width: 10px; margin: -4px 0; border-radius: 5px;
-                border: none; background: #00a1d6;
+                border: none; background: palette(highlight);
             }
             QSlider::handle:horizontal:hover { background: #ffffff; }
         """)
@@ -435,11 +436,11 @@ class VodBarProgress(QWidget):
 
 
 class VodProgressLine(QWidget):
-    """视频区底边的蓝色进度线（v1.0 需求：控件侧）。
+    """视频区底边的进度线。
 
     原生子窗口 + 鼠标穿透，贴在 ``video_geometry`` 底边全宽；纯
     ``paintEvent`` 绘制（轨道 ``rgba(255,255,255,40)``，左起按 ratio 填
-    B 站蓝），不碰样式表。
+    宿主强调色），不碰样式表。
     """
 
     def __init__(self, tile: QWidget) -> None:
@@ -481,5 +482,5 @@ class VodProgressLine(QWidget):
         width = int(self.rect().width() * self._ratio)
         if width > 0:
             painter.fillRect(QRect(0, 0, width, self.rect().height()),
-                             QColor("#00a1d6"))
+                             theme.qcolor(theme.ACCENT))
         painter.end()

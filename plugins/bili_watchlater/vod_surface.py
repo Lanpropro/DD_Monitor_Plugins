@@ -6,6 +6,7 @@ from ctypes import wintypes
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QApplication, QWidget
+from ddm import theme
 
 POSITION_BADGE_HEIGHT = 24
 
@@ -33,16 +34,16 @@ class _ViewerPainter:
 
     def __init__(self, painter):
         self.painter = painter
-        self.blue = QColor("#4aa8ff")
+        self.accent = theme.qcolor(theme.ACCENT)
 
     def __getattr__(self, name):
         return getattr(self.painter, name)
 
     def setBrush(self, brush):
-        self.painter.setBrush(self.blue if isinstance(brush, QColor) else brush)
+        self.painter.setBrush(self.accent if isinstance(brush, QColor) else brush)
 
     def setPen(self, pen):
-        self.painter.setPen(self.blue if isinstance(pen, QColor) else pen)
+        self.painter.setPen(self.accent if isinstance(pen, QColor) else pen)
 
 
 class ViewerBadge:
