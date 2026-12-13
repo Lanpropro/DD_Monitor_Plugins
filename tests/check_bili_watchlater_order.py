@@ -177,18 +177,118 @@ class OrderTests(unittest.TestCase):
                 APP.processEvents()
                 view = panel.list
                 self.assertEqual(view.verticalScrollBar().singleStep(), reference.verticalScrollBar().singleStep())
-                for pixels,angle in ((QPoint(),QPoint(0,-120)),(QPoint(0,-17),QPoint())):
+                for pixels,angle in ((QPoint(),QPoint(0,-120)),(QPoint(),QPoint(0,240)),
+                                     (QPoint(),QPoint(0,-48)),(QPoint(0,-17),QPoint(0,-120)),
+                                     (QPoint(0,-17),QPoint())):
                     distances=[]
                     for scroll in (reference,view):
                         scroll.verticalScrollBar().setValue(1000)
                         event=QWheelEvent(QPointF(80,80),QPointF(scroll.mapToGlobal(QPoint(80,80))),
                             pixels,angle,Qt.NoButton,Qt.NoModifier,Qt.NoScrollPhase,False)
                         APP.sendEvent(scroll.viewport(),event)
+                        if scroll is view and not pixels.y() and angle.y() % 120 == 0:
+                            QTest.qWait(180)
                         distances.append(scroll.verticalScrollBar().value()-1000)
                     self.assertEqual(distances[0],distances[1])
-                    if not angle.isNull():
+                    if angle.y() == -120 and pixels.isNull():
                         self.assertGreater(distances[1],0)
                         self.assertLess(distances[1],view.visualRect(view.model().index(0,0)).height())
+
+    def test_sidebar_only_animates_plain_notches_and_stops_on_interaction(self):
+        from PySide6.QtGui import QWheelEvent
+        page = self.page()
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, '_pump'), \
+                patch('ddm.motion.enabled', return_value=True):
+            panel.resize(280, 300)
+            panel.show()
+            APP.processEvents()
+            view = panel.list
+            bar = view.verticalScrollBar()
+            bar.setValue(100)
+            steps = []
+            bar.valueChanged.connect(steps.append)
+
+            def send(angle=-120, modifiers=Qt.NoModifier, source=Qt.MouseEventNotSynthesized):
+                APP.sendEvent(view.viewport(), QWheelEvent(
+                    QPointF(80,80), QPointF(view.mapToGlobal(QPoint(80,80))), QPoint(),
+                    QPoint(0,angle), Qt.NoButton, modifiers, Qt.NoScrollPhase, False, source))
+
+            send()
+            QTest.qWait(180)
+            self.assertGreater(len(steps), 1)
+            self.assertEqual(steps, sorted(steps))
+            bar.setValue(100)
+            send()
+            send(120)
+            QTest.qWait(180)
+            self.assertEqual(bar.value(), max(0, 100 - bar.singleStep() * APP.wheelScrollLines()))
+            for cancel in (bar.sliderPressed.emit, lambda: panel.set_filter(''), panel.hide):
+                bar.setValue(100)
+                send()
+                cancel()
+                QTest.qWait(90)
+                self.assertEqual(bar.value(), 100)
+            panel.show()
+            APP.processEvents()
+            bar.setValue(100)
+            send(source=Qt.MouseEventSynthesizedBySystem)
+            self.assertGreater(bar.value(), 100)
+            for angle, modifier in ((-60, Qt.NoModifier), (-120, Qt.ControlModifier)):
+                bar.setValue(100)
+                send(angle, modifier)
+                self.assertGreater(bar.value(), 100)
+            with patch('ddm.motion.enabled', return_value=False):
+                bar.setValue(100)
+                send()
+                self.assertGreater(bar.value(), 100)
+
+    def test_sidebar_cover_scan_is_not_postponed_by_continuous_scroll(self):
+        page = self.page()
+        for index, item in enumerate(self.items):
+            item.cover_url = f'https://fixture.invalid/{index}.jpg'
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, 'get') as get:
+            panel.resize(280, 300)
+            panel.show()
+            APP.processEvents()
+            view = panel.list
+            bar = view.verticalScrollBar()
+            view.cover_timer.stop()
+            bar.setValue(1)
+            self.assertTrue(view.cover_timer.isActive())
+            with patch.object(view.cover_timer, 'start') as restart:
+                bar.setValue(bar.maximum())
+                restart.assert_not_called()
+            QTest.qWait(150)
+            get.assert_any_call(self.items[-1].cover_url)
+            bar.setValue(0)
+            self.assertTrue(view.cover_timer.isActive())
+            panel.hide()
+            self.assertFalse(view.cover_timer.isActive())
+
+    def test_sidebar_prefetch_is_bounded_and_skips_filtered_rows(self):
+        page = self.page()
+        items = [models.WatchLaterItem(bvid=f'cover{i}', aid=i+1, cover_url=f'https://fixture.invalid/{i}.jpg')
+                 for i in range(20)]
+        self.order.update(items, 'account-A')
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, '_pump'):
+            panel.resize(280, 300)
+            panel.show()
+            APP.processEvents()
+            view = panel.list
+            view.verticalScrollBar().setValue(900)
+            visible = [row.row() for row in view.visible_items()]
+            urls = [item.cover_url for item in view.model().items]
+            first, last = visible[0], visible[-1]
+            self.assertEqual(set(view.visible_urls()), set(urls[first-2:last+3]))
+            self.assertEqual(view._visible_image_urls, set(urls[first:last+1]))
+            view.setRowHidden(last+1, True)
+            self.assertNotIn(urls[last+1], view.visible_urls())
 
     def test_sidebar_visibility_setting_registers_and_removes_without_loading_gallery(self):
         plugin=plugin_module.BiliWatchLaterPlugin()

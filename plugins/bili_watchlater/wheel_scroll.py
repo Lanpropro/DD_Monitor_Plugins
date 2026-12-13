@@ -24,8 +24,8 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtGui import QInputDevice, QWheelEvent
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 from ddm import motion
 
 #: 扫描间隔：约一帧（60fps ≈ 16.7ms）。
@@ -47,14 +47,14 @@ CONVERGE_EPSILON = 0.5
 class WheelScrollAccumulator(QObject):
     """把 Wheel 事件累计成像素滚动量，按固定间隔扫描应用。
 
-    :param area: 目标 ``QScrollArea``（过滤器装在它的 viewport 上）。
+    :param area: 目标 ``QAbstractScrollArea``（过滤器装在它的 viewport 上）。
     :param on_wheel: 每次收到有效 Wheel 时调用的回调，用来结束中键 autoscroll。
     :param parent: QObject 父对象，缺省用 viewport（页面销毁时一起析构）。
     """
 
     def __init__(
         self,
-        area: QScrollArea,
+        area: QAbstractScrollArea,
         on_wheel: Callable[[], None] | None = None,
         parent: QObject | None = None,
         *,
@@ -233,7 +233,7 @@ class WheelScrollAccumulator(QObject):
             self._pending = 0.0
         if not self._pending:
             self._timer.stop()
-        else:
+        elif not self._timer.isActive() or self._timer.interval() != SCAN_INTERVAL_MS:
             self._timer.start(SCAN_INTERVAL_MS)
 
     # --------------------------------------------------------------- filter
@@ -254,12 +254,15 @@ class WheelScrollAccumulator(QObject):
                 self._on_wheel()
             except Exception:
                 pass
+        notch = not event.pixelDelta().y() and abs(event.angleDelta().y()) >= 120
+        return self._queue(event, delta, NOTCH_FRAMES if notch and motion.enabled() else 1)
+
+    def _queue(self, event, delta, frames):
         # 反向滚轮立即取消残余惯性（Chrome 语义）；同向则继续累计。
         if self._pending and ((delta > 0) != (self._pending > 0)):
             self._pending = 0.0
         self._pending += delta
-        notch = not event.pixelDelta().y() and abs(event.angleDelta().y()) >= 120
-        self._frames_left = NOTCH_FRAMES if notch and motion.enabled() else 1
+        self._frames_left = frames
         if not self._timer.isActive():
             # 建卡和绘制可能已耗尽这一帧。只等剩余时间，空闲后的首批
             # 也排到下一轮事件循环，保留同批 Wheel 合并和反向取消。
@@ -271,3 +274,48 @@ class WheelScrollAccumulator(QObject):
             pass
         # 返回 True：事件到此为止，QAbstractScrollArea 不会再 setValue 一次。
         return True
+
+
+class OrderWheelScroll(WheelScrollAccumulator):
+    """关注栏只平滑无修饰键的竖直整格输入，其余交回 QListView。"""
+
+    def __init__(self, view):
+        super().__init__(view)
+        # 在同一次滚动中保持计时节奏，避免每步绘制后重新计时产生额外等待。
+        self._timer.setSingleShot(False)
+        self._last_notch = QElapsedTimer()
+        self._last_direction = 0
+
+    def cancel(self):
+        self._last_notch.invalidate()
+        super().cancel()
+
+    def eventFilter(self, watched, event):
+        if not self._enabled or watched is not self._viewport or event.type() != QEvent.Wheel:
+            return False
+        angle = event.angleDelta()
+        if (not event.pixelDelta().isNull() or angle.x() or not angle.y() or angle.y() % 120
+                or event.phase() != Qt.NoScrollPhase or event.inverted()
+                or event.device().type() == QInputDevice.DeviceType.TouchPad
+                or event.source() != Qt.MouseEventNotSynthesized
+                or event.modifiers() != Qt.NoModifier or event.buttons() != Qt.NoButton
+                or self._area.feedback.dragging or not motion.enabled()):
+            self.cancel()
+            return False
+
+        bar = self._area.verticalScrollBar()
+        direction = -1 if angle.y() > 0 else 1
+        distance = min(bar.pageStep(), abs(angle.y()) // 120 * bar.singleStep() * QApplication.wheelScrollLines())
+        if (distance <= 0 or bar.isSliderDown()
+                or bar.value() == (bar.maximum() if direction > 0 else bar.minimum())):
+            self.cancel()
+            return False
+        # 首格及时到位。连续慢滚按两次输入的间隔分步，最多约 120 ms，避免停手后长距离滑行。
+        frames = NOTCH_FRAMES
+        if self._last_notch.isValid() and self._last_direction == direction:
+            elapsed = self._last_notch.elapsed()
+            if elapsed <= 160:
+                frames = max(frames, min(8, round(elapsed / SCAN_INTERVAL_MS)))
+        self._last_notch.start()
+        self._last_direction = direction
+        return self._queue(event, direction * distance, frames)
