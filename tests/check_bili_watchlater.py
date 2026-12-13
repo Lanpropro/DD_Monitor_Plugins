@@ -245,21 +245,43 @@ class HostTests(unittest.TestCase):
         self.assertNotIn(self.tile, self.window.players)
         self.assertEqual(self.plugin._bindings, {})
 
+    @staticmethod
+    def _bind_buffered_media(player):
+        player.player = SimpleNamespace(
+            speed=1., time_pos=10., demuxer_cache_state={'cache-end': 20.},
+            vo_configured=True, command=Mock(), terminate=Mock())
+
+    def test_slow_vod_keeps_its_player_until_video_recovers(self):
+        from ddm.player import TilePlayer
+        binding = self.binding()
+        stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        with patch.object(TilePlayer, 'bind', self._bind_buffered_media), patch.object(workers.DanmakuRequest, 'start'):
+            self.plugin._inject_playback(binding, stream, 0)
+            player = self.window.players[self.tile]
+            player._set_state('error')
+            self.assertEqual(binding.state, 'error')
+            self.assertNotIn(self.tile, self.window._retry_timers)
+            self.assertNotIn('重连', self.tile._status_text)
+            player._check()
+            self.assertEqual(binding.state, 'playing')
+            self.assertTrue(binding.card.isHidden())
+            self.plugin._release_binding(binding, restart=False)
+            self.tile.set_live(True)
+            self.window._play_on(self.tile, 'https://cdn.example.test/live.flv', profile='web')
+            self.window.players[self.tile]._set_state('error')
+            self.assertIn(self.tile, self.window._retry_timers)
+
     def test_vod_speed_is_independent_of_live_catchup(self):
         from ddm.player import TilePlayer
         if not hasattr(self.window.stream_playback, 'apply_live_catchup_default'):
             self.skipTest('host has no global Bilibili catch-up setting')
 
-        def bind(player):
-            player.player = SimpleNamespace(
-                speed=1., time_pos=10., demuxer_cache_state={'cache-end': 20.},
-                vo_configured=True, command=Mock(), terminate=Mock())
-
         self.window.settings['bili_live_catchup'] = True
         binding = self.binding()
         stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
         workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
-        with patch.object(TilePlayer, 'bind', bind), patch.object(workers.DanmakuRequest, 'start'):
+        with patch.object(TilePlayer, 'bind', self._bind_buffered_media), patch.object(workers.DanmakuRequest, 'start'):
             self.plugin._inject_playback(binding, stream, 0)
             player = self.window.players[self.tile]
             player._check()

@@ -362,6 +362,7 @@ class PlaybackCoordinator:
         binding.resume_paused = binding.resume_paused or previous_state == "paused"
         # v1.0 任务 6：重播/重试/换片都是显式重启，解除 ended 锁存。
         binding.ended = False
+        binding.host_error_session = None
         binding.state = "resolving"
         room = getattr(binding.tile, "room", None) or {}
         self.vod_context[request_id] = {
@@ -757,30 +758,40 @@ class PlaybackCoordinator:
         binding.audio_watch = DashAudioWatch() if binding.pending_audio else None
 
     def on_host_player_state(self, binding, state: str) -> None:
-        """只观察宿主播放器状态，绝不回写宿主（宿主自己的槽已接好）。"""
-        if self.owner._shutting_down:
+        """处理点播播放状态，避免宿主把仍在加载的视频当作断流直播重连。"""
+        if self.owner._shutting_down or state not in ('playing', 'error'):
             return
-        if (state == 'playing' and binding.state == 'error'
-                and binding.eof_recovery_part == binding.part):
+        room = getattr(binding.tile, 'room', None) or {}
+        if room.get('watchlater_bvid') != binding.bvid:
+            return
+        if state == 'playing' and binding.state == 'error':
+            # 慢加载可能先触发宿主超时。只撤销当前视频、当前播放会话的超时提示。
+            player = self.owner._host_player(binding.tile)
+            if (not binding.host_error_session
+                    or getattr(player, 'play_session', None) != binding.host_error_session):
+                return
+            binding.host_error_session = None
             binding.state = 'playing'
             if binding.card is not None:
                 binding.card.hide()
             return
-        if state != "error" or binding.state not in ("playing", "paused"):
+        if state != 'error':
             return
-        if binding.eof_recovery_part == binding.part:
-            # A live-room retry would replace the VOD while the new source is opening.
-            self.cancel_host_retries(binding.tile)
+        self.cancel_host_retries(binding.tile)
+        binding.tile.set_status('')
+        if binding.state not in ('playing', 'paused'):
+            return
         player = self.owner._host_player(binding.tile)
         try:
             if player is not None and player._prop("eof-reached", False):
                 return  # EOF 由节拍器走 ended，不算错误
         except Exception:
             pass
-        binding.state = "error"
-        self.show_card_error(binding, "播放中断或失败，可重试")
+        self.show_card_error(binding, "播放中断或失败，可重试",
+                             host_session=getattr(player, 'play_session', None))
 
-    def show_card_error(self, binding, message: str) -> None:
+    def show_card_error(self, binding, message: str, *, host_session=None) -> None:
+        binding.host_error_session = host_session
         binding.state = "error"
         self.owner._ensure_tile_widgets(binding)
         if binding.card is not None:
