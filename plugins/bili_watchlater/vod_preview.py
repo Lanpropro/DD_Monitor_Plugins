@@ -32,7 +32,7 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 
 import requests
-from PySide6.QtCore import QObject, QPoint, QRect, QRunnable, QThreadPool, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QRunnable, QThreadPool, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -45,9 +45,10 @@ SHOT_API = "https://api.bilibili.com/x/player/videoshot"
 PREVIEW_WIDTH = 240
 #: 雪碧图在工作线程解码后允许的最大宽度（超出等比缩到该值）。
 MAX_SPRITE_WIDTH = 2400
-#: 最多缓存的雪碧图张数（LRU）。刻意限 2 张控制解码内存（每张可达数 MB）；
-#: 跨多张雪碧图来回拖会重新下载，属内存/网络权衡下的有意取舍。
+#: 保留两张解码图。回扫时优先从有界的原始字节缓存重新解码。
 MAX_SPRITES_CACHED = 2
+MAX_COMPRESSED_BYTES = 6 * 1024 * 1024
+SPRITE_DWELL_MS = 60
 
 _POPUP_PAD = 8
 _POPUP_GAP = 4
@@ -191,7 +192,7 @@ class _PreviewTask(QRunnable):
     """专属线程池里的取数任务：JSON + 雪碧图下载 + QImage 解码/缩放。"""
 
     def __init__(self, provider_ref, generation: int, kind: str,
-                 bvid: str = "", cid: str = "", url: str = "") -> None:
+                 bvid: str = "", cid: str = "", url: str = "", raw: bytes = b"") -> None:
         super().__init__()
         self._ref = provider_ref
         self._generation = generation
@@ -199,6 +200,7 @@ class _PreviewTask(QRunnable):
         self._bvid = bvid
         self._cid = cid
         self._url = url
+        self._raw = raw
         self.setAutoDelete(True)
 
     def _is_current(self) -> bool:
@@ -224,8 +226,6 @@ class _PreviewTask(QRunnable):
             except Exception:
                 meta = None
             self._emit("_meta_ready", meta)
-            if meta is not None:
-                self._fetch_sprite(meta["urls"][0])
         elif self._kind == "sprite":
             self._fetch_sprite(self._url)
 
@@ -235,20 +235,16 @@ class _PreviewTask(QRunnable):
             return
         payload = None
         try:
-            raw = _fetch_sprite_bytes(url)
+            raw = self._raw or _fetch_sprite_bytes(url)
             if not self._is_current():
                 return
             if raw:
                 image = QImage.fromData(raw)
-                if not image.isNull():
-                    scale = 1.0
-                    if image.width() > MAX_SPRITE_WIDTH:
-                        scale = MAX_SPRITE_WIDTH / float(image.width())
-                        image = image.scaledToWidth(
-                            MAX_SPRITE_WIDTH, Qt.SmoothTransformation
-                        )
-                    if not image.isNull():
-                        payload = {"image": image, "scale": scale}
+                scale = 1.0
+                if image.width() > MAX_SPRITE_WIDTH:
+                    scale = MAX_SPRITE_WIDTH / float(image.width())
+                    image = image.scaledToWidth(MAX_SPRITE_WIDTH, Qt.SmoothTransformation)
+                payload = {"image": image, "scale": scale, "raw": raw}
         except Exception:
             payload = None
         self._emit("_sprite_decoded", url, payload)
@@ -272,22 +268,20 @@ class PreviewPopup(QWidget):
         self.setFocusPolicy(Qt.NoFocus)
         self._pixmap: Optional[QPixmap] = None
         self._text = ""
-        self._frame_height = int(PREVIEW_WIDTH * 9 / 16)
+        self._text_top = _POPUP_PAD
         self.hide()
 
     def show_at(self, global_pos: QPoint, pixmap: Optional[QPixmap],
                 seconds: float) -> None:
         self._pixmap = pixmap if (pixmap is not None and not pixmap.isNull()) else None
         self._text = format_clock(_preview_seconds(seconds))
-        frame_width = self._pixmap.width() if self._pixmap else PREVIEW_WIDTH
-        self._frame_height = (
-            self._pixmap.height() if self._pixmap
-            else int(PREVIEW_WIDTH * 9 / 16)
-        )
-        self.resize(
-            frame_width + _POPUP_PAD * 2,
-            _POPUP_PAD + self._frame_height + _POPUP_GAP + _POPUP_TEXT_H + _POPUP_PAD,
-        )
+        self._text_top = _POPUP_PAD
+        if self._pixmap:
+            width = self._pixmap.width()
+            self._text_top += self._pixmap.height() + _POPUP_GAP
+        else:
+            width = self.fontMetrics().horizontalAdvance(self._text)
+        self.resize(width + _POPUP_PAD * 2, self._text_top + _POPUP_TEXT_H + _POPUP_PAD)
         # v1.0 需求：：跨屏后预览窗与指针脱离，根因是窗口还挂在旧屏幕上，
         # 它的 devicePixelRatio 与鼠标所在屏不一致，move() 用的是旧屏的逻辑
         # 坐标 → 按比例偏移。先把它挂到指针所在屏，再按那块屏的可用区夹取。
@@ -368,7 +362,7 @@ class PreviewPopup(QWidget):
             painter.drawPixmap(_POPUP_PAD, _POPUP_PAD, self._pixmap)
         painter.setPen(QColor(222, 226, 232, 235))
         painter.drawText(
-            QRect(_POPUP_PAD, _POPUP_PAD + self._frame_height + _POPUP_GAP,
+            QRect(_POPUP_PAD, self._text_top,
                   self.width() - _POPUP_PAD * 2, _POPUP_TEXT_H),
             int(Qt.AlignCenter),
             self._text,
@@ -406,7 +400,14 @@ class VodPreviewProvider(QObject):
         self._index: list[float] = []
         self._urls: list[str] = []
         self._sprites: "OrderedDict[str, tuple[QPixmap, float]]" = OrderedDict()
-        self._pending: set[str] = set()
+        self._compressed: OrderedDict[str, bytes] = OrderedDict()
+        self._waiting_moment: Optional[float] = None
+        self._target: Optional[str] = None
+        self._loading_url: Optional[str] = None
+        self._dwell = QTimer(self)
+        self._dwell.setSingleShot(True)
+        self._dwell.setInterval(SPRITE_DWELL_MS)
+        self._dwell.timeout.connect(self._load_target)
         self._failed_urls: set[str] = set()
         self._popup: Optional[PreviewPopup] = None
         self._hover: Optional[tuple[QPoint, float]] = None
@@ -424,6 +425,8 @@ class VodPreviewProvider(QObject):
         moment = _preview_seconds(seconds)
         if self._state == "idle":
             self._start()
+        if self._state == "loading":
+            self._waiting_moment = moment
         if self._state != "ready" or not self._meta or not self._index:
             return (None, moment)
         position = bisect.bisect_right(self._index, moment) - 1
@@ -435,8 +438,16 @@ class VodPreviewProvider(QObject):
             return (None, stamp)
         url = self._urls[sprite]
         entry = self._sprites.get(url)
+        # 同一张内的移动不重置计时。跨图扫动仅保留最后的目标，不排队下载途经的图。
+        if url != self._target:
+            self._target = url
+            self._dwell.stop()
+            if entry is None and url != self._loading_url and url not in self._failed_urls:
+                if url in self._compressed:
+                    self._load_target()
+                else:
+                    self._dwell.start()
         if entry is None:
-            self._load_sprite(url)
             return (None, stamp)
         self._sprites.move_to_end(url)
         pixmap, scale = entry
@@ -458,18 +469,22 @@ class VodPreviewProvider(QObject):
         """在指针上方显示预览；风控禁用/已释放时静默跳过。"""
         if self._state in ("disabled", "released"):
             return
-        moment = _preview_seconds(seconds)
+        # 指针坐标换算可能把整秒变成 5334.999999999999，导致选到上一帧。
+        moment = round(_preview_seconds(seconds), 6)
         self._hover = (QPoint(global_pos), moment)
-        frame, stamp = self.frame_at(moment)
+        frame, _ = self.frame_at(moment)
         if self._state in ("disabled", "released"):
             self.cancel_preview()
             return
         if self._popup is None:
             self._popup = PreviewPopup()
-        self._popup.show_at(self._hover[0], frame, stamp)
+        self._popup.show_at(self._hover[0], frame, moment)
 
     def cancel_preview(self) -> None:
         self._hover = None
+        self._waiting_moment = None
+        self._target = None
+        self._dwell.stop()
         if self._popup is not None:
             self._popup.hide_popup()
 
@@ -477,8 +492,8 @@ class VodPreviewProvider(QObject):
         if (self._hover is not None and self._popup is not None
                 and self._popup.isVisible()):
             position, moment = self._hover
-            frame, stamp = self.frame_at(moment)
-            self._popup.show_at(position, frame, stamp)
+            frame, _ = self.frame_at(moment)
+            self._popup.show_at(position, frame, moment)
 
     # ---------------------------------------------------------------- loading
     def _start(self) -> None:
@@ -489,13 +504,14 @@ class VodPreviewProvider(QObject):
         self._pool.start(_PreviewTask(weakref.ref(self), self._generation,
                                       "meta", bvid=self._bvid, cid=self._cid))
 
-    def _load_sprite(self, url: str) -> None:
-        if (url in self._sprites or url in self._pending or url in self._failed_urls
-                or self._state in ("disabled", "released")):
+    def _load_target(self) -> None:
+        url = self._target
+        if (not url or self._loading_url or self._state != "ready"
+                or url in self._sprites or url in self._failed_urls):
             return
-        self._pending.add(url)
+        self._loading_url = url
         self._pool.start(_PreviewTask(weakref.ref(self), self._generation,
-                                      "sprite", url=url))
+                                      "sprite", url=url, raw=self._compressed.get(url, b"")))
 
     # ------------------------------------------------------------ worker slots
     def _on_meta(self, generation: int, meta: Optional[dict]) -> None:
@@ -508,27 +524,37 @@ class VodPreviewProvider(QObject):
         self._meta = meta
         self._index = meta["index"]
         self._urls = meta["urls"]
+        self._state = "ready"
+        if self._waiting_moment is not None:
+            moment, self._waiting_moment = self._waiting_moment, None
+            self.frame_at(moment)
 
     def _on_sprite(self, generation: int, url: str, payload: Optional[dict]) -> None:
         if generation != self._generation or self._state in ("disabled", "released"):
             return
-        self._pending.discard(url)
+        self._loading_url = None
         # GUI 线程只转换 pixmap；失败 URL 独立记忆，不随 LRU 淘汰而重试。
         pixmap = QPixmap.fromImage(payload["image"]) if payload is not None else QPixmap()
         if pixmap.isNull():
             self._failed_urls.add(url)
-            if self._state in ("idle", "loading") and not self._sprites:
-                self._state = "disabled"  # 首图都拿不到：静默禁用
+            # 首次请求失败时静默停用。若只是已经离开的图片损坏，仍可加载新目标。
+            if not self._sprites and (payload is None or url == self._target):
+                self._state = "disabled"
                 self.cancel_preview()
-            return
-        self._sprites[url] = (pixmap, float(payload["scale"]))
-        self._sprites.move_to_end(url)
-        while len(self._sprites) > MAX_SPRITES_CACHED:
-            self._sprites.popitem(last=False)
-        if self._state == "loading":
-            self._state = "ready"
-        if self._state == "ready":
-            self.preview_ready.emit()
+        else:
+            self._sprites[url] = (pixmap, float(payload["scale"]))
+            while len(self._sprites) > MAX_SPRITES_CACHED:
+                self._sprites.popitem(last=False)
+            raw = payload["raw"]
+            if len(raw) <= MAX_COMPRESSED_BYTES:
+                self._compressed[url] = raw
+                self._compressed.move_to_end(url)
+                while sum(map(len, self._compressed.values())) > MAX_COMPRESSED_BYTES:
+                    self._compressed.popitem(last=False)
+            if url == self._target:
+                self.preview_ready.emit()
+        if not self._dwell.isActive():
+            self._load_target()
 
     # ---------------------------------------------------------------- teardown
     def release(self) -> None:
@@ -538,7 +564,8 @@ class VodPreviewProvider(QObject):
         self._pool.clear()
         self.cancel_preview()
         self._sprites.clear()
-        self._pending.clear()
+        self._compressed.clear()
+        self._loading_url = None
         self._failed_urls.clear()
         self._meta = None
         self._index = []

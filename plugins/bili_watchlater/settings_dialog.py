@@ -50,6 +50,8 @@ class WatchLaterSettings(InlinePanel):
         playback = self._section(body, '播放行为', '自动播放决定进入格子后的状态；自动连播决定结束后的行为。')
         self.auto_play = self._toggle(values['auto_play'], '自动播放')
         self._row(playback, '自动播放', '视频进入格子后立即播放；关闭后保持暂停，手动点击播放。', self.auto_play)
+        self.sync_history = self._toggle(values['sync_history'], '同步观看进度到 B 站')
+        self._row(playback, '同步观看进度到 B 站', '登录后将实际观看的分 P 和进度写入 B 站观看历史。关闭后仍可在本机续播。', self.sync_history)
         self.hold_speed = self._select([(f'{speed:g}×', speed) for speed in HOLD_SPEEDS], values['hold_speed'])
         self._row(playback, '长按倍速', '长按右方向键或画面时临时加速，松开恢复到底栏选定的倍速。', self.hold_speed)
         self.autoplay = self._toggle(values['autoplay'], '自动连播')
@@ -121,7 +123,7 @@ class WatchLaterSettings(InlinePanel):
         return dict(default_view=self.view, grid_columns=self.columns, card_size=self.card_size,
                     undo_expand_rows=self.undo_expand_rows, hold_speed=self.hold_speed,
                     **{key: getattr(self, key) for key in ('autoplay', 'video_preview', 'remember_state',
-                                                         'auto_play', 'prefetch_next', 'resume_session', 'show_watch_order', 'order_include_finished')})
+                                                         'auto_play', 'prefetch_next', 'resume_session', 'show_watch_order', 'order_include_finished', 'sync_history')})
 
     def _set_values(self, values):
         self._updating = True

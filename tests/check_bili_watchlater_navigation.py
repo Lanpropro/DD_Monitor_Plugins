@@ -313,7 +313,8 @@ class NavigationTests(unittest.TestCase):
                 self.assertTrue(panel.window().property('settingsGlassContent'))
                 self.assertEqual(len(panel.findChildren(SettingsSurface)), 3)
                 self.assertEqual(panel.hold_speed.currentData(), 3.)
-                self.assertEqual(len(panel.findChildren(QFrame, 'WatchLaterSettingsDivider')), 10)
+                self.assertTrue(panel.sync_history.isChecked())
+                self.assertEqual(len(panel.findChildren(QFrame, 'WatchLaterSettingsDivider')), 11)
                 panel.reject()
         finally:
             theme.apply('light' if original else 'dark')

@@ -63,6 +63,9 @@ def _status_action_icon(kind: str):
             painter.drawPath(path)
             painter.setPen(pen)
             painter.drawLine(QPointF(12.4, 2.8), QPointF(12.4, 13.2))
+        elif kind == "cancel":
+            painter.drawLine(QPointF(3, 3), QPointF(13, 13))
+            painter.drawLine(QPointF(3, 13), QPointF(13, 3))
         else:  # browser
             painter.drawRect(QRectF(2.6, 6.4, 7.4, 7.0))
             painter.drawLine(QPointF(7.4, 8.6), QPointF(13.2, 2.8))
@@ -231,6 +234,13 @@ class VodStatusCard(QWidget):
         self._set_button_text(self.primary_button, "重试")
         self.next_button.setVisible(False)
         self.remove_button.hide()
+        room = getattr(self.parentWidget(), "room", None) or {}
+        reserved = bool(room.get("watchlater_bvid") and not room.get("room_id"))
+        if reserved:
+            self._set_button_text(self.restore_button, "取消")
+            self.restore_button.setIcon(_status_action_icon("cancel"))
+            self._row.insertWidget(self._row.count() - 1, self.restore_button)
+        self.restore_button.setVisible(reserved)
         self._show()
 
     def show_ended(self, has_next: bool = True) -> None:
@@ -240,6 +250,7 @@ class VodStatusCard(QWidget):
         置灰并给出说明，避免点了没反应。
         """
         self._mode = "ended"
+        self.restore_button.hide()
         self.title_label.setText("播放结束")
         self.message_label.setText("看完了，要再看一遍吗？")
         self._set_button_text(self.primary_button, "重播")
@@ -302,6 +313,13 @@ class VodSubtitleButton(DanmakuToggleButton):
 
     def set_checked(self, on: bool) -> None:
         self.setChecked(bool(on))
+
+
+class VodPartsButton(TileButton):
+    def __init__(self) -> None:
+        super().__init__("选集")
+        _style_bar_button(self, "选集")
+        self.setAccessibleName("选择视频分 P")
 
 
 class VodSpeedButton(TileButton):
