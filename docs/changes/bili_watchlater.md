@@ -1,12 +1,20 @@
 # B站稍后再看增量记录
 
-> 类型：记录 ｜ 状态：维护中 ｜ 适用版本：bili_watchlater 1.3.1 ｜ 更新：2026-12-14 ｜ 读者：维护者
+> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.4 ｜ 更新：2026-12-14 ｜ 读者：维护者
 
-插件 ID：`bili_watchlater`。当前公开基线为 [v1.3.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.3.1)。
+插件 ID：`bili_watchlater`。当前公开基线为 [v1.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.4)。
 
-## 待发布 v1.4
+## 待发布
 
-- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.4.md) · 源码 `fc7e723`。维护者已于 2026-12-14 完成人工验收。
+暂无新增条目。
+
+## 已发布 v1.4（2026-12-14）
+
+- [develop #230](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/230) · [main #231](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/231) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/49250067454) · [GitHub Pages 部署](https://github.com/Lanpropro/DD_Monitor_Website/actions/runs/49252257815)
+- 标签源码 `fc7e72331e8a5bfac6ffbcb49bf708bc4546bf69`，公开 ZIP 350158 字节，SHA-256 `b845e8bcb5a585b329c40c488329d6ea93abe6341e983cf27e7f193f61905985`。[下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.4/bili_watchlater-1.4.zip)
+- GitHub、[官网](https://lanpropro.github.io/DD_Monitor_Website/plugins/bili_watchlater) 和正式本体 v1.1.2 空缓存商店均已回下载并核对版本及哈希。官网已复核列表、详情和样式路径。正式本体隔离加载公开包对应的 ZIP 通过 106 项专项检查。观看进度上报使用替身账号和本地接收端验证。
+
+- [发布说明](../releases/RELEASE-bili-watchlater-v1.4.md)。维护者已于 2026-12-14 完成人工验收。
 
 - 2026-12-14 优化长视频进度条预览。首次悬停直接加载所指片段，快速扫动时合并过时请求，回看优先使用缓存。等待时只显示时间，避免空白大框。使用两小时双 P 视频在 Windows 隔离实例通过 MCP 复测，快速扫到片尾的预览图下载由 8 张降至 1 张。
 - 2026-12-14 修复右键和底栏「选集」菜单圆角外侧的矩形底。深浅主题及不同不透明度的原生 Qt 绘制检查通过。
@@ -26,7 +34,7 @@
 ## 已发布 v1.3.1（2026-12-13）
 
 - [develop #226](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/226) · [main #227](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/227) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/49106576316) · [GitHub Pages 部署](https://github.com/Lanpropro/DD_Monitor_Website/actions/runs/49106629349)
-- 标签源码 `622daee2f966a50cd2d9832f8740964cc21dbdf9`，公开 ZIP 334509 字节，SHA-256 `2f26891f6cbe228eea4a90bb129286bf95dd59ecfdda00db58c732122c5bafd8`。[下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.3.1/bili_watchlater-1.3.1.zip)
+- 标签源码 `622daee2f966a50cd2d9832f8740964cc21dbdf9`，公开 ZIP 334509 字节，SHA-256 `2f26891f6cbe228eea4a90bb129286bf95dd59ecfdda00db58c732122c5bafd8`。[归档说明](../releases/RELEASE-bili-watchlater-v1.3.1.md) · [源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.3.1)
 - GitHub、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/bili_watchlater) 与正式本体 v1.1.2 的商店模块均已回下载并核对哈希。商店以空缓存刷新，正式本体隔离加载 1.3.1 后通过 27 项专项检查。独立服务器待备案完成后同步。
 - 公开回放实测开启直播追帧后，点播从 1.30× 恢复为 1.00×。切画质、刷新和暂停后继续均保持 1.00×。锁定 1.50× 后长按右方向键为 3.00×，松开恢复 1.50×。直播追帧及重连通过离线回归。
 
