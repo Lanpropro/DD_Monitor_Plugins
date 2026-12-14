@@ -161,6 +161,7 @@ class ProtocolTests(unittest.TestCase):
 class HostTests(unittest.TestCase):
     def setUp(self):
         self.patches = [patch.object(api, 'DEFAULT_PLUGINS_DIR', str(PLUGIN_DIR)),
+                        patch('ddm_plugin_bili_watchlater.history_report.HistoryReporter.submit', return_value=False),
                         patch('ddm_plugin_bili_watchlater.viewer_counts.ViewerCounts.get', return_value=''),
                         patch('ddm.config.save'),
                         patch('ddm.account_store.AccountStore.load_account', return_value={})]
@@ -200,7 +201,7 @@ class HostTests(unittest.TestCase):
 
     def test_real_host_controls_and_page(self):
         keys = {e.key for e in self.tile._plugin_controls.entries if e.owner == 'bili_watchlater'}
-        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_speed', 'watchlater_subtitle'})
+        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_speed', 'watchlater_parts', 'watchlater_subtitle'})
         self.assertIn(self.tile, self.plugin._cell_tiles.values())
         page = self.plugin._ensure_page()
         self.assertIsInstance(page._geometry_store(), Mock)
@@ -341,6 +342,7 @@ class HostTests(unittest.TestCase):
         self.assertFalse(speed.isEnabled())
         self.assertFalse(progress.isHidden())
         self.assertFalse(progress.isEnabled())
+        self.assertFalse(progress.slider.isEnabled())
         self.assertEqual((progress._duration, progress._position), (600., 123.))
         self.assertFalse(subtitle.isHidden())
         self.assertFalse(subtitle.isEnabled())
@@ -354,6 +356,7 @@ class HostTests(unittest.TestCase):
         self.plugin._release_binding(binding, restart=False)
         self.assertEqual(self.tile._recording_available, previous_recording)
         self.assertTrue(progress.isHidden())
+        self.assertFalse(progress.slider.isVisible())
         self.assertTrue(subtitle.isHidden())
         self.assertTrue(speed.isHidden())
 
@@ -692,9 +695,9 @@ class HostTests(unittest.TestCase):
         binding = self.binding()
         self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'live': False})
         badge = self.tile.stream_badge
-        blue = QColor('#4aa8ff')
+        accent = QColor(theme.ACCENT)
         with patch.object(badge, '_text', return_value='4000+'), patch.object(badge, 'live', True), \
-                patch('ddm.playback_badges._top_badge_color', return_value=blue):
+                patch('ddm.playback_badges._top_badge_color', return_value=accent):
             badge._rebuild()
             expected = render(badge)
         badge._rebuild()
@@ -702,13 +705,57 @@ class HostTests(unittest.TestCase):
             self.tile.set_controls_visible(True)
             self.plugin._sync_position_badge(binding)
             image = render(badge)
-            self.assertEqual(image.pixelColor(12, 12), blue)
+            self.assertEqual(image.pixelColor(12, 12), accent)
             self.assertEqual(image, expected)
             self.assertEqual(badge.toolTip(), '4000+人正在看')
             self.assertFalse(badge.live)
             self.assertFalse(self.tile.room['live'])
             self.tile.set_room({'room_id': '90002', 'uname': 'Fixture', 'live': True, 'online': '123'})
             self.assertEqual(render(badge).pixelColor(12, 12), QColor('#fb7299'))
+
+    def test_vod_progress_and_unchanged_viewer_count_follow_host_accent(self):
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from ddm_plugin_bili_watchlater.vod_progress import VodBarProgress, VodProgressLine, VodProgressStrip
+
+        binding = self.binding('paused')
+        self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'live': False})
+        badge = self.tile.stream_badge
+        with patch.object(self.plugin.presentation.viewer_counts, 'get', return_value='10'):
+            self.tile.set_controls_visible(True)
+            self.plugin._sync_position_badge(binding)
+        self.addCleanup(theme.apply, theme.mode())
+        self.addCleanup(theme.configure_appearance, {'appearance_accent': ''})
+        theme.configure_appearance({'appearance_accent': '#ff9933'})
+        theme.apply('dark')
+        bars = (VodBarProgress(self.tile), VodProgressStrip(self.tile))
+        for bar in bars:
+            bar.resize(480, bar.height())
+            bar.layout().activate()
+            bar.set_duration(120)
+            bar.set_position(60)
+        line = VodProgressLine(self.tile)
+        line.resize(480, line.height())
+        line.set_ratio(.5)
+        for mode, color in (('dark', '#ff9933'), ('dark', '#42cf91'), ('light', '#42cf91'), ('dark', '')):
+            theme.configure_appearance({'appearance_accent': color})
+            theme.apply(mode)
+            APP.processEvents()
+            accent = QColor(theme.ACCENT)
+            with self.subTest(mode=mode, color=color):
+                for bar in bars:
+                    image = bar.slider.grab().toImage()
+                    x, y = image.width() // 2, image.height() // 2
+                    self.assertEqual(image.pixelColor(x // 2, y), accent)
+                    self.assertEqual(image.pixelColor(x, y - 4), image.pixelColor(x // 2, y - 4))
+                    self.assertNotEqual(image.pixelColor(x + x // 2, y), accent)
+                    self.assertEqual(bar.slider.value(), bar.slider.maximum() // 2)
+                self.assertEqual(line.grab().toImage().pixelColor(50, 1), accent)
+                image = QImage(badge.size(), QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                with QPainter(image) as painter:
+                    badge.paint_badge(painter)
+                self.assertEqual(badge._text(), '10')
+                self.assertEqual(image.pixelColor(12, 12), accent)
 
     def test_replacing_vod_restores_live_badge_before_next_tick(self):
         binding = self.binding()

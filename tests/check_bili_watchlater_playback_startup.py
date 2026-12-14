@@ -12,7 +12,8 @@ class StartupTests(unittest.TestCase):
     def make_playback(self, *, ready=True, position=30., duration=60.):
         owner = plugin_module.BiliWatchLaterPlugin()
         item = models.WatchLaterItem(bvid='BV1xx411c7mD')
-        tile = Mock(room={'watchlater_bvid': item.bvid}, paused=True, _player_active=False)
+        tile = Mock(room={'watchlater_bvid': item.bvid}, paused=True, _player_active=False,
+                    _buffering=False)
         tile.recording_button = None
         binding = plugin_module._VodBinding(item, object(), tile)
         binding.state = 'paused'
@@ -136,6 +137,77 @@ class StartupTests(unittest.TestCase):
         tile._player_active = True
         with patch.object(trace, 'record'):
             owner.playback.tick_binding(binding, [tile])
+        tile.set_status.assert_not_called()
+
+    def test_pausing_during_refill_clears_only_stale_feedback_after_cache_recovers(self):
+        owner, binding, tile, player, props = self.make_playback()
+        binding.state = 'playing'
+        tile._player_active = tile._buffering = True
+        tile.set_buffering.side_effect = lambda value: setattr(tile, '_buffering', value)
+        props['paused-for-cache'] = True
+        with patch.object(trace, 'record'):
+            owner.playback.tick_binding(binding, [tile])
+            self.assertEqual(binding.state, 'paused')
+            tile.pause_overlay.stop.assert_called_once_with()
+            tile.set_buffering.assert_not_called()
+            tile.set_status.assert_not_called()
+            props['paused-for-cache'] = False
+            owner.playback.tick_binding(binding, [tile])
+            owner.playback.tick_binding(binding, [tile])
+        tile.set_video_active.assert_not_called()
+        tile.set_buffering.assert_called_once_with(False)
+        tile.set_status.assert_called_once_with('')
+        tile.set_paused.assert_called_once_with(True)
+        player.set_paused.assert_not_called()
+        self.assertEqual((binding.state, binding.progress), ('paused', 30.))
+
+    def test_buffering_vod_skips_pause_overlay_before_its_first_paint(self):
+        from PySide6.QtWidgets import QWidget
+        from ddm_plugin_bili_watchlater.tile_presentation import _TileEventFilter
+        owner, binding, _, _, _ = self.make_playback()
+        tile = QWidget()
+        tile.room = {'watchlater_bvid': binding.bvid}
+        tile._buffering = True
+        tile.video = QWidget(tile)
+        tile.pause_overlay = QWidget(tile)
+        tile.pause_overlay.hide()
+        events = _TileEventFilter(owner)
+        tile.pause_overlay.installEventFilter(events)
+        try:
+            tile.show()
+            tile.pause_overlay.show()
+            self.assertFalse(tile.pause_overlay.isVisible())
+            tile._buffering = False
+            tile.pause_overlay.show()
+            self.assertTrue(tile.pause_overlay.isVisible())
+            tile.pause_overlay.hide()
+            tile.room, tile._buffering = {'room_id': '123'}, True
+            tile.pause_overlay.show()
+            self.assertTrue(tile.pause_overlay.isVisible())
+        finally:
+            tile.pause_overlay.removeEventFilter(events)
+            tile.close()
+
+    def test_paused_feedback_waits_for_current_video_frame(self):
+        for flag in ('paused-for-cache', 'seeking', 'idle-active', 'eof-reached'):
+            for active in (True, False):
+                with self.subTest(flag=flag, active=active):
+                    owner, binding, tile, _, props = self.make_playback()
+                    tile._player_active, tile._buffering = active, True
+                    props[flag] = True
+                    with patch.object(trace, 'record'):
+                        owner.playback.tick_binding(binding, [tile])
+                    tile.set_video_active.assert_not_called()
+                    tile.set_buffering.assert_not_called()
+                    tile.set_status.assert_not_called()
+                    tile.set_paused.assert_not_called()
+
+    def test_paused_loading_never_acknowledges_previous_frame_while_resolving(self):
+        owner, binding, tile, _, _ = self.make_playback()
+        binding.state = 'resolving'
+        with patch.object(trace, 'record'):
+            owner.playback.tick_binding(binding, [tile])
+        tile.set_video_active.assert_not_called()
         tile.set_status.assert_not_called()
 
     def test_audio_sample_counts_tracks_without_serializing_identifiers(self):
@@ -332,6 +404,18 @@ class StartupTests(unittest.TestCase):
             retry.assert_called_once()
             show_error.assert_called_once()
             ended.assert_not_called()
+
+    def test_eof_after_losing_the_clock_does_not_mark_a_partial_view_complete(self):
+        owner, binding, tile, _, props = self.make_playback(position=None, duration=600.)
+        binding.state, binding.progress = 'playing', 30.
+        tile.paused = False
+        props['eof-reached'] = True
+        with patch.object(owner.playback, 'retry_binding') as retry, \
+                patch.object(owner.playback, 'enter_ended') as ended:
+            owner.playback.tick_binding(binding, [tile])
+        retry.assert_called_once_with(binding)
+        ended.assert_not_called()
+        self.assertEqual(binding.progress, 30.)
 
     def test_natural_eof_still_uses_existing_end_path(self):
         owner, binding, tile, player, props = self.make_playback(position=59.8, duration=60.)
