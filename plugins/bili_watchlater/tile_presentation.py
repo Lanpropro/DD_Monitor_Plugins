@@ -47,7 +47,7 @@ class _TileEventFilter(QObject):
     """格子事件过滤：右键菜单 + 点播拖放 + 几何同步 + v1.0 播放交互。
 
     * ContextMenu：空房间格子弹插件选片菜单；**点播格**（watchlater_bvid）
-      弹插件自建的菜单（画质/长按倍速/视频流信息/声道/全屏）；
+      弹插件自建的菜单（画质/选集/长按倍速/视频流信息/声道/全屏）；
       直播格一律放行，宿主菜单一个字节不动。
     * DragEnter/DragMove/Drop：只认插件自己的 ``VOD_MIME``（弹窗视频卡
       拖入），宿主 ROOM_MIME/TILE_MIME/DANMAKU_MIME 全部放行。
@@ -229,6 +229,7 @@ class TilePresentation:
         self._face_pixmaps = {}
         self._subtitle_controls: dict[int, dict] = {}
         self._speed_controls: dict[int, dict] = {}
+        self._parts_controls: dict[int, dict] = {}
         self._overlay_keys: dict[int, tuple] = {}
         self._quality_connected: dict[int, tuple] = {}
         self._geometry_pending: set[int] = set()
@@ -256,6 +257,7 @@ class TilePresentation:
         self._quality_connected.clear()
         self._subtitle_controls.clear()
         self._speed_controls.clear()
+        self._parts_controls.clear()
         if self._tile_filter is not None:
             for tile in self._cell_tiles.values():
                 for target in (tile, getattr(tile, "video", None),
@@ -445,6 +447,11 @@ class TilePresentation:
         return self._bar_button(tile_context, VodSpeedButton(), self._speed_controls,
                                 self.show_speed_menu)
 
+    def make_parts_control(self, tile_context):
+        from .vod_status import VodPartsButton
+        return self._bar_button(tile_context, VodPartsButton(), self._parts_controls,
+                                self.show_parts_menu)
+
     def make_subtitle_control(self, tile_context):
         from .vod_status import VodSubtitleButton
         return self._bar_button(tile_context, VodSubtitleButton(), self._subtitle_controls,
@@ -467,7 +474,7 @@ class TilePresentation:
             controls[id(tile)] = {"widget": button, "ctx": tile_context, "visible": False}
         return BarButton(button, minimum_width=button.width(), preferred_width=button.width())
 
-    def _speed_menu(self, parent):
+    def _playback_menu(self, parent):
         menu_type = getattr(ui, 'PlaybackSettingsMenu', None)
         owner = self.owner._host_window()
         if menu_type is not None and owner is not None:
@@ -480,19 +487,46 @@ class TilePresentation:
         if entry is None or binding is None or binding.state not in ("playing", "paused"):
             return
         button = entry["widget"]
-        menu = self._speed_menu(button)
+        menu = self._playback_menu(button)
         for speed in reversed(PLAYBACK_SPEEDS):
             action = menu.addAction(f"{speed:g}×")
             action.setCheckable(True)
             action.setChecked(speed == binding.speed)
             action.triggered.connect(lambda _checked=False, value=speed:
                                      self._select_speed(tile, binding, value))
+        self._popup_above(button, menu)
+
+    @staticmethod
+    def _popup_above(button, menu):
         set_open = getattr(button, 'set_popup_open', None)
         if callable(set_open):
             set_open(True)
             menu.aboutToHide.connect(lambda: set_open(False))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(button.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
+
+    def _parts_menu(self, parent, tile, binding):
+        from .part_menu import PartList
+        menu = self._playback_menu(parent)
+        menu.setTitle("选集")
+        current = binding.part
+
+        def select(index):
+            if (not self.owner._shutting_down and self.owner._binding_for_tile(tile) is binding
+                    and binding.part == current and index != current and binding.state != "resolving"):
+                self.owner.playback.select_part(binding, index)
+
+        PartList(menu, binding, select)
+        return menu
+
+    def show_parts_menu(self, tile):
+        binding = self.owner._binding_for_tile(tile)
+        entry = self._parts_controls.get(id(tile))
+        if (entry is None or binding is None or binding.item.parts <= 1
+                or binding.state not in ("playing", "paused")):
+            return
+        button = entry["widget"]
+        self._popup_above(button, self._parts_menu(button, tile, binding))
 
     def _select_speed(self, tile, binding, speed):
         if (self.owner._binding_for_tile(tile) is binding
@@ -504,19 +538,24 @@ class TilePresentation:
         binding = self.owner._binding_for_tile(tile)
         visible = binding is not None and binding.state in ("resolving", "playing", "paused")
         active = visible and binding.state in ("playing", "paused")
-        for controls in (self._speed_controls, self._subtitle_controls):
+        for controls in (self._speed_controls, self._subtitle_controls, self._parts_controls):
             entry = controls.get(id(tile))
             if entry is None:
                 continue
             try:
                 widget = entry["widget"]
-                if visible != entry["visible"]:
-                    entry["visible"] = visible
-                    widget.setVisible(visible)
+                show = visible and (controls is not self._parts_controls or binding.item.parts > 1)
+                if show != entry["visible"]:
+                    entry["visible"] = show
+                    widget.setVisible(show)
                     entry["ctx"].invalidate_layout()
                 if controls is self._speed_controls:
                     widget.setEnabled(active)
                     widget.set_speed(binding.speed if visible else 1.0)
+                elif controls is self._parts_controls:
+                    widget.setEnabled(active)
+                    if show:
+                        widget.setToolTip(f"选集 · 当前 P{binding.part + 1} / 共 {binding.item.parts} P")
                 else:
                     widget.setEnabled(active and not binding._sub_pending)
                     widget.set_checked(bool(binding and binding.subtitle_on))
@@ -588,6 +627,7 @@ class TilePresentation:
         self._watched_tiles.discard(key)
         self._subtitle_controls.pop(key, None)
         self._speed_controls.pop(key, None)
+        self._parts_controls.pop(key, None)
         if self.owner.input.hold_tile is tile:
             self.owner.input.cancel_hold()
         self.owner.input.vod_press.pop(key, None)
@@ -991,7 +1031,11 @@ class TilePresentation:
                     lambda _checked=False, b=binding, q=int(qn):
                     self.switch_quality(b, q)
                 )
-        speed_menu = self._speed_menu(menu)
+        if getattr(getattr(binding, "item", None), "parts", 1) > 1:
+            parts_menu = self._parts_menu(menu, tile, binding)
+            parts_menu.setEnabled(binding.state != "resolving")
+            menu.addMenu(parts_menu)
+        speed_menu = self._playback_menu(menu)
         speed_menu.setTitle("长按倍速")
         menu.addMenu(speed_menu)
         hold_speed = read_preferences(self.owner.context)['hold_speed']

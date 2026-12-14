@@ -304,6 +304,13 @@ class VodSubtitleButton(DanmakuToggleButton):
         self.setChecked(bool(on))
 
 
+class VodPartsButton(TileButton):
+    def __init__(self) -> None:
+        super().__init__("选集")
+        _style_bar_button(self, "选集")
+        self.setAccessibleName("选择视频分 P")
+
+
 class VodSpeedButton(TileButton):
     def __init__(self) -> None:
         super().__init__("倍速")
