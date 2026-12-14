@@ -166,6 +166,8 @@ class VodStream:
     qn: int = 0
     cid: int = 0
     audio_backup_urls: tuple[str, ...] = ()
+    last_play_cid: int = 0
+    last_play_time: int = 0
 
 
 # Fallback labels for the well-known qn tiers, used when the API does not
@@ -772,9 +774,8 @@ def _resolve_cid(
     )
     data = payload.get("data")
     if isinstance(data, list) and data:
-        # v1.0 需求：：多 P 视频要能指定第几 P（0 基）；越界时退回第一 P。
-        index = page if 0 <= int(page) < len(data) else 0
-        entry = data[index]
+        # Stale list metadata must not silently play P1 as the selected page.
+        entry = data[page] if 0 <= page < len(data) else None
         if isinstance(entry, dict):
             cid = safe_int(entry.get("cid"))
             if cid > 0:
@@ -889,6 +890,8 @@ def _strategy_dash(
         data, STRATEGY_DASH, WBI_PLAYURL_ENDPOINT, qn=qn, best=hq
     )
     stream.cid = cid
+    stream.last_play_cid = safe_int(data.get('last_play_cid'))
+    stream.last_play_time = safe_int(data.get('last_play_time'))
     return stream
 
 

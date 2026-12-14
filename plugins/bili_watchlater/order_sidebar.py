@@ -12,6 +12,7 @@ from .motion_trace import MotionTrace, measure
 from .order_feedback import OrderFeedback
 from .order_model import OrderModel
 from .order_avoidance import OrderAvoidance
+from .wheel_scroll import OrderWheelScroll
 from .acceptance_trace import LiftTrace
 
 ORDER_MIME = 'application/x-bili-watchlater-order'
@@ -136,6 +137,7 @@ class OrderList(QListView):
         self.drag_scroll.timeout.connect(self.scroll_drag)
         self.drag_y = 0
         page.covers.image_ready.connect(self.cover_ready)
+        self.wheel_scroll = OrderWheelScroll(self)
         self.motion_trace = MotionTrace(page, areas=[self], visible=self.isVisible,
                                         parent=self, prefix='order timing')
         self.feedback = OrderFeedback(self)
@@ -180,6 +182,7 @@ class OrderList(QListView):
         self.request_covers()
 
     def mousePressEvent(self, event):
+        self.wheel_scroll.cancel()
         if event.button() == Qt.LeftButton:
             self.lift_trace.press()
         self._press_pos = event.position().toPoint() if event.button() == Qt.LeftButton else None
@@ -363,7 +366,8 @@ class OrderList(QListView):
 
     def request_covers(self, *_):
         self._visible_image_urls = None
-        if self.isVisible():
+        # 在已排定的时间读取最新视口，连续滚动不能一直推迟补图。
+        if self.isVisible() and not self.cover_timer.isActive():
             self.cover_timer.start()
 
     @measure('load_covers')
@@ -380,11 +384,21 @@ class OrderList(QListView):
         if not self.isVisible():
             return []
         covers, avatars = [], []
-        for row in self.visible_items():
-            covers.append(row.data(Qt.UserRole).cover_url)
-            avatars.append(avatar_thumbnail(row.data(Qt.UserRole).owner_face))
+        rows = list(self.visible_items())
+        for row in rows:
+            item = row.data(Qt.UserRole)
+            covers.append(item.cover_url)
+            avatars.append(avatar_thumbnail(item.owner_face))
         urls = [url for url in covers+avatars if url]
         self._visible_image_urls = None if self.avoidance.active else set(urls)
+        # 可见项优先。上下各预取两张卡，不为预取结果触发视口重绘。
+        if rows and not self.avoidance.active:
+            for edge, step in ((rows[-1].row(), 1), (rows[0].row(), -1)):
+                for offset in (step, 2 * step):
+                    row = self.model().index(edge + offset, 0)
+                    if row.isValid() and not self.isRowHidden(row.row()):
+                        item = row.data(Qt.UserRole)
+                        urls.extend(url for url in (item.cover_url, avatar_thumbnail(item.owner_face)) if url)
         return urls
 
     def visible_items(self):
@@ -442,10 +456,12 @@ class OrderList(QListView):
             painter.end()
 
     def keyPressEvent(self, event):
+        self.wheel_scroll.cancel()
         self.feedback.clear()
         super().keyPressEvent(event)
 
     def hideEvent(self, event):
+        self.wheel_scroll.cancel()
         self.feedback.clear()
         self.motion_trace.timer.stop()
         self.set_drop_y(None)
@@ -518,6 +534,7 @@ class OrderSidebar(QWidget):
             self.order_changed.emit()
 
     def set_filter(self, text):
+        self.list.wheel_scroll.cancel()
         self.query = str(text).strip().lower()
         for index in range(self.list.model().rowCount()):
             row = self.list.model().index(index,0)

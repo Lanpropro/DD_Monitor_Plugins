@@ -403,7 +403,9 @@ class GalleryRenderer(QObject):
         self._warm_timer.stop()
         if (self._grid_columns >= WIDE_GRID_COLUMNS and self._render_limit < self._render_total
                 and self.page._wheel_scrollers[-1].pending() and not self._grow_settle_timer.isActive()):
-            self._warm_timer.start(1)
+            # 余量充足时把建卡留给滚动间隙。靠近已建区域末尾时仍逐帧准备，避免追上分页。
+            bar = self.page.grid_scroll.verticalScrollBar()
+            self._warm_timer.start(30 if bar.maximum() - bar.value() > 2 * GRID_PREFETCH_PX else 1)
 
     def _warm_card(self):
         """每个滚轮动画帧最多准备一张卡，停留时继续分批准备，紧急分页优先。"""
