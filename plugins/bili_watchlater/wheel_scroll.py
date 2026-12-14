@@ -5,7 +5,7 @@ QAbstractScrollArea 的原生滚轮处理是「一个 Wheel 事件 → 一次 se
 一遍 QScrollArea 的滚动、可见行测量、分页判定，GUI 线程被布局测量占满，肉眼
 就是「滚一下卡一下」。
 
-Wheel 先把滚动量累加进 ``_pending``。普通滚轮按有限帧数分摊位移，
+Wheel 先把滚动量累加进 ``_pending``。选片窗口按经过时间平滑移动，侧栏按输入节奏分步，
 触控板像素输入、精细滚轮和关闭系统动画时直接应用本帧累计量。
 Wheel 被 ``accept()`` + ``return True`` 吞掉，QAbstractScrollArea 内部装在
 viewport 上的原生过滤器不会再执行一次，避免双重滚动。
@@ -21,11 +21,12 @@ MiddleDragScroller → WheelScrollAccumulator → QAbstractScrollArea 内部过�
 """
 from __future__ import annotations
 
+from time import perf_counter
 from typing import Callable
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtGui import QInputDevice, QWheelEvent
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 from ddm import motion
 
 #: 扫描间隔：约一帧（60fps ≈ 16.7ms）。
@@ -47,14 +48,16 @@ CONVERGE_EPSILON = 0.5
 class WheelScrollAccumulator(QObject):
     """把 Wheel 事件累计成像素滚动量，按固定间隔扫描应用。
 
-    :param area: 目标 ``QScrollArea``（过滤器装在它的 viewport 上）。
+    :param area: 目标 ``QAbstractScrollArea``（过滤器装在它的 viewport 上）。
     :param on_wheel: 每次收到有效 Wheel 时调用的回调，用来结束中键 autoscroll。
     :param parent: QObject 父对象，缺省用 viewport（页面销毁时一起析构）。
     """
 
+    _interval_ms = SCAN_INTERVAL_MS
+
     def __init__(
         self,
-        area: QScrollArea,
+        area: QAbstractScrollArea,
         on_wheel: Callable[[], None] | None = None,
         parent: QObject | None = None,
         *,
@@ -193,8 +196,22 @@ class WheelScrollAccumulator(QObject):
         bar.setValue(target)
         return bar.value() - old
 
+    def _next_step(self, pending: float) -> int:
+        step = pending / self._frames_left
+        if self._frames_left > 1:
+            # 125% / 150% / 175% 下半个物理像素的位移会使 Qt 整屏重绘。
+            # 只对齐滚轮动画的中间帧，余量由末帧补齐，触控板仍按原值移动。
+            unit = self._viewport.devicePixelRatioF().as_integer_ratio()[1]
+            if 1 < unit <= 4 and abs(step) >= unit:
+                step = round(step / unit) * unit
+        self._frames_left = max(1, self._frames_left - 1)
+        if abs(step) < 1.0:
+            # 收尾：不足 1px 时一次补完，避免无限残留 0.x 像素。
+            step = pending
+        amount = int(round(step))
+        return amount or (1 if pending > 0 else -1)
+
     def _scan(self) -> None:
-        """按剩余帧数均分，最后一帧消化取整余量，保留大幅滚动的单帧上限。"""
         if not self._pending:
             self._timer.stop()
             return
@@ -205,25 +222,7 @@ class WheelScrollAccumulator(QObject):
             self._pending = 0.0
             self._timer.stop()
             return
-        pending = self._pending
-        step = pending / self._frames_left
-        if self._frames_left > 1:
-            # 125% / 150% / 175% 下半个物理像素的位移会使 Qt 整屏重绘。
-            # 只对齐滚轮动画的中间帧，余量由末帧补齐，触控板仍按原值移动。
-            unit = self._viewport.devicePixelRatioF().as_integer_ratio()[1]
-            if 1 < unit <= 4 and abs(step) >= unit:
-                step = round(step / unit) * unit
-        self._frames_left = max(1, self._frames_left - 1)
-        if step > MAX_STEP_PER_FRAME:
-            step = float(MAX_STEP_PER_FRAME)
-        elif step < -MAX_STEP_PER_FRAME:
-            step = float(-MAX_STEP_PER_FRAME)
-        if abs(step) < 1.0:
-            # 收尾：不足 1px 时一次补完，避免无限残留 0.x 像素。
-            step = pending
-        amount = int(round(step))
-        if amount == 0:
-            amount = 1 if pending > 0 else -1
+        amount = max(-MAX_STEP_PER_FRAME, min(MAX_STEP_PER_FRAME, self._next_step(self._pending)))
         applied = self._apply(bar, amount)
         self._pending -= applied
         if applied != amount and not (amount > 0 and self._loading_more and self._loading_more()):
@@ -233,8 +232,8 @@ class WheelScrollAccumulator(QObject):
             self._pending = 0.0
         if not self._pending:
             self._timer.stop()
-        else:
-            self._timer.start(SCAN_INTERVAL_MS)
+        elif not self._timer.isActive() or self._timer.interval() != self._interval_ms:
+            self._timer.start(self._interval_ms)
 
     # --------------------------------------------------------------- filter
     def eventFilter(self, watched, event) -> bool:  # type: ignore[override]
@@ -254,20 +253,110 @@ class WheelScrollAccumulator(QObject):
                 self._on_wheel()
             except Exception:
                 pass
+        notch = not event.pixelDelta().y() and abs(event.angleDelta().y()) >= 120
+        return self._queue(event, delta, NOTCH_FRAMES if notch and motion.enabled() else 1)
+
+    def _queue(self, event, delta, frames):
         # 反向滚轮立即取消残余惯性（Chrome 语义）；同向则继续累计。
         if self._pending and ((delta > 0) != (self._pending > 0)):
             self._pending = 0.0
         self._pending += delta
-        notch = not event.pixelDelta().y() and abs(event.angleDelta().y()) >= 120
-        self._frames_left = NOTCH_FRAMES if notch and motion.enabled() else 1
+        self._frames_left = frames
         if not self._timer.isActive():
             # 建卡和绘制可能已耗尽这一帧。只等剩余时间，空闲后的首批
             # 也排到下一轮事件循环，保留同批 Wheel 合并和反向取消。
-            elapsed = self._frame.elapsed() if self._frame.isValid() else SCAN_INTERVAL_MS
-            self._timer.start(max(0, SCAN_INTERVAL_MS - elapsed))
+            elapsed = self._frame.elapsed() if self._frame.isValid() else self._interval_ms
+            self._timer.start(max(0, self._interval_ms - elapsed))
         try:
             event.accept()
         except (AttributeError, RuntimeError):
             pass
         # 返回 True：事件到此为止，QAbstractScrollArea 不会再 setValue 一次。
         return True
+
+
+class GalleryWheelScroll(WheelScrollAccumulator):
+    """选片窗口按时间叠加每格的位移，连滚时不重置前一个刻度的速度。"""
+
+    _duration = .192
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._timer.setSingleShot(False)
+        self._notches: list[tuple[float, float]] = []
+
+    def _queue(self, event, delta, frames):
+        if not self._timer.isActive():
+            hz = self._viewport.screen().refreshRate()
+            self._interval_ms = max(4, round(1000 / max(60, hz)))
+        if frames == 1 or self._pending * delta <= 0:
+            self._notches.clear()
+        if frames > 1:
+            self._notches.append((perf_counter(), delta))
+        # 位移由时间曲线决定。超过单步上限或等候分页的余量无需再分四帧。
+        return super()._queue(event, delta, 1)
+
+    def _next_step(self, pending):
+        if not self._notches:
+            return super()._next_step(pending)
+        # 首次即给出约半个 60 Hz 帧的反馈。累加每个刻度尚未到期的距离，
+        # 再从实际余量扣除，绘制迟到和分数 DPI 取整都不会改变最终落点。
+        now = perf_counter() + .008
+        while self._notches and now - self._notches[0][0] >= self._duration:
+            self._notches.pop(0)
+        # 剩余量在起止点的斜率均为零，前段提速，后段缓慢收尾。
+        remaining = 0.
+        for start, distance in self._notches:
+            t = (now - start) / self._duration
+            remaining += distance * (1 - t) ** 4 * (1 + 4 * t)
+        unit = self._viewport.devicePixelRatioF().as_integer_ratio()[1]
+        if unit > 4:
+            unit = 1
+        if abs(remaining) <= unit / 2:
+            return round(pending)
+        return round((pending - remaining) / unit) * unit
+
+
+class OrderWheelScroll(WheelScrollAccumulator):
+    """关注栏只平滑无修饰键的竖直整格输入，其余交回 QListView。"""
+
+    def __init__(self, view):
+        super().__init__(view)
+        # 在同一次滚动中保持计时节奏，避免每步绘制后重新计时产生额外等待。
+        self._timer.setSingleShot(False)
+        self._last_notch = QElapsedTimer()
+        self._last_direction = 0
+
+    def cancel(self):
+        self._last_notch.invalidate()
+        super().cancel()
+
+    def eventFilter(self, watched, event):
+        if not self._enabled or watched is not self._viewport or event.type() != QEvent.Wheel:
+            return False
+        angle = event.angleDelta()
+        if (not event.pixelDelta().isNull() or angle.x() or not angle.y() or angle.y() % 120
+                or event.phase() != Qt.NoScrollPhase or event.inverted()
+                or event.device().type() == QInputDevice.DeviceType.TouchPad
+                or event.source() != Qt.MouseEventNotSynthesized
+                or event.modifiers() != Qt.NoModifier or event.buttons() != Qt.NoButton
+                or self._area.feedback.dragging or not motion.enabled()):
+            self.cancel()
+            return False
+
+        bar = self._area.verticalScrollBar()
+        direction = -1 if angle.y() > 0 else 1
+        distance = min(bar.pageStep(), abs(angle.y()) // 120 * bar.singleStep() * QApplication.wheelScrollLines())
+        if (distance <= 0 or bar.isSliderDown()
+                or bar.value() == (bar.maximum() if direction > 0 else bar.minimum())):
+            self.cancel()
+            return False
+        # 首格及时到位。连续慢滚按两次输入的间隔分步，最多约 120 ms，避免停手后长距离滑行。
+        frames = NOTCH_FRAMES
+        if self._last_notch.isValid() and self._last_direction == direction:
+            elapsed = self._last_notch.elapsed()
+            if elapsed <= 160:
+                frames = max(frames, min(8, round(elapsed / SCAN_INTERVAL_MS)))
+        self._last_notch.start()
+        self._last_direction = direction
+        return self._queue(event, direction * distance, frames)

@@ -124,6 +124,7 @@ class VodResolveRequest(QThread):
         self.hq = bool(hq)
         self.page = max(0, int(page or 0))   # v1.0 需求：：多 P 视频的 0 基页码
         self.load_metadata = False
+        self.resolve_history = False
         self.cancelled = threading.Event()
 
     def cancel(self) -> None:
@@ -152,19 +153,26 @@ class VodResolveRequest(QThread):
             if not self.cancelled.is_set():
                 self.failed.emit(self.request_id, self.generation, error)
         else:
+            # Only a cross-part bookmark needs the CID map before first play.
+            need_pages = (self.resolve_history and getattr(stream, 'last_play_time', 0) > 0
+                          and stream.last_play_cid not in (0, stream.cid))
+            if need_pages:
+                self._metadata()
             if not self.cancelled.is_set():
                 self.completed.emit(self.request_id, self.generation, stream)
-            # Old recovery snapshots lack owner fields. Repair only those,
-            # after handing off the stream, without delaying playback for metadata.
-            if self.load_metadata and not self.cancelled.is_set():
-                try:
-                    from .bili_api import video_stat
-                    result = video_stat(self.bvid, with_view=True)
-                    item = result.item
-                except Exception:
-                    return  # Optional metadata must not turn playback into failure.
-                if item is not None and item.bvid == self.bvid and not self.cancelled.is_set():
-                    self.metadata_ready.emit(self.request_id, self.generation, item)
+            if self.load_metadata and not need_pages:
+                self._metadata()
+
+    def _metadata(self):
+        if self.cancelled.is_set():
+            return
+        try:
+            from .bili_api import video_stat
+            item = video_stat(self.bvid, with_view=True).item
+        except Exception:
+            return  # Optional metadata must not turn playback into failure.
+        if item is not None and item.bvid == self.bvid and not self.cancelled.is_set():
+            self.metadata_ready.emit(self.request_id, self.generation, item)
 
 
 class SubtitleRequest(QThread):
