@@ -4,7 +4,9 @@
 
 插件 ID：`bili_watchlater`。当前公开基线为 [v1.3.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.3.1)。
 
-## 待发布
+## 待发布 v1.4
+
+- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.4.md) · 源码 `fc7e723`。维护者已于 2026-12-14 完成人工验收。
 
 - 2026-12-14 优化长视频进度条预览。首次悬停直接加载所指片段，快速扫动时合并过时请求，回看优先使用缓存。等待时只显示时间，避免空白大框。使用两小时双 P 视频在 Windows 隔离实例通过 MCP 复测，快速扫到片尾的预览图下载由 8 张降至 1 张。
 - 2026-12-14 修复右键和底栏「选集」菜单圆角外侧的矩形底。深浅主题及不同不透明度的原生 Qt 绘制检查通过。
