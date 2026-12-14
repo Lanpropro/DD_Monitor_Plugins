@@ -142,6 +142,65 @@ class LayeredAlphaTests(unittest.TestCase):
 
 
 class ScrollingMergeTests(unittest.TestCase):
+    def test_gallery_notches_move_by_elapsed_time_and_settle_without_drift(self):
+        from ddm_plugin_bili_watchlater import wheel_scroll
+        page = self.page()
+        for area, wheel in zip((page.list_scroll, page.grid_scroll), page._wheel_scrollers):
+            bar = area.verticalScrollBar()
+            bar.setRange(0, 3000)
+            bar.setValue(500)
+
+            def send(angle=-120, pixels=0):
+                event = QWheelEvent(QPointF(12, 12), QPointF(12, 12), QPoint(0, pixels),
+                                    QPoint(0, angle), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+                self.assertTrue(wheel.eventFilter(area.viewport(), event))
+
+            with patch('ddm.motion.enabled', return_value=True), \
+                    patch.object(wheel_scroll, 'perf_counter') as clock, \
+                    patch.object(wheel, '_wheel_speed', return_value=2), \
+                    patch.object(type(wheel), '_notch_pixels', return_value=60):
+                clock.return_value = 1.
+                send()
+                values = []
+                for tick in range(13):
+                    clock.return_value = 1. + tick * .016
+                    wheel._scan()
+                    values.append(bar.value())
+                self.assertGreaterEqual(len(set(values)), 8)
+                self.assertEqual(values, sorted(values))
+                self.assertLess(values[0] - 500, values[3] - values[2])
+                self.assertLess(values[5], 620)
+                self.assertEqual((bar.value(), wheel.pending(), wheel.is_scanning()), (620, 0, False))
+
+                clock.return_value = 2.
+                send()
+                clock.return_value = 2.030
+                send()
+                clock.return_value = 2.110
+                wheel._scan()
+                self.assertGreater(bar.value(), 740)
+                self.assertLess(bar.value(), 860)
+                clock.return_value = 2.300
+                wheel._scan()
+                self.assertEqual(bar.value(), 860)
+                send()
+                clock.return_value = 2.345
+                wheel._scan()
+                last = bar.value()
+                send(120)
+                clock.return_value = 2.550
+                wheel._scan()
+                self.assertEqual(bar.value(), last-120)
+                send(pixels=-17)
+                wheel._scan()
+                self.assertEqual(bar.value(), last-103)
+                self.assertFalse(wheel.is_scanning())
+                with patch('ddm.motion.enabled', return_value=False):
+                    send()
+                    wheel._scan()
+                    self.assertEqual(bar.value(), last+17)
+                    self.assertFalse(wheel.is_scanning())
+
     def test_explicit_position_cancels_unfinished_wheel_motion(self):
         page = self.page()
         page._view_mode = 'grid'

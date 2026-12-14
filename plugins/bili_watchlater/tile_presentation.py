@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton, QWidget
 from ddm import plugins as api, ui
 from .playback_input import PLAYBACK_SPEEDS, _SCREEN_CHANGE
+from .playback_session import interrupted_bvid
 from .preferences import HOLD_SPEEDS, read_preferences
 from .viewer_counts import ViewerCounts
 
@@ -47,7 +48,7 @@ class _TileEventFilter(QObject):
     """格子事件过滤：右键菜单 + 点播拖放 + 几何同步 + v1.0 播放交互。
 
     * ContextMenu：空房间格子弹插件选片菜单；**点播格**（watchlater_bvid）
-      弹插件自建的菜单（画质/长按倍速/视频流信息/声道/全屏）；
+      弹插件自建的菜单（画质/选集/长按倍速/视频流信息/声道/全屏）；
       直播格一律放行，宿主菜单一个字节不动。
     * DragEnter/DragMove/Drop：只认插件自己的 ``VOD_MIME``（弹窗视频卡
       拖入），宿主 ROOM_MIME/TILE_MIME/DANMAKU_MIME 全部放行。
@@ -60,6 +61,9 @@ class _TileEventFilter(QObject):
     def __init__(self, plugin) -> None:
         super().__init__()
         self._plugin = plugin
+
+    def on_reload(self, room):
+        self._plugin.playback_session.on_reload(self.sender(), room)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt override)
         plugin = self._plugin
@@ -129,6 +133,12 @@ class _TileEventFilter(QObject):
             if parent is not None and getattr(parent, "room", None) is not None:
                 if watched in (getattr(parent, "video", None),
                                getattr(parent, "pause_overlay", None)):
+                    if (kind == QEvent.Type.Show and watched is getattr(parent, "pause_overlay", None)
+                            and getattr(parent, "_buffering", False)
+                            and isinstance(parent.room, dict) and parent.room.get("watchlater_bvid")):
+                        # 首次绘制前让位给加载提示，缓存就绪后由点播时钟恢复暂停图标。
+                        watched.hide()
+                        return True
                     if (kind == QEvent.Type.Hide and watched is parent.video
                             and plugin.input.hold_tile is parent):
                         plugin.input.cancel_hold()
@@ -223,8 +233,10 @@ class TilePresentation:
         self._face_pixmaps = {}
         self._subtitle_controls: dict[int, dict] = {}
         self._speed_controls: dict[int, dict] = {}
+        self._parts_controls: dict[int, dict] = {}
         self._overlay_keys: dict[int, tuple] = {}
         self._quality_connected: dict[int, tuple] = {}
+        self._reload_connected = {}
         self._geometry_pending: set[int] = set()
         self._grid_events = None
         self.viewer_counts = ViewerCounts()
@@ -248,8 +260,12 @@ class TilePresentation:
             except (RuntimeError, TypeError):
                 pass
         self._quality_connected.clear()
+        for connection in self._reload_connected.values():
+            QObject.disconnect(connection)
+        self._reload_connected.clear()
         self._subtitle_controls.clear()
         self._speed_controls.clear()
+        self._parts_controls.clear()
         if self._tile_filter is not None:
             for tile in self._cell_tiles.values():
                 for target in (tile, getattr(tile, "video", None),
@@ -302,6 +318,18 @@ class TilePresentation:
                 plugin._register_tile(widget, tile)
 
             def set_room(self, room):
+                session = plugin.playback_session
+                bvid = interrupted_bvid(room)
+                if session.finished and bvid and tile is not None:
+                    # Wait for the host to finish resetting its tile state.
+                    generation = plugin.playback.account_generation
+
+                    def recover():
+                        if (plugin.playback.account_generation == generation
+                                and plugin._cell_tiles.get(id(self.widget)) is tile):
+                            session.recover_tile(tile, bvid)
+
+                    QTimer.singleShot(0, self.widget, recover)
                 binding = plugin._binding_for_tile(tile)
                 if (binding is not None and binding.tile is tile
                         and room.get('watchlater_bvid') != binding.bvid):
@@ -378,14 +406,13 @@ class TilePresentation:
                 self._quality_connected[id(tile)] = (tile, slot)
             except Exception:
                 pass
+        reload_signal = getattr(tile, "reloadRequested", None)
+        if reload_signal is not None:
+            self._reload_connected[id(tile)] = reload_signal.connect(
+                self._tile_filter.on_reload, Qt.QueuedConnection)
 
     def make_progress_control(self, tile_context):
-        """全屏底栏进度条的官方 TileControl 载体（需求：/8）。
-
-        控件挂在 tile.bottom 布局里：底栏 3 秒 idle 自动隐藏（下滑+淡出）
-        时它跟着一起隐；鼠标唤醒底栏时一起显。非全屏/无点播时隐藏，
-        applicable() 把它排除，不占底栏宽度。
-        """
+        """将点播时间轴交给宿主底栏，旧宿主使用单行进度控件。"""
         from .vod_progress import VodBarProgress
 
         plugin = self.owner
@@ -393,14 +420,15 @@ class TilePresentation:
 
         class ProgressControl(api.TileControl):
             def __init__(self) -> None:
-                widget = VodBarProgress()
+                separate = hasattr(api.TileControl, "timeline")
+                widget = VodBarProgress(separate_timeline=separate)
                 widget.ensurePolished()
-                super().__init__(
-                    widget, minimum_width=max(plugin.BAR_PROGRESS_MIN_WIDTH,
-                                              widget.minimumSizeHint().width()),
-                    preferred_width=100000
-                )
-                self.widget = widget
+                minimum = widget.minimumSizeHint().width()
+                if not separate:
+                    minimum = max(plugin.BAR_PROGRESS_MIN_WIDTH, minimum)
+                super().__init__(widget, minimum_width=minimum, preferred_width=100000)
+                if separate:
+                    self.timeline = widget.slider
                 widget.hide()
                 widget.seek_requested.connect(
                     lambda sec, t=tile: plugin._seek_tile_vod(t, sec)
@@ -421,7 +449,7 @@ class TilePresentation:
                 pass
 
             def interaction_active(self):
-                return False
+                return self.widget.slider.isSliderDown()
 
             def shutdown(self):
                 entry = plugin._bar_progress.pop(id(tile), None)
@@ -442,6 +470,11 @@ class TilePresentation:
         from .vod_status import VodSpeedButton
         return self._bar_button(tile_context, VodSpeedButton(), self._speed_controls,
                                 self.show_speed_menu)
+
+    def make_parts_control(self, tile_context):
+        from .vod_status import VodPartsButton
+        return self._bar_button(tile_context, VodPartsButton(), self._parts_controls,
+                                self.show_parts_menu)
 
     def make_subtitle_control(self, tile_context):
         from .vod_status import VodSubtitleButton
@@ -465,7 +498,7 @@ class TilePresentation:
             controls[id(tile)] = {"widget": button, "ctx": tile_context, "visible": False}
         return BarButton(button, minimum_width=button.width(), preferred_width=button.width())
 
-    def _speed_menu(self, parent):
+    def _playback_menu(self, parent):
         menu_type = getattr(ui, 'PlaybackSettingsMenu', None)
         owner = self.owner._host_window()
         if menu_type is not None and owner is not None:
@@ -478,19 +511,45 @@ class TilePresentation:
         if entry is None or binding is None or binding.state not in ("playing", "paused"):
             return
         button = entry["widget"]
-        menu = self._speed_menu(button)
+        menu = self._playback_menu(button)
         for speed in reversed(PLAYBACK_SPEEDS):
             action = menu.addAction(f"{speed:g}×")
             action.setCheckable(True)
             action.setChecked(speed == binding.speed)
             action.triggered.connect(lambda _checked=False, value=speed:
                                      self._select_speed(tile, binding, value))
+        self._popup_above(button, menu)
+
+    @staticmethod
+    def _popup_above(button, menu):
         set_open = getattr(button, 'set_popup_open', None)
         if callable(set_open):
             set_open(True)
             menu.aboutToHide.connect(lambda: set_open(False))
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(button.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
+
+    def _parts_menu(self, parent, tile, binding):
+        from .part_menu import PartList, PartMenu
+        menu = PartMenu(parent)
+        current = binding.part
+
+        def select(index):
+            if (not self.owner._shutting_down and self.owner._binding_for_tile(tile) is binding
+                    and binding.part == current and index != current and binding.state != "resolving"):
+                self.owner.playback.select_part(binding, index)
+
+        PartList(menu, binding, select)
+        return menu
+
+    def show_parts_menu(self, tile):
+        binding = self.owner._binding_for_tile(tile)
+        entry = self._parts_controls.get(id(tile))
+        if (entry is None or binding is None or binding.item.parts <= 1
+                or binding.state not in ("playing", "paused")):
+            return
+        button = entry["widget"]
+        self._popup_above(button, self._parts_menu(button, tile, binding))
 
     def _select_speed(self, tile, binding, speed):
         if (self.owner._binding_for_tile(tile) is binding
@@ -502,19 +561,24 @@ class TilePresentation:
         binding = self.owner._binding_for_tile(tile)
         visible = binding is not None and binding.state in ("resolving", "playing", "paused")
         active = visible and binding.state in ("playing", "paused")
-        for controls in (self._speed_controls, self._subtitle_controls):
+        for controls in (self._speed_controls, self._subtitle_controls, self._parts_controls):
             entry = controls.get(id(tile))
             if entry is None:
                 continue
             try:
                 widget = entry["widget"]
-                if visible != entry["visible"]:
-                    entry["visible"] = visible
-                    widget.setVisible(visible)
+                show = visible and (controls is not self._parts_controls or binding.item.parts > 1)
+                if show != entry["visible"]:
+                    entry["visible"] = show
+                    widget.setVisible(show)
                     entry["ctx"].invalidate_layout()
                 if controls is self._speed_controls:
                     widget.setEnabled(active)
                     widget.set_speed(binding.speed if visible else 1.0)
+                elif controls is self._parts_controls:
+                    widget.setEnabled(active)
+                    if show:
+                        widget.setToolTip(f"选集 · 当前 P{binding.part + 1} / 共 {binding.item.parts} P")
                 else:
                     widget.setEnabled(active and not binding._sub_pending)
                     widget.set_checked(bool(binding and binding.subtitle_on))
@@ -567,6 +631,9 @@ class TilePresentation:
         if tile is None:
             return
         key = id(tile)
+        reload_connection = self._reload_connected.pop(key, None)
+        if reload_connection is not None:
+            QObject.disconnect(reload_connection)
         entry = self._quality_connected.pop(key, None)
         if entry is not None:
             owner, slot = entry
@@ -586,6 +653,7 @@ class TilePresentation:
         self._watched_tiles.discard(key)
         self._subtitle_controls.pop(key, None)
         self._speed_controls.pop(key, None)
+        self._parts_controls.pop(key, None)
         if self.owner.input.hold_tile is tile:
             self.owner.input.cancel_hold()
         self.owner.input.vod_press.pop(key, None)
@@ -780,11 +848,14 @@ class TilePresentation:
         entry = self._bar_progress.get(id(tile))
         if entry is None:
             return 0
+        widget = entry["widget"]
+        if widget.separate_timeline:
+            # 窄格允许只留时间轴。底栏随视频淡出时依然需要同步播放时钟。
+            return 0 if widget.slider.isHidden() else widget.slider.width()
         controls = getattr(tile, "_plugin_controls", None)
         bar = getattr(tile, "bottom", None)
         layout = bar.layout() if bar is not None else None
-        widget = entry.get("widget")
-        wrapper = widget.parentWidget() if widget is not None else None
+        wrapper = widget.parentWidget()
         container = getattr(controls, "widget", None)
         if (layout is None or container is None or wrapper is None
                 or wrapper.parentWidget() is not container):
@@ -817,13 +888,7 @@ class TilePresentation:
         return max(0, wrapper.width()) if not wrapper.isHidden() else 0
 
     def sync_fullscreen_state(self, tile) -> None:
-        """按 tile.property('fullscreen') / PiP 切换进度控件形态（需求：/8/15）。
-
-        v1.0：**画面墙也把进度条放进底栏**（需求：），不再浮在画面上挡字幕；
-        底栏放不下（窄格）或处于多路小窗时退回视频底边 3px 蓝线。全屏/墙面
-        都由 :meth:`_fit_vod_bottom_bar` 把中间区让给进度条（需求：/2/3）。
-        空格快捷键跟随全屏窗口。
-        """
+        """在底栏时间轴与小窗底边细线之间切换，同步当前窗口的播放快捷键。"""
         if self.owner._shutting_down or tile is None:
             return
         try:
@@ -841,6 +906,8 @@ class TilePresentation:
             # for lack of space; widening the tile must restore it naturally.
             requested = bool(display and not pip)
             entry["widget"].setEnabled(active)
+            if entry["widget"].separate_timeline:
+                entry["widget"].slider.setEnabled(active)
             if entry["widget"].isHidden() == requested:
                 entry["widget"].setVisible(requested)
                 entry["ctx"].invalidate_layout()
@@ -990,7 +1057,11 @@ class TilePresentation:
                     lambda _checked=False, b=binding, q=int(qn):
                     self.switch_quality(b, q)
                 )
-        speed_menu = self._speed_menu(menu)
+        if getattr(getattr(binding, "item", None), "parts", 1) > 1:
+            parts_menu = self._parts_menu(menu, tile, binding)
+            parts_menu.setEnabled(binding.state != "resolving")
+            menu.addMenu(parts_menu)
+        speed_menu = self._playback_menu(menu)
         speed_menu.setTitle("长按倍速")
         menu.addMenu(speed_menu)
         hold_speed = read_preferences(self.owner.context)['hold_speed']
