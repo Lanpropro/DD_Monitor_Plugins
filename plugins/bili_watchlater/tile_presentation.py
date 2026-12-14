@@ -530,9 +530,8 @@ class TilePresentation:
         menu.popup(button.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
 
     def _parts_menu(self, parent, tile, binding):
-        from .part_menu import PartList
-        menu = self._playback_menu(parent)
-        menu.setTitle("选集")
+        from .part_menu import PartList, PartMenu
+        menu = PartMenu(parent)
         current = binding.part
 
         def select(index):

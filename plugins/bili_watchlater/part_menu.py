@@ -1,11 +1,31 @@
 """A bounded, scrollable list shared by the playback bar and tile menu."""
 from html import escape
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QRectF, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QListView, QMenu, QWidgetAction
-from ddm import theme
+from ddm import theme, ui
 
 from .models import format_duration
+
+
+class PartMenu(QMenu):
+    """Paint the list's rounded background without a rectangular Windows blur layer."""
+    def __init__(self, parent):
+        super().__init__("选集", parent)
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        if hasattr(ui, 'paint_playback_popup'):
+            self.setProperty('playbackGlassPopup', True)
+            self.setStyleSheet('QMenu { background: transparent; border-color: transparent; }')
+
+    def paintEvent(self, event):
+        paint = getattr(ui, 'paint_playback_popup', None)
+        if paint is None:
+            return super().paintEvent(event)
+        # The only action is a child list, which paints its own content.
+        with QPainter(self) as painter:
+            paint(self, painter, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), theme.RADIUS_MD)
 
 
 class PartRows(QAbstractListModel):

@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from check_bili_watchlater import APP, models, plugin_module
+from ddm import ui
 from ddm.plugin_controls import TileControls
 from ddm.tile_widgets import Tile
 from ddm_plugin_bili_watchlater import tile_presentation
@@ -81,6 +82,34 @@ class PartMenuTests(unittest.TestCase):
         self.plugin.playback.select_part.assert_called_once_with(self.binding, 99)
         self.assertFalse(self.controls.interaction_active())
         self.assertTrue(menu.isHidden())
+
+    @unittest.skipUnless(hasattr(ui, 'paint_playback_popup'), 'host lacks rounded popup material')
+    def test_context_submenu_tints_only_its_rounded_surface(self):
+        self.item.pages = self.item.pages[:2]
+        self.item.videos = 2
+        self.binding.part = 0
+        self.tile.settings = dict(settings_glass_enabled=True, settings_glass_opacity=50)
+        self.plugin._host_window = Mock(return_value=self.tile)
+        parent = QMenu(self.tile)
+        menu = self.presentation._parts_menu(parent, self.tile, self.binding)
+        parent.addMenu(menu)
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.show()
+        APP.processEvents()
+        # A compositor blur under the entire HWND can leak outside the painted pixels.
+        self.assertFalse(menu.property('settings_glass_enabled'))
+        for opacity in (50, 100):
+            self.tile.settings['settings_glass_opacity'] = opacity
+            image = menu.grab().toImage()
+            rect = image.rect()
+            for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                self.assertEqual(image.pixelColor(point).alpha(), 0)
+            alpha = image.pixelColor(rect.center()).alpha()
+            if opacity == 50:
+                self.assertTrue(0 < alpha < 255)
+            else:
+                self.assertEqual(alpha, 255)
+        menu.close()
 
     def test_narrow_tile_context_falls_back_to_numbers_and_rejects_stale_selection(self):
         self.tile.resize(250, 160)
