@@ -61,6 +61,9 @@ class _TileEventFilter(QObject):
         super().__init__()
         self._plugin = plugin
 
+    def on_reload(self, room):
+        self._plugin.playback_session.on_reload(self.sender(), room)
+
     def eventFilter(self, watched, event):  # noqa: N802 (Qt override)
         plugin = self._plugin
         if plugin._shutting_down:
@@ -232,6 +235,7 @@ class TilePresentation:
         self._parts_controls: dict[int, dict] = {}
         self._overlay_keys: dict[int, tuple] = {}
         self._quality_connected: dict[int, tuple] = {}
+        self._reload_connected = {}
         self._geometry_pending: set[int] = set()
         self._grid_events = None
         self.viewer_counts = ViewerCounts()
@@ -255,6 +259,9 @@ class TilePresentation:
             except (RuntimeError, TypeError):
                 pass
         self._quality_connected.clear()
+        for connection in self._reload_connected.values():
+            QObject.disconnect(connection)
+        self._reload_connected.clear()
         self._subtitle_controls.clear()
         self._speed_controls.clear()
         self._parts_controls.clear()
@@ -386,6 +393,10 @@ class TilePresentation:
                 self._quality_connected[id(tile)] = (tile, slot)
             except Exception:
                 pass
+        reload_signal = getattr(tile, "reloadRequested", None)
+        if reload_signal is not None:
+            self._reload_connected[id(tile)] = reload_signal.connect(
+                self._tile_filter.on_reload, Qt.QueuedConnection)
 
     def make_progress_control(self, tile_context):
         """将点播时间轴交给宿主底栏，旧宿主使用单行进度控件。"""
@@ -608,6 +619,9 @@ class TilePresentation:
         if tile is None:
             return
         key = id(tile)
+        reload_connection = self._reload_connected.pop(key, None)
+        if reload_connection is not None:
+            QObject.disconnect(reload_connection)
         entry = self._quality_connected.pop(key, None)
         if entry is not None:
             owner, slot = entry

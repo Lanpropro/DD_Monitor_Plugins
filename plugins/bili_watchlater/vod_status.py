@@ -63,6 +63,9 @@ def _status_action_icon(kind: str):
             painter.drawPath(path)
             painter.setPen(pen)
             painter.drawLine(QPointF(12.4, 2.8), QPointF(12.4, 13.2))
+        elif kind == "cancel":
+            painter.drawLine(QPointF(3, 3), QPointF(13, 13))
+            painter.drawLine(QPointF(3, 13), QPointF(13, 3))
         else:  # browser
             painter.drawRect(QRectF(2.6, 6.4, 7.4, 7.0))
             painter.drawLine(QPointF(7.4, 8.6), QPointF(13.2, 2.8))
@@ -89,6 +92,7 @@ class VodStatusCard(QWidget):
     """
 
     retry_requested = Signal()
+    recovery_requested = Signal()
     replay_requested = Signal()
     browser_requested = Signal()
     restore_requested = Signal()
@@ -220,10 +224,23 @@ class VodStatusCard(QWidget):
     def _primary(self) -> None:
         if self._mode == "error":
             self.retry_requested.emit()
+        elif self._mode == "recovery":
+            self.recovery_requested.emit()
         elif self._mode == "ended":
             self.replay_requested.emit()
 
     # ------------------------------------------------------------------ modes
+    def show_recovery(self, bvid: str) -> None:
+        self._mode = "recovery"
+        self.title_label.setText("稍后再看")
+        self.message_label.setText(f"上次播放意外中断 · {bvid}")
+        self._set_button_text(self.primary_button, "恢复播放")
+        self._set_button_text(self.restore_button, "取消")
+        self.restore_button.setIcon(_status_action_icon("cancel"))
+        self._row.insertWidget(self._row.count() - 1, self.restore_button)
+        self.restore_button.show()
+        self._show()
+
     def show_error(self, message: str) -> None:
         self._mode = "error"
         self.title_label.setText("播放失败")
