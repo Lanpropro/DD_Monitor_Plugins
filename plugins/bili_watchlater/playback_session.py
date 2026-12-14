@@ -92,7 +92,7 @@ class PlaybackSession:
             item = binding.item
             videos.append(dict(cell=cell, bvid=binding.bvid, aid=item.aid, title=item.title,
                 owner_name=item.owner_name, owner_mid=item.owner_mid, owner_face=item.owner_face,
-                duration=int(binding.duration or item.duration or 0), videos=int(item.parts or 1), cid=item.cid,
+                duration=int(binding.duration or item.duration or 0), videos=int(item.parts or 1), cid=binding.first_cid,
                 part=binding.part, progress=position, quality=int(binding.quality or 0),
                 paused=bool(getattr(tile, 'paused', binding.state == 'paused')),
                 expected_room=str((binding.prev_room or {}).get('room_id') or '')))

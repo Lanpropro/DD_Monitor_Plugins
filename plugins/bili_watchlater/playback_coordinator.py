@@ -2,17 +2,20 @@
 from __future__ import annotations
 import bisect
 import os
+from dataclasses import replace
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 from .audio_watch import DashAudioWatch
 from .custom_grid import sync_visibility
 from .motion_trace import measure
 from .subtitle_position import SubtitlePosition
+from .watch_progress import WatchProgress
 from .playback_binding import VodBinding as _VodBinding, _as_int, _video_page_url
 
 class PlaybackCoordinator:
     def __init__(self, owner):
         self.owner = owner
+        self.progress_store = WatchProgress(self)
         self.bindings: dict[str, _VodBinding] = {}
         self.vod_requests: set = set()
         self.vod_context: dict[int, dict] = {}
@@ -34,6 +37,9 @@ class PlaybackCoordinator:
 
     def advance_generation(self):
         self.account_generation += 1
+        self.progress_store.reset()
+        for binding in self.bindings.values():
+            binding.watch = None
 
     def clear_prefetch(self):
         if self.next_prefetch is not None:
@@ -46,6 +52,8 @@ class PlaybackCoordinator:
             binding = self.bindings.get(item.bvid)
             if binding is None or item.owner_name in ('', '未知 UP 主'):
                 continue
+            if not item.pages and binding.item.pages and item.parts == binding.item.parts:
+                item = replace(item, pages=binding.item.pages)
             binding.item = item
             tile = binding.tile
             if tile not in tiles:
@@ -63,9 +71,13 @@ class PlaybackCoordinator:
         if self.owner._shutting_down or generation != self.account_generation:
             return
         binding = self.bindings.get(item.bvid)
-        if (binding is None or binding.request_id != request_id
-                or binding.item.owner_name not in ('', '未知 UP 主')):
+        if binding is None or binding.request_id != request_id:
             return
+        if binding.item.owner_name not in ('', '未知 UP 主'):
+            if binding.item.pages or not item.pages:
+                return
+            item = replace(binding.item, pages=item.pages, videos=item.parts, cid=item.cid,
+                           aid=item.aid or binding.item.aid)
         self.refresh_items([item])
 
     def dispose_prefetch(self):
@@ -225,12 +237,18 @@ class PlaybackCoordinator:
             return
         # 同一视频只在一个格子播：换格起播 = 把旧格子还原。
         old = self.bindings.get(bvid)
+        if old is not None and old.state == 'recoverable':
+            self.release_binding(old, restart=False)
+            old = None
         if old is not None:
             if old.tile is tile:
-                # 同格重复拖入同一视频 = 重播：直接重新取流，不先把
-                # 旧直播起起来再停（避免无谓的直播取流与画面闪烁）。
+                if old.state in ('playing', 'paused', 'resolving'):
+                    return  # Dropping the current video must not erase its position.
                 old.item = item
-                self.replay_binding(old)
+                if old.state == 'error':
+                    self.retry_binding(old)
+                else:
+                    self.replay_binding(old)
                 return
             # 同一个正在播放的视频再次拖到另一个格子 = 移动画面，保留解码器。
             if old.state in ("playing", "paused"):
@@ -253,14 +271,20 @@ class PlaybackCoordinator:
         binding = _VodBinding(item, cell, tile)
         from .preferences import read_preferences
         binding.resume_paused = not read_preferences(self.owner.context)['auto_play']
-        binding.part = 0          # v1.0 需求：：新片从第一 P 开始
-        start = self.resume_seconds(item)
+        saved = self.progress_store.begin(binding, self.cookie_snapshot(), restore=resume is not None)
+        item = binding.item
         if resume is not None:
             binding.part = resume['part']
             binding.quality = resume['quality']
             binding.resume_paused = binding.resume_paused or resume['paused']
             start = resume['progress']
-            binding.progress = start
+        else:
+            binding.part, start = saved
+            if binding.part or (prepared and not item.pages and binding.allow_remote_resume
+                                and getattr(prepared.stream, 'last_play_cid', 0) not in (0, prepared.stream.cid)):
+                prepared = None  # A prepared next video always contains its first page.
+        binding.cid = item.part_cid(binding.part)
+        binding.progress = start
         binding.prev_room = prev_room
         self.bindings[bvid] = binding
         if self.owner.wall is not None:
@@ -311,11 +335,13 @@ class PlaybackCoordinator:
 
     @staticmethod
     def resume_seconds(item) -> float:
-        # 单 P 才续播；多 P 不猜分P（与 v1.0 同一规则）。
+        # A generic list position without a CID cannot identify a multi-part page.
         if bool(getattr(item, "is_multi_part", False)):
             return 0.0
         try:
-            return max(0.0, float(getattr(item, "progress", 0) or 0))
+            progress = max(0.0, float(getattr(item, "progress", 0) or 0))
+            duration = getattr(item, 'duration', 0)
+            return 0.0 if duration and progress >= duration else progress
         except (TypeError, ValueError):
             return 0.0
 
@@ -344,7 +370,7 @@ class PlaybackCoordinator:
         return cookies
 
     def start_resolution(self, binding, *, start: float,
-                          qn: int | None = None, prepared=None) -> None:
+                          qn: int | None = None, prepared=None, part=None) -> None:
         """起一次取流（首播/重试/重播/秒切回退续播/清晰度切换共用）。"""
         cookies = self.cookie_snapshot()
         generation = self.account_generation
@@ -359,6 +385,7 @@ class PlaybackCoordinator:
         request_id = self.vod_seq
         binding.request_id = request_id
         previous_state = binding.state
+        target_part = binding.part if part is None else part
         binding.resume_paused = binding.resume_paused or previous_state == "paused"
         # v1.0 任务 6：重播/重试/换片都是显式重启，解除 ended 锁存。
         binding.ended = False
@@ -375,6 +402,7 @@ class PlaybackCoordinator:
             "quality_change": quality_change,
             "qn": int(qn),
             "previous_state": previous_state,
+            "target_part": target_part,
             "expected_room": str(room.get("room_id") or ""),
             "expected_video": room.get("watchlater_bvid"),
         }
@@ -394,12 +422,13 @@ class PlaybackCoordinator:
                 self.owner._log('prefetch handoff fallback type=' + type(error).__name__)
         worker = VodResolveRequest(
             cookies, generation, request_id, binding.bvid,
-            # 多 P：第 2 页起不再用列表里的 cid，交给 resolve 按 page 取。
-            _as_int(getattr(binding.item, "cid", 0)) if binding.part <= 0 else 0,
-            int(qn), hq=True, page=binding.part,
+            binding.item.part_cid(target_part),
+            int(qn), hq=True, page=target_part,
         )
         self.vod_requests.add(worker)
-        worker.load_metadata = binding.item.owner_name in ('', '未知 UP 主')
+        worker.load_metadata = (binding.item.owner_name in ('', '未知 UP 主')
+                                or (binding.item.parts > 1 and not binding.item.pages))
+        worker.resolve_history = binding.allow_remote_resume and not binding.item.pages
         worker.completed.connect(self.on_vod_completed)
         worker.failed.connect(self.on_vod_failed)
         worker.metadata_ready.connect(self.on_item_metadata)
@@ -506,6 +535,29 @@ class PlaybackCoordinator:
         if binding is None or binding.request_id != request_id:
             return
         start = float(ctx.get("start", 0.0))
+        part = ctx.get('target_part', binding.part)
+        if binding.allow_remote_resume:
+            binding.allow_remote_resume = False
+            last_cid = _as_int(getattr(stream, 'last_play_cid', 0))
+            last_time = _as_int(getattr(stream, 'last_play_time', 0)) / 1000.
+            if last_cid and last_time > 0:
+                pages = binding.item.pages
+                if last_cid == stream.cid:
+                    duration = pages[part].duration if part < len(pages) else (
+                        binding.item.duration if binding.item.parts == 1 else 0)
+                    if not duration or last_time < duration:
+                        start = last_time
+                else:
+                    for index, page in enumerate(pages):
+                        if (page.cid == last_cid and index != part
+                                and (not page.duration or last_time < page.duration)):
+                            if binding.pending_warm_lease is not None:
+                                binding.pending_warm_lease.close()
+                                binding.pending_warm_lease = None
+                            self.start_resolution(binding, start=last_time, part=index)
+                            return
+        if part != binding.part:
+            self._prepare_part(binding, part)
         if ctx.get("quality_change") and not binding.pending_seek:
             # The old file keeps advancing until the new quality is ready. Never
             # carry this clock into a replay or the next part.
@@ -533,7 +585,10 @@ class PlaybackCoordinator:
             binding.resume_paused = False
             self.owner._apply_tile_chrome(binding)
             self.owner._sync_fullscreen_state(binding.tile)
-            self.owner._notify_warning("画质切换失败，保留原画质继续播放。")
+            if ctx.get('target_part', binding.part) != binding.part:
+                self.owner._notify_warning("切换分 P 失败，保留当前分 P。")
+            else:
+                self.owner._notify_warning("画质切换失败，保留原画质继续播放。")
         else:
             self.show_card_error(binding, message)
 
@@ -674,6 +729,8 @@ class PlaybackCoordinator:
         binding._trace_tick = binding._trace_count = 0
         binding._trace_paused = None
         binding.cid = _as_int(getattr(stream, "cid", 0)) or binding.cid
+        if binding.part < len(binding.item.pages):
+            binding.duration = binding.item.pages[binding.part].duration
         if binding.danmaku is None and not binding.dm_pending:
             self.start_danmaku_fetch(binding, self.cookie_snapshot())
         binding.subtitle_loaded = False
@@ -894,6 +951,8 @@ class PlaybackCoordinator:
         binding.progress = target
         binding.pending_seek = 0.0
         binding.seek_issued = False
+        if getattr(binding, 'watch', None):
+            binding.watch.manual_seek = True
         if forward:
             self.owner.input.resume_for_forward(binding)
 
@@ -913,13 +972,18 @@ class PlaybackCoordinator:
             return
         if binding.card is not None:
             binding.card.hide()
+        binding.allow_remote_resume = False
+        self.progress_store.reset_part(binding)
         binding.dm_cursor = 0
         binding.dm_last_pos = 0.0
         binding.eof_recovery_part = None
         self.start_resolution(binding, start=0.0)
 
     def open_binding_browser(self, binding) -> None:
-        self.owner._open_url(_video_page_url(binding.item))
+        url = _video_page_url(binding.item)
+        if binding.part and url:
+            url += f'?p={binding.part + 1}'
+        self.owner._open_url(url)
 
     def has_next(self, binding) -> bool:
         parts = int(getattr(binding.item, "parts", 1) or 1)
@@ -935,6 +999,36 @@ class PlaybackCoordinator:
         except (AttributeError, RuntimeError):
             pass
 
+    def select_part(self, binding, index):
+        if (self.owner._shutting_down or self.bindings.get(binding.bvid) is not binding
+                or binding.state not in ('playing', 'paused', 'ended', 'error')
+                or type(index) is not int or not 0 <= index < binding.item.parts
+                or index == binding.part or binding.tile not in self.owner._host_tiles()):
+            return
+        # Do not discard the current episode until its replacement is available.
+        binding.allow_remote_resume = False
+        self.progress_store.flush(binding)
+        self.start_resolution(binding, start=0., part=index)
+
+    def _prepare_part(self, binding, index):
+        self.progress_store.reset_part(binding)
+        self.cancel_binding_media(binding)
+        if binding.preview is not None:
+            binding.preview.release()
+            binding.preview = None
+        self.unlink_paths([path for _label, path in binding.subtitles])
+        binding.subtitles = []
+        binding.subtitle_loaded = binding.subtitle_on = False
+        binding.danmaku = None
+        binding.part = index
+        binding.cid = binding.item.part_cid(index) if hasattr(binding.item, 'part_cid') else 0
+        pages = getattr(binding.item, 'pages', ())
+        binding.duration = pages[index].duration if index < len(pages) else 0
+        binding.progress = binding.pending_seek = 0.
+        binding.eof_recovery_part = None
+        binding.dm_cursor = 0
+        binding.dm_last_pos = 0.0
+
     def next_binding(self, binding) -> None:
         """播放列表里的下一条；到末尾就明确提示，绝不悄悄重播当前这条。
 
@@ -945,22 +1039,14 @@ class PlaybackCoordinator:
             return
         parts = int(getattr(binding.item, "parts", 1) or 1)
         if binding.part + 1 < parts:
+            if getattr(binding, 'state', None) in ('playing', 'paused'):
+                self.select_part(binding, binding.part + 1)
+                return
             # v1.0 需求：：同一个多 P 视频先播下一 P，播完所有 P 再进下一条。
             prepared = self.take_prefetched(binding, binding.item, binding.part + 1, int(binding.quality or 0))
-            self.cancel_binding_media(binding)
-            if binding.preview is not None:
-                binding.preview.release()
-                binding.preview = None
-            self.unlink_paths([path for _label, path in binding.subtitles])
-            binding.subtitles = []
-            binding.subtitle_loaded = binding.subtitle_on = False
-            binding.danmaku = None
-            binding.cid = 0
-            binding.part += 1
+            self._prepare_part(binding, binding.part + 1)
             from .preferences import read_preferences
             binding.resume_paused = not read_preferences(self.owner.context)['auto_play']
-            binding.dm_cursor = 0
-            binding.dm_last_pos = 0.0
             if prepared is not None:
                 self.start_resolution(binding, start=0.0, prepared=prepared)
             else:
@@ -1035,6 +1121,8 @@ class PlaybackCoordinator:
         时，格子现在归宿主：停掉新播放器或把旧房间 set_room 回去，都会
         吃掉用户刚拖入的直播。这里只做插件侧清理。
         """
+        self.progress_store.flush(binding)
+        binding.watch = None
         self.owner.input.cancel_hold(binding, restore=False)
         if self.bindings.get(binding.bvid) is binding:
             self.bindings.pop(binding.bvid, None)
@@ -1196,6 +1284,7 @@ class PlaybackCoordinator:
         """
         if binding.state == 'ended':
             return
+        self.progress_store.flush(binding, ended=True)
         self.owner.input.cancel_hold(binding)
         binding.state = "ended"
         binding.ended = True
@@ -1252,7 +1341,8 @@ class PlaybackCoordinator:
             from .next_prefetch import NextPrefetch
             self.next_prefetch = NextPrefetch(QApplication.instance())
         key = (self.account_generation, item.bvid, part, quality)
-        self.next_prefetch.prepare(id(binding), key, cookies, int(getattr(item, 'cid', 0)) if part == 0 else 0)
+        cid = item.part_cid(part) if hasattr(item, 'part_cid') else 0
+        self.next_prefetch.prepare(id(binding), key, cookies, cid)
 
     def take_prefetched(self, binding, item, part, quality):
         from .preferences import read_preferences
@@ -1411,9 +1501,10 @@ class PlaybackCoordinator:
         position_ready = position is not None and not binding.pending_seek and not seeking
         if (binding.state == "playing" and not binding.pending_seek and not seeking
                 and bool(prop("eof-reached", False))):
-            if position_ready and max(duration, binding.duration) - position > 5.0:
+            end_position = position if position_ready else binding.progress
+            if max(duration, binding.duration) - end_position > 5.0:
                 # mpv also signals EOF when the source cuts off before the part ends.
-                binding.progress = position
+                binding.progress = end_position
                 self.cancel_host_retries(tile)
                 if binding.eof_recovery_part == binding.part:
                     self.show_card_error(binding, "视频提前中断，可从当前位置重试")
@@ -1459,6 +1550,8 @@ class PlaybackCoordinator:
             binding.progress = position
         if duration > 0:
             binding.duration = duration
+        if position_ready and binding.watch is not None and not prop('paused-for-cache', False):
+            self.progress_store.sample(binding, position)
         self.maybe_prefetch(binding)
         self.owner._sync_fullscreen_state(tile)
         self.owner._sync_subtitle_control(tile)

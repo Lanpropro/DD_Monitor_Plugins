@@ -51,6 +51,12 @@ class SessionTests(unittest.TestCase):
         self.tile.room = dict(self.binding.prev_room)
         return deepcopy(self.values[KEY])
 
+    def test_session_never_saves_the_previous_page_as_p1(self):
+        self.binding.item = models.WatchLaterItem.from_api(dict(
+            bvid=self.item.bvid, aid=1, videos=2, cid=202, page=dict(page=2, cid=202)))
+        self.binding.part, self.binding.cid = 0, 101
+        self.assertEqual(self.saved()['videos'][0]['cid'], 101)
+
     def test_real_host_cookie_contract_without_dedeuserid_can_save_and_restore(self):
         from ddm import bili,plugins as api
         manager=api.PluginManager(plugins_dir='unused',enabled=[])

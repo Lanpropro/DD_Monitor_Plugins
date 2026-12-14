@@ -44,11 +44,23 @@ class PreferenceTests(unittest.TestCase):
         for invalid in (True, 0, '2.5', [], 8):
             self.assertEqual(read_preferences(context(dict(hold_speed=invalid)))['hold_speed'], 3.)
         self.assertTrue(values['auto_play'])
+        self.assertTrue(values['sync_history'])
         self.assertTrue(values['video_preview'])
         self.assertTrue(values['remember_state'])
         self.assertFalse(values['prefetch_next'])
         self.assertFalse(read_preferences(context(dict(prefetch_next=True, autoplay=False)))['prefetch_next'])
         self.assertTrue(read_preferences(context(dict(prefetch_next=True, autoplay=True)))['prefetch_next'])
+
+    def test_disable_history_keeps_local_settings_and_survives_reopen(self):
+        values = {}
+        page = self.page(values)
+        page._open_settings()
+        dialog = page._settings_dialog
+        self.assertTrue(dialog.sync_history.isChecked())
+        dialog.sync_history.setChecked(False)
+        self.assertFalse(read_preferences(page.context)['sync_history'])
+        dialog.reopen(read_preferences(page.context))
+        self.assertFalse(dialog.sync_history.isChecked())
 
     def test_tile_and_open_settings_share_hold_speed_without_resetting_other_settings(self):
         values = {}

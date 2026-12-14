@@ -161,6 +161,7 @@ class ProtocolTests(unittest.TestCase):
 class HostTests(unittest.TestCase):
     def setUp(self):
         self.patches = [patch.object(api, 'DEFAULT_PLUGINS_DIR', str(PLUGIN_DIR)),
+                        patch('ddm_plugin_bili_watchlater.history_report.HistoryReporter.submit', return_value=False),
                         patch('ddm_plugin_bili_watchlater.viewer_counts.ViewerCounts.get', return_value=''),
                         patch('ddm.config.save'),
                         patch('ddm.account_store.AccountStore.load_account', return_value={})]
@@ -200,7 +201,7 @@ class HostTests(unittest.TestCase):
 
     def test_real_host_controls_and_page(self):
         keys = {e.key for e in self.tile._plugin_controls.entries if e.owner == 'bili_watchlater'}
-        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_speed', 'watchlater_subtitle'})
+        self.assertEqual(keys, {'watchlater', 'watchlater_progress', 'watchlater_speed', 'watchlater_parts', 'watchlater_subtitle'})
         self.assertIn(self.tile, self.plugin._cell_tiles.values())
         page = self.plugin._ensure_page()
         self.assertIsInstance(page._geometry_store(), Mock)

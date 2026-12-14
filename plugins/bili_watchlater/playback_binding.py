@@ -65,6 +65,8 @@ class VodBinding:
         self.order_pill = None
         #: v1.0 需求：：多 P 视频当前播放的分 P（0 基）。
         self.part = 0
+        self.watch = None
+        self.allow_remote_resume = False
         # 兼容旧版单独创建的徽章控件。
         self.badge = None
         #: v1.0 任务 6：EOF 死锁存（一旦 ended 就不再接受续播/重连路径）。
@@ -72,3 +74,7 @@ class VodBinding:
         self.eof_recovery_part = None
         self._state_slot = None   # stateChanged 连接句柄（重注入先断旧连接）
         self._state_player = None  # 连接时的播放器实例（重建后不对旧对象断连）
+
+    @property
+    def first_cid(self):
+        return self.cid if self.part == 0 and self.cid else self.item.part_cid(0)

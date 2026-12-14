@@ -405,6 +405,18 @@ class StartupTests(unittest.TestCase):
             show_error.assert_called_once()
             ended.assert_not_called()
 
+    def test_eof_after_losing_the_clock_does_not_mark_a_partial_view_complete(self):
+        owner, binding, tile, _, props = self.make_playback(position=None, duration=600.)
+        binding.state, binding.progress = 'playing', 30.
+        tile.paused = False
+        props['eof-reached'] = True
+        with patch.object(owner.playback, 'retry_binding') as retry, \
+                patch.object(owner.playback, 'enter_ended') as ended:
+            owner.playback.tick_binding(binding, [tile])
+        retry.assert_called_once_with(binding)
+        ended.assert_not_called()
+        self.assertEqual(binding.progress, 30.)
+
     def test_natural_eof_still_uses_existing_end_path(self):
         owner, binding, tile, player, props = self.make_playback(position=59.8, duration=60.)
         binding.state = 'playing'

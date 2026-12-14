@@ -382,11 +382,15 @@ class BiliWatchLaterPlugin(api.Plugin):
                     "progress control registration failed type="
                     + type(error).__name__
                 )
-            # 两个按钮单独计入宿主宽度预算，窄格可以逐一收起。
+            # 按钮单独计入宿主宽度预算，窄格可以逐一收起。
             try:
                 register("watchlater_speed", self.presentation.make_speed_control, priority=59)
             except Exception as error:
                 self._log("speed control registration failed type=" + type(error).__name__)
+            try:
+                register("watchlater_parts", self.presentation.make_parts_control, priority=59)
+            except Exception as error:
+                self._log("parts control registration failed type=" + type(error).__name__)
             # 容器本身紧挨「弹」左侧 → 天然满足「字幕与弹幕互换位置」；
             # 宽度由宿主自己预算，不会再出现「右侧按钮被挤出可视区」。
             try:
@@ -1149,6 +1153,8 @@ class BiliWatchLaterPlugin(api.Plugin):
         return self.playback.take_prefetched(binding, item, part, quality)
 
     def _preferences_changed(self, values):
+        if values.get('sync_history') is False:
+            self.playback.progress_store.reset()
         order = getattr(self, 'watch_order', None)
         if order is not None and order.include_finished != values.get('order_include_finished', True):
             order.include_finished = values.get('order_include_finished', True)
@@ -1229,6 +1235,7 @@ class BiliWatchLaterPlugin(api.Plugin):
         # 关窗顺序（app.py）：EVENT_CLOSING → plugins.unload →
         # config save。这里把合成房间还原成原直播房/空格，配置永不留点播房。
         self.playback.release_all(restart=False)
+        self.playback.progress_store.close()
         self._sync_pip_filter()
         self.input.vod_press.clear()
         self._geometry_pending.clear()
