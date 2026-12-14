@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton, QWidget
 from ddm import plugins as api, ui
 from .playback_input import PLAYBACK_SPEEDS, _SCREEN_CHANGE
+from .playback_session import interrupted_bvid
 from .preferences import HOLD_SPEEDS, read_preferences
 from .viewer_counts import ViewerCounts
 
@@ -317,6 +318,18 @@ class TilePresentation:
                 plugin._register_tile(widget, tile)
 
             def set_room(self, room):
+                session = plugin.playback_session
+                bvid = interrupted_bvid(room)
+                if session.finished and bvid and tile is not None:
+                    # Wait for the host to finish resetting its tile state.
+                    generation = plugin.playback.account_generation
+
+                    def recover():
+                        if (plugin.playback.account_generation == generation
+                                and plugin._cell_tiles.get(id(self.widget)) is tile):
+                            session.recover_tile(tile, bvid)
+
+                    QTimer.singleShot(0, self.widget, recover)
                 binding = plugin._binding_for_tile(tile)
                 if (binding is not None and binding.tile is tile
                         and room.get('watchlater_bvid') != binding.bvid):

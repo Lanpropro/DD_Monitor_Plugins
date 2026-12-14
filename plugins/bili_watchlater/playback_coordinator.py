@@ -220,7 +220,7 @@ class PlaybackCoordinator:
                 pass
         self.owner._sync_subtitle_control(tile)
 
-    def start_vod_for_tile(self, tile, item, *, prepared=None, resume=None) -> None:
+    def start_vod_for_tile(self, tile, item, *, prepared=None, resume=None, interrupted=False) -> None:
         if self.owner._shutting_down or tile is None or item is None:
             return
         bvid = str(getattr(item, "bvid", "") or "")
@@ -237,9 +237,6 @@ class PlaybackCoordinator:
             return
         # 同一视频只在一个格子播：换格起播 = 把旧格子还原。
         old = self.bindings.get(bvid)
-        if old is not None and old.state == 'recoverable':
-            self.release_binding(old, restart=False)
-            old = None
         if old is not None:
             if old.tile is tile:
                 if old.state in ('playing', 'paused', 'resolving'):
@@ -266,12 +263,13 @@ class PlaybackCoordinator:
                 self.release_binding(existing, restart=False)
         room = getattr(tile, "room", None) or {}
         prev_room = None
-        if str(room.get("room_id") or "") and not room.get("watchlater_bvid"):
+        if not interrupted and str(room.get("room_id") or "") and not room.get("watchlater_bvid"):
             prev_room = dict(room)
         binding = _VodBinding(item, cell, tile)
         from .preferences import read_preferences
         binding.resume_paused = not read_preferences(self.owner.context)['auto_play']
-        saved = self.progress_store.begin(binding, self.cookie_snapshot(), restore=resume is not None)
+        saved = self.progress_store.begin(binding, self.cookie_snapshot(), restore=resume is not None,
+                                          interrupted=interrupted)
         item = binding.item
         if resume is not None:
             binding.part = resume['part']
@@ -292,7 +290,7 @@ class PlaybackCoordinator:
                 self.owner.wall.bind(cell, item)
             except Exception:
                 pass
-        if resume is not None:
+        if resume is not None or interrupted:
             # Reserve the slot now. An empty host room ID hides live composers
             # and makes startup skip this slot until VOD injects its real ID.
             self.owner._stop_host_tile(tile)
@@ -309,7 +307,7 @@ class PlaybackCoordinator:
             tile.set_status("正在取流…")
         except Exception:
             pass
-        if resume is not None:
+        if resume is not None or interrupted:
             # Restore presentation before the first paint, independently of HTTP.
             self.owner.presentation.apply_tile_chrome(binding, pending=True)
             self.owner._sync_subtitle_control(tile)
@@ -515,7 +513,15 @@ class PlaybackCoordinator:
             return False
         if ctx.get("generation") != generation:
             return False
-        return self.cell_vod.get(id(ctx["cell"])) == request_id
+        if self.cell_vod.get(id(ctx["cell"])) != request_id:
+            return False
+        # A late failure must not cover a replacement stream with the old error card.
+        tile = ctx["tile"]
+        if tile not in self.owner._host_tiles():
+            return False
+        room = getattr(tile, "room", None) or {}
+        return (str(room.get("room_id") or "") == ctx.get("expected_room", "")
+                and (not ctx.get("expected_video") or room.get("watchlater_bvid") == ctx["expected_video"]))
 
     def on_vod_completed(self, request_id, generation, stream) -> None:
         if self.owner._shutting_down:
@@ -524,13 +530,6 @@ class PlaybackCoordinator:
         if ctx is None or not self.is_current_vod(request_id, generation, ctx):
             return
         tile = ctx["tile"]
-        if tile not in self.owner._host_tiles():
-            return  # 格子已被布局拆掉
-        room = getattr(tile, "room", None) or {}
-        if str(room.get("room_id") or "") != ctx.get("expected_room", ""):
-            return  # 取流期间用户换了台/拖了直播进来：结果作废
-        if ctx.get('expected_video') and room.get('watchlater_bvid') != ctx['expected_video']:
-            return  # Closing a reserved (empty-ID) slot must also invalidate it.
         binding = self.bindings.get(ctx["bvid"])
         if binding is None or binding.request_id != request_id:
             return

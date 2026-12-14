@@ -266,54 +266,91 @@ class InterruptedSessionTests(unittest.TestCase):
         self.values['watch_progress'] = [dict(account=account, bvid=self.bvid, title='两集视频',
             aid=42, videos=2, cid=101, part=1, part_cid=202, position=115., duration=500)]
 
-    def test_interrupted_wall_offers_one_click_play_for_bare_bv_without_automatic_request(self):
+    def test_bare_bv_resolves_once_before_first_paint_without_confirmation(self):
         self.assertEqual(self.tile.room['uname'], '房间 ' + self.bvid)
         self.tile.show()
         APP.processEvents()
         self.plugin.on_event(plugin_module.api.EVENT_STARTED, {})
-        self.resolve.assert_not_called()
         binding = self.plugin._bindings[self.bvid]
-        self.assertEqual(binding.state, 'recoverable')
-        self.assertTrue(binding.card.isVisible())
-        self.assertEqual(binding.card.primary_button.text(), '恢复播放')
-        binding.card.primary_button.click()
-        active = self.plugin._bindings[self.bvid]
-        self.assertIsNot(active, binding)
-        self.resolve.assert_called_once_with(active, start=0.)
-        self.assertIsNone(active.prev_room)
-        self.plugin._release_binding(active, restart=True)
+        self.assertEqual(binding.state, 'resolving')
+        self.assertFalse(binding.card and binding.card.isVisible())
+        self.assertTrue(binding.allow_remote_resume)
+        self.assertFalse(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.assertIsNone(binding.prev_room)
+        self.plugin._release_binding(binding, restart=True)
         self.assertFalse(self.tile.room.get('room_id'))
 
-    def test_same_account_checkpoint_and_manual_recovery_preserve_second_page(self):
+    def test_interruption_restores_p2_pause_and_quality_with_retention_off(self):
         self.save_point()
+        self.values['watch_progress'][0].update(paused=True, quality=80)
         self.plugin.playback_session.restore()
-        self.resolve.assert_not_called()
-        self.plugin._bindings[self.bvid].card.primary_button.click()
         binding = self.plugin._bindings[self.bvid]
         self.assertEqual((binding.part, binding.progress), (1, 115.))
+        self.assertEqual(binding.quality, 80)
+        self.assertTrue(binding.resume_paused)
         self.resolve.assert_called_once_with(binding, start=115.)
 
-    def test_cancel_releases_only_the_orphan_and_makes_no_request(self):
+    def test_automatic_recovery_respects_auto_play_off(self):
+        self.values['auto_play'] = False
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
+
+    def test_rebuilt_room_prefers_in_memory_clock_and_pause_over_older_checkpoint(self):
+        self.save_point()
+        self.plugin.playback_session.restore()
+        old = self.plugin._bindings[self.bvid]
+        old.progress, old.state, old.quality = 141.5, 'paused', 64
+        self.tile.set_room(dict(room_id=self.bvid, live=False))
+        self.resolve.reset_mock()
+        self.plugin.playback_session.recover_tile(self.tile, self.bvid)
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual((binding.part, binding.progress, binding.quality), (1, 141.5, 64))
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=141.5)
+
+    def test_recovery_failure_cannot_show_a_card_over_newly_inserted_live_room(self):
+        from ddm_plugin_bili_watchlater import workers
+        del self.plugin.playback.start_resolution
+        with patch.object(workers.VodResolveRequest, 'start'):
+            self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.tile.set_room(dict(room_id='90001', live=True))
+        play = self.plugin.playback
+        with patch.object(play, 'show_card_error') as show:
+            play.on_vod_failed(binding.request_id, play.account_generation, Exception())
+            show.assert_not_called()
+        self.assertEqual(self.tile.room['room_id'], '90001')
+
+    def test_failed_automatic_request_can_be_dismissed_in_a_narrow_tile(self):
         self.tile.resize(230, 160)
         self.tile.show()
         APP.processEvents()
         self.plugin.playback_session.restore()
-        card = self.plugin._bindings[self.bvid].card
+        binding = self.plugin._bindings[self.bvid]
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.plugin.playback.show_card_error(binding, '视频暂不可用')
+        card = binding.card
+        self.assertEqual(card.primary_button.toolTip(), '重试')
         self.assertTrue(card.restore_button.isVisible())
         self.assertTrue(card.rect().contains(card.restore_button.geometry()))
         card.restore_button.click()
         self.assertFalse(self.plugin._bindings)
         self.assertFalse(self.tile.room.get('room_id'))
-        self.resolve.assert_not_called()
+        self.resolve.assert_called_once()
 
-    def test_login_timeout_never_uses_the_saved_snapshot_but_offers_manual_playback(self):
+    def test_login_timeout_only_opens_the_public_video_paused(self):
         self.plugin.playback.cookie_snapshot = lambda: {}
         self.values.update(resume_session=True, playback_session=dict(account='another-user',
             layout='1x1', videos=[dict(bvid=self.bvid, part=1)]))
         self.plugin.playback_session.attempts = 10
         self.plugin.playback_session.restore()
-        self.resolve.assert_not_called()
-        self.assertEqual(self.plugin._bindings[self.bvid].state, 'recoverable')
+        binding = self.plugin._bindings[self.bvid]
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.assertTrue(binding.resume_paused)
+        self.assertIsNone(binding.watch)
 
     def test_refresh_reclaims_a_bare_bv_appearing_after_startup(self):
         self.plugin.playback_session.finished = True
@@ -332,15 +369,14 @@ class InterruptedSessionTests(unittest.TestCase):
         self.assertEqual((binding.part, binding.progress), (1, 115.))
         self.resolve.assert_called_once_with(binding, start=115.)
 
-    def test_different_login_neither_starts_nor_uses_the_previous_checkpoint(self):
+    def test_different_login_opens_paused_without_using_previous_checkpoint(self):
         self.values['resume_session'] = True
         self.save_point('another-user')
         self.plugin.playback_session.restore()
-        self.resolve.assert_not_called()
         binding = self.plugin._bindings[self.bvid]
         self.assertEqual(binding.item.aid, 0)
-        binding.card.primary_button.click()
-        self.resolve.assert_called_once_with(self.plugin._bindings[self.bvid], start=0.)
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
 
     def test_matching_snapshot_replaces_its_stale_bv_without_recreating_a_live_room(self):
         panes = SimpleNamespace(cell_tiles=lambda: {0: self.tile})
@@ -419,14 +455,11 @@ class InterruptedHostTests(unittest.TestCase):
                 tile = window.wall.tiles[0]
                 window.start_tile(tile)
                 APP.processEvents()
-                card = plugin._bindings[bvid].card
-                self.assertTrue(card.isVisible())
+                binding = plugin._bindings[bvid]
+                self.assertFalse(binding.card and binding.card.isVisible())
                 self.assertFalse(tile.room.get('room_id'))
                 self.assertNotEqual(tile._status_text, '未开播')
-                self.assertTrue(card.restore_button.isVisible())
-                center = card.primary_button.mapTo(tile, card.primary_button.rect().center())
-                self.assertIs(tile.childAt(center), card.primary_button)
-                start.assert_not_called()
+                start.assert_called_once()
                 tile.reload_button.click()
                 APP.processEvents()
                 start.assert_called_once()
@@ -434,9 +467,22 @@ class InterruptedHostTests(unittest.TestCase):
                 self.assertEqual(binding.state, 'resolving')
                 self.assertIsNone(binding.prev_room)
                 plugin.playback.show_card_error(binding, '连接失效')
-                tile.reload_button.click()
+                self.assertTrue(binding.card.isVisible())
+                self.assertTrue(binding.card.browser_button.isVisible())
+                binding.card.primary_button.click()
                 APP.processEvents()
                 self.assertEqual(start.call_count, 2)
+                self.assertFalse(binding.card.isVisible())
+                plugin._release_binding(binding, restart=False)
+                tile.set_room(wall[0])
+                tile.set_room(dict(room_id='6789', live=True))
+                APP.processEvents()
+                self.assertEqual(start.call_count, 2)
+                self.assertEqual(tile.room.get('room_id'), '6789')
+                tile.set_room(wall[0])
+                APP.processEvents()
+                self.assertEqual(start.call_count, 3)
+                self.assertEqual(plugin._bindings[bvid].state, 'resolving')
             finally:
                 window.close()
                 APP.processEvents()

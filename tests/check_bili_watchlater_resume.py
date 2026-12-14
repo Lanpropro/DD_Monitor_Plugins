@@ -95,8 +95,12 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(self.submit.call_args.args[-1], 8.1)
         self.assertNotIn('fake', str(self.values))
         self.assertNotIn('bili_jct', str(self.values))
-        self.assertIsNone(self.store.restore_item(binding.bvid, dict(SESSDATA='another')))
-        restored = self.store.restore_item(binding.bvid, self.cookies)
+        bare = models.WatchLaterItem(bvid=binding.bvid)
+        other = plugin_module._VodBinding(bare, object(), self.tile)
+        self.assertEqual(self.store.begin(other, dict(SESSDATA='another'), interrupted=True), (0, 0.))
+        self.assertEqual(other.item.aid, 0)
+        self.store.begin(other, self.cookies, interrupted=True)
+        restored = other.item
         self.assertEqual((restored.aid, restored.parts, restored.title), (12, 2, '测试'))
         self.play.bindings.clear()
         new = self.start_video()
@@ -119,6 +123,28 @@ class PlaybackTests(unittest.TestCase):
         self.submit.assert_not_called()
         self.play.advance_generation()
         self.store.reporter.reset.assert_called_once()
+
+    def test_pause_at_saved_position_and_continue_update_the_interruption_checkpoint(self):
+        binding = self.active()
+        binding.quality = 64
+        self.store.sample(binding, 10.)
+        self.store.sample(binding, 12.)
+        binding.state = 'paused'
+        self.store.sample(binding, 12.)
+        saved = self.values['watch_progress'][0]
+        self.assertEqual((saved['paused'], saved['quality'], saved['position']), (True, 64, 12.))
+        self.play.bindings.clear()
+        new = self.start_video()
+        self.assertFalse(new.resume_paused)  # Ordinary re-adding still follows auto-play.
+        new.state = 'playing'
+        self.store.sample(new, 12.)
+        self.store.sample(new, 13.)
+        self.assertFalse(self.values['watch_progress'][0]['paused'])
+        new.state = 'paused'
+        self.store.sample(new, 13.)
+        new.state = 'playing'
+        self.store.sample(new, 13.2)
+        self.assertFalse(self.values['watch_progress'][0]['paused'])
 
     def test_local_position_saved_when_sync_off_and_on_close(self):
         self.values['sync_history'] = False

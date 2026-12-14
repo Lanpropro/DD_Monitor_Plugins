@@ -40,19 +40,21 @@ class WatchProgress:
             return next((r for r in self._records()
                          if r.get('account') == account and r.get('bvid') == bvid), None)
 
-    def restore_item(self, bvid, cookies):
-        record = self._find(bvid, account_key(cookies))
-        if not record:
-            return None
-        return WatchLaterItem.from_api(record)
-
-    def begin(self, binding, cookies, *, restore=False):
+    def begin(self, binding, cookies, *, restore=False, interrupted=False):
         account = account_key(cookies)
         binding.watch = _Watch(account) if account else None
         if restore:
             return  # An explicit wall snapshot includes its own page and position.
         item = binding.item
         record = self._find(binding.bvid, account)
+        if interrupted:
+            if record:
+                quality = safe_int(record.get('quality'))
+                binding.quality = quality if 0 < quality <= 1000 else 0
+                binding.resume_paused |= record.get('paused') is True
+            elif not account or any(r.get('bvid') == binding.bvid for r in self._records()):
+                # Resolve the public ID, but do not start viewing on a different login.
+                binding.resume_paused = True
         if record:
             if not item.pages and not item.aid:
                 item = binding.item = WatchLaterItem.from_api(record) or item
@@ -85,9 +87,11 @@ class WatchProgress:
         playing = binding.state == 'playing'
         advanced = watch.last_time is not None and position != watch.last_time
         # Opening a paused file, loading a preview or prefetching does not count.
-        if ((advanced and (playing or watch.playing)) or watch.manual_seek) and position > 0:
-            watch.dirty = True
         paused_now = (watch.playing or watch.manual_seek) and not playing
+        if playing and not watch.playing:
+            watch.next_save = 0.
+        if ((advanced and (playing or watch.playing)) or watch.manual_seek or paused_now) and position > 0:
+            watch.dirty = True
         watch.manual_seek = False
         watch.last_time, watch.playing = position, playing
         if paused_now or time.monotonic() >= watch.next_save:
@@ -108,7 +112,8 @@ class WatchProgress:
         item = binding.item
         record = dict(account=watch.account, bvid=binding.bvid, aid=item.aid, cid=binding.first_cid,
                       title=item.title[:512], videos=item.parts, duration=item.duration,
-                      part=binding.part, part_cid=binding.cid, position=position, ended=ended)
+                      part=binding.part, part_cid=binding.cid, position=position, ended=ended,
+                      paused=binding.state == 'paused', quality=binding.quality)
         records = [r for r in self._records() if (r.get('account'), r.get('bvid'))
                    != (watch.account, binding.bvid)]
         try:

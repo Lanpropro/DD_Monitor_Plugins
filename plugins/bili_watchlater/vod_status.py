@@ -92,7 +92,6 @@ class VodStatusCard(QWidget):
     """
 
     retry_requested = Signal()
-    recovery_requested = Signal()
     replay_requested = Signal()
     browser_requested = Signal()
     restore_requested = Signal()
@@ -224,23 +223,10 @@ class VodStatusCard(QWidget):
     def _primary(self) -> None:
         if self._mode == "error":
             self.retry_requested.emit()
-        elif self._mode == "recovery":
-            self.recovery_requested.emit()
         elif self._mode == "ended":
             self.replay_requested.emit()
 
     # ------------------------------------------------------------------ modes
-    def show_recovery(self, bvid: str) -> None:
-        self._mode = "recovery"
-        self.title_label.setText("稍后再看")
-        self.message_label.setText(f"上次播放意外中断 · {bvid}")
-        self._set_button_text(self.primary_button, "恢复播放")
-        self._set_button_text(self.restore_button, "取消")
-        self.restore_button.setIcon(_status_action_icon("cancel"))
-        self._row.insertWidget(self._row.count() - 1, self.restore_button)
-        self.restore_button.show()
-        self._show()
-
     def show_error(self, message: str) -> None:
         self._mode = "error"
         self.title_label.setText("播放失败")
@@ -248,6 +234,13 @@ class VodStatusCard(QWidget):
         self._set_button_text(self.primary_button, "重试")
         self.next_button.setVisible(False)
         self.remove_button.hide()
+        room = getattr(self.parentWidget(), "room", None) or {}
+        reserved = bool(room.get("watchlater_bvid") and not room.get("room_id"))
+        if reserved:
+            self._set_button_text(self.restore_button, "取消")
+            self.restore_button.setIcon(_status_action_icon("cancel"))
+            self._row.insertWidget(self._row.count() - 1, self.restore_button)
+        self.restore_button.setVisible(reserved)
         self._show()
 
     def show_ended(self, has_next: bool = True) -> None:
@@ -257,6 +250,7 @@ class VodStatusCard(QWidget):
         置灰并给出说明，避免点了没反应。
         """
         self._mode = "ended"
+        self.restore_button.hide()
         self.title_label.setText("播放结束")
         self.message_label.setText("看完了，要再看一遍吗？")
         self._set_button_text(self.primary_button, "重播")
