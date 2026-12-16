@@ -11,6 +11,7 @@ from ddm import theme
 from . import console_control
 from .panels import ConsoleIconButton, RestorePanelButton, SettingsPanel
 from .watch_party import WatchRoom
+from .watch_chat import ROOM_CARD
 from .watch_party_panel import LOCKED, WAITING
 from .send_design import RecipientDelegate, SavedTextDelegate, SavedTextList, align_composer, colors, style_compose, stylesheet
 
@@ -68,7 +69,7 @@ class SendConsole(SettingsPanel):
         viewer.restore_group.layout().addWidget(self.restore)
         self.restore.hide()
         self.rooms = QListWidget()
-        self.rooms.setAccessibleName('左键勾选主播；选一位单发，选多位同文发送')
+        self.rooms.setAccessibleName('勾选主播发送弹幕，或单选同看房间发送好友消息')
         self.rooms.setWrapping(False)
         self.rooms.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         self.rooms.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
@@ -405,15 +406,16 @@ class SendConsole(SettingsPanel):
         self.sendable_rooms = {key for key, row in self.rows.items()
                                if any(type(entry.control).focus_input is not TileControl.focus_input
                                       for entry in row.tile._plugin_controls.applicable())}
-        if not had_sendable and self.sendable_rooms:
+        chat = self.viewer.room_chat
+        if not had_sendable and self.sendable_rooms and not chat.selected():
             checked = {next(key for key in available if key in self.sendable_rooms)}
         self.batch_targets = checked & self.sendable_rooms
         blocked = self.rooms.blockSignals(True)
         try:
             for index in range(self.rooms.count() - 1, -1, -1):
-                if self.rooms.item(index).data(Qt.UserRole) not in self.rows:
+                if self.rooms.item(index).data(Qt.UserRole) not in self.rows and self.rooms.item(index) is not chat.card:
                     self.rooms.takeItem(index)
-            for index, key in enumerate(available):
+            for index, key in enumerate(available, start=int(chat.card is not None)):
                 current = next((i for i in range(self.rooms.count())
                                 if self.rooms.item(i).data(Qt.UserRole) == key), None)
                 if current is None:
@@ -435,7 +437,6 @@ class SendConsole(SettingsPanel):
         finally:
             self.rooms.blockSignals(blocked)
         self._update_selection()
-        self.work.setVisible(bool(self.rows))
         self.viewer.replay_bar.refresh(force=True)
         self.refresh_design(rooms_changed=True)
 
@@ -510,12 +511,27 @@ class SendConsole(SettingsPanel):
     def _room_checked(self, item):
         started = time.perf_counter()
         key = item.data(Qt.UserRole)
+        checked = item.checkState() == Qt.Checked
+        if key == ROOM_CARD:
+            if checked:
+                self.batch_targets.clear()
+                blocked = self.rooms.blockSignals(True)
+                try:
+                    for i in range(self.rooms.count()):
+                        other = self.rooms.item(i)
+                        if other.data(Qt.UserRole) in self.sendable_rooms:
+                            other.setCheckState(Qt.Unchecked)
+                finally:
+                    self.rooms.blockSignals(blocked)
+            self._update_selection()
+            return
         if key not in self.sendable_rooms:
             return
-        checked = item.checkState() == Qt.Checked
         if checked == (key in self.batch_targets):
             return
         if checked:
+            if self.viewer.room_chat.selected():
+                self.viewer.room_chat.card.setCheckState(Qt.Unchecked)
             self.batch_targets.add(key)
         else:
             self.batch_targets.discard(key)
@@ -534,7 +550,10 @@ class SendConsole(SettingsPanel):
         keys = self.checked_rooms()
         single = len(keys) == 1 and self.rows[keys[0]].tile._plugin_controls._repeat_editor() is not None
         self.pages.setCurrentIndex(0 if single else 1)
-        self.pages.setVisible(bool(self.rows))
+        chat = self.viewer.room_chat
+        self.pages.setVisible(bool(self.rows) and not chat.selected())
+        self.work.setVisible(bool(self.rows) or chat.selected())
+        chat.refresh()
         if not keys:
             self.selected_room = None
         elif len(keys) == 1:
@@ -560,6 +579,7 @@ class SendConsole(SettingsPanel):
             for actions in (previous_actions, bookmark_layout.parentWidget()):
                 if getattr(actions.parentWidget(), '_match_actions', None) is actions:
                     actions.setFixedWidth(actions.layout().sizeHint().width())
+        self.save_text.setVisible(not chat.selected())
         self.saved_texts.setEnabled(not self.batch_panel.timer.isActive())
         self.refresh_store_state()
         self.refresh_interactions()

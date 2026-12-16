@@ -564,6 +564,14 @@ class MatchSettingsDialog(SettingsWindow):
         self.chat_source_display.currentIndexChanged.connect(
             lambda _index: viewer.panel.set_source_display(self.chat_source_display.currentData()))
         form.addRow('弹幕列表来源', self.chat_source_display)
+        self.watch_chat_layout = QComboBox()
+        self.watch_chat_layout.setAccessibleName('好友同看侧栏')
+        self.watch_chat_layout.addItem('随发送卡片切换', False)
+        self.watch_chat_layout.addItem('上方弹幕，下方聊天室', True)
+        self.watch_chat_layout.setCurrentIndex(int(viewer.room_chat.split))
+        self.watch_chat_layout.currentIndexChanged.connect(
+            lambda _index: viewer.room_chat.set_split(self.watch_chat_layout.currentData()))
+        form.addRow('好友同看侧栏', self.watch_chat_layout)
         for index in range(form.rowCount()):
             control = form.itemAt(index, QFormLayout.FieldRole).widget()
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)

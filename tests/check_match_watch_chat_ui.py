@@ -1,0 +1,186 @@
+"""Exercise the sidebar and two live WebSocket sessions over loopback, without account access."""
+import argparse
+import asyncio
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from aiohttp.test_utils import TestServer
+
+
+async def check(app, window, module, output=None):
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QMenu, QPushButton, QWidget
+    from PySide6.QtTest import QTest
+    from ddm import plugins
+    from ddm.plugin_controls import TileControl
+    from plugins.match_sync.watch_room_server import make_app
+    from plugins.match_sync.watch_party_link import RoomLink
+
+    public = []
+
+    class Composer(TileControl):
+        def __init__(self, context):
+            parent = QWidget(context.parent)
+            box = QHBoxLayout(parent)
+            editor = QLineEdit(parent)
+            box.addWidget(editor)
+            box.addWidget(QPushButton('发送'))
+            editor.returnPressed.connect(lambda: public.append(editor.text()))
+            super().__init__(parent, minimum_width=80)
+
+        def focus_input(self):
+            return True
+
+    async def wait(condition):
+        stop = time.monotonic() + 5
+        while not condition():
+            assert time.monotonic() < stop, 'Timed out waiting for room event'
+            app.processEvents()
+            await asyncio.sleep(.02)
+        app.processEvents()
+
+    with tempfile.TemporaryDirectory() as directory:
+        window.settings, window.rooms = {}, []
+        manager = plugins.PluginManager(window=window, plugins_dir=directory)
+        manager.register_tile_control('fixture', 'send', Composer)
+        viewer = module.Viewer(plugins.PluginContext(manager, 'watch_chat_ui'), {})
+        viewer.setAttribute(Qt.WA_DontShowOnScreen)
+        viewer.resize(1550, 940)
+        viewer.show()
+        viewer.add_room('11', {'alias': '主直播间'})
+        viewer.add_room('22', {'alias': '副直播间'})
+        viewer.panel.add_event({'uname': '观众', 'text': '直播间里的弹幕'})
+        QTest.qWait(60)
+        room, chat, console = viewer.watch_room, viewer.room_chat, viewer.send_console
+        assert chat.card is None and viewer.panel.isVisible() and not chat.room.isVisible()
+        assert console.checked_rooms() == ['11']
+        draft = console.active_editor()
+        draft.setText('平台草稿')
+        async with TestServer(make_app(), host='127.0.0.1') as server:
+            endpoint = str(server.make_url('/live')).replace('http:', 'ws:')
+            link = RoomLink(None, lambda msg: room.received.emit(link, msg), endpoint)
+            link.mode = 'local'
+            link.profile = dict(platform='bilibili', id='10001', nickname='阿澄')
+            room.link = link
+            link.worker.start()
+            peer_events = []
+            peer = None
+            try:
+                await wait(lambda: chat.ready and room.side == 0)
+                peer = RoomLink(link.code, peer_events.append, endpoint)
+                peer.profile = dict(platform='bilibili', id='20002', nickname='小宇')
+                peer.worker.start()
+                await wait(lambda: peer.chat_supported and len(room.members) == 2
+                           and all(m['profile'].get('nickname') for m in room.members))
+                assert peer.send_chat('刚刚那一波好精彩！')
+                await wait(lambda: chat.messages.count() == 1)
+                assert chat.unread == 1 and '直播间里的弹幕' in viewer.panel.body.toPlainText()
+                assert '小宇' in chat.messages.item(0).data(Qt.AccessibleTextRole)
+                assert '20002' in chat.messages.item(0).data(Qt.AccessibleTextRole)
+                assert console.rooms.item(0) is chat.card and console.rooms.count() == 3
+                QTest.mouseClick(console.rooms.viewport(), Qt.LeftButton,
+                                 pos=console.rooms.visualItemRect(chat.card).center())
+                QTest.qWait(30)
+                assert chat.selected() and chat.room.isVisible() and viewer.panel.isHidden()
+                assert not console.checked_rooms() and not console.saved_texts.isVisible()
+                assert draft.text() == '平台草稿'
+                edit = chat.composer.edit
+                edit.setText('我把刚才的片段发给你')
+                QTest.keyClick(edit, Qt.Key_Return)
+                await wait(lambda: chat.messages.count() == 2 and any(e['type'] == 'chat' for e in peer_events))
+                assert not edit.text() and not public and chat.messages.item(1).text() == '我把刚才的片段发给你'
+                edit.setText('房间草稿')
+                console.rooms.item(1).setCheckState(Qt.Checked)
+                assert not chat.selected() and console.checked_rooms() == ['11']
+                assert console.active_editor().text() == '平台草稿' and not edit.isVisible()
+                chat.open_room.click()
+                assert chat.selected() and edit.text() == '房间草稿' and not console.checked_rooms()
+                console.sync_rooms()
+                assert chat.selected() and console.rooms.item(0) is chat.card
+                viewer.open_match_settings()
+                viewer.match_settings.watch_chat_layout.setCurrentIndex(1)
+                assert viewer.context.setting('watch_chat_split') is True
+                viewer.match_settings.hide()
+                QTest.qWait(60)
+                assert viewer.panel.isVisible() and chat.room.isVisible() and chat.orientation() == Qt.Vertical
+                assert all(h > 70 for h in chat.sizes()), chat.sizes()
+                assert abs(chat.sizes()[0] - chat.sizes()[1]) < 8, chat.sizes()
+                viewer.minimize_chat.click()
+                assert not chat.isVisible()
+                viewer.restore_chat.click()
+                assert chat.room.isVisible() and viewer.panel.isVisible()
+                # Exercise the same offset conversion with a known lock epoch, no fake live media.
+                link.locked = True
+                viewer.alignment.reference = '11'
+                chat.moments.lock(True)
+                chat.moments.since -= 20
+                stamp = time.monotonic() - 7
+                viewer.replay.highlights.markers = [SimpleNamespace(kind='match', stamp=stamp)]
+                def choose():
+                    menu = QApplication.activePopupWidget()
+                    if isinstance(menu, QMenu):
+                        action = menu.actions()[-1]
+                        menu.setActiveAction(action)
+                        QTest.keyClick(menu, Qt.Key_Return)
+                QTimer.singleShot(50, choose)
+                chat.composer.share.click()
+                await wait(lambda: any(e.get('moment') for e in peer_events))
+                await wait(lambda: chat.messages.count() == 3)
+                event = next(e for e in peer_events if e.get('moment'))
+                assert event['moment']['kind'] == 'match'
+                assert abs((event['moment']['at_ms'] - link.offset) / 1000 - stamp) < .01
+                assert not public and edit.text() == '房间草稿'
+                clip = chat.messages.item(2)
+                assert abs(clip.data(Qt.UserRole)[-1] - stamp) < .01
+                with patch('plugins.match_sync.watch_clip.WatchClip') as player:
+                    QTest.mouseClick(chat.messages.viewport(), Qt.LeftButton,
+                                     pos=chat.messages.visualItemRect(clip).center())
+                    player.return_value.play.assert_called_once()
+                    viewer.alignment.reference = '22'
+                    chat.messages.itemClicked.emit(clip)
+                    player.return_value.play.assert_called_once()
+                    viewer.alignment.reference = '11'
+                    assert not viewer.replay.active
+                if output:
+                    output.mkdir(parents=True, exist_ok=True)
+                    viewer.chat_pane.grab().save(str(output / 'split.png'))
+                    chat.set_split(False)
+                    QTest.qWait(60)
+                    viewer.chat_pane.grab().save(str(output / 'chat.png'))
+                assert not public
+                room.leave()
+                assert chat.card is None and not edit.text() and chat.messages.count() == 0
+                assert viewer.panel.isVisible() and not chat.room.isVisible()
+                room.handle(link, event)
+                assert chat.messages.count() == 0
+            finally:
+                room.leave()
+                link.stopped.set()
+                if peer:
+                    peer.stopped.set()
+                await wait(lambda: not link.worker.is_alive() and (not peer or not peer.worker.is_alive()))
+                viewer.close()
+                viewer.deleteLater()
+                app.processEvents()
+    return dict(passed=True, loopback_users=2, card_exclusive=True, drafts_separate=True,
+                split=True, moment=True, live_platform_sends=len(public))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--host', required=True, type=Path)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    sys.path[:0] = [str(args.host.resolve()), str(Path(__file__).resolve().parents[1])]
+    os.environ['DDM_NO_SAVE'] = '1'
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PySide6.QtWidgets import QApplication, QWidget
+    from plugins.match_sync import viewer as module
+    app = QApplication([])
+    module.theme.apply('dark')
+    print(asyncio.run(check(app, QWidget(), module, args.output)))
