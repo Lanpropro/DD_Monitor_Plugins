@@ -68,6 +68,7 @@ def delay_playback(viewer, stamp, seconds, *, playback_clock=False):
 
 class WatchRoom(WatchPartyPanel):
     received = Signal(object, object)
+    chat_event = Signal(object)
 
     def __init__(self, viewer):
         super().__init__()
@@ -172,6 +173,7 @@ class WatchRoom(WatchPartyPanel):
             gpu.stop()
             gpu.directory, self.saved_directory = self.saved_directory, None
         self.show_members([])
+        self.chat_event.emit(dict(type="leave"))
         self.set_phase("")
         self.controls()
 
@@ -179,6 +181,8 @@ class WatchRoom(WatchPartyPanel):
         if self.link is not link:
             return
         kind = msg["type"]
+        if kind in ("chat", "chat_ready", "chat_error", "network", "measurement"):
+            self.chat_event.emit(msg)
         if kind == "seat":
             self.side = msg["side"]
             self.controls()
@@ -186,6 +190,7 @@ class WatchRoom(WatchPartyPanel):
             self.show_members(msg["members"])
         elif kind == "state":
             self.show_members(msg["members"])
+            self.chat_event.emit(msg)
             self.progress = LockedProgress()
             if msg["both"]:
                 self.viewer.playback_rate = 1.0

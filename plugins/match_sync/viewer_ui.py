@@ -11,6 +11,7 @@ from PySide6.QtCore import QTimer, Qt
 from .replay import ReplayBar
 from .sending import SendConsole
 from .chat_panel import SendingDanmakuPanel
+from .watch_chat import RoomChat
 from . import danmaku_settings, floating_control, quick_danmaku
 from ddm.widgets import Tile, TileButton
 from ddm import theme
@@ -297,7 +298,8 @@ def build_ui(viewer):
     right_layout = QVBoxLayout(right_pane)
     right_layout.setContentsMargins(0, 0, 0, 0)
     right_layout.setSpacing(0)
-    right_layout.addWidget(viewer.panel, 1)
+    viewer.room_chat = RoomChat(viewer)
+    right_layout.addWidget(viewer.room_chat, 1)
     viewer.chat_space = QWidget(right_pane)
     right_layout.addWidget(viewer.chat_space, 1)
     viewer.chat_space.hide()
@@ -359,6 +361,7 @@ def refresh_appearance(viewer, *_args):
         canvas.update()
     viewer.settings_panel.update()
     viewer.send_console.refresh_design()
+    viewer.room_chat.refresh_design(background)
 
 
 def _open_danmaku_settings(viewer):

@@ -145,14 +145,30 @@ def align_composer(widget, console=None):
             button.setProperty('sendIconStyled', True)
 
 
+def tab_style():
+    c = colors()
+    selected = theme.mix(c['surface'], c['accent'], .14)
+    return f'''
+        #ConsoleTabs::tab {{
+            color: {c['secondary']}; background: {c['inset']};
+            border: 1px solid {theme.BORDER_STRONG}; border-top: 2px solid transparent;
+            border-top-left-radius: 7px; border-top-right-radius: 7px;
+            margin-right: 2px; padding: 3px 9px 4px;
+        }}
+        #ConsoleTabs::tab:!selected:hover {{background: {c['input']}; color: {c['text']};}}
+        #ConsoleTabs::tab:selected {{
+            color: {c['text']}; background: {selected};
+            border-top-color: {c['accent']}; border-bottom-color: {selected};
+        }}
+    '''
+
+
 def stylesheet():
     c = colors()
     return f'''
         #MatchSyncSendConsole {{background: transparent; border: none;}}
         #MatchSyncSendConsole QLabel {{color: {c['text']}; background: transparent; border: none;}}
-        #ConsoleTabs::tab {{color: {c['secondary']}; background: transparent; padding: 2px 6px;
-            border-bottom: 2px solid transparent;}}
-        #ConsoleTabs::tab:selected {{color: {c['text']}; border-bottom-color: {c['accent']};}}
+        {tab_style()}
         #MatchSyncSendConsole #SendToolbar {{border-bottom: 1px solid {theme.BORDER_STRONG};}}
         #MatchSyncSendConsole #SendContext {{font-weight: 600;}}
         #MatchSyncSendConsole #SendFeedback {{color: {c['secondary']};}}
