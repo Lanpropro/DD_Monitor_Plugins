@@ -1,0 +1,13 @@
+{
+  "id": "ddtracker",
+  "name": "DD轨迹",
+  "author": "laplace-dragon",
+  "repository": "laplace-dragon/DDTracker-CE",
+  "repository_id": 1499475071,
+  "issues": "https://github.com/laplace-dragon/DDTracker-CE/issues",
+  "version": "1.0.1",
+  "commit": "43c31c8c76fe593ef844a2e9103c01a46761dde4",
+  "sha256": "46b219493d8fc1c1f49e31a1d89e3f595c1f1ff73115bf9913683efece59335a",
+  "size": 96178,
+  "update_check": true
+}

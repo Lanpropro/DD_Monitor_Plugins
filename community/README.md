@@ -4,6 +4,7 @@
 
 | 插件 | 源码版本 | 作者仓库 | 反馈 |
 | --- | --- | --- | --- |
+| DD轨迹 | 1.0.1 | [laplace-dragon](https://github.com/laplace-dragon/DDTracker-CE) | [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) |
 
 表中列出本分支已收录的独立项目。可安装版本见[官方 Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases)。原有直接投稿插件继续使用官方反馈入口。
 
