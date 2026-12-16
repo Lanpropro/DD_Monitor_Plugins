@@ -218,6 +218,15 @@ async def check(app, window, module, output=None):
                 assert chat.unread == 1 and bar.value() == 0
                 chat.refresh()
                 assert chat.unread == 1
+                # When the viewport grows, the last row can become visible without
+                # a valueChanged signal (the scrollbar stays at zero).
+                bar.setRange(0, 0)
+                assert not chat.unread
+                chat.messages.doItemsLayout()
+                assert bar.maximum() > 0
+                assert peer.send_chat('滚动到底清零')
+                await wait(lambda: chat.messages.count() == 37)
+                assert chat.unread == 1
                 chat.messages.scrollToBottom()
                 assert not chat.unread
                 assert not public
