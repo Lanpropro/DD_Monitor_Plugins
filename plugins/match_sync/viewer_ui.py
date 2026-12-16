@@ -361,7 +361,7 @@ def refresh_appearance(viewer, *_args):
         canvas.update()
     viewer.settings_panel.update()
     viewer.send_console.refresh_design()
-    viewer.room_chat.refresh_design()
+    viewer.room_chat.refresh_design(background)
 
 
 def _open_danmaku_settings(viewer):

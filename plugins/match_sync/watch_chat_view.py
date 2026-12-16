@@ -17,6 +17,18 @@ RIGHT = 10
 WRAP = Qt.AlignLeft | Qt.AlignTop | Qt.TextWrapAnywhere
 
 
+def paint_avatar(painter, portrait, name, side, heading):
+    if portrait is not None:
+        painter.drawPixmap(11, 9, portrait)
+    else:
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(AVATAR_COLORS[side % len(AVATAR_COLORS)]))
+        painter.drawEllipse(11, 9, 26, 26)
+        painter.setFont(heading)
+        painter.setPen(Qt.white)
+        painter.drawText(QRect(11, 9, 26, 26), Qt.AlignCenter, name[:1])
+
+
 class _MessageDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
         view = self.parent()
@@ -37,15 +49,7 @@ class _MessageDelegate(QStyledItemDelegate):
         painter.setClipRect(option.rect)
         painter.translate(option.rect.topLeft())
         portrait = index.data(Qt.DecorationRole)
-        if portrait is not None:
-            painter.drawPixmap(11, 9, portrait)
-        else:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(AVATAR_COLORS[side % len(AVATAR_COLORS)]))
-            painter.drawEllipse(11, 9, 26, 26)
-            painter.setFont(view.heading)
-            painter.setPen(Qt.white)
-            painter.drawText(QRect(11, 9, 26, 26), Qt.AlignCenter, name[:1])
+        paint_avatar(painter, portrait, name, side, view.heading)
 
         header = QRect(LEFT, 8, max(1, option.rect.width() - LEFT - RIGHT), view.heading_height)
         painter.setFont(view.caption)
@@ -111,7 +115,8 @@ class WatchChatView(QListWidget):
 
     def refresh_design(self):
         self.palette_colors = colors()
-        self.setStyleSheet(f"QListWidget#WatchChatView {{background: {self.palette_colors['surface']}; border: none;}}")
+        self.setStyleSheet("QListWidget#WatchChatView {background: transparent; border: none;}")
+        self.viewport().setAutoFillBackground(False)
         self.heading, self.body, self.caption = (QFont(self.font()) for _ in range(3))
         self.heading.setPixelSize(theme.FONT_CONTROL)
         self.heading.setWeight(QFont.DemiBold)
@@ -119,6 +124,10 @@ class WatchChatView(QListWidget):
         self.caption.setPixelSize(theme.FONT_CAPTION)
         self.heading_height = QFontMetrics(self.heading).height()
         self.doItemsLayout()
+
+    def at_bottom(self):
+        bar = self.verticalScrollBar()
+        return bar.value() >= bar.maximum() - 2
 
     def append_message(self, profile, side, text, server_ms, stamp=None, own=False, reference=None):
         name = display_name(profile) if profile else f'访客 {side + 1}'
@@ -135,7 +144,7 @@ class WatchChatView(QListWidget):
         if not portrait.isNull():
             item.setData(Qt.DecorationRole, circular_pixmap(portrait, 26))
         bar = self.verticalScrollBar()
-        follow = not self.count() or bar.value() >= bar.maximum() - 2
+        follow = not self.count() or self.at_bottom()
         position = bar.value()
         if self.count() >= 200:
             position -= self.sizeHintForRow(0)
@@ -145,6 +154,7 @@ class WatchChatView(QListWidget):
             self.scrollToBottom()
         elif position != bar.value():
             bar.setValue(max(0, position))
+        return item
 
     def _play(self, item):
         stamp = item.data(Qt.UserRole)[-1]

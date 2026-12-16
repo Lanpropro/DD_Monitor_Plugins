@@ -145,14 +145,21 @@ def align_composer(widget, console=None):
             button.setProperty('sendIconStyled', True)
 
 
+def tab_style():
+    c = colors()
+    return f'''
+        #ConsoleTabs::tab {{color: {c['secondary']}; background: transparent; padding: 2px 6px;
+            border-bottom: 2px solid transparent;}}
+        #ConsoleTabs::tab:selected {{color: {c['text']}; border-bottom-color: {c['accent']};}}
+    '''
+
+
 def stylesheet():
     c = colors()
     return f'''
         #MatchSyncSendConsole {{background: transparent; border: none;}}
         #MatchSyncSendConsole QLabel {{color: {c['text']}; background: transparent; border: none;}}
-        #ConsoleTabs::tab {{color: {c['secondary']}; background: transparent; padding: 2px 6px;
-            border-bottom: 2px solid transparent;}}
-        #ConsoleTabs::tab:selected {{color: {c['text']}; border-bottom-color: {c['accent']};}}
+        {tab_style()}
         #MatchSyncSendConsole #SendToolbar {{border-bottom: 1px solid {theme.BORDER_STRONG};}}
         #MatchSyncSendConsole #SendContext {{font-weight: 600;}}
         #MatchSyncSendConsole #SendFeedback {{color: {c['secondary']};}}

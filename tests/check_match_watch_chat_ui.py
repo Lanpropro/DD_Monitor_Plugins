@@ -16,6 +16,8 @@ async def check(app, window, module, output=None):
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QMenu, QPushButton, QWidget
     from PySide6.QtTest import QTest
+    from PySide6.QtGui import QPixmap
+    from plugins.match_sync.watch_profile import sidebar_profile
     from ddm import plugins
     from ddm.plugin_controls import TileControl
     from plugins.match_sync.watch_room_server import make_app
@@ -73,13 +75,27 @@ async def check(app, window, module, output=None):
             try:
                 await wait(lambda: chat.ready and room.side == 0)
                 peer = RoomLink(link.code, peer_events.append, endpoint)
-                peer.profile = dict(platform='bilibili', id='20002', nickname='小宇')
+                icon = QPixmap(str(Path(__file__).resolve().parents[1] / 'plugins/match_sync/icon.png'))
+                user = SimpleNamespace(platform='bilibili', uid='20002', uname='小宇',
+                                       avatar=SimpleNamespace(pixmap=lambda: icon))
+                sidebar = SimpleNamespace(account_row=user)
+                peer.profile = sidebar_profile(SimpleNamespace(context=SimpleNamespace(window=SimpleNamespace(sidebar=sidebar))))
                 peer.worker.start()
                 await wait(lambda: peer.chat_supported and len(room.members) == 2
                            and all(m['profile'].get('nickname') for m in room.members))
                 assert peer.send_chat('刚刚那一波好精彩！')
                 await wait(lambda: chat.messages.count() == 1)
                 assert chat.unread == 1 and '直播间里的弹幕' in viewer.panel.body.toPlainText()
+                assert chat.tabs.isVisible() and chat.tabs.currentIndex() == 0
+                assert '1' in chat.tabs.tabText(1)
+                assert chat.bubbles.isVisible() and chat.bubbles.parent() is viewer.panel
+                assert chat.bubbles.testAttribute(Qt.WA_TransparentForMouseEvents)
+                assert not chat.bubbles.pending[0][3].isNull()
+                assert chat.bubbles.pending[0][4] == '刚刚那一波好精彩！'
+                QTest.qWait(300)
+                if output:
+                    output.mkdir(parents=True, exist_ok=True)
+                    viewer.chat_pane.grab().save(str(output / 'unread.png'))
                 assert '小宇' in chat.messages.item(0).data(Qt.AccessibleTextRole)
                 assert '20002' in chat.messages.item(0).data(Qt.AccessibleTextRole)
                 assert console.rooms.item(0) is chat.card and console.rooms.count() == 3
@@ -87,18 +103,28 @@ async def check(app, window, module, output=None):
                                  pos=console.rooms.visualItemRect(chat.card).center())
                 QTest.qWait(30)
                 assert chat.selected() and chat.room.isVisible() and viewer.panel.isHidden()
+                assert chat.tabs.currentIndex() == 1 and not chat.unread and chat.tabs.tabText(1) == '聊天室'
                 assert not console.checked_rooms() and not console.saved_texts.isVisible()
+                chat.bubbles.clear()
                 assert draft.text() == '平台草稿'
                 edit = chat.composer.edit
                 edit.setText('我把刚才的片段发给你')
                 QTest.keyClick(edit, Qt.Key_Return)
                 await wait(lambda: chat.messages.count() == 2 and any(e['type'] == 'chat' for e in peer_events))
                 assert not edit.text() and not public and chat.messages.item(1).text() == '我把刚才的片段发给你'
+                assert not chat.bubbles.isVisible()
                 edit.setText('房间草稿')
                 console.rooms.item(1).setCheckState(Qt.Checked)
                 assert not chat.selected() and console.checked_rooms() == ['11']
                 assert console.active_editor().text() == '平台草稿' and not edit.isVisible()
-                chat.open_room.click()
+                def click_tab(index):
+                    QTest.mouseClick(chat.tabs, Qt.LeftButton, pos=chat.tabs.tabRect(index).center())
+                    QTest.qWait(35)
+                    assert chat.tabs.currentIndex() == index and chat.tabs.isVisible()
+                click_tab(1)
+                click_tab(0)
+                assert viewer.panel.isVisible() and not chat.selected()
+                click_tab(1)
                 assert chat.selected() and edit.text() == '房间草稿' and not console.checked_rooms()
                 console.sync_rooms()
                 assert chat.selected() and console.rooms.item(0) is chat.card
@@ -108,6 +134,8 @@ async def check(app, window, module, output=None):
                 viewer.match_settings.hide()
                 QTest.qWait(60)
                 assert viewer.panel.isVisible() and chat.room.isVisible() and chat.orientation() == Qt.Vertical
+                assert not chat.tabs.isVisible()
+                assert not chat.messages.viewport().autoFillBackground()
                 assert all(h > 70 for h in chat.sizes()), chat.sizes()
                 assert abs(chat.sizes()[0] - chat.sizes()[1]) < 8, chat.sizes()
                 viewer.minimize_chat.click()
@@ -146,14 +174,55 @@ async def check(app, window, module, output=None):
                     player.return_value.play.assert_called_once()
                     viewer.alignment.reference = '11'
                     assert not viewer.replay.active
+                window.skin_controller = SimpleNamespace(layer=SimpleNamespace(path='fixture', error=None, mask=0))
+                viewer.refresh_appearance()
+                assert 'rgba(' in chat.room.styleSheet()
+                assert 'transparent' in chat.messages.styleSheet()
+                assert not chat.messages.viewport().autoFillBackground()
+                viewer.chat_pane.setObjectName('TestSkin')
+                viewer.chat_pane.setAttribute(Qt.WA_StyledBackground)
+                def sample_skin(color):
+                    viewer.chat_pane.setStyleSheet(f'#TestSkin {{background: {color};}}')
+                    QTest.qWait(50)
+                    point = chat.messages.mapTo(viewer.chat_pane, chat.messages.rect().bottomRight())
+                    image = viewer.chat_pane.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    return image.pixelColor(int((point.x()-25)*scale), int((point.y()-12)*scale))
+                dark, blue = sample_skin('#101010'), sample_skin('#467ea8')
+                assert blue.blue() - dark.blue() > 25, (blue.name(), dark.name())
                 if output:
-                    output.mkdir(parents=True, exist_ok=True)
                     viewer.chat_pane.grab().save(str(output / 'split.png'))
                     chat.set_split(False)
                     QTest.qWait(60)
                     viewer.chat_pane.grab().save(str(output / 'chat.png'))
+                chat.set_split(True)
+                assert peer.send_chat('分栏消息')
+                await wait(lambda: chat.messages.count() == 4)
+                assert not chat.unread and chat.bubbles.isVisible() and chat.bubbles.parent() is viewer.panel
+                assert peer.send_chat('再来一条')
+                await wait(lambda: chat.messages.count() == 5)
+                assert len(chat.bubbles.pending) == 2
+                QTest.qWait(300)
+                if output:
+                    viewer.chat_pane.grab().save(str(output / 'stack.png'))
+                await wait(lambda: not chat.bubbles.isVisible())
+                assert not chat.bubbles.timer.isActive()
+                for i in range(30):
+                    chat.messages.append_message(None, 1, str(i), 12345)
+                QTest.qWait(40)
+                bar = chat.messages.verticalScrollBar()
+                assert bar.maximum() > 0
+                bar.setValue(0)
+                assert peer.send_chat('翻历史时不要强制跳到底部')
+                await wait(lambda: chat.messages.count() == 36)
+                assert chat.unread == 1 and bar.value() == 0
+                chat.refresh()
+                assert chat.unread == 1
+                chat.messages.scrollToBottom()
+                assert not chat.unread
                 assert not public
                 room.leave()
+                assert chat.bubbles.isHidden() and chat.tabs.isHidden()
                 assert chat.card is None and not edit.text() and chat.messages.count() == 0
                 assert viewer.panel.isVisible() and not chat.room.isVisible()
                 room.handle(link, event)

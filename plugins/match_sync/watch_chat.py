@@ -1,11 +1,12 @@
 """Room conversation and the live chat share the existing right sidebar."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidgetItem, QPushButton,
-                               QSplitter, QVBoxLayout, QWidget)
+                               QSplitter, QTabBar, QVBoxLayout, QWidget)
 
 from .panels import ConsoleIconButton
-from .send_design import colors, style_compose
+from .send_design import colors, style_compose, tab_style
+from .watch_bubbles import FriendBubbles
 from .watch_chat_view import WatchChatView
 from .watch_moments import SharedMoments
 
@@ -81,15 +82,15 @@ class RoomChat(QSplitter):
         layout = QVBoxLayout(self.room)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        header = QWidget()
+        self.header = header = QWidget()
         header.setFixedHeight(32)
         bar = QHBoxLayout(header)
         bar.setContentsMargins(10, 0, 10, 0)
         self.title = QLabel('房间聊天')
         bar.addWidget(self.title)
         bar.addStretch()
-        self.switch = QPushButton('弹幕')
-        self.switch.clicked.connect(lambda: self.select(self.split))
+        self.switch = QPushButton('发消息')
+        self.switch.clicked.connect(lambda: self.select(True))
         bar.addWidget(self.switch)
         self.minimize = ConsoleIconButton('minimize', '最小化聊天栏', header)
         self.minimize.clicked.connect(lambda: viewer.set_chat_visible(False))
@@ -101,9 +102,17 @@ class RoomChat(QSplitter):
         self.room.setMinimumHeight(90)
         self.addWidget(self.room)
         self.setSizes([300, 300])
-        self.open_room = QPushButton('聊天室', viewer.panel.header)
-        self.open_room.clicked.connect(lambda: self.select(True))
-        viewer.panel.header.layout().addWidget(self.open_room)
+        self.tabs = QTabBar(viewer.panel.header)
+        self.tabs.setObjectName('ConsoleTabs')
+        self.tabs.setAccessibleName('侧栏内容')
+        self.tabs.setDrawBase(False)
+        self.tabs.setExpanding(False)
+        self.tabs.addTab('弹幕')
+        self.tabs.addTab('聊天室')
+        self.tabs.currentChanged.connect(lambda index: self.select(index == 1))
+        self.dot = viewer.panel.header.findChild(QLabel, 'DanmakuDot')
+        self.bubbles = FriendBubbles(viewer.panel)
+        self.messages.verticalScrollBar().valueChanged.connect(self.read_if_visible)
         self.composer = ChatComposer(console.work)
         console.work.layout().insertWidget(0, self.composer, 1)
         self.composer.hide()
@@ -115,16 +124,16 @@ class RoomChat(QSplitter):
         self.refresh_design()
         self.refresh()
 
-    def refresh_design(self):
+    def refresh_design(self, background='palette(base)'):
         c = colors()
         self.room.setObjectName('WatchChat')
         self.room.setAttribute(Qt.WA_StyledBackground)
-        self.room.setStyleSheet(f"#WatchChat {{ background: {c['surface']}; color: {c['text']}; }}")
+        self.room.setStyleSheet(f"#WatchChat {{ background: {background}; color: {c['text']}; }}")
         self.setStyleSheet(f"QSplitter::handle:vertical {{ background: {c['inset']}; }}")
-        for button in (self.open_room, self.switch):
-            button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet(f"QPushButton {{color: {c['accent']}; background: transparent; border: 0; padding: 3px 6px;}}"
-                                 f"QPushButton:hover {{background: {c['input']}; border-radius: 5px;}}")
+        self.tabs.setStyleSheet(tab_style())
+        self.switch.setCursor(Qt.PointingHandCursor)
+        self.switch.setStyleSheet(f"QPushButton {{color: {c['accent']}; background: transparent; border: 0; padding: 3px 6px;}}"
+                                  f"QPushButton:hover {{background: {c['input']}; border-radius: 5px;}}")
         self.messages.refresh_design()
         self.composer.refresh_design()
         if self.card is not None:
@@ -167,6 +176,18 @@ class RoomChat(QSplitter):
             return
         console._update_selection()
 
+    def read_if_visible(self):
+        if self.unread and self.room.isVisible() and self.messages.at_bottom():
+            self.unread = 0
+            self.update_labels()
+
+    def update_labels(self):
+        suffix = f' ({self.unread})' if self.unread else ''
+        self.tabs.setTabText(1, '聊天室' + suffix)
+        status = f'{len(self.viewer.watch_room.members)} 人' if self.ready else '重连中'
+        self.title.setText('房间聊天 · ' + status + suffix)
+        self.tabs.setTabToolTip(1, '房间聊天 · ' + status)
+
     def refresh(self):
         active = self.selected()
         visible = not self.viewer.chat_collapsed
@@ -174,14 +195,21 @@ class RoomChat(QSplitter):
         self.viewer.panel.setVisible(visible and (not active or self.split))
         self.room.setVisible(visible and show_chat)
         self.setVisible(visible)
-        self.open_room.setVisible(self.card is not None and not self.split)
+        tabbed = self.card is not None and not self.split
+        self.viewer.panel.title.setVisible(not tabbed)
+        self.dot.setVisible(not tabbed)
+        self.title.setVisible(self.split)
         self.minimize.setVisible(not self.split)
-        self.switch.setText('发消息' if self.split else '弹幕')
-        self.switch.setVisible(not self.split or not active)
-        self.title.setText(f'房间聊天 · {len(self.viewer.watch_room.members)} 人' if self.ready else '房间聊天 · 重连中')
-        if visible and show_chat:
-            self.unread = 0
-        self.open_room.setText('聊天室' + (f' ({self.unread})' if self.unread else ''))
+        self.switch.setVisible(self.split and not active)
+        if tabbed:
+            header = self.header if active else self.viewer.panel.header
+            if header.layout().indexOf(self.tabs) < 0:
+                header.layout().insertWidget(0, self.tabs)
+            with QSignalBlocker(self.tabs):
+                self.tabs.setCurrentIndex(int(active))
+        self.tabs.setVisible(tabbed)
+        self.read_if_visible()
+        self.update_labels()
         self.composer.setVisible(active)
         self.composer.setEnabled(self.ready)
         self.console.saved_texts.setVisible(not active)
@@ -226,11 +254,13 @@ class RoomChat(QSplitter):
             text = msg['text']
             if moment and stamp is None:
                 text += '（未同步或片段已过期）'
-            self.messages.append_message(profile, side, text, msg['server_ms'], stamp, side == room.side,
-                                         self.viewer.alignment.reference)
-            if not self.room.isVisible() and side != room.side:
-                self.unread = min(99, self.unread + 1)
-                self.open_room.setText(f'聊天室 ({self.unread})')
+            item = self.messages.append_message(profile, side, text, msg['server_ms'], stamp, side == room.side,
+                                                self.viewer.alignment.reference)
+            if side != room.side:
+                self.bubbles.push(self.viewer.panel if self.viewer.panel.isVisible() else self.room, item)
+                if not self.room.isVisible() or not self.messages.at_bottom():
+                    self.unread = min(99, self.unread + 1)
+                    self.update_labels()
             return
         if kind == 'chat_error':
             self.notice({'rate_limited': '房间消息发送太快，请稍后再试',
@@ -249,6 +279,7 @@ class RoomChat(QSplitter):
             self.ready = False
         if kind == 'leave':
             self.composer.edit.clear()
+            self.bubbles.clear()
             self.messages.clear()
             self._card(False)
             self.unread = 0
