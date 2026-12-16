@@ -19,12 +19,12 @@
 | --- | --- | --- | --- |
 | <img src="plugins/huya_live/icon.png" alt="" width="20" height="20"> [虎牙直播](plugins/huya_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
 | <img src="plugins/douyu_live/icon.png" alt="" width="20" height="20"> [斗鱼直播](plugins/douyu_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动、礼物互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
-| <img src="plugins/douyin_live/icon.png" alt="" width="20" height="20"> [抖音直播](plugins/douyin_live/README.md) | 直播播放、画质选择、账号关注、官网弹幕输入（实验性） | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.0) |
+| <img src="plugins/douyin_live/icon.png" alt="" width="20" height="20"> [抖音直播](plugins/douyin_live/README.md) | 直播播放、画质选择、账号关注、官网弹幕输入（实验性） | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
 | <img src="plugins/twitch_live/icon.png" alt="" width="20" height="20"> [Twitch直播](plugins/twitch_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
 | <img src="plugins/youtube_live/icon.png" alt="" width="20" height="20"> [YouTube直播](plugins/youtube_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | <img src="plugins/chzzk_live/icon.png" alt="" width="20" height="20"> [CHZZK直播](plugins/chzzk_live/README.md) | 公开直播播放、画质选择、弹幕观看 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
-| <img src="plugins/qie_live/icon.png" alt="" width="20" height="20"> [企鹅体育](plugins/qie_live/README.md) | 公开直播播放、固定 720p、只读弹幕 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
-| <img src="plugins/tencent_video_live/icon.png" alt="" width="20" height="20"> [腾讯视频直播](plugins/tencent_video_live/README.md) | 公开直播播放、自动画质、赛前导入 | [@Lanpropro](https://github.com/Lanpropro) | [待发布](docs/releases/RELEASE-tencent-video-live-v1.0.md) |
+| <img src="plugins/qie_live/icon.png" alt="" width="20" height="20"> [企鹅体育](plugins/qie_live/README.md) | 公开直播播放、自动画质、只读弹幕 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
+| <img src="plugins/tencent_video_live/icon.png" alt="" width="20" height="20"> [腾讯视频直播](plugins/tencent_video_live/README.md) | 公开直播播放、画质选择、赛前导入 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 
 <details>
 <summary>旧版组合包与迁移</summary>
@@ -42,13 +42,14 @@
 
 | 插件 | 功能 | 作者与维护 | 下载 |
 | --- | --- | --- | --- |
-| <img src="plugins/match_sync/icon.png" width="24" alt=""> [比赛二路同步](plugins/match_sync/README.md) | 对齐比赛主画面与多路解说，混合声音及弹幕。使用其他平台前先启用对应平台插件。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
+| <img src="plugins/match_sync/icon.png" width="24" alt=""> [比赛二路同步](plugins/match_sync/README.md) | 对齐比赛主画面与多路解说，混合声音及弹幕。使用其他平台前先启用对应平台插件。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v2.2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.1) |
+| <img src="plugins/f1_play/icon.png" width="24" alt=""> [F1 Play](plugins/f1_play/README.md) | 赛事工作区、直播对齐、画中画与遥测。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)（Preview） |
 | [更好的即时回放](plugins/ddcut_replay/README.md) | 使用内存缓存直播流，支持多路即时回放。 | [@Soraray](https://github.com/Soraray) | [开发候选](docs/releases/RELEASE-ddcut-replay-v0.2.5.md) |
 | <img src="docs/assets/platforms/bilibili.png" alt="" width="20" height="20"> [B站直播互动](plugins/bili_live/README.md) | 使用本体登录，发送弹幕和表情，浏览礼物目录及背包。 | 作者 [@reon-nynes](https://github.com/reon-nynes)，兼容维护 [@Lanpropro](https://github.com/Lanpropro) | [本体内置](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.9.1) |
-| <img src="docs/assets/platforms/bilibili.png" alt="" width="20" height="20"> [B站稍后再看](plugins/bili_watchlater/README.md) | 浏览稍后再看，将视频放入画面墙。需要本体 **0.8 热修复 1** 或具备相同接口的更新版本。 | 作者[@Mrhaimian](https://github.com/Mrhaimian)，兼容维,UI制作 [@Lanpropro](https://github.com/Lanpropro) | [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
+| <img src="docs/assets/platforms/bilibili.png" alt="" width="20" height="20"> [B站稍后再看](plugins/bili_watchlater/README.md) | 浏览稍后再看，将视频放入画面墙。需要本体 **0.8 热修复 1** 或具备相同接口的更新版本。 | 作者[@Mrhaimian](https://github.com/Mrhaimian)，兼容维,UI制作 [@Lanpropro](https://github.com/Lanpropro) | [v1.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.4) |
 | [网络代理](plugins/proxy_control/README.md) | 导入订阅与节点，按需启动代理，查看连接、测速与切换配置。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
 | <img src="plugins/live_translate/store-icon.png" alt="" width="20" height="20"> [实时翻译](plugins/live_translate/README.md) | 在直播格显示日语等多语原文和中文字幕，默认使用两套 1.7B 模型。 | [@Lanpropro](https://github.com/Lanpropro)，预览版贡献 [@Soraray](https://github.com/Soraray) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
-| <img src="plugins/m3u_live/icon.png" alt="" width="20" height="20"> [IPTV Play](plugins/m3u_live/README.md) | 电视预设、M3U 播放列表及 HLS 导入。需要配套宿主的通用频道接口。 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
+| <img src="plugins/m3u_live/icon.png" alt="" width="20" height="20"> [IPTV Play](plugins/m3u_live/README.md) | 电视预设、M3U 播放列表及 HLS 导入。需要配套宿主的通用频道接口。 | [@Lanpropro](https://github.com/Lanpropro) | [v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
 
 ## 安装与更新
 
@@ -67,6 +68,10 @@
 
 ## 开发与贡献
 
+[社区插件与作者反馈](community/README.md) · [创建独立插件](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate) · [申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)
+
+社区插件由作者在自己的仓库维护。功能异常和建议请点对应的「反馈问题」，下载、安装和商店问题请在本仓库反馈。
+
 [文档中心](docs/README.md) · [插件开发指南](docs/development/README.md) · [开发与贡献](CONTRIBUTING.md) · [增量更新](docs/changes/README.md) · [发布记录](docs/releases/README.md) · [仓库目录](docs/repository-layout.md) · [展示网站](WEBSITE.md)
 
 插件源码位于 `plugins/<ID>/`。欢迎通过 [Issue](https://github.com/Lanpropro/DD_Monitor_Plugins/issues) 反馈问题，或提交 Pull Request 贡献新插件。反馈时附上插件及本体版本、操作步骤和实际结果。
@@ -80,19 +85,20 @@
 | --- | --- | --- |
 | 虎牙直播 | `huya_live` | 1.0 |
 | 斗鱼直播 | `douyu_live` | 1.0 |
-| 抖音直播 | `douyin_live` | 1.0 |
+| 抖音直播 | `douyin_live` | 1.1 |
 | Twitch直播 | `twitch_live` | 1.0 |
 | YouTube直播 | `youtube_live` | 1.1 |
 | CHZZK直播 | `chzzk_live` | 1.0 |
-| 比赛二路同步 | `match_sync` | 2.2 |
+| 比赛二路同步 | `match_sync` | 2.2.1 |
+| F1 Play（Preview） | `f1_play` | 1.0 |
 | B站直播互动 | `bili_live` | 1.1 |
-| B站稍后再看 | `bili_watchlater` | 1.2 |
+| B站稍后再看 | `bili_watchlater` | 1.4 |
 | 网络代理 | `proxy_control` | 1.0 |
 | 实时翻译 | `live_translate` | 1.1 |
 | 更好的即时回放 | `ddcut_replay` | 0.2.5 |
-| IPTV Play | `m3u_live` | 1.1 |
-| 企鹅体育 | `qie_live` | 1.0 |
-| 腾讯视频直播（待发布） | `tencent_video_live` | 1.0 |
+| IPTV Play | `m3u_live` | 1.2 |
+| 企鹅体育 | `qie_live` | 1.1 |
+| 腾讯视频直播 | `tencent_video_live` | 1.1 |
 | 国内直播平台（组合包） | `domestic_live` | 2.0 |
 | 海外直播平台（组合包） | `global_live` | 1.2 |
 

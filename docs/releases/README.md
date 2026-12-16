@@ -8,14 +8,14 @@
 
 ## 待发布草稿
 
+- [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
+
 
 - [虎牙直播1.0](RELEASE-huya-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [斗鱼直播1.0](RELEASE-douyu-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
-- [抖音直播1.0](RELEASE-douyin-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
-- [腾讯视频直播 1.0](RELEASE-tencent-video-live-v1.0.md) · 支持赛前导入和访客播放。
 - [更好的即时回放 0.2.5](RELEASE-ddcut-replay-v0.2.5.md) · 卡顿和重连后保留缓存，可选自适应直播缓冲。
 - [更好的即时回放 0.2.4](RELEASE-ddcut-replay-v0.2.4.md) · 恢复全屏升档、独享声音及退出还原。
 - [更好的即时回放 0.2.3](RELEASE-ddcut-replay-v0.2.3.md) · 更新显示名并说明回放使用内存缓存。
@@ -31,27 +31,41 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
+| 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
-| IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
-| B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.2) |
-| 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [GitHub Release](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
+| IPTV Play | [1.2](RELEASE-m3u-live-v1.2.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
+| B站稍后再看 | [1.4](RELEASE-bili-watchlater-v1.4.md) | [bili-watchlater-v1.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.4) |
+| 比赛二路同步 | [2.2.1](RELEASE-match-sync-v2.2.1.md) | [match-sync-v2.2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.1) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 网络代理 | [1.0](RELEASE-proxy-control-v1.0.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
-| 企鹅体育 | [1.0](RELEASE-qie-live-v1.0.md) | [qie-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
+| 企鹅体育 | [1.1](RELEASE-qie-live-v1.1.md) | [qie-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
 
+
+2026-12-13 修订「B站稍后再看」1.3 的发布说明，补充倍速操作、播放列表同步、升级方式和验证范围。源码标签及安装包保持不变。
+
+2026-12-13 修订「抖音直播」1.1 的发布说明，补充弹幕发送、表情操作、未开播关注、升级方式及验证范围。源码标签及安装包保持不变。
 
 ## 替代版本的核验归档
 
 - [实时翻译 0.1 开发预览](RELEASE-live-translate-v0.1.md) · 贡献者曾在 fork 中提供的试用版。
 
-新版公开下载及商店、网站入口验证完成后，先同步旧 Release 最新正文和来源信息、提交归档，再删除旧发布页及附件。保留源码标签和提交；原始 Release JSON、安装包及目录附件另存本地备份，不加入源码仓库。
+每次发布按[发布收尾](../../CONTRIBUTING.md#发布收尾)执行。新版在官网和商店的下载均通过验证后，归档同一插件被替代的旧版最终正文、来源和全部上传附件，再删除旧 Release。Git 标签和源码提交保留。
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.0) | [1.1](RELEASE-douyin-live-v1.1.md) |
+| 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [match-sync-v2.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.2) | [2.2.1](RELEASE-match-sync-v2.2.1.md) |
+| IPTV Play | [1.1](RELEASE-m3u-live-v1.1.md) | [m3u-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.1) | [1.2](RELEASE-m3u-live-v1.2.md) |
+| 腾讯视频直播 | [1.0](RELEASE-tencent-video-live-v1.0.md) | [tencent-video-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/tencent-video-live-v1.0) | [1.1](RELEASE-tencent-video-live-v1.1.md) |
+| 企鹅体育 | [1.0](RELEASE-qie-live-v1.0.md) | [qie-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/qie-live-v1.0) | [1.1](RELEASE-qie-live-v1.1.md) |
 | IPTV Play | [1.0](RELEASE-m3u-live-v1.0.md) | [m3u-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.0) | [1.1](RELEASE-m3u-live-v1.1.md) |
 | 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/live-translate-v1.0) | [1.1](RELEASE-live-translate-v1.1.md) |
+| B站稍后再看 | [1.3.1](RELEASE-bili-watchlater-v1.3.1.md) | [bili-watchlater-v1.3.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.3.1) | [1.4](RELEASE-bili-watchlater-v1.4.md) |
+| B站稍后再看 | [1.3](RELEASE-bili-watchlater-v1.3.md) | [bili-watchlater-v1.3 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.3) | [1.3.1](RELEASE-bili-watchlater-v1.3.1.md) |
+| B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.2) | [1.3](RELEASE-bili-watchlater-v1.3.md) |
 | B站稍后再看 | [1.1](RELEASE-bili-watchlater-v1.1.md) | [bili-watchlater-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.1) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
 | B站稍后再看 | [1.0](RELEASE-bili-watchlater-v1.0.md) | [bili-watchlater-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.0) | [1.2](RELEASE-bili-watchlater-v1.2.md) |
 | 比赛二路同步 | [2.1](RELEASE-match-sync-v2.1.md) | [match-sync-v2.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.1) | [2.2](RELEASE-match-sync-v2.2.md) |

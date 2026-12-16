@@ -1,8 +1,8 @@
 {
   "id": "tencent_video_live",
   "name": "腾讯视频直播",
-  "description": "赛前导入腾讯视频直播间，查看房间资料并打开官方网页",
-  "version": "1.0",
+  "description": "赛前导入腾讯视频单场直播间，在监控室观看允许访客播放的赛事",
+  "version": "1.1",
   "min_app_version": "0.8",
   "icon": "icon.png",
   "platforms": ["tencent_video"]

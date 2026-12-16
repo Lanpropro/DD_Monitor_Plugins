@@ -1195,6 +1195,78 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(values), 4)
         self.assertEqual(session.samples[-1]['event'], 'quality_review')
 
+    def test_streamed_pair_finishes_before_a_short_followup_takes_the_tile(self):
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        delivered = QSignalSpy(session.caption)
+        first = dict(event='caption', segment_id=4, revision=4, text='익숙한 맛', translated='')
+        second = dict(first, segment_id=5, revision=2, text='흐흐흐.')
+        preview = dict(first, event='translation_partial', translated='回到')
+        done = dict(first, event='translation', translated='回到熟悉的味道。')
+        session._reading_timer.setInterval(60)
+        for item in (first, preview, second, dict(done, revision=3)):
+            session._recognition_caption(worker, 0, item)
+        self.assertEqual(values[-1], (first['text'], '回到 …'))
+        session._recognition_caption(worker, 0, dict(preview, translated='回到熟悉'))
+        self.assertEqual(values[-1], (first['text'], '回到熟悉 …'))
+        session._recognition_caption(worker, 0, done)
+        session._recognition_caption(worker, 0, dict(second, event='translation', translated='哈哈哈。'))
+        self.assertEqual(values[-1], (first['text'], done['translated']))
+        self.assertTrue(delivered.wait(1000))
+        self.assertEqual(values[-1], (second['text'], '哈哈哈。'))
+        self.assertEqual(len(values), 5)
+        self.assertEqual([row['event'] for row in session.samples].count('caption'), 2)
+
+    def test_interjection_can_arrive_before_the_first_translation_token(self):
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        first = dict(event='caption', segment_id=1, revision=1, text='여러분, 저 갑니다.', translated='')
+        sound = dict(first, segment_id=2, text='하.', audio_seconds=.36)
+        for item in (first, sound, dict(first, event='translation_partial', translated='各位'),
+                     dict(first, event='translation', translated='各位，我要走了。')):
+            session._recognition_caption(worker, 0, item)
+        self.assertEqual(values, [(first['text'], ''), (first['text'], '各位 …'),
+                                  (first['text'], '各位，我要走了。')])
+        self.assertFalse(session._finish_timer.isActive())
+        self.assertTrue(session._reading_timer.isActive())
+
+    def test_unfinished_preview_releases_the_next_sentence_without_reviving_old_text(self):
+        session = self.plugin.session
+        worker = session.worker = Mock(source_epoch=0)
+        values = []
+        session.caption.connect(lambda *pair: values.append(pair))
+        delivered = QSignalSpy(session.caption)
+        first = dict(event='caption', segment_id=1, revision=1, text='一', translated='')
+        second = dict(first, segment_id=2, text='二')
+        preview = dict(first, event='translation_partial', translated='预览')
+        for action in ('deadline', 'failed', 'withdrawn', 'original', 'reset', 'newer'):
+            with self.subTest(action=action):
+                session._recognition_original(worker, 0, '')
+                session.set_original_display(False)
+                for item in (first, preview, second):
+                    session._recognition_caption(worker, 0, item)
+                self.assertEqual(values[-1], ('一', '预览 …'))
+                if action == 'deadline':
+                    self.assertTrue(delivered.wait(1000))
+                elif action == 'failed':
+                    session._recognition_caption(worker, 0, dict(first, event='translation'))
+                elif action == 'withdrawn':
+                    session._recognition_caption(worker, 0, dict(preview, translated=''))
+                elif action == 'original':
+                    session.set_original_display(True)
+                elif action == 'reset':
+                    session._recognition_original(worker, 0, '')
+                else:
+                    session._recognition_caption(worker, 0, dict(second, event='translation', translated='新译文'))
+                expected = ('', '') if action == 'reset' else ('二', '新译文' if action == 'newer' else '')
+                self.assertEqual(values[-1], expected)
+                session._recognition_caption(worker, 0, dict(first, event='translation', translated='迟到'))
+                self.assertEqual(values[-1], expected)
+
     def test_original_display_uses_latest_japanese_during_translation(self):
         tile = QWidget(self.window)
         self.plugin.sources[tile] = StreamSource('room', 'https://example.com/live', platform='bilibili')

@@ -1,6 +1,7 @@
 """Adapter for free-placement walls, whose events arrive on the wall itself."""
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QMenu
+from .models import VOD_MIME
 
 
 def video_cells(wall):
@@ -18,11 +19,38 @@ class CustomGridEvents(QObject):
     def __init__(self, plugin, wall):
         super().__init__(wall)
         self.plugin = plugin
+        self._guide_active = False
         wall.installEventFilter(self)
+
+    def clear_guide(self):
+        if self._guide_active:
+            self.parent().snap_grid.hide_drag_guide()
+            self._guide_active = False
+
+    def show_guide(self, tile):
+        wall = self.parent()
+        grid = wall.snap_grid
+        interactive = grid.interactive()
+        if not interactive and (getattr(wall, 'free_page', None) is None
+                                or wall.fullscreen_tile is not None
+                                or wall.picture_in_picture_tiles is not None):
+            self.clear_guide()
+            return
+        panes = wall.pane_danmaku
+        # Empty snap-grid tiles are hidden and retain their previous geometry.
+        target = panes.rectangles.get(panes.cell_for_tile(tile))
+        if target is None or not hasattr(grid, 'present_drag_guide'):
+            self.clear_guide()
+            return
+        grid.present_drag_guide(grid.drag_units() if interactive else (), target, action='move')
+        self._guide_active = True
 
     def eventFilter(self, wall, event):
         kind = event.type()
-        if kind not in (QEvent.Type.ContextMenu, QEvent.Type.Drop):
+        if kind in (QEvent.Type.DragLeave, QEvent.Type.Drop, QEvent.Type.Hide):
+            self.clear_guide()
+        drag_events = (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop)
+        if kind not in (QEvent.Type.ContextMenu, *drag_events):
             return False
         grid = wall.snap_grid
         if self.plugin._shutting_down or not grid.interactive():
@@ -43,8 +71,24 @@ class CustomGridEvents(QObject):
             menu.popup(event.globalPos())
             event.accept()
             return True
-        if kind == QEvent.Type.Drop and event.mimeData().hasFormat('application/x-ddm-tile'):
-            plan = grid._placement(event.mimeData(), event.position().toPoint())
+        mime = event.mimeData()
+        point = event.position().toPoint()
+        if mime.hasFormat(VOD_MIME):
+            unit = grid._unit_at(point)
+            tile = self.tile_at_unit(wall, unit) if unit is not None else None
+            if tile is None or tile not in self.plugin._playback_tiles():
+                self.clear_guide()
+                event.ignore()
+                return True
+            event.acceptProposedAction()
+            if kind == QEvent.Type.Drop:
+                bvid = bytes(mime.data(VOD_MIME)).decode('utf-8', 'ignore').strip()
+                self.plugin._on_video_dropped(tile, bvid)
+            else:
+                self.show_guide(tile)
+            return True
+        if kind == QEvent.Type.Drop and mime.hasFormat('application/x-ddm-tile'):
+            plan = grid._placement(mime, point)
             source, target = getattr(plan, 'source', None), getattr(plan, 'destination', None)
             if source is not None and target is not None:
                 if self.plugin.presentation.swap_video_tiles(source, target):
@@ -63,7 +107,7 @@ class CustomGridEvents(QObject):
     @staticmethod
     def tile_at_unit(wall, unit):
         row, column = unit[:2]
-        index = next(i for i, cell in enumerate(wall.snap_grid.cells()) if cell is not None
-                     and cell[0] <= row < cell[0] + cell[2]
-                     and cell[1] <= column < cell[1] + cell[3])
+        index = next((i for i, cell in enumerate(wall.snap_grid.cells()) if cell is not None
+                      and cell[0] <= row < cell[0] + cell[2]
+                      and cell[1] <= column < cell[1] + cell[3]), None)
         return wall.pane_danmaku.cell_tiles().get(index)

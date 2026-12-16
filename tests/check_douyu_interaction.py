@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import importlib
+import json
 import os
 import ssl
 import struct
@@ -1385,6 +1386,64 @@ class HuyaTests(unittest.TestCase):
 
 
 class DouyinTests(unittest.TestCase):
+    def test_active_receiver_is_registered_until_stop_and_reconnect_invalidates_history(self):
+        from ddm.live_danmaku import LiveDanmakuClient
+        platform = MANAGER.platforms['douyin']
+        tracker = self.module.BroadcastReceipts()
+        finish = threading.Event()
+        with patch.object(platform, '_chat_delivery', tracker), patch.object(
+                LiveDanmakuClient, 'run', lambda receiver: finish.wait(3)):
+            client = platform.danmaku_client('douyin:123')
+            client.start()
+            try:
+                for _ in range(100):
+                    if client in tracker.receivers:
+                        break
+                    QTest.qWait(10)
+                self.assertEqual(tracker.receivers, {client})
+                self.assertIsNone(client.connection)
+                client._receiver.status.emit('已连接')
+                first = client.connection
+                self.assertIsNotNone(first)
+                client._receiver.status.emit('弹幕连接中断，准备重连…')
+                self.assertIsNone(client.connection)
+                client._receiver.status.emit('已连接')
+                self.assertIsNot(first, client.connection)
+                client.stop()
+                self.assertFalse(tracker.receivers)
+                self.assertIsNone(client.connection)
+            finally:
+                finish.set()
+                client.wait()
+                APP.processEvents()
+                client.deleteLater()
+
+    def test_platform_receiver_marks_own_broadcast_before_the_host_signal(self):
+        from ddm.live_danmaku import LiveDanmakuClient
+
+        platform = MANAGER.platforms['douyin']
+        tracker = self.module.BroadcastReceipts()
+        tracker.own_uid = '42'
+        messages = [
+            {'uid': '42', 'text': 'hello', 'message_id': '12345'},
+            {'uid': '24', 'text': 'hello', 'message_id': '12346'},
+        ]
+
+        def receive(client):
+            for message in messages:
+                client.message.emit(message)
+
+        with patch.object(platform, '_chat_delivery', tracker), patch.object(LiveDanmakuClient, 'run', receive):
+            client = platform.danmaku_client('douyin:123')
+            received = []
+            client.message.connect(received.append)
+            client.start()
+            self.assertTrue(client.wait(1000))
+            APP.processEvents()
+            self.assertEqual(received, [dict(messages[0], self_sent=True), messages[1]])
+            self.assertTrue(tracker.wait('douyin:123', '12345', lambda: False, timeout=0))
+            client.deleteLater()
+
     def setUp(self):
         self.module=importlib.import_module("ddm_plugin_domestic_live.douyin_interaction")
         self.session=Mock(cookies=requests.cookies.RequestsCookieJar(),headers={})
@@ -1397,6 +1456,168 @@ class DouyinTests(unittest.TestCase):
             _playback_cookies=lambda:requests.cookies.RequestsCookieJar())
         self.platform._chat_delivery=SimpleNamespace(wait=Mock(return_value=True),own_uid="",sample_count=Mock(return_value=0))
         self.client=self.module.DouyinAPI(self.platform,requests.cookies.RequestsCookieJar(),session_factory=lambda:self.session)
+
+    def test_emoticons_insert_without_sending_and_keep_drafts_intact(self):
+        emotes = importlib.import_module("ddm_plugin_domestic_live.douyin_emoticons")
+        owner = SimpleNamespace(platform=self.platform, context=Mock(), sending=False, requests=set())
+        parent = QWidget()
+        widget = ui.DouyinComposer(owner, parent)
+        widget.browser_chat = Mock()
+        widget.set_room({"platform": "douyin", "room_id": "douyin:123"})
+
+        def respond(url, done):
+            done(catalog if url == emotes.CATALOG_URL else b'bad image')
+        catalog = json.dumps({'emoji_list': [
+            {'display_name': '[比心]', 'emoji_url': {'url_list': ['https://p3.douyinpic.com/a']}}]}).encode()
+        try:
+            with patch.object(emotes.EmoticonPopup, '_get', side_effect=respond), patch.object(widget, 'start') as start:
+                parent.show()
+                for width in (90, 175, 176, 240):
+                    widget.resize(width, 26)
+                    QTest.qWait(10)
+                    self.assertEqual(widget.send.isVisible(), width >= 176)
+                    self.assertTrue(widget.emote_button.isVisible() and widget.edit.width() > 0)
+                    self.assertTrue(widget.rect().contains(widget.emote_button.geometry()))
+                widget.edit.setText('开头替换结尾')
+                widget.edit.setSelection(2, 2)
+                QTest.mouseClick(widget.emote_button, Qt.LeftButton)
+                popup = widget.emote_popup
+                self.assertTrue(popup.isVisible() and widget.interaction_active())
+                for _ in range(2):
+                    QTest.mouseClick(popup.buttons[0], Qt.LeftButton)
+                self.assertTrue(popup.isVisible())
+                self.assertEqual(widget.edit.text(), '开头[比心][比心]结尾')
+                self.assertEqual(widget.edit.cursorPosition(), 10)
+                start.assert_not_called()
+                QTest.keyClick(widget.edit, Qt.Key_Escape)
+                self.assertFalse(popup.isVisible())
+                widget.edit.setText('🙂' * 23 + 'a')
+                widget.emote_button.click()
+                popup.buttons[0].click()
+                self.assertEqual(widget.edit.text(), '🙂' * 23 + 'a')
+                self.assertIn('50', popup.status.text())
+                widget.edit.setSelection(46, 1)
+                popup.buttons[0].click()
+                self.assertEqual(widget.edit.text(), '🙂' * 23 + '[比心]')
+                start.assert_not_called()
+                QTest.keyClick(widget.edit, Qt.Key_Return)
+                start.assert_called_once()
+                self.assertFalse(popup.isVisible())
+                widget.pending = Mock()
+                widget.update_controls()
+                self.assertFalse(widget.emote_button.isEnabled())
+                widget.pending = None
+                widget.update_controls()
+                widget.emote_button.click()
+                widget.set_room({"platform": "douyin", "room_id": "douyin:321"})
+                self.assertFalse(popup.isVisible())
+                self.assertEqual(widget.edit.text(), '')
+                widget.emote_button.click()
+                widget.hide()
+                self.assertFalse(popup.isVisible())
+        finally:
+            widget.shutdown()
+            parent.close()
+            parent.deleteLater()
+            APP.processEvents()
+
+    def test_emoticon_popup_follows_playback_opacity(self):
+        from ddm import ui as host_ui
+        from ddm.playback_material import refresh_plugin_popups
+
+        emotes = importlib.import_module("ddm_plugin_domestic_live.douyin_emoticons")
+        parent = QWidget()
+        parent.settings = {}
+        popup = emotes.EmoticonPopup(parent)
+        try:
+            parent.show()
+            popup.show()
+            APP.processEvents()
+            for enabled, opacity, alpha in ((True, 0, 214), (True, 50, 235), (True, 100, 255), (False, 0, 255)):
+                parent.settings.update(settings_glass_enabled=enabled, settings_glass_opacity=opacity)
+                with patch.object(popup, 'update', wraps=popup.update) as update:
+                    refresh_plugin_popups(parent)
+                    update.assert_called_once_with()
+                image = popup.grab().toImage()
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                for y in (4, image.height() // 2):
+                    self.assertEqual(image.pixelColor(image.width() // 2, y).alpha(), alpha)
+            parent.settings.update(settings_glass_enabled=True, settings_glass_opacity=0)
+            with patch.object(host_ui, 'paint_playback_popup', None):
+                image = popup.grab().toImage()
+                self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), 255)
+        finally:
+            popup.close()
+            parent.close()
+            parent.deleteLater()
+            APP.processEvents()
+
+    def test_emoticon_catalog_filters_hidden_invalid_and_untrusted_entries(self):
+        emotes = importlib.import_module("ddm_plugin_domestic_live.douyin_emoticons")
+        url = 'https://p3.douyinpic.com/a'
+        def item(name, hide=0):
+            return dict(display_name=name, hide=hide, emoji_url={'url_list': [
+                'https://douyinpic.com.example.org/x', 'http://p3.douyinpic.com/x', url, url]})
+        items = [None, {}, item('[比心]'), item('[比心]'), item('[隐藏]', 1), item('错误'), item('[]'),
+                 {'display_name': '[空]', 'emoji_url': None}, item('[赞]')]
+        self.assertEqual(emotes.catalog_entries({'emoji_list': items}), {'[比心]': [url], '[赞]': [url]})
+        for invalid in (None, [], {'emoji_list': 123}, {'status_code': 1, 'emoji_list': items}):
+            self.assertFalse(emotes.catalog_entries(invalid))
+
+    def test_emoticon_retry_scroll_and_image_fallback(self):
+        emotes = importlib.import_module("ddm_plugin_domestic_live.douyin_emoticons")
+        owner = SimpleNamespace(platform=self.platform, context=Mock(), sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        widget.set_room({"platform": "douyin", "room_id": "douyin:123"})
+        entries = [{'display_name': f'[{i}]', 'emoji_url': {'url_list': [
+            f'https://p3.douyinpic.com/{i}', f'https://p9.douyinpic.com/{i}']}} for i in range(60)]
+        calls = []
+        def respond(url, done):
+            calls.append(url)
+            if url == emotes.CATALOG_URL:
+                done(b'bad' if len(calls) == 1 else json.dumps({'emoji_list': entries}).encode())
+            else:
+                done(b'bad' if 'p3.' in url else b'P6\n1 1\n255\nabc')
+        try:
+            with patch.object(emotes.EmoticonPopup, '_get', side_effect=respond):
+                widget.show()
+                widget.emote_button.click()
+                popup = widget.emote_popup
+                self.assertIn('失败', popup.status.text())
+                self.assertTrue(popup.refresh.isEnabled())
+                popup.refresh.click()
+                QTest.qWait(50)
+                self.assertEqual(len(popup.buttons), len(entries))
+                self.assertFalse(popup.buttons[0].icon().isNull())
+                self.assertEqual(popup.emoticons['[0]'], 'https://p9.douyinpic.com/0')
+                self.assertTrue(popup.buttons[-1].icon().isNull())
+                bar = popup.scroll.verticalScrollBar()
+                self.assertGreater(bar.maximum(), 0)
+                bar.setValue(43)
+                last_row = (bar.value() + popup.scroll.viewport().height() - 1) // emotes.CELL_SIZE
+                self.assertFalse(popup.buttons[last_row * emotes.COLUMNS].icon().isNull())
+                bar.setValue(bar.maximum())
+                self.assertFalse(popup.buttons[-1].icon().isNull())
+                widget.emote_button.click()
+                widget.emote_button.click()
+                self.assertEqual(calls.count(emotes.CATALOG_URL), 2)
+                widget.shutdown()
+                self.assertFalse(popup.isVisible())
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_emoticon_echo_keeps_matching_text_out_of_broadcasts(self):
+        tracker = self.module.BroadcastReceipts()
+        receiver = Mock(room_id='douyin:123')
+        tracker.receivers.add(receiver)
+        receipt = self.module.OfficialAcceptance('douyin:123', '123', '1', 'fixture', '前[比心][比心]后')
+        tracker.echo_accepted(receipt, {'[比心]': 'https://p3.douyinpic.com/a', '[赞]': 'unused'})
+        event = receiver.local_echo.emit.call_args.args[0]
+        self.assertEqual(event['text'], receipt.text)
+        self.assertEqual(event['emoticons'], {'[比心]': 'https://p3.douyinpic.com/a'})
+        self.assertEqual(tracker.sample_count(receipt.room_id, 0), 0)
 
     def test_internal_room_id_single_write_and_explicit_receipt(self):
         self.assertEqual(self.client.send_text("douyin:123"," hello "),api.ChatReceipt("42","fixture","hello"))
@@ -1456,6 +1677,68 @@ class DouyinTests(unittest.TestCase):
         self.assertFalse(tracker.wait("douyin:123","124",lambda:False,timeout=0))
         self.assertFalse(tracker.wait("douyin:123","123",lambda:True,timeout=0))
 
+    def test_broadcast_uses_only_the_primary_id_without_changing_the_host_event(self):
+        tracker = self.module.BroadcastReceipts()
+        room = 'douyin:123'
+        event = dict(message_id='100', common_message_id='7560000000000000123', uid='42', text='hello')
+        with patch.object(self.module.time, 'monotonic', return_value=12):
+            tracker.observe(room, event)
+            self.assertEqual(event['common_message_id'], '7560000000000000123')
+            self.assertEqual(tracker.sample_count(room, 11), 1)
+            self.assertEqual(tracker.find_own(room, '42', 'hello', 11), '100')
+            self.assertEqual(tracker.match_layer(room, '42', 'hello', 11, '100'), 'message_id')
+            self.assertTrue(tracker.wait(room, '100', lambda: False, timeout=0))
+            self.assertFalse(tracker.wait(room, '100', lambda: True, timeout=0))
+            self.assertFalse(tracker.has_own_since(room, '42', 11, '100'))
+            self.assertEqual(tracker.match_summary(room, '42', 'hello', 11, '100'),
+                             'samples=1 idSeen=True senderTextSeen=True')
+            for mid in (event['common_message_id'], '10', '101'):
+                self.assertFalse(tracker.find_own(room, '42', 'hello', 11, message_id=mid))
+                self.assertFalse(tracker.wait(room, mid, lambda: False, timeout=0))
+                self.assertEqual(tracker.match_layer(room, '42', 'hello', 11, mid), 'none')
+                self.assertTrue(tracker.has_own_since(room, '42', 11, mid))
+                self.assertEqual(tracker.match_summary(room, '42', 'hello', 11, mid),
+                                 'samples=1 idSeen=False senderTextSeen=True')
+            for args in (('douyin:999', '42', 'hello', 11), (room, '24', 'hello', 11),
+                         (room, '42', 'other', 11), (room, '42', 'hello', 13)):
+                self.assertFalse(tracker.find_own(*args, message_id='100'))
+                self.assertEqual(tracker.match_layer(*args, '100'), 'none')
+            tracker.observe(room, dict(event, message_id='101', common_message_id='201'))
+            self.assertEqual(tracker.find_own(room, '42', 'hello', 11, message_id='101'), '101')
+            self.assertTrue(tracker.has_own_since(room, '42', 11, '100'))
+            self.assertEqual(tracker.sample_count(room, 11), 2)
+
+    def test_dual_id_comparison_is_read_only_and_uses_the_same_sender_room_and_time(self):
+        tracker = self.module.BroadcastReceipts()
+        room = 'douyin:123'
+        with patch.object(self.module.time, 'monotonic', return_value=12):
+            for outer, inner in [('100', '200'), ('101', '101'), ('102', 203)]:
+                tracker.observe(room, dict(message_id=outer, common_message_id=inner, uid='42', text='hello'))
+            for mid, expected in [('100', 'message_id'), ('200', 'common'), ('101', 'both'),
+                                  ('203', 'none'), ('', 'none'), (None, 'none')]:
+                self.assertEqual(tracker.dual_layer(room, '42', 'hello', 11, mid), expected)
+            for args in (('douyin:999', '42', 'hello', 11), (room, '24', 'hello', 11),
+                         (room, '42', 'other', 11), (room, '42', 'hello', 13)):
+                self.assertEqual(tracker.dual_layer(*args, '200'), 'none')
+            self.assertFalse(tracker.find_own(room, '42', 'hello', 11, message_id='200'))
+            self.assertFalse(tracker.wait(room, '200', lambda: False, timeout=0))
+            self.assertEqual(tracker.sample_count(room, 11), 3)
+
+    def test_match_layer_reports_only_the_normalized_message_id(self):
+        tracker = self.module.BroadcastReceipts()
+        room = 'douyin:123'
+        for ids in (dict(message_id='101'), dict(common_message_id='102'),
+                    dict(message_id='103', common_message_id='103'), dict(message_id='invalid')):
+            tracker.observe(room, dict(ids, uid='42', text='hello'))
+        tracker.observe(room, dict(message_id='104', uid='24', text='hello'))
+        tracker.observe(room, dict(common_message_id='104', uid='42', text='other'))
+        for mid, expected in [('101', 'message_id'), ('102', 'none'), ('103', 'message_id'), ('104', 'none'),
+                              ('invalid', 'none'), ('', 'none'), (None, 'none'), (101, 'none')]:
+            self.assertEqual(tracker.match_layer(room, '42', 'hello', 0, mid), expected)
+        self.assertEqual(tracker.sample_count(room, 0), 4)
+        self.assertFalse(tracker.wait(room, '', lambda: False, timeout=0))
+        self.assertIn('idSeen=False', tracker.match_summary(room, '42', 'hello', 0, ''))
+
     def test_delivery_samples_exclude_other_rooms_old_and_missing_ids(self):
         tracker=self.module.BroadcastReceipts()
         with patch.object(self.module.time,"monotonic",return_value=10):
@@ -1469,6 +1752,15 @@ class DouyinTests(unittest.TestCase):
         for i in range(520):
             tracker.observe("douyin:123",{"message_id":str(i)})
         self.assertEqual(tracker.sample_count("douyin:123",0),512)
+
+    def test_common_only_is_ignored_until_host_supplies_the_primary_id(self):
+        tracker = self.module.BroadcastReceipts()
+        for mid in (None, 123, '0', '-1', 'abc', '1' * 21, '123'):
+            tracker.observe('douyin:123', dict(common_message_id=mid, uid='42', text='hello'))
+        self.assertEqual(tracker.sample_count('douyin:123', 0), 0)
+        tracker.observe('douyin:123', dict(message_id='123', common_message_id='123', uid='42', text='hello'))
+        self.assertEqual(tracker.sample_count('douyin:123', 0), 1)
+        self.assertEqual(tracker.find_own('douyin:123', '42', 'hello', 0), '123')
 
     def test_review_observer_requires_new_own_broadcast_and_excludes_original_receipt(self):
         tracker=self.module.BroadcastReceipts()
@@ -1502,6 +1794,31 @@ class DouyinTests(unittest.TestCase):
         with self.assertRaisesRegex(api.InteractionError,"官网发送模块未就绪"):
             self.client.send_text("douyin:123","hello")
         self.session.get.assert_not_called()
+
+    def test_official_acceptance_is_not_a_local_broadcast(self):
+        self.client.transport = Mock(return_value={'accepted_id': '123'})
+        phases = []
+        result = self.client.send_text('douyin:123', 'hello', progress=phases.append)
+        self.assertIsInstance(result, self.module.OfficialAcceptance)
+        self.assertNotIsInstance(result, api.ChatReceipt)
+        self.assertNotIn('broadcast', phases)
+        self.client.transport.assert_called_once()
+        self.session.get.assert_not_called()
+
+    def test_official_acceptance_requires_browser_and_valid_message_id(self):
+        invalid = [{'accepted_id': mid} for mid in (None, '', '0', 123, 'abc', '1' * 21)]
+        for payload in [{}] + invalid:
+            with self.subTest(payload=payload):
+                self.client.transport = Mock(return_value=payload)
+                with self.assertRaises(api.InteractionError):
+                    self.client.send_text('douyin:123', 'hello')
+                self.client.transport.assert_called_once()
+        self.session.get.assert_not_called()
+        self.client.transport = None
+        self.session.get.return_value = response({'accepted_id': '123'})
+        with self.assertRaises(api.InteractionError):
+            self.client.send_text('douyin:123', 'hello')
+        self.session.get.assert_called_once()
 
     def test_native_transport_uses_real_broadcast_without_fabricated_http_ack(self):
         tracker=self.module.BroadcastReceipts()
@@ -1599,7 +1916,10 @@ class DouyinTests(unittest.TestCase):
     def test_account_empty_json_or_network_failure_never_submits_or_reports_expiry(self):
         for error in [requests.exceptions.JSONDecodeError("empty","",0), requests.Timeout("private-url")]:
             self.platform.account_info.side_effect=error
-            with self.assertRaises(api.InteractionError) as caught:self.client.send_text("douyin:123","hello")
+            stages=[]
+            with self.assertRaises(api.InteractionError) as caught:
+                self.client.send_text("douyin:123","hello",progress=stages.append)
+            self.assertEqual(stages,['account','account_check_failed'])
             self.assertNotIsInstance(caught.exception,api.LoginRequired)
             self.assertIn("账号确认",str(caught.exception))
             self.assertIn("未提交弹幕",str(caught.exception))
@@ -1625,8 +1945,260 @@ class DouyinTests(unittest.TestCase):
 
     def test_login_failure_never_write(self):
         self.platform.account_info.side_effect=RuntimeError("expired")
-        with self.assertRaises(api.LoginRequired):self.client.send_text("douyin:123","hello")
+        stages=[]
+        with self.assertRaises(api.LoginRequired):self.client.send_text("douyin:123","hello",progress=stages.append)
+        self.assertEqual(stages,['account','account_login_required'])
         self.session.get.assert_not_called()
+
+    def test_only_left_click_preloads_empty_douyin_editor_and_blur_releases_it(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock(), log=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            widget.set_room(dict(platform='douyin', room_id='douyin:123'))
+            widget.resize(320, 26)
+            widget.show()
+            bridge = widget.browser_chat = Mock()
+            bridge.preload.return_value = True
+            widget.edit.setFocus(Qt.OtherFocusReason)
+            APP.processEvents()
+            self.assertTrue(widget.edit.hasFocus())
+            QTest.mouseClick(widget.edit, Qt.RightButton)
+            APP.processEvents()
+            bridge.preload.assert_not_called()
+            widget.edit.clearFocus()
+            APP.processEvents()
+            bridge.discard_idle.reset_mock()
+            QTest.mouseClick(widget.edit, Qt.LeftButton)
+            APP.processEvents()
+            bridge.preload.assert_called_once_with('douyin:123')
+            self.assertTrue(widget.edit.hasFocus())
+            self.assertFalse(widget.edit.text() or widget.pending or widget.send.isEnabled())
+            owner.context.log.assert_called_once_with('[douyin互动] 阶段=preload_click')
+            widget.edit.clearFocus()
+            APP.processEvents()
+            bridge.discard_idle.assert_called_once_with()
+            bridge.preload.reset_mock()
+            QTest.mouseClick(widget.edit, Qt.LeftButton)
+            widget.edit.clearFocus()
+            APP.processEvents()
+            bridge.preload.assert_not_called()
+            QTest.mouseClick(widget.edit, Qt.LeftButton)
+            APP.processEvents()
+            QTest.keyClicks(widget.edit, 'draft')
+            bridge.discard_idle.reset_mock()
+            widget.edit.clearFocus()
+            APP.processEvents()
+            bridge.discard_idle.assert_not_called()
+            self.assertEqual(widget.edit.text(), 'draft')
+            bridge.request.assert_not_called()
+            self.platform.account_info.assert_not_called()
+            self.platform.room_data.assert_not_called()
+            owner.context.notify.assert_not_called()
+        finally:
+            widget.shutdown()
+            widget.close()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_only_transient_preflight_can_retain_unused_page_for_manual_retry(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock(), log=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            widget.set_room(dict(platform='douyin', room_id='douyin:123'))
+            bridge = widget.browser_chat = Mock()
+            bridge.preload.return_value = True
+            QTest.keyClicks(widget.edit, 'draft')
+            APP.processEvents()
+            blocked = requests.Response()
+            blocked.status_code = 403
+            for error, unused, keep in [(requests.Timeout(), True, True), (requests.ConnectionError(), True, True),
+                                        (requests.Timeout(), False, False), (RuntimeError(), True, False),
+                                        (requests.HTTPError(response=blocked), True, False)]:
+                bridge.has_unused_preload.return_value = unused
+                self.platform.account_info.side_effect = error
+                with self.assertRaises(api.InteractionError) as caught:
+                    self.client.send_text('douyin:123', 'draft')
+                request = ui.Request((widget.snapshot(), 'text', 'draft', dict(widget.room)), Mock())
+                widget.pending = request
+                bridge.discard_idle.reset_mock()
+                widget.completed(request, request.key, caught.exception)
+                APP.processEvents()
+                self.assertEqual(bridge.discard_idle.call_count, int(not keep))
+                self.assertEqual(widget.edit.text(), 'draft')
+                self.assertTrue(widget.send.isEnabled())
+                request.deleteLater()
+            bridge.preload.assert_called_once()
+            bridge.request.assert_not_called()
+            self.session.get.assert_not_called()
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_user_typing_preloads_only_room_and_discards_on_clear_switch_or_shutdown(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock(), log=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        browser = importlib.import_module("ddm_plugin_domestic_live.douyin_browser")
+        try:
+            with patch.object(browser, 'BrowserChat') as factory, patch.object(widget, 'start') as start:
+                bridge = factory.return_value
+                bridge.preload.side_effect = [True, None, True]
+                room = dict(platform='douyin', room_id='douyin:uid_7')
+                widget.set_room(room)
+                widget.edit.setText('restored')
+                APP.processEvents()
+                factory.assert_not_called()
+                widget.edit.clear()
+                QTest.keyClick(widget.edit, Qt.Key_Space)
+                APP.processEvents()
+                factory.assert_not_called()
+                QTest.keyClicks(widget.edit, 'hello')
+                APP.processEvents()
+                factory.assert_called_once_with(self.platform, owner.context, widget)
+                bridge.preload.assert_called_once_with('douyin:uid_7')
+                bridge.request.assert_not_called()
+                start.assert_not_called()
+                self.platform.account_info.assert_not_called()
+                self.platform.room_data.assert_not_called()
+                QTest.keyClicks(widget.edit, 'burst')
+                APP.processEvents()
+                bridge.preload.assert_called_once_with('douyin:uid_7')
+                QTest.qWait(420)
+                self.assertEqual(bridge.preload.call_count, 2)
+                owner.context.log.assert_called_once_with('[douyin互动] 阶段=preload_typing')
+                bridge.preload.reset_mock()
+                widget.edit.selectAll()
+                QTest.keyClick(widget.edit, Qt.Key_Backspace)
+                bridge.discard_idle.assert_called_once_with()
+                QTest.keyClicks(widget.edit, 'new')
+                APP.processEvents()
+                bridge.preload.assert_called_once_with('douyin:uid_7')
+                widget.set_room(dict(room, room_id='douyin:123'))
+                self.assertEqual(bridge.discard_idle.call_count, 2)
+                QTest.keyClicks(widget.edit, 'another')
+                widget.shutdown()
+                APP.processEvents()
+                bridge.preload.assert_called_once_with('douyin:uid_7')
+                bridge.shutdown.assert_called_once_with()
+                owner.context.notify.assert_not_called()
+        finally:
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_fast_enter_and_explicit_retry_preload_the_same_edited_draft_during_account_lookup(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock(), log=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            widget.set_room(dict(platform='douyin', room_id='douyin:uid_7'))
+            bridge = widget.browser_chat = Mock()
+            order = []
+            def preload(room):
+                order.append('preload')
+                return True
+            bridge.preload.side_effect = preload
+            with patch.object(ui.Request, 'start', side_effect=lambda: order.append('worker')):
+                QTest.keyClicks(widget.edit, 'draft')
+                QTest.keyClick(widget.edit, Qt.Key_Return)
+                APP.processEvents()
+                self.assertEqual(order, ['worker', 'preload'])
+                self.assertTrue(widget.edit.isModified())
+                bridge.preload.assert_called_once_with('douyin:uid_7')
+                owner.context.log.assert_called_once_with('[douyin互动] 阶段=preload_send')
+                widget.send_text()
+                self.assertEqual(order, ['worker', 'preload'])
+                request = widget.pending
+                widget.completed(request, request.key, api.InteractionError('account failed'))
+                APP.processEvents()
+                bridge.discard_idle.assert_called_once_with()
+                self.assertEqual(widget.edit.text(), 'draft')
+                self.assertTrue(widget.edit.isModified())
+                self.assertEqual(order, ['worker', 'preload'])
+                widget.send.click()
+                widget._preload(request)  # Late work from the failed send.
+                widget.pending.cancelled.set()
+                widget._preload(widget.pending)
+                self.assertEqual(order, ['worker', 'preload', 'worker', 'preload'])
+                bridge.request.assert_not_called()
+                request = widget.pending
+                widget.completed(request, request.key, api.InteractionError('cancelled'))
+                bridge.discard_idle.reset_mock()
+                widget.edit.setFocus()
+                APP.processEvents()
+                self.assertTrue(widget.edit.hasFocus())
+                widget.send.click()
+                request = widget.pending
+                widget.completed(request, request.key, api.ChatReceipt('42', 'fixture', 'draft'))
+                self.assertFalse(widget.edit.text())
+                widget.edit.clearFocus()
+                APP.processEvents()
+                bridge.discard_idle.assert_called_once_with()
+        finally:
+            widget.shutdown()
+            for request in owner.requests:
+                request.deleteLater()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_restored_or_busy_draft_never_opens_a_preload_page_on_send(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock()),
+                                sending=True, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            widget.set_room(dict(platform='douyin', room_id='douyin:123'))
+            bridge = widget.browser_chat = Mock()
+            with patch.object(ui.Request, 'start') as start:
+                QTest.keyClicks(widget.edit, 'busy')
+                APP.processEvents()
+                widget.send.click()
+                start.assert_not_called()
+                bridge.preload.assert_not_called()
+                owner.sending = False
+                widget.edit.setText('restored')
+                widget.send.click()
+                start.assert_called_once()
+                bridge.preload.assert_not_called()
+        finally:
+            widget.shutdown()
+            for request in owner.requests:
+                request.deleteLater()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_optional_preload_failure_does_not_block_explicit_send_or_expose_draft(self):
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock(), log=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        browser = importlib.import_module("ddm_plugin_domestic_live.douyin_browser")
+        try:
+            widget.set_room(dict(platform='douyin', room_id='douyin:123'))
+            with patch.object(browser, 'BrowserChat') as factory, patch.object(ui.Request, 'start') as start:
+                bridge = factory.return_value
+                bridge.preload.side_effect = RuntimeError('PRIVATE')
+                QTest.keyClicks(widget.edit, 'draft')
+                APP.processEvents()
+                bridge.preload.assert_called_once_with('douyin:123')
+                bridge.discard_idle.assert_called_once_with()
+                bridge.request.assert_not_called()
+                owner.context.notify.assert_not_called()
+                self.assertNotIn('PRIVATE', str(owner.context.log.mock_calls))
+                self.assertEqual(widget.edit.text(), 'draft')
+                QTest.keyClicks(widget.edit, 'more')
+                QTest.keyClick(widget.edit, Qt.Key_Return)
+                APP.processEvents()
+                start.assert_called_once()
+                self.assertEqual(bridge.preload.call_count, 2)
+                self.assertIsNotNone(widget.pending)
+                self.assertNotIn('PRIVATE', str(owner.context.log.mock_calls))
+        finally:
+            widget.shutdown()
+            for request in owner.requests:
+                request.deleteLater()
+            widget.deleteLater()
+            APP.processEvents()
 
     def test_composer_enter_visibility_and_login_action(self):
         parent=QWidget()
@@ -1637,6 +2209,16 @@ class DouyinTests(unittest.TestCase):
             self.assertFalse(widget.isHidden())
             self.assertTrue(widget.gifts.isHidden())
             widget.edit.setText("hello")
+            request = ui.Request((widget.snapshot(), 'text', 'hello', dict(widget.room)), Mock())
+            widget.pending = request
+            widget.progress(request, 'prepare_web')
+            self.assertEqual(widget.send.text(), '加载')
+            self.assertIn('加载抖音官网', widget.edit.toolTip())
+            widget.progress(request, 'wait_web_broadcast')
+            self.assertEqual(widget.send.text(), '等待')
+            self.assertIn('等待弹幕广播', widget.edit.toolTip())
+            widget.pending = None
+            request.deleteLater()
             with patch.object(widget,"start") as start:
                 QTest.keyClick(widget.edit,Qt.Key_Return)
                 start.assert_called_once()
@@ -1646,6 +2228,169 @@ class DouyinTests(unittest.TestCase):
             widget.set_room({"platform":"huya","room_id":"huya:1"})
             self.assertTrue(widget.isHidden())
         finally:widget.shutdown();parent.close();parent.deleteLater();APP.processEvents()
+
+    def test_official_acceptance_releases_composer_and_only_echoes_to_matching_receivers(self):
+        self.client.transport = Mock(return_value={'accepted_id': '7560000000000000123'})
+        tracker = self.platform._chat_delivery = self.module.BroadcastReceipts()
+        platform = MANAGER.platforms['douyin']
+        with patch.object(platform, '_chat_delivery', tracker), patch.object(platform, '_anchor_uids', {'douyin:123': '7'}):
+            client = platform.danmaku_client('douyin:uid_7')
+            other = platform.danmaku_client('douyin:456')
+        tracker.receivers.update((client, other))
+        echoes, broadcasts, unrelated = [], [], []
+        client.local_echo.connect(echoes.append)
+        client.message.connect(broadcasts.append)
+        other.local_echo.connect(unrelated.append)
+        parent = QWidget()
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner, parent)
+        widget.chat_relay = Mock()
+        try:
+            widget.set_room({'platform': 'douyin', 'room_id': 'douyin:uid_7'})
+            for edited in ('original', 'new draft'):
+                echoes.clear()
+                owner.context.notify.reset_mock()
+                widget.edit.setText('original')
+                info = (widget.snapshot(), 'text', 'original', dict(widget.room))
+                request = ui.Request(info, Mock())
+                widget.pending, owner.sending = request, True
+                widget.update_controls()
+                widget.progress(request, 'wait_web_broadcast')
+                self.assertTrue(widget.edit.toolTip())
+                widget.edit.setText(edited)
+                accepted = self.client.send_text('douyin:uid_7', ' original ')
+                widget.completed(request, info, accepted)
+                self.assertEqual(echoes, [dict(kind='danmaku', self_sent=True, delivery='send_receipt',
+                                               message_id='7560000000000000123', uid='42',
+                                               uname='fixture', text='original')])
+                self.assertFalse(broadcasts or unrelated)
+                self.assertEqual(tracker.sample_count('douyin:123', 0), 0)
+                owner.context.notify.assert_not_called()
+                self.assertEqual(widget.edit.toolTip(), '')
+                self.assertIsNone(widget._site_review)
+                widget.chat_relay.confirmed.emit.assert_not_called()
+                self.assertIsNone(widget.pending)
+                self.assertFalse(owner.sending or widget.edit.isReadOnly())
+                self.assertEqual(widget.edit.text(), '' if edited == 'original' else edited)
+                self.assertEqual(widget.send.text(), '发送')
+                widget.edit.setText('next')
+                self.assertTrue(widget.send.isEnabled())
+                with patch.object(widget, 'start') as start:
+                    widget.send.click()
+                    start.assert_called_once()
+                request.deleteLater()
+        finally:
+            client.deleteLater()
+            other.deleteLater()
+            widget.shutdown()
+            parent.deleteLater()
+            APP.processEvents()
+
+    def test_only_active_same_account_official_acceptance_can_echo(self):
+        receiver = Mock(room_id='douyin:123')
+        tracker = self.platform._chat_delivery = self.module.BroadcastReceipts()
+        tracker.receivers.add(receiver)
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            widget.set_room({'platform': 'douyin', 'room_id': 'douyin:123'})
+            widget.browser_chat = Mock()
+            self.client.transport = Mock(return_value={'accepted_id': '123'})
+            accepted = self.client.send_text('douyin:123', 'hello')
+            for case, value in [('rejected', self.module.DeliveryUnconfirmed('HTTP 403')),
+                                ('broadcast', api.ChatReceipt('42', 'fixture', 'hello')),
+                                ('identity', accepted), ('cancelled', accepted), ('stopped', accepted)]:
+                widget.edit.setText('hello')
+                key = widget.snapshot() if case != 'identity' else ('douyin:123', ('changed',))
+                info = (key, 'text', 'hello', dict(widget.room))
+                request = ui.Request(info, Mock())
+                widget.pending = request
+                if case == 'cancelled':
+                    request.cancelled.set()
+                if case == 'stopped':
+                    tracker.receivers.discard(receiver)
+                owner.context.notify.reset_mock()
+                widget.browser_chat.discard_idle.reset_mock()
+                widget.completed(request, info, value)
+                receiver.local_echo.emit.assert_not_called()
+                if case in ('identity', 'rejected'):
+                    owner.context.notify.assert_called_once()
+                else:
+                    owner.context.notify.assert_not_called()
+                if case in ('identity', 'rejected', 'cancelled'):
+                    widget.browser_chat.discard_idle.assert_called_once_with()
+                    self.assertEqual(widget.edit.text(), 'hello')
+                else:
+                    widget.browser_chat.discard_idle.assert_not_called()
+                    self.assertEqual(widget.edit.text(), '')
+                request.deleteLater()
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_official_acceptance_after_leaving_and_returning_keeps_new_identical_draft(self):
+        self.client.transport = Mock(return_value={'accepted_id': '123'})
+        receiver = Mock(room_id='douyin:123')
+        self.platform._chat_delivery = self.module.BroadcastReceipts()
+        self.platform._chat_delivery.receivers.add(receiver)
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock()),
+                                sending=True, requests=set())
+        widget = ui.DouyinComposer(owner)
+        try:
+            room = {'platform': 'douyin', 'room_id': 'douyin:123'}
+            widget.set_room(room)
+            widget.edit.setText('same')
+            info = (widget.snapshot(), 'text', 'same', room)
+            request = ui.Request(info, Mock())
+            widget.pending = request
+            widget.set_room(dict(room, room_id='douyin:456'))
+            widget.set_room(room)
+            widget.edit.setText('same')
+            widget.completed(request, info, self.client.send_text('douyin:123', 'same'))
+            receiver.local_echo.emit.assert_not_called()
+            self.assertEqual(widget.edit.text(), 'same')
+            self.assertTrue(widget.send.isEnabled())
+            self.assertFalse(owner.sending)
+            owner.context.notify.assert_not_called()
+            request.deleteLater()
+        finally:
+            widget.shutdown()
+            widget.deleteLater()
+            APP.processEvents()
+
+    def test_site_confirmation_only_clears_the_matching_retained_draft(self):
+        parent = QWidget()
+        owner = SimpleNamespace(platform=self.platform, context=SimpleNamespace(notify=Mock()),
+                                sending=False, requests=set())
+        widget = ui.DouyinComposer(owner, parent)
+        room = {'platform': 'douyin', 'room_id': 'douyin:123'}
+        try:
+            widget.set_room(room)
+            for edited in ('original', 'new draft'):
+                widget.edit.setText('original')
+                info = (widget.snapshot(), 'text', 'original', room)
+                request = ui.Request(info, Mock())
+                widget.pending = request
+                widget.completed(request, info, self.module.DeliveryUnconfirmed('pending review'))
+                widget.edit.setText(edited)
+                owner.context.notify.reset_mock()
+                widget._confirm_seen_on_site(threading.Event().is_set)
+                self.assertEqual(widget.edit.text(), edited)
+                owner.context.notify.assert_not_called()
+                widget._confirm_seen_on_site(request.cancelled.is_set)
+                self.assertEqual(widget.edit.text(), '' if edited == 'original' else edited)
+                owner.context.notify.assert_called_once()
+                notice = owner.context.notify.call_args.args[0]
+                self.assertIn('官网看到这条弹幕', notice)
+                self.assertIn('尚未确认收到直播间广播', notice)
+                request.deleteLater()
+        finally:
+            widget.shutdown()
+            parent.deleteLater()
+            APP.processEvents()
 
     def test_composer_releases_official_page_after_delivery_success_or_error(self):
         parent=QWidget()

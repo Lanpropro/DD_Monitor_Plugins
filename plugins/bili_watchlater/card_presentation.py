@@ -80,7 +80,7 @@ def cover_footer_layout(rect, item, font):
     height = max(16, metrics.height())
     y = rect.bottom() - height - 8
     duration = format_duration(item.duration) if item.duration > 0 else ''
-    time_width = metrics.horizontalAdvance(duration)
+    time_width = min(metrics.horizontalAdvance(duration), max(0, rect.width() - 18))
     time_rect = QRectF(rect.right() - time_width - 9, y, time_width, height)
     limit = time_rect.left() - 12 if duration else rect.right() - 9
     x, stats = rect.left() + 9, []
@@ -105,6 +105,13 @@ def draw_cover_footer(painter, rect, item, font):
     for kind, text, icon, label in stats:
         _stat_icon(painter, kind, QRectF(icon.x(), icon.center().y() - 7, 14, 14))
         painter.drawText(label, Qt.AlignVCenter | Qt.AlignLeft, text)
+    # 六列窄窗下长时长仍需完整显示，宽字形只缩小时长，不影响左侧统计。
+    text_width = painter.fontMetrics().horizontalAdvance(duration)
+    if text_width > time_rect.width() > 0:
+        scale = time_rect.width() / text_width
+        painter.translate(time_rect.left(), time_rect.center().y())
+        painter.scale(scale, scale)
+        time_rect = QRectF(0, -time_rect.height() / 2, text_width, time_rect.height())
     painter.drawText(time_rect, Qt.AlignVCenter | Qt.AlignRight, duration)
     painter.restore()
 

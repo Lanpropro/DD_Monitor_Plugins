@@ -339,6 +339,8 @@ def _render_auxiliary(viewer, probe, position, waiting, dragging_crop, refresh_s
             viewer.panel.add_events(live_chat_events(viewer, eligible, clock, now, chat_deadline))
         if viewer.replay.active:
             viewer.panel.add_events(replay_chat_events(viewer, shown_clock, shown_shifts))
+    with timeline.span('replay.highlights') if timeline is not None else nullcontext():
+        viewer.replay.highlights.update(viewer, now, clock, shifts)
     with timeline.span('chat.overlay_feed') if timeline is not None else nullcontext():
         viewer._render_overlay(shown_clock, shown_shifts)
     if viewer.multi_recorder is not None and not viewer.multi_recorder.cancelled.is_set():

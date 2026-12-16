@@ -9,6 +9,7 @@
 
 | 我想… | 先看 |
 | --- | --- |
+| 社区投稿和作者反馈 | [独立仓库与更新审核](../community/README.md) |
 | 第一次参与插件开发 | [贡献指南](../CONTRIBUTING.md) → [插件开发指南](development/README.md) |
 | 了解某个插件 | 下方[插件文档](#插件文档) |
 | 知道本版改了什么、还没发布什么 | [增量更新记录](changes/README.md) |
@@ -44,18 +45,19 @@
 | --- | --- | --- |
 | 国内直播平台（虎牙 / 斗鱼 / 抖音） | 2.0 | [README](../plugins/domestic_live/README.md) |
 | 海外直播平台（Twitch / YouTube） | 1.2 | [README](../plugins/global_live/README.md) |
-| 比赛二路同步 | 2.2 | [README](../plugins/match_sync/README.md) |
+| 比赛二路同步 | 2.2.1 | [README](../plugins/match_sync/README.md) |
+| F1 Play Preview | 1.0 | [README](../plugins/f1_play/README.md) |
 | B站直播互动 | 1.1 | [README](../plugins/bili_live/README.md) |
 | 网络代理 | 1.0 | [README](../plugins/proxy_control/README.md) |
 | 实时翻译 | 1.1 | [README](../plugins/live_translate/README.md) |
 | 更好的即时回放 | 0.2.5 | [README](../plugins/ddcut_replay/README.md) |
-| IPTV Play | 1.1 | [README](../plugins/m3u_live/README.md) |
-| 企鹅体育 | 1.0 | [README](../plugins/qie_live/README.md) |
-| 腾讯视频直播 | 1.0 | [README](../plugins/tencent_video_live/README.md) |
-| B站稍后再看 | 1.2 | [README](../plugins/bili_watchlater/README.md) |
+| IPTV Play | 1.2 | [README](../plugins/m3u_live/README.md) |
+| 企鹅体育 | 1.1 | [README](../plugins/qie_live/README.md) |
+| 腾讯视频直播 | 1.1 | [README](../plugins/tencent_video_live/README.md) |
+| B站稍后再看 | 1.4 | [README](../plugins/bili_watchlater/README.md) |
 | 虎牙直播（独立平台） | 1.0 | [README](../plugins/huya_live/README.md) |
 | 斗鱼直播（独立平台） | 1.0 | [README](../plugins/douyu_live/README.md) |
-| 抖音直播（独立平台） | 1.0 | [README](../plugins/douyin_live/README.md) |
+| 抖音直播（独立平台） | 1.1 | [README](../plugins/douyin_live/README.md) |
 | Twitch直播（独立平台） | 1.0 | [README](../plugins/twitch_live/README.md) |
 | YouTube直播（独立平台） | 1.1 | [README](../plugins/youtube_live/README.md) |
 | CHZZK直播（独立平台） | 1.0 | [README](../plugins/chzzk_live/README.md) |

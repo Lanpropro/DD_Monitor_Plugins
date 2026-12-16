@@ -53,11 +53,12 @@ class CardStyleTests(unittest.TestCase):
 
     def test_footer_icons_and_duration_never_overlap_at_narrow_widths(self):
         self.item.view_count, self.item.danmaku_count, self.item.duration = 10**9, 10**8, 99999
-        for width in (80, 96, 140, 224, 360, 600):
+        for width in (80, 86, 96, 140, 224, 360, 600):
             rect = QRectF(0, 0, width, width * 9 / 16)
             stats, duration, time_rect = cover_footer_layout(rect, self.item, APP.font())
-            self.assertTrue(duration)
-            self.assertGreaterEqual(time_rect.left(), rect.left())
+            self.assertEqual(duration, '27:46:39')
+            self.assertGreaterEqual(time_rect.left(), rect.left() + 9)
+            self.assertLessEqual(time_rect.right(), rect.right() - 9)
             self.assertFalse(finished_icon_rect(rect).intersects(time_rect))
             for _kind, _text, icon, label in stats:
                 self.assertTrue(rect.contains(icon))

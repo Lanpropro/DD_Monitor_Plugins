@@ -19,6 +19,16 @@ function profile(value) {
   return {...value};
 }
 
+function validChat(data) {
+  const {text, moment} = data;
+  if (Object.keys(data).some(key => !["type","text","moment"].includes(key)) ||
+      typeof text !== "string" || !text.trim() || [...text].length > 200 ||
+      /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text.replace(/[\u200c\u200d]/g, ""))) return false;
+  return !("moment" in data) || (moment !== null && typeof moment === "object" &&
+      Object.keys(moment).length === 2 && Number.isSafeInteger(moment.at_ms) &&
+      ["match","reaction","kill","clutch","clip"].includes(moment.kind));
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -99,7 +109,10 @@ export class WatchRoom extends DurableObject {
   }
   broadcast(data) {
     const body = JSON.stringify(data);
-    for (const {ws} of this.seated()) { try { ws.send(body); } catch {} }
+    for (const {ws,chatTimes} of this.seated()) {
+      if (data.type === "chat" && !chatTimes) continue;
+      try { ws.send(body); } catch {}
+    }
   }
   members() { return this.seated().sort((a,b)=>a.side-b.side).map(({side,profile})=>({side,profile})); }
   async changed() {
@@ -116,7 +129,7 @@ export class WatchRoom extends DurableObject {
     try {
       if (typeof raw!=="string" || raw.length>4096 || !room) throw Error("invalid");
       const d = JSON.parse(raw);
-      if (d.type==="ping") { ws.send(JSON.stringify({type:"pong",server_ms:Date.now(),rich_profile:true})); return; }
+      if (d.type==="ping") { ws.send(JSON.stringify({type:"pong",server_ms:Date.now(),rich_profile:true,chat:true})); return; }
       if (seat.side == null) {
         const members = this.members();
         let side;
@@ -136,6 +149,18 @@ export class WatchRoom extends DurableObject {
         ws.serializeAttachment({side,profile:identity});
         ws.send(JSON.stringify({type:"seat",side,code:room.code,token}));
         await this.changed();
+      } else if (d.type==="chat_ready" && Object.keys(d).length===1) {
+        if (!seat.chatTimes) ws.serializeAttachment({...seat,chatTimes:[]});
+        ws.send(JSON.stringify({type:"chat_ready",enabled:true}));
+      } else if (d.type==="chat") {
+        const reject = reason => ws.send(JSON.stringify({type:"chat_error",reason}));
+        if (!seat.chatTimes) return reject("unavailable");
+        if (!validChat(d)) return reject("invalid");
+        const now = Date.now();
+        const chatTimes = seat.chatTimes.filter(t=>now-t<3000);
+        if (chatTimes.length>=4) return reject("rate_limited");
+        ws.serializeAttachment({...seat,chatTimes:[...chatTimes,now]});
+        this.broadcast({...d,side:seat.side,server_ms:now});
       } else if (d.type==="profile") {
         ws.serializeAttachment({...seat,profile:profile(d.profile)});
         this.broadcast({type:"members",revision:room.revision,members:this.members()});

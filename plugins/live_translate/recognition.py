@@ -1,10 +1,10 @@
 """One local CPU recognizer and one bounded VAD per active session."""
 try:
     from .text_policy import LANGUAGES, clean_caption
-    from .speech_segments import MAX_SPEECH_SECONDS
+    from .speech_segments import MAX_SPEECH_SECONDS, MIN_SPEECH_SECONDS
 except ImportError:
     from text_policy import LANGUAGES, clean_caption
-    from speech_segments import MAX_SPEECH_SECONDS
+    from speech_segments import MAX_SPEECH_SECONDS, MIN_SPEECH_SECONDS
 
 
 def create_recognizer(options, sherpa):
@@ -22,7 +22,7 @@ def create_vad(options, sherpa):
     config.silero_vad.model = options.files()['vad']
     config.silero_vad.threshold = 0.5
     config.silero_vad.min_silence_duration = 0.35
-    config.silero_vad.min_speech_duration = 0.15
+    config.silero_vad.min_speech_duration = MIN_SPEECH_SECONDS
     config.silero_vad.max_speech_duration = MAX_SPEECH_SECONDS
     config.sample_rate = 16000
     config.num_threads = 1

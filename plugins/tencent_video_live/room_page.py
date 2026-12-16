@@ -14,11 +14,16 @@ class RoomPageError(RuntimeError):
         return str(self)
 
 
+class RoomEndedError(RoomPageError):
+    live_ended = True
+
+
 @dataclass(frozen=True)
 class RoomPage:
     title: str
     phase: str
     cover_url: str
+    starts_at: str = ""
 
 
 _TITLE = re.compile(r"<title>\s*([^<]+?)\s*</title>", re.IGNORECASE)
@@ -47,7 +52,9 @@ def parse_room_page(html):
                 cover_url = url
         except ValueError:
             pass
-    return RoomPage(unescape(title_match[1]).strip(), phase[1] if phase else "", cover_url)
+    start = re.search(r'\bstart_timestamp\s*:\s*"(\d+)"', state)
+    return RoomPage(unescape(title_match[1]).strip(), phase[1] if phase else "", cover_url,
+                    start[1] if start else "")
 
 
 def get_room_page(url):

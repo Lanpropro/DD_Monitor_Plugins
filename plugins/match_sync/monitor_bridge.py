@@ -251,7 +251,8 @@ class MonitorBridge(QObject):
                 independent=key in v.independent_playback, confirmed=row.match_confirmed,
                 awaiting=row.awaiting_confirmation, admitted=row.user_confirmed,
                 audible=row.audible.isChecked(), sync=row.sync_state, actual_quality=row.actual_quality, choices=[opt['qn'] for opt in row.quality_options])
-                for i, (key, row) in enumerate(v.rows.items())]}
+                for i, (key, row) in enumerate(v.rows.items())],
+                    'highlights': v.replay.highlights.snapshot()}
         if set(request) == {'command', 'quality'} and request['command'] == 'main_quality':
             quality = request['quality']
             row = v.rows.get(v.main.currentData())

@@ -81,6 +81,15 @@ class PageControlsTests(unittest.TestCase):
         self.assertIs(self.page._placement_picker, picker)
         self.handler.assert_not_called()
 
+    def test_choosing_a_different_video_changes_the_inline_target(self):
+        self.page._select_item(self.item)
+        other = replace(self.item, aid=2, bvid='BV1yy411c7mD', title='第二条测试视频')
+        self.page._select_item(other)
+        self.assertIs(self.page.navigation.currentWidget(), self.page.browser_view)
+        self.assertEqual(self.page.navigation.count(), 1)
+        self.page._placement_picker.map.buttons[5].click()
+        self.handler.assert_called_once_with(other, self.tiles[5])
+
     def test_changed_layout_or_room_requires_a_fresh_click(self):
         self.page._select_item(self.item)
         picker = self.page._placement_picker
@@ -92,6 +101,14 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('变化', picker.hint.text())
         self.page._commit_placement(self.item, picker, 0)
         self.handler.assert_called_once_with(self.item, self.tiles[0])
+
+    def test_updating_gallery_cancels_placement_for_a_removed_video(self):
+        self.page._select_item(self.item)
+        picker = self.page._placement_picker
+        self.page._publish_to_wall()
+        self.assertIsNone(self.page._placement_picker)
+        picker.map.buttons[0].click()
+        self.handler.assert_not_called()
 
     def test_single_delete_icon_dispatches_remove_and_multiselect_does_not_place(self):
         self.page._has_session = self.page._has_csrf = True
@@ -293,6 +310,7 @@ class LayoutSnapshotTests(unittest.TestCase):
         self.addCleanup(wall.deleteLater)
         wall.tiles = tiles
         wall.layout_id = 'corner'
+        wall.free_page = None
         wall._danmaku_cell = None
         wall._cell_order = lambda: list(range(6))
         wall.pane_danmaku = PaneDanmaku(wall, {})

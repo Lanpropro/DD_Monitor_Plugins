@@ -4,9 +4,11 @@ from pathlib import Path
 
 try:
     from .glossary import matched_terms
+    from .korean_translation import correction_source, spoken_source, spoken_terms
     from .options import DEFAULT_TRANSLATION_FILE
 except ImportError:
     from glossary import matched_terms
+    from korean_translation import correction_source, spoken_source, spoken_terms
     from options import DEFAULT_TRANSLATION_FILE
 
 LOCAL_PROMPT = '将{source_language}翻译成{target_language}，只输出译文。/no_think'
@@ -43,6 +45,10 @@ _DISTRIBUTION_TOPIC = re.compile(r'メール|メルマガ|通知|ニュース|�
 
 def translation_source(options, text, evidence, terms=()):
     """Prepare only the model input; the displayed ASR text stays verbatim."""
+    if direct_local_korean(options):
+        if terms and options.glossary_language == options.target_language and matched_terms(options.glossary, text):
+            return text
+        return spoken_source(correction_source(text), options.target_language == '繁体中文', has_terms=bool(terms))
     if '百倍' in text and not terms and direct_local_japanese(options):
         text = _EXACT_HUNDREDS.sub(lambda m: f'{1 + _DIGITS.index(m[1] or "一")}00倍', text)
     if (not evidence or options.translation_mode != 'local' or options.local_prompt.strip()
@@ -81,17 +87,43 @@ def local_context(context):
     return tuple(' '.join(text.split())[:80] for text in context[-2:] if text.strip())
 
 
-def direct_local_japanese(options):
+def _direct_local_chinese(options, source_language):
     # The bundled small model can translate an earlier sentence even when the
     # system message explicitly labels it as context. Keep its glossary and
     # separate agreement evidence, but give it just one sentence to translate.
     return (options.translation_mode == 'local' and not options.local_prompt.strip()
             and Path(options.local_model).name.casefold() == DEFAULT_TRANSLATION_FILE.casefold()
-            and options.source_language == '日语' and options.target_language in ('中文', '简体中文', '繁体中文'))
+            and options.source_language == source_language and options.target_language in ('中文', '简体中文', '繁体中文'))
+
+
+def direct_local_korean(options):
+    return _direct_local_chinese(options, '韩语')
+
+
+def direct_local_japanese(options):
+    return _direct_local_chinese(options, '日语')
+
+
+# 롤 also describes a roll. Match the standalone game abbreviation and its
+# common particles, and require a gaming cue before supplying a Chinese name.
+_LEAGUE = re.compile(r'(?:^|[.!?。！？]\s*)(?:(?:그리고|그래서|이제|다음은)\s+)*'
+                     r'롤(?:은|는|이|을|도|에|에서|인데요|입니다)?(?!\w)')
+_GAME_TOPIC = re.compile(r'(?<!\w)(?:비디오\s?게임|리그 오브 레전드|원신|스타레일)'
+                         r'(?:을|를|은|는|이|가|도|의|에|에서|과|와|입니다|인데요)?(?!\w)')
+_GAME_WORD = re.compile(r'(?<!\w)게임')
 
 
 def translation_terms(options, source, context=()):
     terms = matched_terms(options.glossary, source) if options.glossary_language == options.target_language else ()
+    if not terms and direct_local_korean(options):
+        traditional = options.target_language == '繁体中文'
+        if _LEAGUE.search(source) and (_GAME_WORD.search(source)
+                                      or any(_GAME_TOPIC.search(line) for line in (*context[-2:], source))
+                                      or any(_LEAGUE.search(line) and _GAME_WORD.search(line) for line in context[-2:])):
+            return (('롤', '英雄聯盟' if traditional else '英雄联盟'),)
+        if correction_source(source) != source:
+            return (('것이 아니라니까', '不應該' if traditional else '不应该'),)
+        terms = spoken_terms(source, traditional)
     # Bare 配信できる can mean "can broadcast". 播出 does not imply a live
     # broadcast. An explicit distribution topic or room glossary takes priority.
     if (not terms and _BROADCAST_ABILITY.fullmatch(source) and direct_local_japanese(options)
@@ -108,7 +140,20 @@ def translation_terms(options, source, context=()):
     return tuple(result)
 
 
-def translation_prompt(options, context=(), terms=()):
+def hy_korean_instruction(options, terms):
+    """Use the translation model's single-user format only for the tested GGUF."""
+    if (options.translation_mode != 'local' or options.local_prompt.strip()
+            or options.source_language != '韩语' or options.target_language not in ('简体中文', '中文')
+            or Path(options.local_model).name.casefold() != 'hy-mt1.5-1.8b-q4_k_m.gguf'):
+        return ''
+    instruction = '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：'
+    if terms:
+        entries = '\n'.join(f'{original} 翻译成 {target}' for original, target in terms)
+        instruction = f'参考下面的翻译：\n{entries}\n\n{instruction}'
+    return instruction
+
+
+def translation_prompt(options, context=(), terms=(), *, source=''):
     custom = options.local_prompt if options.translation_mode == 'local' else options.api_prompt
     template = custom.strip() or (LOCAL_PROMPT if options.translation_mode == 'local' else API_PROMPT)
     prompt = template.replace('{source_language}', options.source_language).replace('{target_language}', options.target_language)
@@ -116,8 +161,11 @@ def translation_prompt(options, context=(), terms=()):
         prompt += f'\n只输出{options.target_language}译文，不输出说明或标签。/no_think'
     if terms:
         prompt += '\n术语（仅匹配原文时采用）：\n' + '\n'.join(' = '.join(term) for term in terms)
+    elif direct_local_korean(options) and _GAME_TOPIC.search(source):
+        prompt += '\n这段话在谈电子游戏。请保留每个游戏名。'
     if options.translation_mode == 'local':
-        background = () if direct_local_japanese(options) else local_context(context)
+        single_source = direct_local_japanese(options) or direct_local_korean(options)
+        background = () if single_source else local_context(context)
         if background:
             prompt += '\n背景原文（仅理解指代，勿翻译、续写或回抄）：\n' + '\n'.join(background)
             prompt += '\n' + CONTEXT_RULE

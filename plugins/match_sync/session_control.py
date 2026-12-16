@@ -98,6 +98,7 @@ def stop(viewer):
     with viewer._switch_stage('stop_sources'):
         for row in viewer.rows.values():
             viewer._stop_row(row)
+            row.release_playback_session()
             seed = viewer.sources.get(row.room_id) or {}
             if str(seed.get("url") or "").startswith(("http://", "https://")):
                 viewer.sources.pop(row.room_id, None)

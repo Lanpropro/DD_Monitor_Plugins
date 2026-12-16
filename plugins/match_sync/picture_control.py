@@ -57,11 +57,24 @@ def _show_buffering(viewer, active):
         viewer.canvas.update()
     tile = viewer.picture
     row = viewer.rows.get(viewer.main.currentData())
+    ad_wait = bool(viewer.running and row and not row.paused and getattr(row, 'ad_waiting', False))
+    active = active or ad_wait
     detail = row.playback_issue if active and row is not None else ""
     if tile._status_detail != detail:
         tile.set_status("直播暂不可播放" if detail else "", detail=detail)
     if getattr(tile, "_buffering", False) != bool(active):
         tile.set_buffering(bool(active))
+    spinner = getattr(tile, 'spinner', None)
+    control = getattr(tile, 'state_control', None)
+    if getattr(spinner, 'ad_waiting', False) != ad_wait:
+        setter = getattr(control, 'set_ad_waiting', None)
+        if setter:
+            setter(ad_wait)
+    remaining = row.ad_remaining if ad_wait else None
+    if getattr(spinner, 'ad_remaining', None) != remaining:
+        setter = getattr(control, 'set_ad_remaining', None)
+        if setter:
+            setter(remaining)
 
 
 def _stream_info_snapshot(viewer):
@@ -171,6 +184,10 @@ def sync_picture(viewer, *_args, refresh_metadata=True):
         tile.blockSignals(False)
     viewer._show_buffering(viewer.running and not row.paused and
                          (viewer.canvas.image.isNull() or viewer.canvas.waiting))
+    if viewer.running and not row.paused and getattr(row, 'ad_waiting', False):
+        set_media = getattr(getattr(tile, 'state_control', None), 'set_ad_media', None)
+        if set_media:
+            set_media(row.ad_media)
 
 
 def _update_huya_quality_hint(tile, row):
@@ -245,6 +262,8 @@ def _pause_picture(viewer):
     row = viewer.rows.get(viewer.main.currentData())
     if row is not None:
         row.paused = not row.paused
+        if not row.paused and row.decoder is None and viewer.running:
+            viewer._start_row(row)
         viewer.sync_picture()
 
 

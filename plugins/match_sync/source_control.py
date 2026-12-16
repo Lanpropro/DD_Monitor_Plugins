@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from inspect import signature
 from .room_widgets import COLORS, RoomRow
 from .media import Decoder
 from .room_input import parse_room
@@ -115,6 +116,7 @@ def remove_room(viewer, room_id):
     viewer.safety_buffer.arrivals.pop(room_id, None)
     viewer.overlay_pending.pop(room_id, None)
     viewer._stop_row(row)
+    row.release_playback_session()
     viewer.sources.pop(room_id, None)
     viewer.rows_layout.removeWidget(row)
     row.deleteLater()
@@ -128,6 +130,44 @@ def remove_room(viewer, room_id):
         viewer.panel.set_placeholder('')
         viewer.notice.setText('')
     viewer.changed()
+
+
+def playback_account_changed(viewer, kind):
+    rows = [row for row in viewer.rows.values() if getattr(row.platform, 'kind', None) == kind]
+    if not rows:
+        return
+    main = viewer.main.currentData()
+    for row in rows:
+        active = row.decoder is not None
+        viewer._stop_row(row)
+        row.release_playback_session()
+        row.actual_quality, row.quality, row.quality_options = 0, 250, []
+        for _, shifts in viewer.replay.states:
+            shifts.pop(row.room_id, None)
+        for floating in viewer.floating_crops.get(row.room_id, {}).values():
+            floating.set_frame(None)
+        card = viewer.comparison_panel.cards.get(row.room_id)
+        if card is not None:
+            card[2].set_frame(None)
+        if row.room_id == main:
+            viewer.replay_bar.preview.stop()
+            viewer.replay.live()
+            viewer.canvas.set_frame(None)
+            if viewer.d3d11_picture is not None:
+                viewer.d3d11_picture.suspend()
+            viewer.picture.set_actual_quality(0)
+            clear_options = viewer.picture.set_quality_options
+            if 'allow_empty' in signature(clear_options).parameters:
+                clear_options([], allow_empty=True)
+            else:
+                clear_options([])
+        if viewer.running and active and not row.paused:
+            viewer._start_row(row)
+    viewer.generation += 1
+    if viewer.running:
+        viewer.audio.flush()
+    viewer.replay_bar.refresh(force=True)
+    viewer.sync_picture()
 
 
 def _start_row(viewer, row):
@@ -162,10 +202,12 @@ def _start_row(viewer, row):
     seed["quality"] = row.quality
     seed['replay_seconds'] = viewer.replay.seconds
     seed['decorated_alignment'] = viewer.decorated_alignment
+    seed['alignment_search_seconds'] = getattr(viewer, 'alignment_search_seconds', 55)
     seed['highest_quality'] = row.quality_auto and row.room_id == viewer.alignment.reference
     policy = viewer._crop_source_policy(row)
     seed['crop_quality_policy'] = policy
     seed['balanced_quality'] = policy == 'balanced'
+    seed['playback_session'] = row.acquire_playback_session()
     if policy != 'source':
         seed.pop('url', None)
     row.decoder = Decoder(row.room_id, seed, row.platform)
@@ -190,6 +232,15 @@ def _valid(viewer, row, worker, chat=False):
 
 def _information(viewer, row, worker, info):
     if not viewer._valid(row, worker):
+        return
+    if 'ad_waiting' in info or 'ad_remaining' in info or 'ad_media' in info:
+        waiting = info.get('ad_waiting', row.ad_waiting)
+        remaining = info.get('ad_remaining', row.ad_remaining) if waiting else None
+        source = info.get('ad_media', row.ad_media) if waiting else None
+        if (waiting, remaining, source) != (row.ad_waiting, row.ad_remaining, row.ad_media):
+            row.ad_waiting, row.ad_remaining, row.ad_media = waiting, remaining, source
+            if row.room_id == viewer.main.currentData():
+                viewer.sync_picture(refresh_metadata=False)
         return
     if info.get('quality_options'):
         row.quality_options = [dict(item) for item in info['quality_options']]
@@ -273,6 +324,9 @@ def _stop_row(row):
     if row.chat is not None:
         row.chat.stop()
     row.decoder = None
+    row.ad_waiting = False
+    row.ad_remaining = None
+    row.ad_media = None
     row.chat = None
     row.mix_gain = 0
     row.match_confirmed = False

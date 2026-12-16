@@ -53,7 +53,8 @@ def build(plugin_ids=None):
                 assert "__pycache__" not in Path(name).parts and source.suffix != ".pyc"
                 archive.write(source, name)
             for name in ("LICENSE", "NOTICE.md"):
-                archive.write(ROOT / name, f"{plugin_id}/{name}")
+                if f"{plugin_id}/{name}" not in sources:
+                    archive.write(ROOT / name, f"{plugin_id}/{name}")
         archives.append(archive_path)
         print(archive_path.name)
     assert archives, "No plugins found"

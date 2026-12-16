@@ -4,14 +4,15 @@ from collections import deque
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPen
+from PySide6.QtGui import QColor, QFontDatabase, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSlider, QStyle, QToolTip, QVBoxLayout, QWidget
 from ddm import theme
 
 from .engine import RATE
+from .highlights import HighlightDetector
 from .panels import ConsoleIconButton
 from .replay_cache import REPLAY_SECONDS
-from .replay_preview import ReplayPreview
+from .replay_preview import ReplayPreview, match_color
 
 
 RECONNECT_GAP_SECONDS = 5.0
@@ -22,6 +23,7 @@ class ReplayTimeline:
         self.seconds = seconds
         self.states = deque()
         self.messages = deque()
+        self.highlights = HighlightDetector()
         self.delay = 0.0
         self.cursor = None
 
@@ -165,8 +167,103 @@ class ReplayTimeline:
         return [dict(self.messages[index][1]) for index in range(first, last)]
 
 
+def _kill_description(marker):
+    names = {2: '双杀', 3: '三杀', 4: '四杀', 5: '五杀'}
+
+    def count(n):
+        return f'{n} 次（{names[n]}）' if n in names else f'{n} 次'
+
+    title = f'击杀 · {marker.kills} 次'
+    best = max((n for _, n, _ in marker.credits), default=0)
+    if marker.kill_teams == 3:
+        title = f'双方交火 · {marker.kills} 次'
+        if best in names:
+            title = f'双方交火 · 含{names[best]}'
+    elif len(marker.credits) > 1:
+        title = f'多人击杀 · {marker.kills} 次'
+        if marker.kills == 4 and [n for _, n, _ in marker.credits] == [2, 2]:
+            title = '同队两人各双杀'
+        elif best in names:
+            title = f'多人击杀 · 含{names[best]}'
+    elif best == marker.kills and best in names:
+        title = f'同一人{names[best]}'
+
+    lines = [title]
+    if best in names and best != marker.kills:
+        lines.append(f'本组合计 {marker.kills} 次击杀')
+    uncredited = marker.kills
+    for slot, group, total in marker.credits:
+        player = f'左方 {slot} 号位' if slot <= 5 else f'右方 {slot - 5} 号位'
+        lines.append(f'{player} · 本组 {count(group)} · 本回合累计 {total} 次')
+        uncredited -= group
+    if marker.credits and uncredited:
+        lines.append(f'本组另有 {uncredited} 次未确认选手')
+    return title, '\n'.join(lines)
+
+
 class TimelineSlider(QSlider):
     dragging = False
+    pressed_marker = None
+    markers = ()
+
+    def marker_points(self):
+        points = []
+        clutch = None
+        for value, marker in self.markers:
+            x = QStyle.sliderPositionFromValue(self.minimum(), self.maximum(), value, max(1, self.width() - 1))
+            x = max(4, min(self.width() - 5, x))
+            if marker.kind == 'clutch':
+                # Separate a 1vN and its duel in the same lane, keeping both
+                # hit targets on screen even at the live edge.
+                if marker.opponents == 1 and clutch is not None:
+                    start, previous = points[clutch]
+                    if x - start < 9 and self.width() >= 18:
+                        x = min(self.width() - 5, start + 9)
+                        points[clutch] = (max(4, x - 9), previous)
+                clutch = len(points) if marker.opponents > 1 else None
+            points.append((x, marker))
+        return points
+
+    def marker_at(self, pos):
+        # Select by lane for overlapping events. A lone marker gets the full
+        # track height to avoid seeking beside its edge during recording.
+        centers = {'match': 1.5, 'kill': 5.5, 'clutch': 7.5, 'reaction': 10}
+        nearby = [(abs(pos.x() - x), marker) for x, marker in self.marker_points() if abs(pos.x() - x) <= 5]
+        if nearby:
+            return min(nearby, key=lambda item: (abs(centers[item[1].kind] - pos.y()), item[0]))[1]
+        return None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.markers:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor('#20232b'), 1))
+        kills, clutches = [], []
+        for x, marker in self.marker_points():
+            if marker.kind == 'clutch':
+                clutches.append((x, marker.outcome))
+            elif marker.kind == 'kill':
+                kills.append(x)
+            elif marker.kind == 'match':
+                painter.setBrush(match_color(marker))
+                painter.drawPolygon(QPolygonF([QPointF(x, .5), QPointF(x + 4, 3.5),
+                                              QPointF(x, 6.5), QPointF(x - 4, 3.5)]))
+            else:
+                painter.setBrush(QColor('#58e2dc'))
+                painter.drawEllipse(QPointF(x, 8.5), 3, 3)
+        # Keep overlapping symbols legible regardless of detection order.
+        painter.setBrush(QColor('#ff659c'))
+        for x in kills:
+            painter.drawPolygon(QPolygonF([QPointF(x - 4, 4), QPointF(x + 4, 4), QPointF(x, 8.5)]))
+        painter.setBrush(QColor('#c19aff'))
+        for x, outcome in clutches:
+            painter.drawRoundedRect(QRectF(x - 4, 6.5, 8, 3), 1, 1)
+            if outcome:
+                color = '#ff836e' if outcome == 'lost' else '#60e694'
+                edge = x - 3.5 if outcome == 'left' else x
+                painter.fillRect(QRectF(edge, 7, 3.5, 2), QColor(color))
 
     def position_value(self, event):
         return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
@@ -176,6 +273,7 @@ class TimelineSlider(QSlider):
         if event.button() == Qt.LeftButton:
             self.dragging = False
             self.press_x = event.position().x()
+            self.pressed_marker = self.marker_at(event.position().toPoint())
             self.setSliderDown(True)
             self.setValue(self.position_value(event))
             self.sliderMoved.emit(self.value())
@@ -196,6 +294,7 @@ class TimelineSlider(QSlider):
         if event.button() == Qt.LeftButton and self.isSliderDown():
             self.setValue(self.position_value(event))
             self.setSliderDown(False)
+            self.pressed_marker = None
             self.dragging = False
             event.accept()
         else:
@@ -306,6 +405,8 @@ class ReplayBar(QWidget):
         track.setContentsMargins(0, 0, 0, 0)
         track.setSpacing(0)
         self.slider = TimelineSlider(Qt.Horizontal)
+        self.slider.setMouseTracking(True)
+        self.hover_marker = None
         self.slider.sliderPressed.connect(self.begin_drag)
         self.slider.setMinimumWidth(0)
         self.slider.setFixedHeight(12)
@@ -374,11 +475,76 @@ class ReplayBar(QWidget):
         seconds = max(0, int(seconds))
         return f'{seconds // 60:02d}:{seconds % 60:02d}'
 
+    def clear_marker_preview(self):
+        if self.hover_marker is not None:
+            self.hover_marker = None
+            QToolTip.hideText()
+            self.preview.dismiss()
+
+    def hover_highlight(self, pos):
+        self.hover_pos = pos
+        marker = self.slider.marker_at(pos)
+        if marker == self.hover_marker:
+            return
+        self.clear_marker_preview()
+        if marker is None:
+            return
+        self.hover_marker = marker
+        if marker.kind == 'clutch':
+            title = f'残局 · 1v{marker.opponents}'
+            result = {'won': '获胜', 'lost': '失败', 'left': '左方获胜', 'right': '右方获胜'}.get(marker.outcome)
+            if result:
+                title += f' · {result}'
+            hint = title if result else f'{title}\n胜负未确认'
+        elif marker.kind == 'kill':
+            title, hint = _kill_description(marker)
+        else:
+            if marker.kind == 'match':
+                title = '比赛高光' if marker.featured else '比赛高光候选'
+            else:
+                title = '主播反应候选'
+            if marker.reason:
+                title += f' · {marker.reason}'
+            evidence = [f'{marker.rooms} 路响应'] if marker.rooms else []
+            if marker.reason and marker.opponents and marker.kills:
+                evidence.append(f'独守方在残局中完成 {marker.kills} 次击杀')
+            if marker.voices:
+                evidence.append(f'{marker.voices} 路音量突增')
+            if marker.chat_ratio:
+                evidence.append(f'弹幕峰值 {marker.chat_ratio:.1f} 倍')
+            hint = f'{title} · 评分 {marker.score}'
+            if evidence:
+                hint += '\n' + ' · '.join(evidence)
+            if marker.reason:
+                level = '高光' if marker.featured else '候选'
+                title = f'{level} · {marker.reason} · {marker.score} 分'
+        caption = f'{title}  {self.format_time(marker.stamp - self.window_start)}'
+        self.preview.show_target(marker.stamp, caption, marker=marker)
+        action = '录制中，仅可预览' if self.viewer.multi_recorder is not None else '点击提前最多 8 秒回看'
+        QToolTip.showText(self.slider.mapToGlobal(pos), f'{hint}\n{action}', self.slider)
+
     def begin_drag(self):
+        self.clear_marker_preview()
         self.drag_origin = self.window_start
 
     def seek(self):
-        self.seek_elapsed(self.slider.value() / 1000, self.drag_origin)
+        marker = self.slider.pressed_marker
+        if marker is not None and self.viewer.multi_recorder is not None:
+            self.details.hide()
+            self.preview.dismiss()
+            QToolTip.showText(self.slider.mapToGlobal(QPoint(round(self.slider.press_x), 0)),
+                              '录制中，仅可预览高光', self.slider)
+            self.refresh(force=True)
+        elif marker is not None and not self.slider.dragging:
+            self.details.hide()
+            self.preview.dismiss()
+            replay = self.viewer.replay
+            if replay.seek_target(marker.stamp, time.monotonic(), self.viewer.replay_histories()) == marker.stamp:
+                self.viewer.seek_replay(marker.stamp - 8)
+            else:
+                self.refresh(force=True)
+        else:
+            self.seek_elapsed(self.slider.value() / 1000, self.drag_origin)
         self.drag_origin = None
 
     def seek_elapsed(self, seconds, origin=None):
@@ -417,6 +583,13 @@ class ReplayBar(QWidget):
         self.details.setGeometry(position.x(), max(0, position.y() - 72), self.slider.width(), 66)
 
     def eventFilter(self, watched, event):
+        if watched is self.slider:
+            if event.type() == QEvent.MouseMove and not self.slider.isSliderDown():
+                self.hover_highlight(event.position().toPoint())
+            elif event.type() == QEvent.ToolTip and self.hover_marker is not None:
+                return True
+            elif event.type() in (QEvent.Leave, QEvent.Hide, QEvent.Resize):
+                self.clear_marker_preview()
         if event.type() in (QEvent.Move, QEvent.Resize) and self.details.isVisible():
             self._position_details()
         return super().eventFilter(watched, event)
@@ -454,7 +627,8 @@ class ReplayBar(QWidget):
         self.end_tick.setVisible(width >= 130)
         self.back.setVisible(width >= 210)
         timeline = self.viewer.replay
-        bounds = timeline.available(now, self.viewer.replay_histories())
+        histories = self.viewer.replay_histories()
+        bounds = timeline.available(now, histories)
         self.window_start = bounds[0] if bounds else now
         duration = min(timeline.seconds, max(0, now - self.window_start)) if bounds else 0
         enabled = duration > .5 and self.viewer.running
@@ -468,12 +642,29 @@ class ReplayBar(QWidget):
         if not self.slider.isSliderDown() and not self.time_edit.scrubbing:
             self.slider.setRange(0, round(duration * 1000))
             self.slider.setValue(round(current * 1000))
+            bounds_cache = {}
+            markers = tuple((round((m.stamp - self.window_start) * 1000), m) for m in timeline.highlights.markers
+                            if enabled and self.window_start <= m.stamp <= bounds[1]
+                            and timeline.valid(m.stamp, timeline.shifts_at(m.stamp), histories, bounds_cache))
+            if markers != self.slider.markers:
+                self.slider.markers = markers
+                self.slider.update()
+                hovered = self.hover_marker
+                if hovered is not None:
+                    marker = self.slider.marker_at(self.hover_pos)
+                    if marker != hovered:
+                        if (marker and marker.kind == hovered.kind and marker.kind in ('clutch', 'kill', 'match')
+                                and marker.stamp == hovered.stamp):
+                            self.hover_highlight(self.hover_pos)
+                        else:
+                            self.clear_marker_preview()
         if not self.time_edit.hasFocus() and not self.slider.isSliderDown():
             self.time_edit.setText(self.format_time(current))
         self.middle_tick.setText(self.format_time(duration / 2))
         self.end_tick.setText(self.format_time(duration))
 
     def hideEvent(self, event):
+        self.clear_marker_preview()
         self.details.hide()
         self.preview.dismiss()
         super().hideEvent(event)

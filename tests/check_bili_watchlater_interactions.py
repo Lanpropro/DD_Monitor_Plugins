@@ -455,7 +455,10 @@ class BottomBarLayoutTests(unittest.TestCase):
         self.controls = TileControls(self.tile)
         self.tile._plugin_controls = self.controls
         self.controls.add('bili_watchlater', 'progress', self.plugin._make_progress_control, 61, 0)
-        self.controls.add('bili_watchlater', 'subtitle', self.plugin._make_subtitle_control, 59, 1)
+        self.controls.add('bili_watchlater', 'speed', self.plugin.presentation.make_speed_control, 59, 1)
+        self.controls.add('bili_watchlater', 'subtitle', self.plugin._make_subtitle_control, 58, 2)
+        self.speed = self.plugin.presentation._speed_controls[id(self.tile)]['widget']
+        self.speed.show()
         self.progress = self.plugin._bar_progress[id(self.tile)]['widget']
         self.subtitle = self.plugin._subtitle_controls[id(self.tile)]['widget']
         self.progress.show()
@@ -467,6 +470,63 @@ class BottomBarLayoutTests(unittest.TestCase):
         self.tile.close()
         self.tile.deleteLater()
         APP.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_bottom_speed_menu_locks_playback_and_ignores_replaced_video(self):
+        from PySide6.QtWidgets import QMenu
+        from ddm.widgets import DanmakuToggleButton
+        self.assertIsInstance(self.subtitle, DanmakuToggleButton)
+        self.assertEqual(self.subtitle.objectName(), self.tile.danmaku_button.objectName())
+        self.assertEqual(self.subtitle.height(), self.tile.danmaku_button.height())
+        binding = SimpleNamespace(state='playing', speed=1., subtitle_on=False, _sub_pending=False)
+        with patch.object(self.plugin, '_binding_for_tile', return_value=binding) as current, \
+                patch.object(self.plugin.input, 'set_speed', side_effect=lambda b, speed: setattr(b, 'speed', speed)), \
+                patch.object(QMenu, 'popup'):
+            self.speed.click()
+            menu = self.speed.findChild(QMenu)
+            self.assertEqual([a.text() for a in menu.actions() if a.isChecked()], ['1×'])
+            next(a for a in menu.actions() if a.text() == '1.75×').trigger()
+            self.assertEqual((binding.speed, self.speed.text()), (1.75, '1.75×'))
+            current.return_value = None
+            next(a for a in menu.actions() if a.text() == '2×').trigger()
+            self.assertEqual(binding.speed, 1.75)
+
+    def test_speed_menu_without_host_popup_state(self):
+        from PySide6.QtWidgets import QMenu
+        binding = SimpleNamespace(state='playing', speed=1.)
+        with patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
+                patch.object(self.speed, 'set_popup_open', None, create=True), \
+                patch.object(QMenu, 'popup') as popup:
+            self.plugin.presentation.show_speed_menu(self.tile)
+            popup.assert_called_once()
+            self.speed.findChild(QMenu).aboutToHide.emit()
+
+    def test_both_speed_menus_use_host_glass_and_follow_live_settings(self):
+        from ddm import ui
+        if not hasattr(ui, 'PlaybackSettingsMenu'):
+            self.skipTest('host does not have a material menu')
+        from ddm.playback_material import refresh_plugin_popups
+        from PySide6.QtWidgets import QMenu
+        owner = SimpleNamespace(settings={'settings_glass_enabled': True, 'settings_glass_opacity': 25})
+        binding = SimpleNamespace(state='playing', speed=1., qualities=[], quality=0)
+        with patch.object(self.plugin, '_host_window', return_value=owner), \
+                patch.object(self.plugin, '_binding_for_tile', return_value=binding), \
+                patch('ddm.playback_material.apply_blur', return_value=True):
+            self.speed.click()
+            menu = self.speed.findChild(QMenu)
+            self.assertIsInstance(menu, ui.PlaybackSettingsMenu)
+            self.assertEqual(menu.property('settings_glass_opacity'), 25)
+            owner.settings['settings_glass_opacity'] = 81
+            refresh_plugin_popups(owner)
+            self.assertEqual(menu.property('settings_glass_opacity'), 81)
+            owner.settings['settings_glass_enabled'] = False
+            refresh_plugin_popups(owner)
+            self.assertIsNone(menu.property('settings_glass_opacity'))
+            menu.close()
+            with patch.object(QMenu, 'exec', autospec=True):
+                self.plugin._show_vod_tile_menu(self.tile, QPoint())
+            speed_submenu = next(menu for menu in self.tile.findChildren(QMenu)
+                                 if menu.title() == '长按倍速')
+            self.assertIsInstance(speed_submenu, ui.PlaybackSettingsMenu)
 
     def test_progress_and_subtitle_share_allocated_width_without_overlap(self):
         for width in (520, 800, 1100, 520):
@@ -481,13 +541,197 @@ class BottomBarLayoutTests(unittest.TestCase):
                 if not self.progress.parentWidget().isHidden():
                     self.assertTrue(self.progress.rect().contains(self.progress.duration_label.geometry()))
                     right = self.progress.duration_label.mapTo(self.controls.widget, QPoint(self.progress.duration_label.width(), 0)).x()
-                    subtitle_left = self.subtitle.mapTo(self.controls.widget, QPoint()).x()
-                    if not self.subtitle.parentWidget().isHidden():
-                        self.assertLessEqual(right, subtitle_left)
+                    for button in (self.speed, self.subtitle):
+                        if not button.parentWidget().isHidden():
+                            left = button.mapTo(self.controls.widget, QPoint()).x()
+                            self.assertLessEqual(right, left)
+                            right = left + button.width()
+                            self.assertLessEqual(right, self.controls.widget.width())
 
     def test_progress_width_declares_both_clocks_and_seek_handle(self):
         entry = next(entry for entry in self.controls.entries if entry.key == 'progress')
         self.assertGreaterEqual(entry.control.minimum_width, self.progress.minimumSizeHint().width())
+
+    def test_track_click_commits_exactly_once_even_with_page_step_style(self):
+        from PySide6.QtWidgets import QStyleFactory
+        self.tile.resize(960, 540)
+        self.tile.set_controls_visible(True)
+        self.controls.invalidate()
+        APP.processEvents()
+        bar = self.progress
+        slider = bar.slider
+        style = QStyleFactory.create('Fusion')
+        style.setParent(slider)
+        slider.setStyle(style)
+        slider.setFixedWidth(317)  # Non-integral positions on a long replay.
+        bar.set_duration(7210)
+        bar.set_position(3605)
+        seeks = []
+        bar.seek_requested.connect(seeks.append)
+        for i, fraction in enumerate((.75, .30, .81735), 1):
+            x = round(slider.width() * fraction)
+            point = QPoint(x, slider.height() // 2)
+            QTest.mousePress(slider, Qt.LeftButton, pos=point)
+            self.assertTrue(slider.isSliderDown())
+            self.assertEqual(len(seeks), i - 1)
+            bar.set_position(3605)  # A sampling tick while the mouse is held.
+            QTest.mouseRelease(slider, Qt.LeftButton, pos=point)
+            self.assertEqual(len(seeks), i)
+            self.assertAlmostEqual(seeks[-1], 7210 * x / slider.width(), delta=.01)
+
+    def test_interrupted_drag_does_not_block_clock_or_jump_in_next_video(self):
+        self.tile.resize(960, 540)
+        self.tile.set_controls_visible(True)
+        self.controls.invalidate()
+        APP.processEvents()
+        bar = self.progress
+        slider = bar.slider
+        seeks = []
+        bar.seek_requested.connect(seeks.append)
+        point = QPoint(slider.width() * 3 // 4, slider.height() // 2)
+        for action in ('lost', 'disabled', 'replaced'):
+            with self.subTest(action=action):
+                bar.set_duration(120)
+                bar.set_position(30)
+                QTest.mousePress(slider, Qt.LeftButton, pos=point)
+                self.assertTrue(slider.isSliderDown())
+                if action == 'lost':
+                    APP.sendEvent(slider, QEvent(QEvent.UngrabMouse))
+                elif action == 'disabled':
+                    slider.setEnabled(False)
+                    slider.setEnabled(True)
+                else:
+                    bar.reset()
+                    bar.set_duration(120)
+                self.assertFalse(self.controls.interaction_active())
+                bar.set_position(60)
+                QTest.mouseRelease(slider, Qt.LeftButton, pos=point)
+                self.assertEqual(seeks, [])
+                self.assertEqual(slider.value(), slider.maximum() // 2)
+                self.assertEqual(bar.current_label.text(), '01:00')
+
+    def test_separate_timeline_can_preview_and_seek_without_visible_clock(self):
+        from ddm_plugin_bili_watchlater.vod_progress import VodBarProgress
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtCore import QPointF
+        bar = VodBarProgress(self.tile, separate_timeline=True)
+        bar.hide()
+        slider = bar.slider
+        slider.setParent(self.tile)
+        slider.setGeometry(14, 15, 400, 22)
+        slider.show()
+        APP.processEvents()
+        bar.set_duration(240)
+        bar.set_position(0)
+        preview, seeks = Mock(), []
+        bar.set_preview_provider(preview)
+        bar.seek_requested.connect(seeks.append)
+        point = QPointF(300, 11)
+        APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, point, point,
+                                          Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        preview.request_preview.assert_called_once_with(slider.mapToGlobal(QPoint(300, 0)), 180.)
+        QTest.mouseClick(slider, Qt.LeftButton, pos=point.toPoint())
+        self.assertEqual(seeks, [180.])
+        preview.cancel_preview.reset_mock()
+        slider.hide()
+        preview.cancel_preview.assert_called_once()
+
+    def test_timeline_uses_bottom_width_and_restores_one_row_on_release(self):
+        from ddm.plugin_controls import TileControl
+        from PySide6.QtWidgets import QLabel
+        if not hasattr(TileControl, 'timeline'):
+            self.skipTest('host has only inline progress')
+        slider = self.progress.slider
+        for width in (960, 360, 1100):
+            self.tile.resize(width, 480)
+            self.tile.set_controls_visible(True)
+            self.controls.invalidate()
+            APP.processEvents()
+            self.assertTrue(slider.isVisible())
+            self.assertGreaterEqual(slider.width(), self.tile.bottom.width() - 32)
+            self.assertLess(slider.mapToGlobal(QPoint(0, slider.height() - 1)).y(),
+                            self.tile.pause_button.mapToGlobal(QPoint()).y())
+            self.assertGreater(self.plugin._fit_vod_bottom_bar(self.tile), 0)
+        self.assertIn('/', [label.text() for label in self.progress.findChildren(QLabel)])
+        height = self.tile.bottom.height()
+        self.progress.hide()
+        self.controls.invalidate()
+        APP.processEvents()
+        self.assertTrue(slider.isHidden())
+        self.assertEqual(self.tile.bottom.height(), height - slider.height())
+
+    def test_progress_hover_and_drag_preserve_preview_and_bar_layout(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QEnterEvent, QMouseEvent, QColor
+        from ddm import theme
+
+        self.tile.resize(1100, 480)
+        self.tile.set_controls_visible(True)
+        self.controls.invalidate()
+        APP.processEvents()
+        bar = self.progress
+        slider = bar.slider
+        bar.set_duration(120)
+        bar.set_position(60)
+        preview, seeks = Mock(), []
+        bar.set_preview_provider(preview)
+        bar.seek_requested.connect(seeks.append)
+        size = slider.geometry()
+        self.assertTrue(slider.isVisible())
+        point = QPointF(slider.width() * .75, slider.height() / 2)
+        center = QPointF(slider.width() / 2, slider.height() / 2)
+
+        def sample(x, y):
+            image = slider.grab().toImage()
+            return image.pixelColor(round(x * image.width()),
+                                    image.height() // 2 + round(y * image.devicePixelRatio()))
+
+        with patch('ddm.motion.enabled', return_value=False):
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            idle = slider.grab().toImage()
+            self.assertEqual(sample(.5, -4), sample(.25, -4))
+            self.assertNotEqual(sample(.25, -3), QColor(theme.ACCENT))
+            APP.sendEvent(slider, QEnterEvent(point, point, point))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, point, point,
+                                              Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+            self.assertAlmostEqual(preview.request_preview.call_args.args[1], 90)
+            self.assertEqual(sample(.25, -3), QColor(theme.ACCENT))
+            self.assertEqual(sample(.5, 0), QColor('#ffffff'))
+            self.assertEqual(slider.geometry(), size)
+            self.assertEqual(slider.value(), slider.maximum() // 2)
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            self.assertEqual(slider.grab().toImage(), idle)
+            self.assertEqual(seeks, [])
+
+            APP.sendEvent(slider, QEnterEvent(point, point, point))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseButtonPress, center, center,
+                                              Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertTrue(self.controls.interaction_active())
+            preview.cancel_preview.assert_called()
+            APP.sendEvent(slider, QEvent(QEvent.Leave))
+            self.assertEqual(sample(.5, 0), QColor('#ffffff'))
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, point, point,
+                                              Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(slider.sliderPosition(), 3 * slider.maximum() // 4)
+            self.assertEqual(bar.current_label.text(), '01:30')
+            end = QPointF(slider.width() - 1, center.y())
+            APP.sendEvent(slider, QMouseEvent(QEvent.MouseMove, end, end,
+                                              Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(slider.sliderPosition(), slider.maximum())
+            self.assertEqual(slider.value(), slider.maximum() // 2)
+            self.assertEqual(seeks, [])
+            QTest.mouseRelease(slider, Qt.LeftButton, pos=end.toPoint())
+            self.assertEqual(seeks, [120.])
+            self.assertFalse(self.controls.interaction_active())
+            self.assertEqual(slider.geometry(), size)
+
+            # A tile can switch to the compact line while the button is held.
+            QTest.mousePress(slider, Qt.LeftButton, pos=point.toPoint())
+            slider.hide()
+            self.assertFalse(slider.isSliderDown())
+            self.assertEqual(seeks, [120.])
+            bar.set_position(30)
+            self.assertEqual(slider.value(), slider.maximum() // 4)
 
     def test_narrow_tile_uses_line_then_restores_full_bar_when_widened(self):
         binding = SimpleNamespace(tile=self.tile, state='playing', line=Mock(), strip=None)

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 SAMPLE_RATE = 16000
 MAX_SPEECH_SECONDS = 6.0
+MIN_SPEECH_SECONDS = 0.15
 ONSET_SAMPLES = int(.4 * SAMPLE_RATE)
 DRAFT_INTERVAL = 19200
 
@@ -44,6 +45,15 @@ class SpeechSegments:
         oldest = self.fed - int((MAX_SPEECH_SECONDS + 1) * SAMPLE_RATE) - ONSET_SAMPLES
         while self.audio_history and self.audio_history[0][0] + len(self.audio_history[0][1]) <= oldest:
             self.audio_history.popleft()
+
+    def captured_samples(self, job):
+        """Use the contiguous capture, including quiet intervals omitted by VAD."""
+        end = job.start + len(job.samples)
+        if not self.audio_history or self.audio_history[0][0] > job.start or end > self.fed:
+            return job.samples
+        return self.np.concatenate([chunk[max(0, job.start - offset):end - offset]
+                                    for offset, chunk in self.audio_history
+                                    if offset < end and offset + len(chunk) > job.start])
 
     def _job(self, size, final, reason):
         self.revision += 1
@@ -89,11 +99,12 @@ class SpeechSegments:
                 run_size = 0
         return (best_start + best_size // 2) * window if best_size >= 4 else limit
 
-    def accept(self, start, samples, *, finished, now):
+    def accept(self, start, samples, *, finished, now, keep_open=False):
         jobs = []
         end = start + len(samples)
         accepted_end = self.start + len(self.samples) if len(self.samples) else self.committed_end
         forced = len(samples) >= int((MAX_SPEECH_SECONDS - 0.05) * SAMPLE_RATE)
+        pause = finished and not forced and not keep_open
         # A live VAD snapshot includes still-unconfirmed trailing audio. Its
         # finalized span can retract that tail once silence has been verified.
         if finished and start == self.partial_start:
@@ -103,7 +114,9 @@ class SpeechSegments:
                 accepted_end = end
             self.partial_start = None
         if end <= accepted_end:
-            if finished and not forced and end == accepted_end and len(self.samples) >= 19200:
+            if keep_open and len(self.samples):
+                self.updated_at = now
+            if pause and end == accepted_end and len(self.samples) >= 19200:
                 return [self._job(len(self.samples), True, 'pause')]
             return jobs
         self.partial_start = None if finished else start
@@ -119,9 +132,9 @@ class SpeechSegments:
         self.updated_at = now
         while len(self.samples) >= int(MAX_SPEECH_SECONDS * SAMPLE_RATE):
             jobs.append(self._job(self._cut(), True, 'max_wait'))
-        if finished and not forced and len(self.samples) >= int(1.2 * SAMPLE_RATE):
+        if pause and len(self.samples) >= int(1.2 * SAMPLE_RATE):
             jobs.append(self._job(len(self.samples), True, 'pause'))
-        elif not jobs and len(self.samples):
+        elif not jobs and len(self.samples) and not keep_open:
             # A long draft immediately before a mandatory final would decode
             # almost all the same audio twice while incoming PCM backs up.
             draft_due = self.start + len(self.samples) - self.last_draft_end >= DRAFT_INTERVAL

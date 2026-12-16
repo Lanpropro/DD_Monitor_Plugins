@@ -15,6 +15,7 @@ _KANA = re.compile(r'[\u3040-\u30ff]')
 _HANGUL = re.compile(r'[\uac00-\ud7af]')
 _HAN = re.compile(r'[\u3400-\u9fff]')
 _LATIN = re.compile(r'[A-Za-z]')
+_ACRONYM = re.compile(r'(?<![A-Za-z0-9])[A-Z]{2,6}(?![A-Za-z0-9])')
 _KATAKANA_NOUN = re.compile(r'(?<![ァ-ヺー])([ァ-ヺ][ァ-ヺー]{1,11})(?=が|は|さん|ちゃん|くん|様)')
 _TRANSLATION_INTRO = re.compile(
     r'^(?:(?:当然|好的|好|可以|没问题)[，,。!！\s]*)?'
@@ -61,7 +62,8 @@ def repeats_context(text, source, context):
                for previous in map(_letters, context))
 
 
-def translation_matches(text, source, target_language, terms=(), *, allow_source_noun=False):
+def translation_matches(text, source, target_language, terms=(), *, allow_source_noun=False,
+                        allow_source_acronym=False):
     """Reject clear wrong-language prose, retaining source terms conservatively.
 
     Script checks cannot identify every proper noun or distinguish Chinese from
@@ -74,6 +76,12 @@ def translation_matches(text, source, target_language, terms=(), *, allow_source
     if not letters:
         return bool(matched_terms(terms, source)) and bool(_letters(text))
     if target_language in ('中文', '简体中文', '繁体中文'):
+        if allow_source_acronym and _LATIN.search(remainder) and _HANGUL.search(source):
+            # A Korean particle may touch the acronym. Require the same whole
+            # ASCII token and Chinese prose. Other Latin words still fail below.
+            token = _ACRONYM.search(remainder)
+            if token and token[0] in _ACRONYM.findall(source) and len(_HAN.findall(remainder)) >= 3:
+                remainder = remainder[:token.start()] + remainder[token.end():]
         if allow_source_noun and _KANA.search(remainder):
             # Keep one verbatim katakana subject or addressed name inside
             # Chinese prose. Reject kana fragments, translated clauses and

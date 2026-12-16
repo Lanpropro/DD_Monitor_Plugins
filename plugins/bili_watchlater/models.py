@@ -185,21 +185,6 @@ def list_position(items: Any, bvid: str) -> tuple[int, int] | None:
     return None
 
 
-def format_position(position: Any) -> str:
-    """``(序号, 总数)`` → ``"5/642"``；无效输入返回空串（徽章据此隐藏）。"""
-    if not position:
-        return ""
-    try:
-        index, total = position
-        index = int(index)
-        total = int(total)
-    except (TypeError, ValueError):
-        return ""
-    if index <= 0 or total <= 0:
-        return ""
-    return f"{index}/{total}"
-
-
 def format_added(timestamp: int, now: float | None = None) -> str:
     """Return a short relative time, or an empty string when unknown."""
     value = safe_int(timestamp)
@@ -221,6 +206,13 @@ def format_added(timestamp: int, now: float | None = None) -> str:
     if local.tm_year == time.localtime(current).tm_year:
         return time.strftime("%m-%d", local)
     return time.strftime("%Y-%m-%d", local)
+
+
+@dataclass(frozen=True, slots=True)
+class VideoPage:
+    cid: int
+    title: str
+    duration: int
 
 
 @dataclass(slots=True)
@@ -248,6 +240,9 @@ class WatchLaterItem:
     danmaku_count: int | None = None
     #: v1.0：播放量；None = 尚未获取（同上，来自同一次 video_stat 请求）。
     view_count: int | None = None
+    pages: tuple[VideoPage, ...] = ()
+    last_cid: int = 0
+    last_page: int = 0
 
     @property
     def key(self) -> str:
@@ -255,7 +250,14 @@ class WatchLaterItem:
 
     @property
     def parts(self) -> int:
-        return max(safe_int(self.videos), 1)
+        return max(safe_int(self.videos), len(self.pages), 1)
+
+    def part_cid(self, index: int) -> int:
+        if 0 <= index < len(self.pages):
+            return self.pages[index].cid
+        if self.last_page > 1 and self.cid == self.last_cid and index == 0:
+            return 0
+        return self.cid if index == 0 else 0
 
     @property
     def is_multi_part(self) -> bool:
@@ -297,6 +299,17 @@ class WatchLaterItem:
         owner = owner if isinstance(owner, dict) else {}
         videos = safe_int(raw.get("videos"))
         count = safe_int(raw.get("count"))
+        pages = []
+        if isinstance(raw.get("pages"), list):
+            for entry in raw["pages"]:
+                # Preserve the page index even when a page lacks metadata.
+                entry = entry if isinstance(entry, dict) else {}
+                pages.append(VideoPage(max(0, safe_int(entry.get("cid"))),
+                                       clean_text(entry.get("part")),
+                                       max(0, safe_int(entry.get("duration")))))
+        last_page = raw.get("page")
+        last_cid = safe_int(last_page.get("cid")) if isinstance(last_page, dict) else 0
+        page_number = safe_int(last_page.get("page")) if isinstance(last_page, dict) else 0
 
         # v1.0 需求：：view 接口带 stat.danmaku 时直接采用（列表接口没有）。
         stat = raw.get("stat")
@@ -322,8 +335,11 @@ class WatchLaterItem:
             owner_mid=safe_int(owner.get("mid")),
             owner_name=clean_text(owner.get("name"), "未知 UP 主"),
             owner_face=normalize_cover_url(owner.get("face")),
-            videos=max(videos, count, 1),
-            cid=max(0, safe_int(raw.get("cid"))),
+            videos=max(videos, count, len(pages), page_number if not pages else 0, 1),
+            cid=(pages[0].cid if pages else 0) or max(0, safe_int(raw.get("cid"))),
+            pages=tuple(pages),
+            last_cid=max(0, last_cid or safe_int(raw.get("last_play_cid"))),
+            last_page=page_number,
             state=safe_int(raw.get("state")),
             tname=clean_text(raw.get("tname"), ""),
             pubdate=max(0, safe_int(raw.get("pubdate"))),

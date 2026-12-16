@@ -1,0 +1,36 @@
+name: 申请收录社区插件
+description: 作者首次登记独立 GitHub 仓库。已收录的插件发布新版后由官方定期检查。
+title: "[社区插件] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请用仓库所有者账号提交。先开启 Issues，按[模板](https://github.com/Lanpropro/DD_Monitor_Plugin_Template)发布带单插件 ZIP 的公开版本。版本、作者、依赖和权限从清单读取。
+  - type: input
+    id: repository
+    attributes:
+      label: 作者仓库
+      placeholder: https://github.com/owner/repository
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 申请版本
+      placeholder: v1.0
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 功能及验收步骤
+      description: 说明测试环境、操作入口、预期表现、实际测试结果及已知限制。请勿附带账号或凭据。
+    validations:
+      required: true
+  - type: checkboxes
+    id: agreement
+    attributes:
+      label: 维护与分发
+      options:
+        - label: 我愿意在作者仓库接收反馈并维护插件，确认许可允许官方保存源码快照、构建和分发。
+          required: true

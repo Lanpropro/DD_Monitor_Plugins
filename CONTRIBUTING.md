@@ -34,7 +34,9 @@
 
 ## 日常开发与 PR
 
-新插件投稿使用仓库的 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)，提供作者与源码、许可证、最低本体版本、宿主接口、权限和运行时依赖，以及测试结果、人工验收步骤和候选 ZIP 的提交/大小/SHA256。ZIP 是审查材料，不代替源码 PR；审核和发布继续由维护者执行。基础 CI 只执行文档、发布检查器回归与源码编译，不运行第三方插件或真实账号功能。
+独立维护的社区插件推荐走[作者仓库投稿](community/README.md)。首次申请后由工作流核对作者、标签源码和 ZIP，向 develop 创建草稿 PR。新版从登记仓库自动检测。功能反馈直达作者 Issues，官方负责审核、分发、安装及商店问题。现有投稿可以沿用源码 PR。
+
+直接提交源码时使用仓库的 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)，提供作者与源码、许可证、最低本体版本、宿主接口、权限和运行时依赖，以及测试结果、人工验收步骤和候选 ZIP 的提交/大小/SHA256。ZIP 是审查材料，不代替源码 PR；审核和发布继续由维护者执行。基础 CI 只执行文档、发布检查器回归与源码编译，不运行第三方插件或真实账号功能。
 
 开始前确认目录、分支和未提交文件。工作区未归类清楚时，不切换分支或拉取合并。
 
@@ -106,7 +108,27 @@ python -m compileall -q plugins tests tools
 
    输出路径须不存在。检查器核对标签提交是 `origin/develop` 和 `origin/main` 的祖先、清单与标签/文件名一致，以及 ZIP 每个文件与标签源码逐字节一致（含 LICENSE/NOTICE），拒绝多余文件、重复文件或超过安装限制的包。`--build` 直接读取 Git 对象，避免本机未提交内容或 CRLF 转换混入正式包；对已有包省略 `--build`。输出包含源码 SHA、大小及 ZIP SHA256。
 3. 创建**草稿 Release**，上传已核验 ZIP 和对应说明；需要兼容旧本体时同步维护 `plugin-catalog.json`。在 Actions 手动运行 [Verify and publish plugin draft](.github/workflows/publish-plugin.yml)，填写插件 ID 和标签。它会重新下载草稿中的实际 ZIP，校验通过后才公开；候选失败保持草稿。
-4. 发布后核对公开附件与输出摘要，更新发布说明和增量记录。不要在网页绕过工作流直接公开，也不要覆盖既有正式附件。GitHub 管理员仍能绕过工作流，这不是仓库权限的硬性限制。
+4. 公开后按[发布收尾](#发布收尾)验收下载、同步本机正式产物，并归档和下架被替代的旧 Release。不要在网页绕过工作流直接公开，也不要覆盖既有正式附件。GitHub 管理员仍能绕过工作流，这不是仓库权限的硬性限制。
+
+### 商店静态目录
+
+[Refresh signed store catalog](.github/workflows/store-catalog.yml) 只采集本仓库公开的 Release。社区插件通过人工验收并由官方发布后，才会进入相应通道。作者仓库、审核草稿、旧组合兼容包和历史汇总附件都不会直接进入目录。投稿审核与扫描时间保持独立。
+
+- 发布任务从 `main` 启动。利用 [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) 在受检发布任务成功后重新查询公开附件，无需接收上游产物。公开发布、转正、编辑、撤回、删除也触发更新。每天 UTC 02:43 刷新签名。需要立即补发时，从 `main` 手动运行目录工作流。
+- [构建脚本](tools/store_catalog.py) 逐页选择每个插件的最高正式版及预览版，核对官方地址、大小、SHA-256、清单和增量附件，仅读取 ZIP 内的数据。[签名工具](tools/sign_store_catalog.mjs) 使用专用 Actions Secret `DDM_STORE_ED25519_SEED`，值为 32 字节 Ed25519 种子的标准 Base64。密钥轮换前先协调本体和官网固定公钥。密钥不匹配、缺少正式包、附件核验失败或单份目录超过 4 MiB 时终止，保留已发布目录。
+- 独立数据分支 `store-catalog` 仅更新 `catalog/stable.json` 和 `catalog/preview.json`。后者含正式版以便兼容回退。两份目录的 `generated_at` 是同一 Unix 秒时间戳，有效期 14 天。外层 `payload` 和 `signature` 均使用标准 Base64，签名对象为原始 UTF-8 JSON 字节。官网定时镜像签名文件，下载仍使用官方 Release。
+- 上线前运行 `python tests/check_store_catalog.py`，需要 Node.js 22 或更高版本。首次部署后核对数据分支两个通道、官网镜像和本体显示的版本及下载校验值，再下架旧版。
+
+### 发布收尾
+
+由本次发布执行者在同一发布任务内完成。Actions 公开草稿后，在运行摘要查看收尾清单。
+
+社区插件另需核对登记的作者仓库、固定提交和许可证，保留发布正文中的项目与反馈入口。收尾时更新社区插件的正式下载链接，通知作者将修复版本和官方链接回填相关 Issue。
+
+1. **验收新版下载**。回下载 GitHub 公开 ZIP，与标签清单、附件大小和 SHA-256 核对。同步官网后，从官网实际下载并核对同一个包。用正式本体刷新插件商店，确认该 ID 显示新版并可通过商店下载校验。记录验证的本体版本、公开下载链接和 SHA-256，更新发布说明及增量记录。任何入口未通过时，保留旧 Release 并记录待完成项。
+2. **同步本机正式产物**。将核验过的公开 ZIP 放入宿主工作区的 `results/plugins/`，核对目录中的文件名、包内版本和 SHA-256。每个插件 ID 在此目录只留最新正式 ZIP。旧 ZIP 在同内容归档已确认后移出交付目录，归档放在 `work/release-backups/`。[本机工作区维护](https://github.com/Lanpropro/DD_Monitor_CE/blob/develop/docs/development/workspace-maintenance.md#results-写入与发布收尾)
+3. **归档被替代的旧版**。只处理同一个插件 ID 下已被本次新版替代的 Release。读取 GitHub 上最后一版正文，保留原文至 `docs/releases/RELEASE-<标签>.md`，更新[发布记录](docs/releases/README.md#替代版本的核验归档)和 `sources.json`。登记 Release ID、标题及更新时间、源码标签与提交、替代版本，以及各附件的原名、大小和 SHA-256。原始 Release JSON 和全部上传附件备份到宿主的 `work/release-backups/<批次>/<旧标签>/` 并校验。归档提交通过检查并同步到 `develop`、`main`。
+4. **删除旧 Release 并核验**。确认旧正文和附件与备份一致、官网和商店已使用新版、旧附件没有其他仍在使用的下载入口后，仅删除旧 Release 及上传附件，保留 Git 标签和源码提交。复核旧发布页和附件已下架、标签仍可查看、新版仍可下载。首发没有旧版时，完成前两项即收尾。
 
 此门槛适用于后续新发布。历史已发布版本不改标签、不替换附件；代理1.0本次只将与公开包一致的源码补入开发基线，历史来源记录保留。
 

@@ -1,8 +1,10 @@
 """Room controls and compact status presentation; callbacks stay on the session."""
 from __future__ import annotations
 
+from inspect import signature
 import re
 import time
+from uuid import uuid4
 from ddm.widgets import Avatar, DanmakuToggleButton, ROOM_MIME, RefreshButton, TileButton, VolumeButton
 from .panels import ConsoleChannels, ConsoleChoice, ConsoleIconButton, console_hover_color, console_role_icon, native_console_button, use_link_cursor
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QLineEdit, QPushButton, QSizePolicy, QSlider, QStyle, QToolTip, QVBoxLayout, QWidget
@@ -115,12 +117,15 @@ class RoomRow(QFrame):
         super().__init__(viewer.rows_layout.parentWidget())
         self.viewer = viewer
         self.room_id = room_id
+        self.verified_delay_bound = None
+        self.saved_delay_bound = (preferences.get('verified_delay_bound'), preferences.get('delay'))
         self.setObjectName("MatchSyncRoomRow")
         self.setFrameShape(QFrame.NoFrame)
         self.setStyleSheet(f'QFrame#MatchSyncRoomRow {{border: none; border-bottom: 1px solid {theme.BORDER_STRONG};}}')
         self.anchor = None
         self.setAcceptDrops(True)
         self.platform = platform if platform is not None else viewer.context.manager.platform_for(room_id)
+        self.playback_session = None
         self.crop_editor = None
         self.region_editor = None
         self.decoder = None
@@ -168,6 +173,9 @@ class RoomRow(QFrame):
         self.crop = tuple(preferences.get("crop", (0, 0, 1, 1)))
         self.match_text = "等待画面"
         self.video_text = "未开始"
+        self.ad_waiting = False
+        self.ad_remaining = None
+        self.ad_media = None
         self.playback_issue = ""
         self.chat_text = "弹幕未连接"
         self.buffer_text = ""
@@ -557,6 +565,22 @@ class RoomRow(QFrame):
         else:
             event.ignore()
 
+    def acquire_playback_session(self):
+        if self.playback_session is None and self.platform is not None:
+            try:
+                parameters = signature(self.platform.play_url).parameters
+            except (TypeError, ValueError):
+                return None
+            if 'playback_session' in parameters:
+                self.playback_session = uuid4().hex
+        return self.playback_session
+
+    def release_playback_session(self):
+        owner, self.playback_session = self.playback_session, None
+        release = getattr(self.platform, 'release_playback_session', None)
+        if owner is not None and callable(release):
+            release(owner)
+
     def label(self):
         return self.alias.text().strip() or "未命名主播"
 
@@ -588,6 +612,7 @@ class RoomRow(QFrame):
 
     def preferences(self):
         return {"room_id": self.room_id, "alias": self.alias.text(), "color": self.color,
+                **({"verified_delay_bound": self.verified_delay_bound} if self.verified_delay_bound else {}),
                 "audible": self.audible.isChecked(), "volume": self.volume.value(),
                 "audio_channel": self.channel.currentData(),
                 "record_tracks": list(self.record_tracks),

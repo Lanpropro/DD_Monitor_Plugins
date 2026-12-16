@@ -51,6 +51,12 @@ class SessionTests(unittest.TestCase):
         self.tile.room = dict(self.binding.prev_room)
         return deepcopy(self.values[KEY])
 
+    def test_session_never_saves_the_previous_page_as_p1(self):
+        self.binding.item = models.WatchLaterItem.from_api(dict(
+            bvid=self.item.bvid, aid=1, videos=2, cid=202, page=dict(page=2, cid=202)))
+        self.binding.part, self.binding.cid = 0, 101
+        self.assertEqual(self.saved()['videos'][0]['cid'], 101)
+
     def test_real_host_cookie_contract_without_dedeuserid_can_save_and_restore(self):
         from ddm import bili,plugins as api
         manager=api.PluginManager(plugins_dir='unused',enabled=[])
@@ -222,6 +228,265 @@ class SessionTests(unittest.TestCase):
             second._shutting_down = True
             second.playback_session.restore()
             self.assertEqual(timer.call_count, 1)
+
+
+class InterruptedSessionTests(unittest.TestCase):
+    """A crash leaves just the ID in the host's autosaved wall, not the marker."""
+    bvid = 'BV1JbKP6hERL'
+
+    def setUp(self):
+        from ddm import room_configuration
+        from ddm.tile_widgets import Tile
+        _, wall = room_configuration.build_rooms({'wall': [{'room_id': self.bvid, 'quality': 116}]})
+        self.tile = Tile(wall[0])
+        self.tile.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.tile.move(-10000, -10000)
+        self.tile.resize(820, 400)
+        self.values = {}
+        self.plugin = plugin_module.BiliWatchLaterPlugin()
+        self.plugin.context = context(self.values)
+        self.plugin.host.supports_playback = lambda: True
+        self.plugin.host.tiles = lambda: [self.tile]
+        self.plugin.host.playback_tiles = lambda: [self.tile]
+        self.plugin._resolve_cell_from_tile = lambda _: self.tile
+        self.plugin._notify_warning = Mock()
+        self.plugin.playback.cookie_snapshot = lambda: {'DedeUserID': 'fixture-user'}
+        self.plugin.playback.ensure_tick_timer = Mock()
+        self.resolve = self.plugin.playback.start_resolution = Mock()
+        self.plugin._watch_tile(self.tile)
+
+    def tearDown(self):
+        self.plugin.playback.release_all(restart=False)
+        self.plugin.presentation.disconnect_tiles()
+        self.tile.close()
+        self.tile.deleteLater()
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def save_point(self, account='fixture-user'):
+        self.values['watch_progress'] = [dict(account=account, bvid=self.bvid, title='两集视频',
+            aid=42, videos=2, cid=101, part=1, part_cid=202, position=115., duration=500)]
+
+    def test_bare_bv_resolves_once_before_first_paint_without_confirmation(self):
+        self.assertEqual(self.tile.room['uname'], '房间 ' + self.bvid)
+        self.tile.show()
+        APP.processEvents()
+        self.plugin.on_event(plugin_module.api.EVENT_STARTED, {})
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual(binding.state, 'resolving')
+        self.assertFalse(binding.card and binding.card.isVisible())
+        self.assertTrue(binding.allow_remote_resume)
+        self.assertFalse(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.assertIsNone(binding.prev_room)
+        self.plugin._release_binding(binding, restart=True)
+        self.assertFalse(self.tile.room.get('room_id'))
+
+    def test_interruption_restores_p2_pause_and_quality_with_retention_off(self):
+        self.save_point()
+        self.values['watch_progress'][0].update(paused=True, quality=80)
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual((binding.part, binding.progress), (1, 115.))
+        self.assertEqual(binding.quality, 80)
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=115.)
+
+    def test_automatic_recovery_respects_auto_play_off(self):
+        self.values['auto_play'] = False
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
+
+    def test_rebuilt_room_prefers_in_memory_clock_and_pause_over_older_checkpoint(self):
+        self.save_point()
+        self.plugin.playback_session.restore()
+        old = self.plugin._bindings[self.bvid]
+        old.progress, old.state, old.quality = 141.5, 'paused', 64
+        self.tile.set_room(dict(room_id=self.bvid, live=False))
+        self.resolve.reset_mock()
+        self.plugin.playback_session.recover_tile(self.tile, self.bvid)
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual((binding.part, binding.progress, binding.quality), (1, 141.5, 64))
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=141.5)
+
+    def test_recovery_failure_cannot_show_a_card_over_newly_inserted_live_room(self):
+        from ddm_plugin_bili_watchlater import workers
+        del self.plugin.playback.start_resolution
+        with patch.object(workers.VodResolveRequest, 'start'):
+            self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.tile.set_room(dict(room_id='90001', live=True))
+        play = self.plugin.playback
+        with patch.object(play, 'show_card_error') as show:
+            play.on_vod_failed(binding.request_id, play.account_generation, Exception())
+            show.assert_not_called()
+        self.assertEqual(self.tile.room['room_id'], '90001')
+
+    def test_failed_automatic_request_can_be_dismissed_in_a_narrow_tile(self):
+        self.tile.resize(230, 160)
+        self.tile.show()
+        APP.processEvents()
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.plugin.playback.show_card_error(binding, '视频暂不可用')
+        card = binding.card
+        self.assertEqual(card.primary_button.toolTip(), '重试')
+        self.assertTrue(card.restore_button.isVisible())
+        self.assertTrue(card.rect().contains(card.restore_button.geometry()))
+        card.restore_button.click()
+        self.assertFalse(self.plugin._bindings)
+        self.assertFalse(self.tile.room.get('room_id'))
+        self.resolve.assert_called_once()
+
+    def test_login_timeout_only_opens_the_public_video_paused(self):
+        self.plugin.playback.cookie_snapshot = lambda: {}
+        self.values.update(resume_session=True, playback_session=dict(account='another-user',
+            layout='1x1', videos=[dict(bvid=self.bvid, part=1)]))
+        self.plugin.playback_session.attempts = 10
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.assertTrue(binding.resume_paused)
+        self.assertIsNone(binding.watch)
+
+    def test_refresh_reclaims_a_bare_bv_appearing_after_startup(self):
+        self.plugin.playback_session.finished = True
+        self.save_point()
+        self.tile.reload_button.click()
+        APP.processEvents()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertIsNone(binding.prev_room)
+        self.resolve.assert_called_once_with(binding, start=115.)
+
+    def test_retention_requires_matching_account_for_automatic_recovery(self):
+        self.values['resume_session'] = True
+        self.save_point()
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual((binding.part, binding.progress), (1, 115.))
+        self.resolve.assert_called_once_with(binding, start=115.)
+
+    def test_different_login_opens_paused_without_using_previous_checkpoint(self):
+        self.values['resume_session'] = True
+        self.save_point('another-user')
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual(binding.item.aid, 0)
+        self.assertTrue(binding.resume_paused)
+        self.resolve.assert_called_once_with(binding, start=0.)
+
+    def test_matching_snapshot_replaces_its_stale_bv_without_recreating_a_live_room(self):
+        panes = SimpleNamespace(cell_tiles=lambda: {0: self.tile})
+        self.plugin.host.window = lambda: SimpleNamespace(wall=SimpleNamespace(
+            layout_id='1x1', pane_danmaku=panes))
+        self.values.update(resume_session=True, playback_session=dict(account='fixture-user', layout='1x1',
+            videos=[dict(cell=0, bvid=self.bvid, aid=42, videos=2, part=1, cid=101, progress=245.,
+                         quality=80, paused=True, expected_room='12345')]))
+        self.plugin.playback_session.restore()
+        binding = self.plugin._bindings[self.bvid]
+        self.assertEqual((binding.part, binding.progress, binding.quality), (1, 245., 80))
+        self.assertTrue(binding.resume_paused)
+        self.assertIsNone(binding.prev_room)
+        self.resolve.assert_called_once_with(binding, start=245.)
+
+    def test_active_live_platform_invalid_id_and_danmaku_cell_are_not_reclaimed(self):
+        for room in ({'room_id': '12345'}, {'room_id': 'other:' + self.bvid},
+                     {'room_id': self.bvid, 'live': True}, {'room_id': self.bvid, 'platform': 'other'},
+                     {'room_id': self.bvid + 'x'}, {'room_id': 'BV../invalid'}):
+            self.tile.set_room(room)
+            self.plugin.playback_session.finished = False
+            self.plugin.playback_session.restore()
+            self.assertFalse(self.plugin._bindings)
+            self.assertEqual(self.tile.room['room_id'], room['room_id'])
+        self.plugin.host.playback_tiles = lambda: []
+        self.tile.set_room({'room_id': self.bvid})
+        self.plugin.playback_session.finished = False
+        self.plugin.playback_session.restore()
+        self.assertFalse(self.plugin._bindings)
+
+    def test_refresh_after_interruption_rechecks_ownership_and_keeps_the_lost_player_clock(self):
+        self.plugin.playback_session.restore()
+        self.tile.reload_button.click()
+        APP.processEvents()
+        binding = self.plugin._bindings[self.bvid]
+        self.resolve.assert_called_once_with(binding, start=0.)
+        self.resolve.reset_mock()
+        binding.state, binding.progress = 'error', 121.5
+        self.tile.reload_button.click()
+        APP.processEvents()
+        self.resolve.assert_called_once_with(binding, start=121.5)
+        self.resolve.reset_mock()
+        self.tile.reload_button.click()
+        self.tile.set_room(dict(room_id='10001', live=True))
+        APP.processEvents()
+        self.resolve.assert_not_called()
+        self.assertEqual(self.tile.room['room_id'], '10001')
+
+
+class InterruptedHostTests(unittest.TestCase):
+    def test_autosaved_id_survives_real_host_round_trip_and_reloads_once(self):
+        from check_bili_watchlater import HostTests, MainWindow
+        from ddm import room_configuration
+        from ddm_plugin_bili_watchlater import workers
+        fixture = HostTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        bvid = InterruptedSessionTests.bvid
+        fixture.tile.set_room(dict(room_id=bvid, watchlater_bvid=bvid, live=False, quality=116))
+        slot = fixture.window.current_state()['wall'][0]
+        self.assertEqual(slot['room_id'], bvid)
+        self.assertNotIn('watchlater_bvid', slot)
+        _, wall = room_configuration.build_rooms({'wall': [slot]})
+        with patch.object(workers.VodResolveRequest, 'start') as start:
+            window = MainWindow([], wall, layout_id='1x1', state={
+                'sessdata': 'fixture', 'bili_jct': 'fixture-csrf', 'buvid3': 'fixture-device',
+                'plugins_enabled': ['bili_watchlater'], 'settings': {'auto_update': False, 'close_behavior': 'exit'}})
+            try:
+                window.setAttribute(Qt.WA_ShowWithoutActivating)
+                window.move(-10000, -10000)
+                window.resize(1100, 600)
+                window.show()
+                APP.processEvents()
+                plugin = next(p for p in window.plugins.plugins if p.context.name == 'bili_watchlater')
+                tile = window.wall.tiles[0]
+                window.start_tile(tile)
+                APP.processEvents()
+                binding = plugin._bindings[bvid]
+                self.assertFalse(binding.card and binding.card.isVisible())
+                self.assertFalse(tile.room.get('room_id'))
+                self.assertNotEqual(tile._status_text, '未开播')
+                start.assert_called_once()
+                tile.reload_button.click()
+                APP.processEvents()
+                start.assert_called_once()
+                binding = plugin._bindings[bvid]
+                self.assertEqual(binding.state, 'resolving')
+                self.assertIsNone(binding.prev_room)
+                plugin.playback.show_card_error(binding, '连接失效')
+                self.assertTrue(binding.card.isVisible())
+                self.assertTrue(binding.card.browser_button.isVisible())
+                binding.card.primary_button.click()
+                APP.processEvents()
+                self.assertEqual(start.call_count, 2)
+                self.assertFalse(binding.card.isVisible())
+                plugin._release_binding(binding, restart=False)
+                tile.set_room(wall[0])
+                tile.set_room(dict(room_id='6789', live=True))
+                APP.processEvents()
+                self.assertEqual(start.call_count, 2)
+                self.assertEqual(tile.room.get('room_id'), '6789')
+                tile.set_room(wall[0])
+                APP.processEvents()
+                self.assertEqual(start.call_count, 3)
+                self.assertEqual(plugin._bindings[bvid].state, 'resolving')
+            finally:
+                window.close()
+                APP.processEvents()
+                APP.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 class AcceptanceTraceTests(unittest.TestCase):

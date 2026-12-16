@@ -14,7 +14,6 @@ USER_AGENT = 'Mozilla/5.0'
 ROOM_PATH = re.compile(r'/([1-9][0-9]*)/?')
 ROOM_ID = re.compile(r'qie:([1-9][0-9]*)')
 SCRIPTS = re.compile(r'<script\b[^>]*>(\s*\{.*?)</script\s*>', re.IGNORECASE | re.DOTALL)
-QUALITY_720P = 720
 
 
 class QieError(RuntimeError):
@@ -79,6 +78,7 @@ class QiePlatform(api.Platform):
     def __init__(self, context=None, resolve_source=None):
         self.context = context
         self.resolve_source = resolve_source
+        self._source_qualities = {}
 
     def matches(self, room_id):
         return bool(room_number(room_id))
@@ -141,15 +141,22 @@ class QiePlatform(api.Platform):
         return results
 
     def room_quality_options(self, room_id):
-        return [{'qn': QUALITY_720P, 'desc': '720p', 'label': '720p'}]
+        quality = self._source_qualities.get(room_number(room_id))
+        if quality is None:
+            return []
+        label = f'{quality}p'
+        return [{'qn': quality, 'desc': label, 'label': label}]
 
-    def play_url(self, room_id, quality=QUALITY_720P, *, cancelled=None):
-        number = room_number(room_id)
+    def _check_live_access(self, room_id):
         room, pay = self._room(room_id)
         if str(room['is_live']) != '1':
             raise QieError('企鹅体育房间尚未开播')
         if isinstance(pay, dict) and str(pay.get('status')) == '1' and str(pay.get('is_allow')) == '0':
             raise QieError('企鹅体育限制访客观看此直播，请在官网确认观看权限')
+
+    def play_url(self, room_id, quality=None, *, cancelled=None):
+        number = room_number(room_id)
+        self._check_live_access(room_id)
         if not callable(getattr(self.context, 'retain_media_source', None)):
             raise QieError('当前宿主缺少媒体交接接口，请更新 DD 监控室 CE')
 
@@ -157,14 +164,17 @@ class QiePlatform(api.Platform):
             if is_cancelled():
                 raise QieError('企鹅体育取流已取消')
             if self.resolve_source is None:
-                from .mobile_source import open_mobile_720p
-                return open_mobile_720p(number, is_cancelled)
-            from .media import open_720p
+                from .mobile_source import open_mobile_hls
+                return open_mobile_hls(number, is_cancelled, lambda: self._check_live_access(room_id))
+            from .media import open_flv
             address = self.resolve_source(number, is_cancelled)
-            return open_720p(address, number, is_cancelled)
+            return open_flv(address, number, is_cancelled)
 
         def reopen(is_cancelled):
             try:
+                if is_cancelled():
+                    raise QieError('企鹅体育取流已取消')
+                self._check_live_access(room_id)
                 return prepare(is_cancelled)
             except QieError as error:
                 raise OSError(str(error)) from error
@@ -177,7 +187,8 @@ class QiePlatform(api.Platform):
         except Exception:
             prepared.close()
             raise
-        return local_url, QUALITY_720P, self.kind
+        self._source_qualities[number] = prepared.quality
+        return local_url, prepared.quality, self.kind
 
     def preview_url(self, room_id, *, cancelled=None):
         return self.play_url(room_id, cancelled=cancelled)

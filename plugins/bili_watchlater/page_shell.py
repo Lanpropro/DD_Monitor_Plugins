@@ -88,7 +88,18 @@ class BrowserTitleBar(QWidget):
         self.breadcrumb.setAttribute(Qt.WA_TransparentForMouseEvents)
         row.addWidget(self.breadcrumb)
         self.breadcrumb.hide()
+        self.compact_bar = QWidget(self)
+        self.compact_tools = QHBoxLayout(self.compact_bar)
+        self.compact_tools.setContentsMargins(6, 0, 0, 0)
+        self.compact_tools.setSpacing(8)
+        self.compact_tools.addStretch()
+        row.addWidget(self.compact_bar, 1)
         row.addStretch()
+        self.fold = GalleryToolButton(self)
+        self.fold.setCheckable(True)
+        self.fold.toggled.connect(self._sync_fold)
+        self._sync_fold(False)
+        row.addWidget(self.fold)
         self.maximize = GalleryToolButton(self)
         self.maximize.setIcon(QIcon(GalleryIcon('maximize')))
         self.maximize.setAccessibleName('最大化或还原')
@@ -102,10 +113,18 @@ class BrowserTitleBar(QWidget):
         self.close_button.clicked.connect(parent.close)
         row.addWidget(self.close_button)
 
+    def _sync_fold(self, folded):
+        self.fold.setIcon(QIcon(GalleryIcon('collapse' if folded else 'expand')))
+        self.fold.setAccessibleName('展开工具栏' if folded else '收起工具栏')
+        self.fold.setToolTip(self.fold.accessibleName())
+        self.set_page()
+
     def set_page(self, title=''):
         self.back.setVisible(bool(title))
-        self.breadcrumb.setText('稍后再看  ›  ' + title if title else '')
-        self.breadcrumb.setVisible(bool(title))
+        self.fold.setVisible(not title)
+        self.compact_bar.setVisible(not title and self.fold.isChecked())
+        self.breadcrumb.setText('稍后再看  ›  ' + title if title else '稍后再看')
+        self.breadcrumb.setVisible(bool(title) or self.fold.isChecked())
 
     def toggle_maximize(self):
         window = self.window()

@@ -28,14 +28,15 @@ class Probe:
             raise QieError('企鹅体育取流已取消')
         available = PROBE_BYTES - len(self.prefix)
         if available <= 0 or monotonic() >= self.deadline:
-            raise QieError('未能在探测限额内确认企鹅体育 720p 画质')
+            raise QieError('未能在探测限额内解码企鹅体育直播视频')
         data = self.raw.read(min(size, available))
         self.prefix.extend(data)
         return data
 
 
 class FlvReader:
-    def __init__(self, session, response, prefix):
+    def __init__(self, session, response, prefix, quality):
+        self.quality = quality
         self._session = session
         self._response = response
         self._prefix = BytesIO(prefix)
@@ -63,15 +64,14 @@ class FlvReader:
             self._prefix.close()
 
 
-def verify_720p(media):
-    if not media.streams.video:
-        raise QieError('企鹅体育未返回可确认的 720p 视频')
-    frame = next(media.decode(video=0), None)
-    if frame is None or (frame.width, frame.height) != (1280, 720):
-        raise QieError('企鹅体育当前源未提供 1280×720 视频')
+def video_height(media):
+    frame = next(media.decode(video=0), None) if media.streams.video else None
+    if frame is None:
+        raise QieError('企鹅体育未返回可解码的直播视频')
+    return frame.height
 
 
-def open_720p(address, number, cancelled):
+def open_flv(address, number, cancelled):
     verified = cdn_url(address)
     if not verified:
         raise QieError('企鹅体育未返回可识别的公开 FLV 地址')
@@ -95,13 +95,13 @@ def open_720p(address, number, cancelled):
         probe = Probe(response.raw, cancelled)
         with av.open(probe, format='flv', options={'probesize': str(PROBE_BYTES),
                                                    'analyzeduration': '3500000'}) as media:
-            verify_720p(media)
-        reader = FlvReader(session, response, probe.prefix)
+            quality = video_height(media)
+        reader = FlvReader(session, response, probe.prefix, quality)
         response = None
         session = None
         return reader
     except (requests.RequestException, TransportError, av.error.FFmpegError, OSError) as error:
-        raise QieError('企鹅体育媒体连接或 720p 视频探测失败') from error
+        raise QieError('企鹅体育媒体连接或视频探测失败') from error
     finally:
         if response is not None:
             response.close()

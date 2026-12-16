@@ -104,7 +104,7 @@ def _render_overlay(viewer, clock, shifts):
 
 
 def live_chat_events(viewer, eligible, clock, now, deadline, limit=16):
-    for index, (_due, room_id, row, received, event) in enumerate(sorted(eligible, key=lambda item: item[0])):
+    for index, (due, room_id, row, received, event) in enumerate(sorted(eligible, key=lambda item: item[0])):
         # Bound the HTML batch as well as its preparation, since the final
         # Qt insertion cannot be interrupted. Always make progress.
         if not viewer.replay.active and (index >= limit or index and time.perf_counter() >= deadline):
@@ -112,6 +112,10 @@ def live_chat_events(viewer, eligible, clock, now, deadline, limit=16):
         row.pending.popleft()
         if clock - received > 120:
             continue
+        # A delayed sidebar batch is not a live burst. Use the original sender
+        # before adding the room label to anonymous display names.
+        if clock - due <= 1:
+            viewer.replay.highlights.chat(now, room_id, event)
         label = row.label()
         event = dict(event, medal={}, uname=f"【{label}】 {event.get('uname') or ''}",
                      source_label=label, source_room=room_id, color=row.color)

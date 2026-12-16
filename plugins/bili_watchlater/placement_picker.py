@@ -1,11 +1,12 @@
 """Keyboard-accessible destination map, using a read-only wall snapshot."""
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QLayout, QVBoxLayout, QWidget
 from ddm import theme
-from ddm.ui import HintLabel, TitleLabel, continuous_path
-from .button_feedback import FocusVisible, StableActionButton as ActionButton
-from .page_shell import InlinePanel, card_color
+from ddm.ui import HintLabel, continuous_path
+from .button_feedback import FocusVisible
+from .gallery_controls import ElidedLabel
+from .page_shell import InlinePanel, background_color, card_color
 
 
 class CellChoice(FocusVisible, QAbstractButton):
@@ -31,7 +32,10 @@ class CellChoice(FocusVisible, QAbstractButton):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        inset = 1 if self.height() < 32 else 2
+        rect = QRectF(self.rect()).adjusted(inset, inset, -inset, -inset)
+        if rect.isEmpty():
+            return
         path = continuous_path(rect, theme.RADIUS_MD)
         painter.setClipPath(path)
         fill = theme.mix(card_color(), theme.TEXT1, .05) if self.underMouse() and self.isEnabled() else card_color()
@@ -49,11 +53,20 @@ class CellChoice(FocusVisible, QAbstractButton):
             painter.drawPixmap(rect, image, source)
             painter.fillRect(rect, QColor(0, 0, 0, 75))
         painter.setClipping(False)
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT if self.focus_outline() or self.isDown() else theme.BORDER_STRONG),
+        highlight = self.isEnabled() and (self.underMouse() or self.focus_outline() or self.isDown())
+        painter.setPen(QPen(theme.qcolor(theme.ACCENT if highlight else theme.BORDER_STRONG),
                             1.8 if self.focus_outline() else 1))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
         painter.setPen(theme.qcolor('#ffffff' if image is not None and not image.isNull() else theme.TEXT2))
+        if rect.height() < self.fontMetrics().height() * 2 + 10 or rect.width() < 60:
+            text = '弹幕' if self.cell.kind == 'chat' else str(self.cell.index + 1)
+            if rect.height() < self.fontMetrics().height() or rect.width() < self.fontMetrics().horizontalAdvance(text):
+                font = painter.font()
+                font.setPixelSize(max(7, int(min(rect.height() * .76, rect.width() / len(text)))))
+                painter.setFont(font)
+            painter.drawText(rect, Qt.AlignCenter, text)
+            return
         painter.drawText(rect.adjusted(9, 4, -9, -4), Qt.AlignTop | Qt.AlignLeft, str(self.cell.index + 1))
         if self.cell.kind == 'empty' and rect.height() > 55:
             center = rect.center()
@@ -68,7 +81,6 @@ class LayoutMap(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setMinimumSize(320, 230)
         self.buttons = []
         self.snapshot = None
 
@@ -101,7 +113,7 @@ class LayoutMap(QWidget):
         for button in self.buttons:
             rect = button.cell.rect
             button.setGeometry(round(canvas.x() + rect.x() * width), round(canvas.y() + rect.y() * height),
-                               round(rect.width() * width), round(rect.height() * height))
+                               max(1, round(rect.width() * width)), max(1, round(rect.height() * height)))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -111,24 +123,80 @@ class LayoutMap(QWidget):
 class PlacementPicker(InlinePanel):
     cell_chosen = Signal(int)
 
-    def __init__(self, item, snapshot, preferred=None, parent=None):
+    def __init__(self, item, snapshot, preferred=None, parent=None, *, on_cover=False):
         super().__init__(parent)
+        self.item = item
+        self.on_cover = on_cover
+        self.setAttribute(Qt.WA_NoMousePropagation)
+        self.setCursor(Qt.ArrowCursor)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 12, 28, 18)
-        outer.setSpacing(12)
-        outer.addWidget(TitleLabel('选择置入位置', self))
-        title = HintLabel(item.title, self)
-        title.setTextFormat(Qt.PlainText)
-        outer.addWidget(title)
+        outer.setSizeConstraint(QLayout.SetNoConstraint)
+        margin = 3 if on_cover else 12
+        outer.setContentsMargins(margin, margin, margin, margin)
+        outer.setSpacing(2)
+        if not on_cover:
+            # A sidebar request may refer to a video outside the current filter.
+            title = ElidedLabel(self)
+            title.set_full_text(f'选择置入位置 · {item.title}')
+            title.setToolTip(item.title)
+            outer.addWidget(title)
         self.map = LayoutMap(self)
-        self.map.set_snapshot(snapshot, preferred)
         self.map.chosen.connect(self.cell_chosen)
         outer.addWidget(self.map, 1)
-        self.hint = HintLabel(f'{snapshot.title} · 空格置入，已有内容替换；弹幕格不可选', self)
+        self.hint = HintLabel(snapshot.title, self)
+        self.hint.setTextFormat(Qt.PlainText)
+        self.hint.setAlignment(Qt.AlignCenter)
         outer.addWidget(self.hint)
-        footer = QHBoxLayout()
-        footer.addStretch()
-        cancel = ActionButton('取消', self)
-        cancel.clicked.connect(self.reject)
-        footer.addWidget(cancel)
-        outer.addLayout(footer)
+        self._fit_parent()
+        self.refresh_layout(snapshot, preferred)
+
+    def _fit_parent(self):
+        area = self.parentWidget().rect()
+        if not self.on_cover:
+            bounds = QRect(0, 0, min(420, area.width()), min(260, area.height()))
+            bounds.moveCenter(area.center())
+            area = bounds
+        self.setGeometry(area)
+
+    def showEvent(self, event):
+        self._fit_parent()
+        QApplication.instance().installEventFilter(self)
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        super().hideEvent(event)
+        # Filtering can remove the entire card before its cover receives Hide.
+        if not self._finished:
+            self.reject()
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.MouseButtonPress and isinstance(watched, QWidget):
+            if watched is not self and not self.isAncestorOf(watched):
+                self.reject()
+        elif kind == QEvent.WindowDeactivate and watched is self.window():
+            self.reject()
+        elif kind == QEvent.Resize and watched is self.parentWidget():
+            self._fit_parent()
+        return False
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color = theme.qcolor(background_color())
+        if self.on_cover:
+            color.setAlpha(232)
+        painter.fillPath(continuous_path(QRectF(self.rect()), theme.RADIUS_MD), color)
+
+    def refresh_layout(self, snapshot, preferred=None, *, changed=False):
+        self.map.setVisible(bool(snapshot.cells))
+        self.map.set_snapshot(snapshot, preferred)
+        if not any(cell.target is not None for cell in snapshot.cells):
+            text = '没有可置入视频的格子'
+        elif changed:
+            text = '布局已变化，请重新选择'
+        else:
+            text = '' if self.on_cover else f'{snapshot.title} · 点击空格置入，点击已有内容替换'
+        self.hint.setText(text)
+        self.hint.setVisible(bool(text))

@@ -99,11 +99,12 @@ class OwnerTests(unittest.TestCase):
 
     def test_canonical_list_refresh_replaces_restored_owner(self):
         plugin, binding, tile, item = self.binding()
-        plugin.page = SimpleNamespace(_cookies={})
+        plugin.page = SimpleNamespace(_cookies={}, sort_combo=SimpleNamespace(currentData=lambda: models.SORT_OLDEST))
         plugin.watch_order = Mock()
         plugin.order_sidebar = None
         plugin._watch_order_changed = Mock()
         plugin._watch_items_changed([item])
+        plugin.watch_order.update.assert_called_once_with([item], '', models.SORT_OLDEST)
         self.assertIs(binding.item, item)
         tile.set_uname_title.assert_called_once()
 

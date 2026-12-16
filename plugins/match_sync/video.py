@@ -114,11 +114,11 @@ def recording_template(history, container):
 class VideoHistory(History):
     """Retain complete GOPs under the existing time/byte limits, without JPEG."""
 
-    def __init__(self, disk_cache=False, **kwargs):
+    def __init__(self, disk_cache=False, analysis_seconds=60, **kwargs):
         if disk_cache:
             kwargs['audio_factory'] = DiskAudioRing
         super().__init__(**kwargs)
-        self.analysis_seconds = 60
+        self.analysis_seconds = analysis_seconds
         self.packet_store = PacketStore() if disk_cache else None
         self.packets = deque()
         self.keyframes = deque()

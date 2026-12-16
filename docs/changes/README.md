@@ -8,16 +8,19 @@
 
 | 插件 | 增量记录 | 上次公开发布基线 |
 | --- | --- | --- |
+| 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
+| 腾讯视频直播 | [腾讯视频直播](tencent_video_live.md) · [1.1 发布说明](../releases/RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 国内直播平台 | [domestic_live](domestic_live.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台 | [global_live](global_live.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
-| 比赛二路同步 | [match_sync](match_sync.md) | [2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2) |
+| 比赛二路同步 | [match_sync](match_sync.md) | [2.2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.1) |
+| F1 Play | [f1_play](f1_play.md) | [Preview 1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0) |
 | B站直播互动 | [bili_live](bili_live.md) | [1.1 历史发布](../releases/RELEASE-bili-live-v1.1.md) |
 | 网络代理 | [proxy_control](proxy_control.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
 | 实时翻译 | [live_translate](live_translate.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | 更好的即时回放 | [ddcut_replay](ddcut_replay.md) | 使用内存缓存 |
-| B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.1) |
-| IPTV Play | [m3u_live](m3u_live.md) | [m3u-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.1) |
-| 企鹅体育 | [qie_live](qie_live.md) | [qie-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.0) |
+| B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.4) |
+| IPTV Play | [m3u_live](m3u_live.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
+| 企鹅体育 | [qie_live](qie_live.md) · [1.1 发布说明](../releases/RELEASE-qie-live-v1.1.md) | [qie-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
 
 基线按正式 Release 核对，使用公开发布版本，不以开发分支的清单版本替代。该机制从 2026-10-31 起启用；此前的开发增量尚未逐项回溯，文件没有条目不代表发布后没有改动。
 
@@ -60,8 +63,6 @@
 
 - [虎牙直播候选记录](huya_live.md)
 - [斗鱼直播候选记录](douyu_live.md)
-- [抖音直播候选记录](douyin_live.md)
 - [Twitch直播候选记录](twitch_live.md)
 - [YouTube 直播记录](youtube_live.md) · [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1)
 - [CHZZK直播候选记录](chzzk_live.md)
-- [腾讯视频直播候选记录](tencent_video_live.md)

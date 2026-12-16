@@ -228,39 +228,52 @@ class DouyinPlatform(NumericLivePlatform):
             raise ValueError("请粘贴主播的完整个人主页链接，不支持「我的主页」链接")
         return sec_uid
 
-    def profile_room(self, uid, cancelled, *, web_rid=""):
-        if not re.fullmatch(r"[0-9]{1,20}", str(uid)) or int(uid) <= 0:
+    def profile_room(self, uid, cancelled, *, web_rid="", page=None):
+        uid = str(uid)
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", uid):
             raise ValueError("抖音主页未返回有效主播身份")
         if cancelled():
             return ""
+        room = {}
+        if not web_rid:
+            reference = "douyin:uid_" + uid
+            known = self.normalize(reference)
+            try:
+                room = self._follow_room(requests, uid, cancelled, canonical=known if known != reference else "")
+            except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+                raise self._lookup_error("主页对应的直播间", error) from error
+            if cancelled():
+                return ""
+            web_rid = room.get("web_rid")
+
         if web_rid:
             canonical = self.normalize("douyin:" + str(web_rid))
-            self._anchor_uids[canonical] = str(uid)
-            return canonical
-        room = self._follow_room(requests, str(uid), cancelled)
-        if cancelled():
-            return ""
-        if not room:
-            raise RuntimeError("官网暂未返回可用的直播记录，请在主播开播时重试，或使用直播间完整链接")
-        canonical = self.normalize("douyin:" + room["web_rid"])
-        self._anchor_uids[canonical] = str(uid)
+            self._anchor_uids[canonical] = uid
+        else:
+            sec_uid = str((page or {}).get("sec_uid") or "")
+            if not re.fullmatch(r"MS4wLjAB[A-Za-z0-9_-]{10,180}", sec_uid):
+                raise RuntimeError("官网暂未返回可用的直播记录。请在主播开播时重试，或使用直播间完整链接")
+            canonical = reference
+            self._follow_profiles[uid] = sec_uid
+        if page is not None:
+            # 已核对的房间映射和主页资料可直接用于首次添加。
+            status = room.get("status", page.get("status"))
+            pending = not web_rid
+            extra = {"playback_mode": "stream", "live_known": pending or type(status) is int, "anchor_uid": uid}
+            if pending:
+                extra.update(follow_account_ref=True, resolved_room_id="", sec_uid=sec_uid)
+            info = api.RoomInfo(room_id=canonical, platform=self.kind,
+                uname=page.get("nickname") or f"抖音 · {web_rid or uid}",
+                title="" if pending else room.get("title") or page.get("title") or "抖音直播间",
+                live=not pending and status == 2,
+                face=self._image_url(page.get("avatar")) or self._image_url(room.get("face")),
+                cover_url=self._image_url(room.get("cover")) or self._image_url(page.get("cover")),
+                extra=extra)
+            self._profile_additions[canonical] = (time.monotonic(), info)
         return canonical
 
     def profile_room_from_page(self, user, cancelled):
-        canonical = self.profile_room(user["uid"], cancelled, web_rid=user.get("web_rid", ""))
-        if not canonical or cancelled():
-            return ""
-        if user.get("web_rid"):
-            # 官网已确认主播和固定房间号；添加阶段不再依赖另一条匿名 HTTP 请求。
-            status = user.get("status")
-            info = api.RoomInfo(room_id=canonical, platform=self.kind,
-                uname=user.get("nickname") or f"抖音 · {user['web_rid']}",
-                title=user.get("title") or "抖音直播间", live=status == 2,
-                face=self._image_url(user.get("avatar")), cover_url=self._image_url(user.get("cover")),
-                extra={"playback_mode": "stream", "live_known": type(status) is int,
-                       "anchor_uid": str(user["uid"])})
-            self._profile_additions[canonical] = (time.monotonic(), info)
-        return canonical
+        return self.profile_room(user["uid"], cancelled, web_rid=user.get("web_rid", ""), page=user)
 
     def follow_rooms(self, session, cancelled, *, accounts_only=False) -> list:
         if cancelled():
@@ -489,10 +502,8 @@ class DouyinPlatform(NumericLivePlatform):
         raise RuntimeError("抖音直播分享页信息获取失败，请稍后重试")
 
     def danmaku_client(self, room_id, parent=None):
-        client = super().danmaku_client(room_id, parent)
-        canonical = self.normalize(room_id)
-        client.message.connect(lambda event: self._chat_delivery.observe(canonical, event))
-        return client
+        from .douyin_danmaku import DouyinDanmakuClient
+        return DouyinDanmakuClient(room_id, self, parent)
 
     def _playback_cookies(self):
         from .douyin_interaction import playback_cookies
@@ -542,14 +553,17 @@ class DouyinPlatform(NumericLivePlatform):
     def room_info(self, room_id: str) -> api.RoomInfo:
         try:
             reference_uid = self._follow_reference_uid(room_id)
-            if reference_uid and self.normalize(room_id) == room_id:
+            if reference_uid:
+                initial = self._profile_additions.pop(room_id, None)
+                if initial is not None and time.monotonic() - initial[0] < 60:
+                    return initial[1]
                 result = self.resolve_follow_account(dict(room_id=room_id, anchor_uid=reference_uid,
                     live=False, live_known=False), lambda: False)
-                if not result.get("resolved_room_id"):
-                    return api.RoomInfo(room_id=room_id, platform=self.kind, uname="", title="", live=False,
-                        face=result.get("face") or "",
-                        extra={"live_known": result["live_known"], "anchor_uid": reference_uid,
-                               "follow_account_ref": True, "playback_mode": "stream"})
+                return api.RoomInfo(room_id=room_id, platform=self.kind, title=result.get("title") or "",
+                    live=result["live"], face=result.get("face") or "", cover_url=result.get("cover_url") or "",
+                    extra={"live_known": result["live_known"], "anchor_uid": reference_uid,
+                           "follow_account_ref": True, "resolved_room_id": result["resolved_room_id"],
+                           "sec_uid": self._follow_profiles.get(reference_uid, ""), "playback_mode": "stream"})
             room_id, share = self._resolve_share_input(room_id)
             canonical = self.normalize(room_id)
             raw = canonical.split(":", 1)[1]

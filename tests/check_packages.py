@@ -34,6 +34,11 @@ def main():
     tencent_release = tencent_notes.read_text(encoding="utf-8")
     assert tencent_release.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
     assert f"tencent_video_live-{tencent_version}.zip" in tencent_release
+    tencent_readme = (ROOT / "plugins/tencent_video_live/README.md").read_text(encoding="utf-8")
+    assert tencent_readme.startswith(f"# 腾讯视频直播 v{tencent_version}\n")
+    assert f"tencent_video_live-{tencent_version}.zip" in tencent_readme
+    for index in ('docs/releases/README.md', 'docs/changes/README.md'):
+        assert tencent_notes.name in (ROOT / index).read_text(encoding='utf-8')
     iptv_version = versions["m3u_live"]
     iptv_readme = (ROOT / "plugins/m3u_live/README.md").read_text(encoding="utf-8")
     assert iptv_readme.startswith(f"# IPTV Play v{iptv_version}\n")
@@ -66,6 +71,11 @@ def main():
     display_names['live_translate'] = '实时翻译'
     display_names['ddcut_replay'] = '更好的即时回放'
     display_names['tencent_video_live'] = '腾讯视频直播'
+    display_names['f1_play'] = 'F1 Play'
+    for record in (ROOT / 'community').glob('*.json'):
+        entry = json.loads(record.read_bytes())
+        assert record.stem == entry['id'] and record.stem not in display_names
+        display_names[record.stem] = entry['name']
     selected = set(args.plugin or versions)
     with tempfile.TemporaryDirectory() as directory:
         manager = PluginManager(plugins_dir=directory, enabled=[])
@@ -141,14 +151,20 @@ def main():
                     assert 'proxy_control/flags/tw.svg' not in names
                     assert 'proxy_control/drawer.py' not in names
                     assert not any(name.endswith(('preferences.json', 'profiles.json')) for name in names)
+                if plugin_id in ('domestic_live', 'douyin_live'):
+                    for module in ('douyin_native.js', 'douyin_send_receipt.js', 'douyin_browser.py',
+                                   'douyin_danmaku.py', 'douyin_emoticons.py'):
+                        assert f'{plugin_id}/{module}' in names, module
                 if plugin_id == 'domestic_live':
-                    assert 'domestic_live/douyin_native.js' in names, 'Official native input requires its browser script'
-                    assert 'domestic_live/douyin_browser.py' in names
                     for module in ('platform_base', 'huya_protocol', 'douyin_errors', 'diagnostic_errors', 'huya_platform', 'douyu_platform',
                                    'douyin_platform', 'platform_logo', 'playback_diagnostics'):
                         assert f'domestic_live/{module}.py' in names, module
                 assert f"{plugin_id}-{manifest['version']}.zip" == path.name
-                assert archive.read(f"{plugin_id}/LICENSE") == (ROOT / "LICENSE").read_bytes()
+                for filename in ("LICENSE", "NOTICE.md"):
+                    local = ROOT / "plugins" / plugin_id / filename
+                    source = local if local.is_file() else ROOT / filename
+                    assert names.count(f"{plugin_id}/{filename}") == 1
+                    assert archive.read(f"{plugin_id}/{filename}") == source.read_bytes()
                 for name in names:
                     source = package_sources(plugin_id).get(name, ROOT / "plugins" / name)
                     if source.is_file():

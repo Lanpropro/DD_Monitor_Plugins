@@ -138,7 +138,7 @@ class StreamAcquisition:
         if self.enabled:
             self.mark('finished')
             with self.lock:
-                self.state.update(outcome=outcome, phase='cancelled' if outcome == 'cancelled' else 'retry_wait')
+                self.state.update(outcome=outcome, phase=outcome if outcome in ('cancelled', 'live_ended') else 'retry_wait')
                 if outcome != 'cancelled' and retry_delay is not None:
                     self.state['retry_delay_ms'] = round(retry_delay * 1000)
 

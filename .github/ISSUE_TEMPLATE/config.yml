@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: 向社区插件作者反馈
+    url: https://github.com/Lanpropro/DD_Monitor_Plugins/blob/main/community/README.md
+    about: 在列表找到对应作者的 Issues。下载、安装或商店问题请在官方仓库反馈。

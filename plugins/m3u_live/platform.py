@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from ddm import plugins as api
 
 from .branding import channel_branding
-from .cctv_sports import CLEAR_PAGES, room_id_for_cctv_page
+from .cctv_sports import CLEAR_PAGES, CLEAR_PRESETS, room_id_for_cctv_page
 from .playlist import Channel, PlaylistError, http_url, read_playlist
 from .presets import PRESETS, PRESET_CHANNELS
 from .source_status import source_is_live
@@ -158,4 +158,5 @@ class PlaylistPlatform(api.Platform):
 
     def play_url(self, room_id, quality=0):
         channel = self._channel(room_id)
-        return channel.url, 0, self.kind, dict(channel.headers)
+        profile = 'm3u_cctv_clear' if room_id in CLEAR_PRESETS else self.kind
+        return channel.url, 0, profile, dict(channel.headers)

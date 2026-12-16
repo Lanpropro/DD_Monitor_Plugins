@@ -134,6 +134,7 @@ class PlaylistTests(unittest.TestCase):
             loaded.store([second.room_id])
             restored = PlaylistPlatform(context)
             self.assert_restored_room(restored, second)
+            self.assertEqual(restored.play_url(second.room_id)[2], 'm3u')
             self.assertEqual(restored.play_url(second.room_id)[3], {
                 'Referer': 'https://sport.example/', 'User-Agent': 'TestAgent/1'})
             with self.assertRaises(PlaylistError):
@@ -180,9 +181,11 @@ class PlaylistTests(unittest.TestCase):
                     self.assertFalse(result.choose)
                     self.assertIsNone(result.store)
             self.assertEqual(platform.room_info(room_id).title, '央视清流')
+            self.assertEqual(platform.play_url(room_id)[2], 'm3u_cctv_clear')
             self.assertTrue(platform.play_url(room_id)[0].endswith(
                 f'/cdrmtiyuip{number}_1/index.m3u8'))
         self.assertEqual(platform.room_url('m3u:preset:cctv5'), '')
+        self.assertEqual(platform.play_url('m3u:preset:cctv5')[2], 'm3u')
         self.assertEqual(platform.room_url('m3u:preset:cctv-sports-live-2'),
                          'https://www.olympicchannelchina.cn/live/index.shtml?channelid=tiyuip2')
         self.assertEqual(context.settings, {})

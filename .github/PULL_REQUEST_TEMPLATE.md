@@ -1,4 +1,8 @@
+独立维护的插件可先[申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)，后续更新由工作流检查。直接提交源码请填写下表。
+
 ## 插件与用途
+
+- 持续维护意愿、用户反馈入口及相关 Issue：
 
 - 插件 ID、名称、版本：
 - 新插件 / 更新已有插件：

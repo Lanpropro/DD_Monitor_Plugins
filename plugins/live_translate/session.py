@@ -52,6 +52,11 @@ class Session(QObject):
         self._reading_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._reading_timer.setInterval(2000)
         self._reading_timer.timeout.connect(self._show_pending_caption)
+        self._next_source = None
+        self._finish_timer = QTimer(self)
+        self._finish_timer.setSingleShot(True)
+        self._finish_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._finish_timer.timeout.connect(self._advance_source)
         self._ffmpeg_group = None
         self.samples = deque(maxlen=300)
         self._timer = QTimer(self)
@@ -226,6 +231,8 @@ class Session(QObject):
             self.caption.emit(text, '')
 
     def _reset_captions(self):
+        self._finish_timer.stop()
+        self._next_source = None
         self._reading_timer.stop()
         self._reading_sequence = None
         self._pending_caption = None
@@ -239,7 +246,47 @@ class Session(QObject):
         if original:
             self._reading_timer.stop()
             self._pending_complete = None
+            self._advance_source()
             self._show_pending_caption()
+
+    def _advance_source(self):
+        self._finish_timer.stop()
+        source, self._next_source = self._next_source, None
+        if source is not None:
+            value = self._caption_progress.accept(source)
+            if value:
+                self._schedule_caption(value)
+
+    def _accept_live_caption(self, result, original_only):
+        progress = self._caption_progress
+        event = result.get('event')
+        segment = result.get('segment_id', 0)
+        sequence = segment, result.get('revision', 0)
+        if self._next_source is not None:
+            if event in ('translation', 'translation_partial') and sequence == progress.visible_final:
+                value = progress.accept(result)
+                if value and value[1]:
+                    self._schedule_caption(value)
+                if progress.translation_done or not progress.translated:
+                    self._advance_source()
+                return ()
+            pending = self._next_source
+            if event != 'audio_gap' and sequence < (pending['segment_id'], pending.get('revision', 0)):
+                return None
+            self._advance_source()
+        # A short follow-up can finish recognition just before the last few
+        # translated words arrive. Keep only one waiting source, never a queue.
+        # A very short interjection can overtake even the first token. Give
+        # the preceding sentence time to arrive before displaying that sound.
+        interjection = 0 < result.get('audio_seconds', 0) <= .6
+        if (event == 'caption' and not result.get('translated') and segment > progress.final_segment
+                and sequence > progress.sequence and progress.visible_final and not progress.translation_done
+                and (progress.translated or interjection)
+                and not (original_only or self._original_display or self._reading_timer.isActive())):
+            self._next_source = result
+            self._finish_timer.start(1100 if interjection else 350)
+            return ()
+        return progress.accept(result, original_only=original_only)
 
     def _schedule_caption(self, value):
         progress = self._caption_progress
@@ -281,7 +328,7 @@ class Session(QObject):
                 self.status.emit(result.get('warning') or '字幕同步播放中')
             return
         original_only = self._options is not None and self._options.translation_mode == 'original'
-        value = self._caption_progress.accept(result, original_only=original_only)
+        value = self._accept_live_caption(result, original_only)
         if result.get('event') in ('translation_partial', 'audio_gap'):
             if value:
                 self._schedule_caption(value)

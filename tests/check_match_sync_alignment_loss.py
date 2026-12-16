@@ -14,6 +14,7 @@ from unittest.mock import patch
 class SourceHistory:
     def __init__(self):
         self.lock = threading.Lock()
+        self.analysis_seconds = 60
         self.origin = 0.
         self.details = []
 
@@ -43,6 +44,9 @@ def check(viewer, sample_type, app):
         decoder.set_decorated_alignment = lambda enabled, d=decoder: Decoder.set_decorated_alignment(d, enabled)
         viewer.rows[key].decoder = decoder
     main, secondary = viewer.rows.values()
+    verified_offsets = []
+    viewer.allow_verified_offset = lambda row, value: verified_offsets.append((row.room_id, value))
+    assert 'verified_delay_bound' not in secondary.preferences()
     viewer.running = True
     now = end = 100.
     seen = []
@@ -101,6 +105,7 @@ def check(viewer, sample_type, app):
         scan()
         scan()
         assert seen[-1].refined and secondary.awaiting_confirmation
+        assert verified_offsets and verified_offsets[-1] == ('2', -viewer.alignment.lags['2'])
         viewer.confirm_alignment('2')
         assert scan() and secondary.match_confirmed and secondary.user_confirmed
         crops = ((0., 0., .5, 1.),) * 2

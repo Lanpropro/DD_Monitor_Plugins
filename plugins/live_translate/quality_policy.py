@@ -13,6 +13,15 @@ def repetitive(text):
     return bool(re.search(r'(.{3,40}?)\1{2,}', normalised(text)))
 
 
+def unrelated_korean_expansion(text, previous, seconds):
+    """Hold a draft only when an established phrase vanishes in a burst of new syllables."""
+    before = re.sub('[^가-힣]', '', previous)
+    after = re.sub('[^가-힣]', '', text)
+    if len(before) < 6 or len(after) <= max(10 * seconds, 2 * len(before)):
+        return False
+    return not any(before[i:i + 3] in after for i in range(len(before) - 2))
+
+
 def recognition_issues(text, seconds, previous=(), language=''):
     value = normalised(text)
     if not value:

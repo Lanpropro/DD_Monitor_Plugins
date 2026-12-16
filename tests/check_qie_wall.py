@@ -45,11 +45,13 @@ def on_wall(window, previous_url=None):
     return None
 
 
-def segments(luma):
+def segments(luma, start=0):
     with av.open(BytesIO(flv(frames=60, luma=luma, with_audio=True))) as source:
-        packets = [packet for packet in source.demux() if packet.dts is not None]
+        # AAC encoder padding from the four-second sample overlaps the next fixture segment.
+        packets = [packet for packet in source.demux()
+                   if packet.dts is not None and packet.dts * packet.time_base < 4]
         result = []
-        for index in range(4):
+        for index in range(start, start + 4):
             data = BytesIO()
             with av.open(data, 'w', format='mpegts') as target:
                 streams = {stream.index: target.add_stream_from_template(stream) for stream in source.streams}
@@ -67,7 +69,7 @@ def segments(luma):
 
 def main():
     cut = Event()
-    initial, recovered = segments(40), segments(100)
+    content = segments(40) + segments(100, start=4)
     statuses = []
 
     class CDN(BaseHTTPRequestHandler):
@@ -76,7 +78,7 @@ def main():
 
         def do_GET(self):
             parts = urlsplit(self.path)
-            old = parts.query.endswith('old') or parts.path.startswith('/old/')
+            old = parts.path.endswith('.m3u8') and parts.query.endswith('old')
             status = 403 if old and cut.is_set() else 200
             statuses.append((old, status))
             self.send_response(status)
@@ -84,14 +86,14 @@ def main():
                 self.end_headers()
                 return
             if parts.path.endswith('.m3u8'):
-                prefix = 'old' if old else 'fresh'
+                start = 0 if old else 3
                 data = ('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n'
-                        '#EXT-X-MEDIA-SEQUENCE:0\n' + ''.join(
-                            f'#EXTINF:4,\n/{prefix}/{index}.ts\n' for index in range(4))).encode()
+                        f'#EXT-X-MEDIA-SEQUENCE:{start}\n' + ''.join(
+                            f'#EXTINF:4,\n/parts/{index}.ts\n' for index in range(start, 4 if old else 8))).encode()
                 self.send_header('Content-Type', 'application/vnd.apple.mpegurl')
             else:
                 index = int(Path(parts.path).stem)
-                data = (initial if old else recovered)[index]
+                data = content[index]
                 self.send_header('Content-Type', 'video/mp2t')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
@@ -109,15 +111,9 @@ def main():
             return f'http://127.0.0.1:{cdn.server_port}{parts.path}?{parts.query}'
 
         def local_request(session, method, url, **options):
-            return request(session, method, local_url(url) if url in (old, fresh) else url, **options)
-
-        original_open = av.open
-
-        def open_fixture(source, *options, **kwargs):
-            if source in (old, fresh):
-                source = local_url(source)
-                kwargs['options']['protocol_whitelist'] += ',http'
-            return original_open(source, *options, **kwargs)
+            if urlsplit(url).hostname == 'test.qiecdn.com':
+                url = local_url(url)
+            return request(session, method, url, **options)
 
         try:
             config.DATA_ROOT, images.REPO, plugins.DEFAULT_PLUGINS_DIR = profile, profile, profile
@@ -160,14 +156,18 @@ def main():
                         expired = any(was_old and status == 403 for was_old, status in statuses)
                         return {'room_id': number, 'show_status': 1, 'hls_url': fresh if expired else old}
 
-                    with (patch.object(module, 'fetch_mobile_room', side_effect=room) as resolve,
-                          patch.object(av, 'open', side_effect=open_fixture)):
+                    with patch.object(module, 'fetch_mobile_room', side_effect=room) as resolve:
                         window.add_to_wall(platform.room_info(KEY).as_dict())
                         first_url = wait_for(lambda: on_wall(window), 20, 'initial 720p playback timed out')
                         assert (True, 200) in statuses, statuses
                         print('PASS: native wall displayed initial 1280x720', flush=True)
                         cut.set()
-                        wait_for(lambda: on_wall(window, first_url), 45, '720p recovery timed out')
+                        def renewed_on_wall():
+                            tile = window.wall.tiles[0]
+                            player = window.players.get(tile)
+                            return (on_wall(window) == first_url and (True, 403) in statuses
+                                    and player._prop('time-pos', 0) > 9)
+                        wait_for(renewed_on_wall, 45, 'continuous 720p renewal timed out')
                         assert (True, 403) in statuses and (False, 200) in statuses, statuses
                         assert resolve.call_count >= 2 and all(call.args == (ROOM,) for call in resolve.call_args_list)
                         print('PASS: HLS HTTP 200 → 403 → 200, native 1280x720 recovered', flush=True)
