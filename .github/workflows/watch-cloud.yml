@@ -1,0 +1,87 @@
+name: Watch room Worker
+on:
+  pull_request:
+    paths:
+      - tools/watch_cloud/worker.js
+      - tools/watch_cloud/match.js
+      - tools/watch_cloud/wrangler.toml
+      - tests/check_watch_profiles.py
+      - tests/check_watch_pages.mjs
+      - .github/workflows/watch-cloud.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/watch_cloud/worker.js
+      - tools/watch_cloud/match.js
+      - tools/watch_cloud/wrangler.toml
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_VERSION: 4.168.0
+  WRANGLER_SEND_METRICS: 'false'
+  PYTHONUTF8: '1'
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python -m pip install 'aiohttp>=3.12,<4'
+      - run: npm install --prefix "$RUNNER_TEMP/watch" --ignore-scripts --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+      - name: Check gateway, bindings and room protocol
+        run: |
+          node tests/check_watch_pages.mjs
+          cli="$RUNNER_TEMP/watch/node_modules/.bin/wrangler"
+          "$cli" deploy --cwd tools/watch_cloud --dry-run
+          "$cli" dev --cwd tools/watch_cloud --local --ip 127.0.0.1 --port 8787 &
+          worker=$!
+          trap 'kill "$worker" 2>/dev/null || true' EXIT
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/health
+          python tests/check_watch_profiles.py --cloud http://127.0.0.1:8787
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Lanpropro/DD_Monitor_Plugins'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: watch-cloud
+    concurrency:
+      group: watch-cloud-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject stale service code on reruns
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          git diff --exit-code FETCH_HEAD HEAD -- tools/watch_cloud/{worker.js,match.js,wrangler.toml}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --prefix "$RUNNER_TEMP/watch" --ignore-scripts --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+      - name: Publish official room Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_API_TOKEN" || exit 1
+          "$RUNNER_TEMP/watch/node_modules/.bin/wrangler" deploy --cwd tools/watch_cloud --keep-vars \
+            --name ddm-watch-rooms-ff03034 --message "GitHub main $GITHUB_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify new rooms through the production gateway
+        run: |
+          python -m pip install 'aiohttp>=3.12,<4'
+          curl -fsS --retry 3 https://watch.ddmonitor.top/health
+          python tests/check_watch_profiles.py --cloud https://watch.ddmonitor.top
