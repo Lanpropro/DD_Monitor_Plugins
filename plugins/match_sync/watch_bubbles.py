@@ -15,6 +15,7 @@ class FriendBubbles(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.pending = []
+        self.animate = True
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.advance)
@@ -28,6 +29,7 @@ class FriendBubbles(QWidget):
             self.setParent(anchor)
         if not self.pending:
             anchor.installEventFilter(self)
+            self.animate = motion.enabled()
         name, _, _, side, *_ = item.data(Qt.UserRole)
         self.pending = self.pending[-2:] + [(monotonic(), name, side, item.data(Qt.DecorationRole), item.text())]
         self.place()
@@ -43,9 +45,10 @@ class FriendBubbles(QWidget):
 
     def place(self):
         parent = self.parentWidget()
-        width = max(1, min(310, parent.width() - 24))
-        height = max(1, min(78 * len(self.pending), parent.height() - 46))
-        self.setGeometry(parent.width() - width - 12, parent.height() - height - 10, width, height)
+        width = min(300, round(parent.width() * .72))
+        height = min(256, parent.height() - 44)
+        self.setGeometry(parent.width() - width - 10, parent.height() - height - 8,
+                         max(1, width), max(1, height))
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Resize:
@@ -61,39 +64,55 @@ class FriendBubbles(QWidget):
             self.clear()
             return
         self.update()
-        # Sleep between the entrance and fade instead of repainting throughout the hold.
-        oldest, newest = now - self.pending[0][0], now - self.pending[-1][0]
-        delay = 16 if newest < .24 or oldest >= 3.35 else int((3.35 - oldest) * 1000)
-        self.timer.start(max(16, delay))
+        self.timer.start(20)
 
     def paintEvent(self, event):
         c = colors()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        body = self.font()
-        body.setPixelSize(theme.FONT_BODY)
+        font = self.font()
+        font.setPixelSize(theme.FONT_BODY)
+        body = QFontMetrics(font)
         heading = self.font()
         heading.setPixelSize(theme.FONT_CONTROL)
         heading.setBold(True)
+        label = QFontMetrics(heading)
+        fill = QColor(c['raised'])
+        fill.setAlpha(238)
+        outline = QColor(c['accent'])
+        outline.setAlpha(86)
         now = monotonic()
-        bottom = self.height()
+        travel = min(134, max(0, self.height() - 50))
+        shift = 0
         for birth, name, side, avatar, text in reversed(self.pending):
-            age = now - birth
-            rise = min(1, age / .24) if motion.enabled() else 1
-            painter.setOpacity(max(0, min(rise, (4 - age) / .65)))
-            width = self.width()
-            y = bottom - 64 + round(16 * (1 - rise) ** 2)
-            painter.setBrush(QColor(c['raised']))
-            painter.setPen(theme.qcolor(theme.BORDER_STRONG))
-            painter.drawRoundedRect(1, y + 1, width - 2, 62, 12, 12)
+            age = max(0, now - birth)
+            enter = min(1, age / .24) if self.animate else 1
+            ease = 1 - (1 - enter) ** 3
+            # Each arrival lifts older bubbles smoothly, including simultaneous messages.
+            rise = travel * age / 4 + 16 * ease - 12 if self.animate else 0
+            y = self.height() - 36 - rise - shift
+            shift += 42 * ease
+            opacity = max(0, min(enter, (4 - age) / 1.65, (y + 18) / 24))
+            if not opacity:
+                continue
+            name = label.elidedText(name, Qt.ElideRight, max(1, self.width() // 4))
+            name_width = label.horizontalAdvance(name)
+            text = body.elidedText(text, Qt.ElideRight, max(1, self.width() - 54 - name_width))
+            width = 54 + name_width + body.horizontalAdvance(text)
             painter.save()
-            painter.translate(0, y + 9)
+            painter.translate(self.width() - width, y)
+            painter.setOpacity(opacity)
+            painter.setBrush(fill)
+            painter.setPen(outline)
+            painter.drawRoundedRect(1, 1, width - 2, 34, 17, 17)
+            painter.save()
+            painter.translate(-5, -4)
             paint_avatar(painter, avatar, name, side, heading)
             painter.restore()
-            for offset, font, color, value in ((10, heading, c['accent'], name), (33, body, c['text'], text)):
-                painter.setFont(font)
-                painter.setPen(QColor(color))
-                rect = QRect(46, y + offset, width - 58, 21)
-                painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter,
-                                 QFontMetrics(font).elidedText(value, Qt.ElideRight, rect.width()))
-            bottom -= 71
+            painter.setFont(heading)
+            painter.setPen(QColor(c['accent']))
+            painter.drawText(QRect(37, 0, name_width, 36), Qt.AlignVCenter, name)
+            painter.setFont(font)
+            painter.setPen(QColor(c['text']))
+            painter.drawText(QRect(43 + name_width, 0, width - 43 - name_width, 36), Qt.AlignVCenter, text)
+            painter.restore()

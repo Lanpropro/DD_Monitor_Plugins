@@ -13,10 +13,11 @@ from aiohttp.test_utils import TestServer
 
 
 async def check(app, window, module, output=None):
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QPoint, Qt, QTimer
     from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QMenu, QPushButton, QWidget
     from PySide6.QtTest import QTest
-    from PySide6.QtGui import QPixmap
+    from PySide6.QtGui import QImage, QPainter, QPixmap, QRegion
+    from plugins.match_sync import watch_bubbles
     from plugins.match_sync.watch_profile import sidebar_profile
     from ddm import plugins
     from ddm.plugin_controls import TileControl
@@ -89,6 +90,26 @@ async def check(app, window, module, output=None):
                 assert chat.tabs.isVisible() and chat.tabs.currentIndex() == 0
                 assert '1' in chat.tabs.tabText(1)
                 assert chat.bubbles.isVisible() and chat.bubbles.parent() is viewer.panel
+                assert chat.bubbles.width() < viewer.panel.width() * .75
+                for tabs in (chat.tabs, console.console_tabs):
+                    assert tabs.tabRect(0).right() < tabs.tabRect(1).left()
+                    assert tabs.tabRect(1).right() < tabs.width()
+
+                def bounds(age):
+                    widget = chat.bubbles
+                    image = QImage(widget.size(), QImage.Format_ARGB32_Premultiplied)
+                    image.fill(Qt.transparent)
+                    painter = QPainter(image)
+                    with patch.object(watch_bubbles, 'monotonic', return_value=widget.pending[0][0] + age):
+                        widget.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
+                    painter.end()
+                    points = [(x, y, image.pixelColor(x, y).alpha()) for x in range(0, widget.width(), 3)
+                              for y in range(0, widget.height(), 3) if image.pixelColor(x, y).alpha() > 0]
+                    return min(y for x, y, a in points), min(x for x, y, a in points), max(a for x, y, a in points)
+                chat.bubbles.animate = True
+                start, middle, end = (bounds(t) for t in (.3, 1.8, 3.65))
+                assert start[0] > middle[0] > end[0] and end[2] < middle[2], (start, middle, end)
+                assert start[1] > 10, start
                 assert chat.bubbles.testAttribute(Qt.WA_TransparentForMouseEvents)
                 assert not chat.bubbles.pending[0][3].isNull()
                 assert chat.bubbles.pending[0][4] == '刚刚那一波好精彩！'
