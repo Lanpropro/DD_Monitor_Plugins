@@ -16,7 +16,7 @@
 - [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 - [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
-- [更好的即时回放 0.2.5](RELEASE-ddcut-replay-v0.2.5.md) · 卡顿和重连后保留缓存，可选自适应直播缓冲。
+- [更好的即时回放 0.2.5](RELEASE-ddcut-replay-ram-v0.2.5.md) · 卡顿和重连后保留缓存，可选自适应直播缓冲。
 - [更好的即时回放 0.2.4](RELEASE-ddcut-replay-v0.2.4.md) · 恢复全屏升档、独享声音及退出还原。
 - [更好的即时回放 0.2.3](RELEASE-ddcut-replay-v0.2.3.md) · 更新显示名并说明回放使用内存缓存。
 - [内存即时回放 0.2.2](RELEASE-ddcut-replay-v0.2.2.md) · 鼠标点击 GIF 滑块时取消蓝框。

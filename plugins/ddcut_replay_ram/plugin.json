@@ -1,5 +1,5 @@
 {
-  "id": "ddcut_replay",
+  "id": "ddcut_replay_ram",
   "name": "更好的即时回放",
   "description": "使用内存缓存直播流，支持多路即时回放。点击保存时将缓存导出到录像目录。",
   "author": "Soraray",

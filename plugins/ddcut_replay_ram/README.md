@@ -4,7 +4,9 @@
 
 回放使用内存缓存。点击「保存」时，缓存片段才会导出到设置中的录像目录。
 
-1. 安装 `ddcut_replay-0.2.5.zip` 并在插件管理中启用，重启 DD监控室CE。
+从旧候选版升级时，请先停用旧版「更好的即时回放」（`ddcut_replay`）。本版使用独立 ID `ddcut_replay_ram`，需要重新选择房间和设置回放时长。
+
+1. 安装 `ddcut_replay_ram-0.2.5.zip` 并在插件管理中启用，重启 DD监控室CE。
 2. 打开侧栏的「直播回放」，可勾选多个需要持续缓存的直播间。选择按房间号保存，取消勾选即可停止该路采集并清空缓存。
 3. 点击格内回放按钮展开进度条，拖动查看历史。「回直播」跳到最新位置。「保存」在后台将点击时已缓存的完整分段写入录像目录，沿用录像容器设置。
 4. 在设置的「更好的即时回放」、侧栏「直播回放」或格子右键的「内存回放时长…」选择预设，或输入 1–1440 分钟。多路会缩短每路可回看的时间。自动档共享约 700 MB 媒体缓存，同码率的两路约各留一半。手动档按采集路数平分设定时长，可用内存不足时会提前淘汰。
@@ -24,9 +26,9 @@ Windows 上的采集 FFmpeg 归主进程的 Job Object 管理，关闭回放会�
 ## 开发验证
 
 ```powershell
-python tests/check_ddcut_replay.py --host ../DD_Monitor_CE
-python tools/build_plugins.py --plugin ddcut_replay
-python tests/check_packages.py --host ../DD_Monitor_CE --plugin ddcut_replay
+python tests/check_ddcut_replay_ram.py --host ../DD_Monitor_CE
+python tools/build_plugins.py --plugin ddcut_replay_ram
+python tests/check_packages.py --host ../DD_Monitor_CE --plugin ddcut_replay_ram
 ```
 
 本地合成媒体可以验证单路取流、回看寻址、回看期间缓存增长、设置选项和缓存淘汰。原版便携端使用 `tests/portable_replay_worker.py` 在隔离副本上验证 ZIP 安装、全屏、回看和恢复直播。

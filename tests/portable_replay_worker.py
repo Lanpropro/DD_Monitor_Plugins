@@ -25,7 +25,7 @@ def exercise():
     program = Path(sys.executable).resolve().parent
     plugin_dir = program / 'plugins_user'
     manager = PluginManager(plugins_dir=str(plugin_dir), enabled=[])
-    assert manager.install_zip(os.environ['DDCUT_PROBE_ZIP']) == 'ddcut_replay'
+    assert manager.install_zip(os.environ['DDCUT_PROBE_ZIP']) == 'ddcut_replay_ram'
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     calls = []
@@ -80,7 +80,7 @@ def exercise():
         room = dict(room_id='1', uname='Local replay fixture', live=True, quality=400)
         rooms = [room, dict(room, room_id='2', uname='Second local fixture')]
         window = MainWindow([dict(item) for item in rooms], [dict(item) for item in rooms], layout_id='2x2',
-                            state={'plugins_enabled': ['ddcut_replay'], 'settings': {
+                            state={'plugins_enabled': ['ddcut_replay_ram'], 'settings': {
                                 'close_behavior': 'exit', 'auto_update': False, 'recording_replay_enabled': False,
                                 'recording_dir': str(recording_dir), 'recording_format': 'mp4',
                                 'fullscreen_solo_audio': True}})
@@ -91,7 +91,7 @@ def exercise():
         window.resize(1100, 760)
         window.show()
         app.processEvents()
-        plugin = next((item for item in window.plugins.plugins if item.context.name == 'ddcut_replay'), None)
+        plugin = next((item for item in window.plugins.plugins if item.context.name == 'ddcut_replay_ram'), None)
         assert plugin is not None, window.plugins.skipped
         assert plugin._portable is not None and not window._replay_enabled()
         settings = window._create_settings_dialog()

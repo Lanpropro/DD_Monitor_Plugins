@@ -48,7 +48,7 @@ def publish_part(buffer, number, size, *, timing):
 
 class ReplayTests(unittest.TestCase):
     def test_adaptive_buffer_uses_cache_starvation_and_releases_the_reserve(self):
-        from ddcut_replay.adaptive_buffer import AdaptiveBuffer
+        from ddcut_replay_ram.adaptive_buffer import AdaptiveBuffer
 
         settings = {'options/cache-pause-wait': 1.0, 'options/demuxer-max-bytes': 16 * 1024**2}
         core = SimpleNamespace(_get_property=settings.__getitem__,
@@ -92,10 +92,10 @@ class ReplayTests(unittest.TestCase):
         from PySide6.QtGui import QMovie
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QApplication
-        from ddcut_replay.timeline import ReplayTimeline
+        from ddcut_replay_ram.timeline import ReplayTimeline
 
         app = QApplication.instance() or QApplication([])
-        with patch('ddcut_replay.timeline.motion.enabled', return_value=True):
+        with patch('ddcut_replay_ram.timeline.motion.enabled', return_value=True):
             slider = ReplayTimeline()
             slider.resize(360, 28)
             slider.setRange(0, 100)
@@ -122,7 +122,7 @@ class ReplayTests(unittest.TestCase):
             slider.hide()
             self.assertEqual(slider._movie.state(), QMovie.Paused)
             app.processEvents()
-        with patch('ddcut_replay.timeline.motion.enabled', return_value=False):
+        with patch('ddcut_replay_ram.timeline.motion.enabled', return_value=False):
             slider.show()
             QTest.qWait(60)
             self.assertEqual(slider._movie.state(), QMovie.Paused)
@@ -189,8 +189,8 @@ class ReplayTests(unittest.TestCase):
                     owner.wait(timeout=5)
 
     def test_budget_and_index_publication_order(self):
-        from ddcut_replay.budget import MEDIA_BYTES, estimate, normal_duration
-        from ddcut_replay.buffer import ReplayBuffer
+        from ddcut_replay_ram.budget import MEDIA_BYTES, estimate, normal_duration
+        from ddcut_replay_ram.buffer import ReplayBuffer
 
         self.assertEqual(normal_duration(None), 0)
         self.assertEqual(estimate(0, 6_000_000), (933, MEDIA_BYTES))
@@ -215,7 +215,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(ring.history()[2], 0)
 
     def test_packet_tap_closes_an_overrun_instead_of_blocking_the_producer(self):
-        from ddcut_replay.packet_tap import PacketTap
+        from ddcut_replay_ram.packet_tap import PacketTap
 
         with patch.object(PacketTap, 'MAX_BYTES', 1024):
             tap = PacketTap()
@@ -230,7 +230,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertLessEqual(len(b''.join(tap.chunks())), tap.MAX_BYTES)
 
     def test_capture_flv_skips_fps_estimation_without_limiting_track_discovery(self):
-        from ddcut_replay.capture import Capture
+        from ddcut_replay_ram.capture import Capture
 
         for name, faster_probe in (('fixture.FLV?token=fixture', True), ('fixture.m3u8', False)):
             with self.subTest(name=name):
@@ -249,7 +249,7 @@ class ReplayTests(unittest.TestCase):
                 self.assertNotIn('-analyzeduration', input_args)
                 self.assertIn('0:a:0?', args)
     def test_missing_oldest_index_does_not_block_duration_eviction(self):
-        from ddcut_replay.buffer import ReplayBuffer
+        from ddcut_replay_ram.buffer import ReplayBuffer
 
         ring = ReplayBuffer(duration=60, limit=1024 * 1024)
         publish_part(ring, 0, 1024, timing=None)
@@ -261,10 +261,10 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(ring.history()[0][0], (31, 31, 32))
 
     def test_retained_parts_and_inflight_reads_have_separate_bounds(self):
-        from ddcut_replay.buffer import ReplayBuffer, ReplayReadBusy
+        from ddcut_replay_ram.buffer import ReplayBuffer, ReplayReadBusy
 
-        with patch('ddcut_replay.buffer.EVICTION_GRACE_BYTES', 8), \
-                patch('ddcut_replay.buffer.REPLAY_READ_BYTES', 6):
+        with patch('ddcut_replay_ram.buffer.EVICTION_GRACE_BYTES', 8), \
+                patch('ddcut_replay_ram.buffer.REPLAY_READ_BYTES', 6):
             ring = ReplayBuffer(limit=4)
             ring.set_history_open(True)
             publish_part(ring, 0, 4, timing=(0, 1))
@@ -285,7 +285,7 @@ class ReplayTests(unittest.TestCase):
                 self.fail('returning to live must release retired parts')
 
     def test_inflight_http_part_completes_while_ring_evicts_it(self):
-        from ddcut_replay.capture import Capture
+        from ddcut_replay_ram.capture import Capture
 
         size = 12 * 1024 * 1024
         capture = Capture(0, limit=size)
@@ -320,7 +320,7 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(capture.history_missed(fresh))
 
     def test_playlist_refresh_waits_for_seekability_without_reloading(self):
-        from ddcut_replay.session import RoomReplay
+        from ddcut_replay_ram.session import RoomReplay
 
         replay = RoomReplay(SimpleNamespace(duration=0), "fixture", None)
         self.addCleanup(replay.capture.close)
@@ -339,10 +339,10 @@ class ReplayTests(unittest.TestCase):
         self.assertIsNone(replay._pending)
 
     def test_manual_cache_retains_long_windows_and_restores_auto_budget(self):
-        from ddcut_replay.buffer import ReplayBuffer
+        from ddcut_replay_ram.buffer import ReplayBuffer
 
-        with patch('ddcut_replay.buffer.MEDIA_BYTES', 128 * 1024), \
-                patch('ddcut_replay.buffer.memory_headroom', return_value=4_000_000):
+        with patch('ddcut_replay_ram.buffer.MEDIA_BYTES', 128 * 1024), \
+                patch('ddcut_replay_ram.buffer.memory_headroom', return_value=4_000_000):
             for seconds in (1800, 3600):
                 with self.subTest(seconds=seconds):
                     ring = ReplayBuffer(duration=seconds)
@@ -357,7 +357,7 @@ class ReplayTests(unittest.TestCase):
 
     def test_export_snapshot_survives_eviction_and_capture_close_without_copying_media(self):
         from io import BytesIO
-        from ddcut_replay.buffer import ReplayBuffer
+        from ddcut_replay_ram.buffer import ReplayBuffer
 
         ring = ReplayBuffer(limit=8)
         for index, data in enumerate((b'aaaa', b'bbbb')):
@@ -380,9 +380,9 @@ class ReplayTests(unittest.TestCase):
             snapshot.close()
 
     def test_active_rooms_split_the_auto_media_budget(self):
-        from ddcut_replay.buffer import ReplayBuffer
+        from ddcut_replay_ram.buffer import ReplayBuffer
 
-        with patch('ddcut_replay.buffer.MEDIA_BYTES', 6 * 1024):
+        with patch('ddcut_replay_ram.buffer.MEDIA_BYTES', 6 * 1024):
             buffers = [ReplayBuffer() for _ in range(3)]
             for ring in buffers:
                 ring.set_duration(0, len(buffers))
@@ -396,7 +396,7 @@ class ReplayTests(unittest.TestCase):
     def test_settings_display_default_and_manual_estimate(self):
         from types import SimpleNamespace
         from PySide6.QtWidgets import QApplication
-        from ddcut_replay.controls import DurationDialog
+        from ddcut_replay_ram.controls import DurationDialog
 
         app = QApplication.instance() or QApplication([])
         plugin = SimpleNamespace(duration=0, rate=0)
@@ -420,8 +420,8 @@ class ReplayTests(unittest.TestCase):
         from ddm.dialogs import SettingsDialog
         from ddm.player import TilePlayer
         from ddm.plugins import PluginContext
-        from ddcut_replay.capture import Capture
-        from ddcut_replay.plugin import MemoryReplay
+        from ddcut_replay_ram.capture import Capture
+        from ddcut_replay_ram.plugin import MemoryReplay
         from selfcheck_main_notices import MainNoticesTests
 
         MainNoticesTests.setUpClass()
@@ -449,7 +449,7 @@ class ReplayTests(unittest.TestCase):
             return window
 
         def load(window):
-            context = PluginContext(window.plugins, 'ddcut_replay')
+            context = PluginContext(window.plugins, 'ddcut_replay_ram')
             plugin = MemoryReplay()
             plugin.on_load(context)
             fixture.addCleanup(context._clear_wall_replay_replacement)
@@ -559,7 +559,7 @@ class ReplayTests(unittest.TestCase):
         context._clear_wall_replay_replacement()
 
         restored = create_window(list(reversed(rooms)), False)
-        restored.plugins.plugin_settings['ddcut_replay'] = {'selected_room': '1', 'fullscreen_auto': False,
+        restored.plugins.plugin_settings['ddcut_replay_ram'] = {'selected_room': '1', 'fullscreen_auto': False,
                                                             'adaptive_buffer': True}
         restored_context, reloaded = load(restored)
         different_slot = restored.wall.tiles[1]
@@ -587,7 +587,7 @@ class ReplayTests(unittest.TestCase):
         from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
         from ddm.plugins import PluginContext
         from ddm.recording import RecordingManager
-        from ddcut_replay.plugin import MemoryReplay
+        from ddcut_replay_ram.plugin import MemoryReplay
         from selfcheck_main_notices import MainNoticesTests
 
         executable = HOST / 'ffmpeg.exe'
@@ -640,7 +640,7 @@ class ReplayTests(unittest.TestCase):
             window.resize(1140, 748)
             tile = window.wall.tiles[0]
             plugin = MemoryReplay()
-            context = PluginContext(window.plugins, 'ddcut_replay')
+            context = PluginContext(window.plugins, 'ddcut_replay_ram')
             cleanup.callback(plugin.on_unload)
 
             def bind(player):
