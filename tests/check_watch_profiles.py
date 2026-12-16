@@ -87,6 +87,42 @@ async def local_case(server, link_type, rich):
         await runner.cleanup()
 
 
+async def check_worker(session, endpoint, room):
+    # Use only a room just reserved by this run. The legacy seat never opts into chat.
+    async def receive(ws, kind):
+        msg = await ws.receive_json(timeout=10)
+        assert msg["type"] == kind, (kind, msg["type"])
+        return msg
+
+    async with session.ws_connect(endpoint) as host, session.ws_connect(endpoint) as peer, session.ws_connect(endpoint) as legacy:
+        await host.send_json(dict(type="create", code=room["code"], host_key=room["owner"]))
+        await receive(host, "seat")
+        await receive(host, "state")
+        for ws in (peer, legacy):
+            await ws.send_json(dict(type="join", code=room["code"]))
+            await receive(ws, "seat")
+            await receive(host, "state")
+            state = await receive(peer, "state")
+        await receive(legacy, "state")
+        for ws in (host, peer):
+            await ws.send_json(dict(type="ping"))
+            pong = await receive(ws, "pong")
+            assert pong.get("rich_profile") is True and pong.get("chat") is True
+            await ws.send_json(dict(type="chat_ready"))
+            assert (await receive(ws, "chat_ready"))["enabled"] is True
+        await peer.send_json(dict(type="chat", side=0, text="fixture"))
+        assert (await receive(peer, "chat_error"))["reason"] == "invalid"
+        message = dict(type="chat", text="fixture", moment=dict(kind="clip", at_ms=pong["server_ms"]))
+        await host.send_json(message)
+        reply = await receive(peer, "chat")
+        assert reply == await receive(host, "chat")
+        assert reply == dict(message, side=0, server_ms=reply["server_ms"])
+        await legacy.send_json(dict(type="manual", revision=state["revision"]))
+        for ws in (legacy, host, peer):
+            result = await receive(ws, "measurement")
+            assert result["manual"] and result["revision"] == state["revision"]
+
+
 async def main(args):
     package = ModuleType("fixture_match_sync")
     package.__path__ = [str(args.source.resolve())]
@@ -115,9 +151,10 @@ async def main(args):
                 # Cancel a join while the Worker handles a pending room request.
                 await socket.send_json({"type": "join", "code": room["code"]})
                 await socket.send_json({"type": "ping"})
+            await check_worker(session, endpoint, room)
         await roster_case(lambda code, notify: route.RoutedRoomLink(
             code, notify, mode="cloud", directory=args.cloud), True)
-        print("PASS: public profile updates and guest fallback against the local Cloudflare Worker")
+        print("PASS: Worker profiles, guest fallback, chat, shared moments and legacy alignment")
 
 
 if __name__ == "__main__":
