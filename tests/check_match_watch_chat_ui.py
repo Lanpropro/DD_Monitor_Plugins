@@ -22,6 +22,7 @@ async def check(app, window, module, output=None):
     from ddm import plugins
     from ddm.plugin_controls import TileControl
     from plugins.match_sync.watch_room_server import make_app
+    from plugins.match_sync.watch_room_match import LiveMatch
     from plugins.match_sync.watch_party_link import RoomLink
 
     public = []
@@ -47,7 +48,9 @@ async def check(app, window, module, output=None):
             await asyncio.sleep(.02)
         app.processEvents()
 
-    with tempfile.TemporaryDirectory() as directory:
+    # This UI fixture has no video. Suppress empty-frame measurements from the
+    # start so an in-flight response cannot overwrite its controlled lock epoch.
+    with tempfile.TemporaryDirectory() as directory, patch.object(LiveMatch, 'observe', return_value=None):
         window.settings, window.rooms = {}, []
         manager = plugins.PluginManager(window=window, plugins_dir=directory)
         manager.register_tile_control('fixture', 'send', Composer)
@@ -91,9 +94,15 @@ async def check(app, window, module, output=None):
                 assert '1' in chat.tabs.tabText(1)
                 assert chat.bubbles.isVisible() and chat.bubbles.parent() is viewer.panel
                 assert chat.bubbles.width() < viewer.panel.width() * .75
-                for tabs in (chat.tabs, console.console_tabs):
+                def check_header(tabs, minimize):
+                    assert abs(tabs.geometry().center().y() - minimize.geometry().center().y()) <= 1
+                    assert tabs.geometry().right() < minimize.geometry().left()
                     assert tabs.tabRect(0).right() < tabs.tabRect(1).left()
                     assert tabs.tabRect(1).right() < tabs.width()
+                    assert tabs.tabRect(0).height() == tabs.tabRect(1).height()
+                check_header(chat.tabs, viewer.minimize_chat)
+                check_header(console.console_tabs, console.minimize)
+                assert not console.console_tabs.tabIcon(1).isNull()
 
                 def bounds(age):
                     widget = chat.bubbles
@@ -124,6 +133,7 @@ async def check(app, window, module, output=None):
                                  pos=console.rooms.visualItemRect(chat.card).center())
                 QTest.qWait(30)
                 assert chat.selected() and chat.room.isVisible() and viewer.panel.isHidden()
+                check_header(chat.tabs, chat.minimize)
                 assert chat.tabs.currentIndex() == 1 and not chat.unread and chat.tabs.tabText(1) == '聊天室'
                 assert not console.checked_rooms() and not console.saved_texts.isVisible()
                 chat.bubbles.clear()
@@ -147,6 +157,20 @@ async def check(app, window, module, output=None):
                 assert viewer.panel.isVisible() and not chat.selected()
                 click_tab(1)
                 assert chat.selected() and edit.text() == '房间草稿' and not console.checked_rooms()
+                widths = viewer.picture_split.sizes()
+                viewer.picture_split.setSizes([viewer.width() - 260, 260])
+                for mode, index in (('light', 1), ('dark', 0)):
+                    module.theme.apply(mode)
+                    viewer.refresh_appearance()
+                    tabs = console.console_tabs
+                    QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(index).center())
+                    QTest.qWait(60)
+                    assert tabs.currentIndex() == index and chat.tabs.currentIndex() == 1
+                    check_header(chat.tabs, chat.minimize)
+                    check_header(tabs, console.minimize)
+                    if output:
+                        viewer.chat_pane.grab().save(str(output / f'tabs-{mode}.png'))
+                viewer.picture_split.setSizes(widths)
                 console.sync_rooms()
                 assert chat.selected() and console.rooms.item(0) is chat.card
                 viewer.open_match_settings()
