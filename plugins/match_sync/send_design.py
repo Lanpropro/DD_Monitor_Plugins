@@ -146,20 +146,15 @@ def align_composer(widget, console=None):
 
 
 def tab_style():
-    c = colors()
-    selected = theme.mix(c['surface'], c['accent'], .14)
+    # Match the host's floating danmaku tabs without inheriting docking or close actions.
     return f'''
         #ConsoleTabs::tab {{
-            color: {c['secondary']}; background: {c['inset']};
-            border: 1px solid {theme.BORDER_STRONG}; border-top: 2px solid transparent;
-            border-top-left-radius: 7px; border-top-right-radius: 7px;
-            margin-right: 2px; padding: 3px 9px 4px;
+            color: {theme.TEXT2}; background: transparent; padding: 4px 6px;
+            min-width: 35px; max-width: 112px; margin-right: 2px;
+            border: none; border-radius: 6px; font-size: {theme.FONT_CAPTION}px;
         }}
-        #ConsoleTabs::tab:!selected:hover {{background: {c['input']}; color: {c['text']};}}
-        #ConsoleTabs::tab:selected {{
-            color: {c['text']}; background: {selected};
-            border-top-color: {c['accent']}; border-bottom-color: {selected};
-        }}
+        #ConsoleTabs::tab:hover {{background: {theme.CONTENT_HOVER};}}
+        #ConsoleTabs::tab:selected {{color: {theme.TEXT1}; background: {theme.ACCENT_SOFT};}}
     '''
 
 
