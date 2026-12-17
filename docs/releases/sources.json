@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "ddtracker-v1.0.1",
+      "file": "RELEASE-ddtracker-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "b35ed41df0608415f19b65bd24e2e38417fd2ad6",
+      "last_edit_verified": false,
+      "sha256": "98b969f67fd61d5313d492dd3e66647142c95fc1df8d06484f4483b9e4fbcba3"
+    },
+    {
       "tag": "douyin-live-v1.1",
       "file": "RELEASE-douyin-live-v1.1.md",
       "status": "online",

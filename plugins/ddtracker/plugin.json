@@ -1,0 +1,27 @@
+{
+  "id": "ddtracker",
+  "name": "DD轨迹",
+  "icon": "icon.png",
+  "description": "记录本人在监控室已添加的 B 站直播间内的互动与消费。支持明细、手动补录、月报、年报和生涯报告。",
+  "version": "1.0.1",
+  "min_app_version": "1.1.2",
+  "author": "laplace-dragon",
+  "host_capabilities": [
+    "workspace",
+    "credentials",
+    "worker_command",
+    "tile_actions"
+  ],
+  "permissions": [
+    "bilibili_login",
+    "network:bilibili",
+    "local_storage",
+    "worker_process"
+  ],
+  "dependencies": [
+    "PySide6",
+    "aiohttp",
+    "brotli",
+    "certifi"
+  ]
+}
