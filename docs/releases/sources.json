@@ -1211,7 +1211,8 @@
         }
       ],
       "archived_at": "2026-12-18T15:45:27.975648+08:00",
-      "superseded_by": "match-sync-v2.2.2"
+      "superseded_by": "match-sync-v2.2.2",
+      "plugin_author": "Lanpropro"
     },
     {
       "tag": "m3u-live-v1.2",
