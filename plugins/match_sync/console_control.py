@@ -250,7 +250,7 @@ def set_chat_visible(viewer, visible):
     if visible == (not viewer.chat_collapsed):
         return
     viewer.chat_collapsed = not visible
-    viewer.panel.setVisible(visible)
+    viewer.room_chat.refresh()
     viewer.restore_chat.setVisible(not visible)
     viewer._layout_restore_control()
     sync_chat_pane(viewer)

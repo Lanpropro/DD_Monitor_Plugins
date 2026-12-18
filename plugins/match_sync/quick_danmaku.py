@@ -72,6 +72,9 @@ class WindowedDanmaku(QObject):
 
     def occluders(self):
         yield self.viewer.replay_bar.preview
+        clip = getattr(self.viewer, 'watch_clip', None)
+        if clip is not None:
+            yield clip
         if not hasattr(self.layer, 'set_child_occlusion'):
             yield from self.viewer.all_floating_crops()
 

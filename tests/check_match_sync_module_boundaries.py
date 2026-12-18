@@ -107,7 +107,8 @@ def check(app, host, module):
             assert viewer.canvas.paint_probe is viewer.playback_probe
             assert type(viewer.comparison_panel) is comparison.ComparisonPanel
             assert type(viewer.panel) is chat_panel.SendingDanmakuPanel
-            assert viewer.panel.parent() is viewer.chat_pane
+            assert viewer.panel.parent() is viewer.room_chat
+            assert viewer.room_chat.parent() is viewer.chat_pane
             assert viewer.panel._divider_resize.parent() is viewer.panel
             batch = viewer.send_console.batch_panel
             assert type(batch) is composers.BatchSend and batch.console is viewer.send_console
