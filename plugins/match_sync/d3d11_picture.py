@@ -259,7 +259,8 @@ class D3D11Picture(QObject):
     def render(self, decoder, stamp, rate):
         viewer = self.viewer
         if (not self.requested or viewer.fullscreen_dialog is not None or viewer.replay.active
-                or self.canvas.zoom_crop or viewer.replay_bar.preview.isVisible()):
+                or self.canvas.zoom_crop or viewer.replay_bar.preview.isVisible()
+                or (getattr(viewer, 'watch_clip', None) is not None and viewer.watch_clip.isVisible())):
             self.suspend()
             return self.canvas.show_at(decoder, stamp)
         if self.worker is None:
