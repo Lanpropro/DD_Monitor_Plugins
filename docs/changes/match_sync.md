@@ -2,18 +2,20 @@
 
 插件 ID：`match_sync`。
 
-当前公开版本：[2.2.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.1)。
+当前公开版本：[2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2)。
 
 记录规则与条目模板见[增量记录入口](README.md)。
+
+## 2.2.2（2026-12-18）
+
+- 好友同看新增房间聊天、上浮气泡、侧栏标签和上下分栏。锁定满 10 秒后，可以分享刚才 10 秒，好友点击消息即可在静音画中画回看。自动亮点分析和标记仍在开发中。
+- 通过 2.2.1 升级、官方云房双端收发、未读清零和回看验证。通过正式本体 1.1.4 商店、官网和 GitHub 下载核对。
+- [发布说明](../releases/RELEASE-match-sync-v2.2.2.md) · [正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.2.2/match_sync-2.2.2.zip) · SHA-256 a1d8831ce1503eb8426a310850aede6a0a27eabc46f013e452272548c23e217d
 
 ## 2.2.1（2026-12-04）
 
 - 搭配 F1 Play 1.0 Preview 支持前后各五分钟的自动画面对齐，改善精校和副路等待分片时的主画面回跳，并更新腾讯及企鹅的播放接线。
 - [发布说明](../releases/RELEASE-match-sync-v2.2.1.md)
-
-## 待发布
-
-- [2.2.2](../releases/RELEASE-match-sync-v2.2.2.md) 整合好友同看聊天、侧栏标签和手动分享刚才 10 秒的画中画回看（#239、#240）。自动亮点分析与时间线标记留在开发分支。
 
 ## 已发布 2.2（2026-12-03）
 

@@ -20,6 +20,7 @@ class ContributionGuideTests(unittest.TestCase):
         online, archived = index.split('## 替代版本的核验归档', 1)
         for old_tag, new_tag, asset in (
                 ('match-sync-v2.2', 'match-sync-v2.2.1', 'match_sync-2.2.zip'),
+                ('match-sync-v2.2.1', 'match-sync-v2.2.2', 'match_sync-2.2.1.zip'),
                 ('m3u-live-v1.1', 'm3u-live-v1.2', 'm3u_live-1.1.zip')):
             with self.subTest(tag=old_tag):
                 old, new = releases[old_tag], releases[new_tag]
