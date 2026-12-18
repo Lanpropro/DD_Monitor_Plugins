@@ -6,11 +6,29 @@
     {
       "tag": "match-sync-v2.2.2",
       "file": "RELEASE-match-sync-v2.2.2.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "last_edit_verified": false,
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
       "sha256": "121f7ad00e0ca8ba0245d6703ef79095240271d936b4195376ac281aa91805d1",
-      "base_commit": "c6bd0d01378e758e6e303f8644a559efc72f50da"
+      "release_id": 487538750,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2",
+      "raw_body_sha256": "121f7ad00e0ca8ba0245d6703ef79095240271d936b4195376ac281aa91805d1",
+      "release_name": "比赛二路同步 v2.2.2",
+      "release_author": "Lanpropro",
+      "release_created_at": "2026-12-18T07:33:30Z",
+      "release_published_at": "2026-12-18T07:36:39Z",
+      "release_updated_at": "2026-12-18T07:36:39Z",
+      "source_commit": "5d6e0f31726f6d979d472dce1269418c38396755",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 899936906,
+          "name": "match_sync-2.2.2.zip",
+          "size": 19330724,
+          "sha256": "a1d8831ce1503eb8426a310850aede6a0a27eabc46f013e452272548c23e217d",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.2.2/match_sync-2.2.2.zip"
+        }
+      ]
     },
     {
       "tag": "douyin-live-v1.1",
@@ -1223,7 +1241,7 @@
     {
       "tag": "match-sync-v2.2.1",
       "file": "RELEASE-match-sync-v2.2.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "base_commit": "2312176bf92ee23af3f5bdf8f14968c42fc3a681",
       "last_edit_verified": true,
@@ -1246,7 +1264,10 @@
           "sha256": "0dbe3b0d26c91befb62bbf1015ec244160420ad8794bc3b7cc12cfd806cef1cf",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/match-sync-v2.2.1/match_sync-2.2.1.zip"
         }
-      ]
+      ],
+      "archived_at": "2026-12-18T15:45:27.975648+08:00",
+      "superseded_by": "match-sync-v2.2.2",
+      "plugin_author": "Lanpropro"
     },
     {
       "tag": "m3u-live-v1.2",
