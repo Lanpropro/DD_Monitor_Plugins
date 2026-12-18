@@ -8,8 +8,10 @@ import time
 
 from aiohttp import WSMsgType, web
 if __package__:
+    from .watch_party_link import valid_chat
     from .watch_room_match import LiveMatch
 else:
+    from watch_party_link import valid_chat
     from watch_room_match import LiveMatch
 
 
@@ -23,6 +25,7 @@ class Seat:
     socket: web.WebSocketResponse | None = None
     marker: str | None = None
     profile: dict | None = None
+    chat_times: list | None = None
 
 
 @dataclass
@@ -43,7 +46,7 @@ class Room:
 
     async def broadcast(self, snapshot):
         for seat in self.seats:
-            if seat.socket is not None:
+            if seat.socket is not None and (snapshot["type"] != "chat" or seat.chat_times is not None):
                 try:
                     await seat.socket.send_json(snapshot)
                 except ConnectionError:
@@ -118,7 +121,7 @@ def make_app(observations=None, *, page=None, host_key=None):
                     if op == "ping" and data.keys() == {"type"}:
                         pong = {"type": "pong", "server_ms": now_ms()}
                         if live:
-                            pong["rich_profile"] = True
+                            pong.update(rich_profile=True, chat=True)
                         await ws.send_json(pong)
                         continue
                     if seat is None:
@@ -161,8 +164,29 @@ def make_app(observations=None, *, page=None, host_key=None):
                                 raise ValueError("room_missing")
                             raise ValueError("unavailable")
                         seat.profile = profile
+                        seat.chat_times = None
                         seat.socket = ws
                         await ws.send_json(dict(type="seat", code=code, token=seat.token, side=room.seats.index(seat)))
+                    elif live and op == "chat_ready" and data.keys() == {"type"}:
+                        if seat.chat_times is None:
+                            seat.chat_times = []
+                        await ws.send_json(dict(type="chat_ready", enabled=True))
+                        continue
+                    elif live and op == "chat":
+                        now = now_ms()
+                        if seat.chat_times is None:
+                            await ws.send_json(dict(type="chat_error", reason="unavailable"))
+                        elif data.keys() - {"type", "text", "moment"} or not valid_chat(data):
+                            await ws.send_json(dict(type="chat_error", reason="invalid"))
+                        else:
+                            seat.chat_times = [t for t in seat.chat_times if now - t < 3000]
+                            if len(seat.chat_times) >= 4:
+                                await ws.send_json(dict(type="chat_error", reason="rate_limited"))
+                            else:
+                                seat.chat_times.append(now)
+                                await room.broadcast(dict(data, side=room.seats.index(seat),
+                                                          server_ms=time.time_ns() // 1_000_000))
+                        continue
                     elif live and op == "profile" and set(data) == {"type", "profile"}:
                         seat.profile = public_profile(data["profile"])
                         await room.broadcast(dict(type="members", members=room.members(), revision=room.revision))

@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [比赛二路同步 2.2.2](RELEASE-match-sync-v2.2.2.md)
+
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
 
 

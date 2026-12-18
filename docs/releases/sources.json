@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "match-sync-v2.2.2",
+      "file": "RELEASE-match-sync-v2.2.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "last_edit_verified": false,
+      "sha256": "121f7ad00e0ca8ba0245d6703ef79095240271d936b4195376ac281aa91805d1",
+      "base_commit": "c6bd0d01378e758e6e303f8644a559efc72f50da"
+    },
+    {
       "tag": "douyin-live-v1.1",
       "file": "RELEASE-douyin-live-v1.1.md",
       "status": "online",
