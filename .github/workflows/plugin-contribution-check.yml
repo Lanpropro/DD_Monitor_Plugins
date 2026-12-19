@@ -21,5 +21,7 @@ jobs:
         with:
           node-version: 22
       - run: python tests/check_store_catalog.py
+      - run: python tests/check_community_delivery.py
+      - run: python tests/check_community_publish.py
       - run: python -m compileall -q plugins tests tools
       - run: git diff --check

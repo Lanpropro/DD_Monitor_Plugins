@@ -34,10 +34,11 @@ class Decision:
         action = {'green': '自动发布', 'yellow': '维护者批准', 'orange': '人工验收并提供证据', 'red': '阻止发布'}
         lines = [f'**{self.level} · {action[self.risk]}** · {len(self.paths)} 个文件变化',
                  '、'.join(self.reasons)]
-        for path in self.paths[:20]:
+        limit = 6 if self.level == 'L2' and self.risk == 'yellow' else 20
+        for path in self.paths[:limit]:
             lines.append('- ' + re.sub(r'[^\w./+ -]', '·', path))
-        if len(self.paths) > 20:
-            lines.append(f'另有 {len(self.paths)-20} 个文件，见完整差异。')
+        if len(self.paths) > limit:
+            lines.append(f'另有 {len(self.paths)-limit} 个文件，见完整差异。')
         return '\n'.join(lines)
 
 
@@ -132,6 +133,8 @@ def authorize(decision, sha, command, permission):
         return '自动核验' if decision.automatic else None
     if permission not in ('admin', 'maintain', 'write'):
         raise ValueError('需要维护者权限')
+    if command == 'review ' + sha:
+        return '维护者批准' if decision.risk in ('yellow', 'green') else None
     if command == '/publish ' + sha and decision.risk in ('yellow', 'green'):
         return '维护者批准'
     if re.fullmatch(r'/accept ' + re.escape(sha) + r' \S[^\r\n]{3,300}', command):

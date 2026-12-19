@@ -1,0 +1,59 @@
+name: Community release
+on:
+  workflow_dispatch:
+    inputs:
+      number:
+        description: '官方机器人审核 PR 编号。留空扫描开放候选'
+        type: string
+      execute:
+        description: '允许按已有批准和分级结果执行合并及发布'
+        type: boolean
+        default: false
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '23 * * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Lanpropro/DD_Monitor_Plugins' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.DDM_COMMUNITY_RELEASE_ENABLED == 'true') &&
+      (github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, '/publish ') ||
+       startsWith(github.event.comment.body, '/accept '))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: community-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rebuild snapshots and enforce authorization
+        env:
+          CATALOG_PUBLIC: cMAWXdIEmvgTHkG7Qne4MkpdZeWha6TgcT6yr5BocEQ=
+          GH_TOKEN: ${{ github.token }}
+          EXECUTE: ${{ vars.DDM_COMMUNITY_RELEASE_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || inputs.execute) }}
+        run: |
+          args=()
+          if [[ "$EXECUTE" == true ]]; then args+=(--execute); fi
+          python -I -c 'import sys; sys.path.insert(0, "tools"); import community_publish; community_publish.main()' "${args[@]}"
