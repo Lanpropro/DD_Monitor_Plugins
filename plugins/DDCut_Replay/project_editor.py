@@ -14,7 +14,7 @@ from ddm.settings_layout import SettingsSection
 from ddm.ui import (ActionButton, AnimatedMenu, ElidedLabel, SelectControl, SettingsSlider, SettingsValueLabel,
                     StepperControl, TitleLabel, ToggleSwitch)
 from .settings_groups import settings_row
-from .project import (add_layer, add_project_track, append_clip, can_link, duplicate_item, duration, identity,
+from .project import (DEFAULT_FPS, add_layer, add_project_track, append_clip, can_link, duplicate_item, duration, identity,
                       linked_partner, next_project_track, place_media, placed_layers, project_has_content,
                       remove_items, set_linked, split_layer, update_layer, use_free_tracks, write_project)
 from .project_assets import (AssetTabs, GraphicChoices, ProjectMaterialList, RecordingPicker,
@@ -33,7 +33,7 @@ from .graphic_style_widgets import TextStyleOptions
 from .timeline import timecode
 from .workspace import Preview, button
 from .home_review import HomeReview, ReviewToolButton
-from .project_tools import ProjectToolButton
+from .project_tools import InspectorHints, PreviewSelect, ProjectToolButton
 from .project_effect_widgets import VideoPresets
 from .project_inspector import ClipEdits, NumericRow, placement_tools
 from .project_track_state import toggle_track
@@ -169,7 +169,7 @@ class ProjectEditor(QWidget):
         self.preview_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.preview_hint.setObjectName('SettingsHint')
         row.addWidget(self.preview_hint, 1)
-        self.preview_quality = SelectControl()
+        self.preview_quality = PreviewSelect()
         self.preview_quality.setAccessibleName('预览画质')
         self.preview_quality.setToolTip('预览画质 · 长边上限 640 / 960 / 1920 像素，仅影响预览，导出按工程设置')
         for label, limit in (('流畅', 640), ('标准', 960), ('高清', 1920)):
@@ -179,7 +179,7 @@ class ProjectEditor(QWidget):
         self.preview_quality.setCurrentIndex(index if index >= 0 else 1)
         self.preview_quality.currentIndexChanged.connect(self.set_preview_quality)
         row.addWidget(self.preview_quality)
-        self.stage_scale = SelectControl()
+        self.stage_scale = PreviewSelect()
         self.stage_scale.setAccessibleName('画面预览缩放')
         for label, factor in (('适应窗口', 1), ('缩小 75%', .75), ('放大 125%', 1.25),
                               ('放大 150%', 1.5), ('放大 200%', 2)):
@@ -236,6 +236,9 @@ class ProjectEditor(QWidget):
         row.addWidget(self.page_actions)
         self.inspector_minimize = HomeReview.add_button(row, '收起工程检查器', 'expand',
                                                        lambda: self.show_pane(self.inspector, False))
+        self.inspector_hints = InspectorHints(self, [self.caption_more, self.inspector_minimize,
+            self.transition_button, self.effect_button, self.cover_button, self.project_button,
+            self.task_button, self.task_button.settings_button])
         inspector.addLayout(row)
         self.right_tabs = QStackedWidget()
         self.right_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -338,14 +341,14 @@ class ProjectEditor(QWidget):
         self.canvas = SelectControl()
         self.canvas.setAccessibleName('工程画布')
         self.canvas.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        for title, size in [('横屏 1280×720', (1280, 720)), ('横屏 1920×1080', (1920, 1080)),
+        for title, size in [('横屏 1920×1080', (1920, 1080)), ('横屏 1280×720', (1280, 720)),
                             ('竖屏 720×1280', (720, 1280)), ('方形 1080×1080', (1080, 1080))]:
             self.canvas.addItem(title, size)
         self.canvas.currentIndexChanged.connect(self.canvas_changed)
         settings_row(canvas_controls, '画布尺寸', '', self.canvas, stacked=True)
         self.frame_rate = QSpinBox()
         self.frame_rate.setRange(1, 60)
-        self.frame_rate.setValue(30)
+        self.frame_rate.setValue(DEFAULT_FPS)
         self.frame_rate.setKeyboardTracking(False)
         self.frame_rate.setAccessibleName('工程帧率')
         self.frame_rate.valueChanged.connect(self.canvas_changed)
@@ -789,13 +792,13 @@ class ProjectEditor(QWidget):
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
         self._loading_canvas = True
-        index = self.canvas.findData((data['render']['width'], data['render']['height']))
-        if index >= 0:
-            self.canvas.setCurrentIndex(index)
-        else:
-            self.canvas.addItem(f'自定义 {data["render"]["width"]}×{data["render"]["height"]}',
-                                (data['render']['width'], data['render']['height']))
-            self.canvas.setCurrentIndex(self.canvas.count()-1)
+        size = (data['render']['width'], data['render']['height'])
+        # Qt's findData does not reliably compare Python tuples by value.
+        index = next((i for i in range(self.canvas.count()) if self.canvas.itemData(i) == size), -1)
+        if index < 0:
+            index = self.canvas.count()
+            self.canvas.addItem(f'自定义 {size[0]}×{size[1]}', size)
+        self.canvas.setCurrentIndex(index)
         self.frame_rate.setValue(data['render']['fps'])
         self.chat.setChecked(data.get('danmaku', False))
         self._loading_canvas = False
@@ -1022,6 +1025,9 @@ class ProjectEditor(QWidget):
             self.place_item(item['id'], {'rotation': 0})
             return
         w, h = item['w'], item['h']
+        if action in ('left', 'right'):
+            self.place_item(item['id'], {'x': 0 if action == 'left' else 1-w})
+            return
         if action in ('fit', 'fill'):
             render = self.document.data['render']
             info = self.document.data['media'].get(item.get('source'), {})

@@ -14,6 +14,9 @@ from .project_linked import (can_link, linked_partner, migrate_links, pair_layer
 from .subtitles import validate_subtitles
 
 
+DEFAULT_FPS = 60
+
+
 def identity():
     return uuid.uuid4().hex
 
@@ -21,7 +24,7 @@ def identity():
 def new_project(title='未命名工程', *, free_tracks=False):
     data = {'version': 1, 'id': identity(), 'title': title, 'note': '', 'created_at': time.time(),
             'updated_at': time.time(), 'media': {}, 'clips': [], 'layers': [],
-            'render': {'width': 1280, 'height': 720, 'fps': 30}, 'danmaku': False, 'visual_order': 'mixed'}
+            'render': {'width': 1920, 'height': 1080, 'fps': DEFAULT_FPS}, 'danmaku': False, 'visual_order': 'mixed'}
 
     if free_tracks:
         data.update(version=2, free_tracks=True)
