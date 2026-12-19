@@ -52,6 +52,17 @@ class ReleaseTests(unittest.TestCase):
     def verify(self):
         return release_check.verify(self.root, 'example', 'example-v1.0', self.archive, ('develop', 'main'))
 
+    def test_preview_must_be_a_prerelease_draft(self):
+        draft = dict(isDraft=True, isPrerelease=False)
+        release_check.validate_draft('example', 'example-v1.0', draft)
+        with self.assertRaisesRegex(ValueError, 'prerelease'):
+            release_check.validate_draft('example', 'example-v1.0-preview.1', draft)
+        draft['isPrerelease'] = True
+        release_check.validate_draft('example', 'example-v1.0-preview.1', draft)
+        draft['isDraft'] = False
+        with self.assertRaisesRegex(ValueError, 'draft release'):
+            release_check.validate_draft('example', 'example-v1.0-preview.1', draft)
+
     def test_ddcut_preview_tag_and_source_directory(self):
         folder = self.root / 'plugins/DDCut_Replay'
         folder.mkdir()
