@@ -752,6 +752,7 @@ class ProjectEditor(QWidget):
         self.flush_edits()
         self.shutdown_preview()
         self.document = document
+        self.subtitle_panel.recognition_page.status.hide()
         self.timeline.set_cut_mode(False)
         use_free_tracks(document.data)
         self.asset_tabs.setCurrentIndex(0)

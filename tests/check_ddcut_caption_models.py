@@ -72,6 +72,21 @@ class CaptionModelsTests(unittest.TestCase):
         dialog.save()
         self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
 
+    def test_switch_recognizer_under_one_root(self):
+        import shutil
+        larger = self.root/'qwen3-asr-1.7b-int8'
+        shutil.copytree(self.model, larger)
+        dialog = speech.RecognitionSetup(None, '', '')
+        self.addCleanup(dialog.close)
+        dialog.select_root(self.root)
+        self.assertEqual(dialog.choice.count(), 2)
+        self.assertEqual(dialog.paths()[0], str(larger))
+        dialog.choice.setCurrentIndex(1)
+        dialog.choice.activated.emit(1)
+        self.assertEqual(dialog.paths(), (str(self.model), str(self.runtime)))
+        with self.assertRaisesRegex(ValueError, '原声语言'):
+            speech.transcribe_project(self.job, 'ffmpeg', {}, self.root/'work', *dialog.paths(), language='invalid')
+
     def test_original_skips_translation_and_packaged_host_uses_installed_wheels(self):
         with patch.object(speech, 'duration', return_value=3.0), patch.object(speech, 'audio_command'), \
                 patch.object(speech, 'run_process') as process, patch.object(speech, 'transcribe', return_value=self.cues) as asr, \
@@ -80,6 +95,7 @@ class CaptionModelsTests(unittest.TestCase):
             self.assertEqual(result['cues'], [dict(start=2, end=3, text='こんにちは')])
             process.assert_called_once()
             self.assertEqual(asr.call_args.kwargs['libraries'], self.runtime/'Lib/site-packages')
+            self.assertEqual(asr.call_args.kwargs['language'], '')
             translate.assert_not_called()
 
     def test_translation_modes_preserve_times_and_use_selected_target(self):

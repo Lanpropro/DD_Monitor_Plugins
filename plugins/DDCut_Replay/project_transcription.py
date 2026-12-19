@@ -6,8 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QStandardPaths, Qt
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
-from ddm.ui import ActionButton, HintLabel
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QSizePolicy, QVBoxLayout, QWidget
+from ddm.ui import ActionButton, HintLabel, SelectControl
 
 from .media import check_cancel, run_process
 from .project import duration
@@ -17,7 +17,10 @@ from .project_translation import TARGETS, translate_cues, translation_files
 from .subtitles import ASR_STYLE, anchor_cues
 
 
-def live_translate_paths(root):
+LANGUAGES = {'': '自动检测', 'Chinese': '中文', 'Japanese': '日语', 'English': '英语', 'Korean': '韩语'}
+
+
+def available_models(root):
     root = Path(root)
     libraries = root / 'runtime'
     for name in ('qwen3-asr-1.7b-int8', 'qwen3-asr-0.6b-int8'):
@@ -26,8 +29,14 @@ def live_translate_paths(root):
             validate_runtime(*paths)
         except ValueError:
             continue
-        return paths
-    raise ValueError('请选择同传的模型保存目录，需包含 runtime 和完整的 Qwen3-ASR 模型子目录。')
+        yield paths
+
+
+def live_translate_paths(root):
+    paths = next(available_models(root), None)
+    if not paths:
+        raise ValueError('请选择同传的模型保存目录，需包含 runtime 和完整的 Qwen3-ASR 模型子目录。')
+    return paths
 
 
 def recognition_paths(settings):
@@ -56,17 +65,16 @@ def validate_runtime(model, python, mode='original'):
         translation_files(model)
 
 
-def _recognize(job, work, model, python, audio, result, worker):
+def _recognize(job, work, model, python, audio, result, worker, language):
     libraries = Path(python)/'Lib/site-packages' if Path(python).is_dir() else None
     if libraries and getattr(sys, 'frozen', False):
-        return transcribe(audio, Path(model), libraries=libraries, checkpoint=lambda: check_cancel(job))
+        return transcribe(audio, Path(model), language=language, libraries=libraries, checkpoint=lambda: check_cancel(job))
     worker = worker or Path(__file__).with_name('project_asr_worker.py')
     command = [sys.executable if libraries else str(python), '-B']
     if libraries:
         command.append('-I')
     command.extend([str(worker), str(model), str(audio), str(result)])
-    if libraries:
-        command.append(str(libraries))
+    command.extend([str(libraries) if libraries else '', language])
     run_process(job, command, work)
     payload = json.loads(result.read_text(encoding='utf-8'))
     if payload.get('error'):
@@ -74,8 +82,10 @@ def _recognize(job, work, model, python, audio, result, worker):
     return payload['cues']
 
 
-def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh'):
+def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh', language=''):
     validate_runtime(model, python, mode)
+    if language not in LANGUAGES:
+        raise ValueError('请选择支持的原声语言。')
     if mode != 'original' and target not in TARGETS:
         raise ValueError('请选择目标字幕语言。')
     check_cancel(job)
@@ -88,7 +98,7 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
         run_process(job, audio_command(ffmpeg, data, 0, transcription_target=audio), work)
         job.progress = .25
         job.message = 'Qwen3-ASR 正在本地识别…'
-        rows = _recognize(job, work, model, python, audio, result, worker)
+        rows = _recognize(job, work, model, python, audio, result, worker, language)
         check_cancel(job)
         cues = []
         for row in rows:
@@ -118,25 +128,46 @@ def apply_transcript(data, cues):
 class RecognitionSetup(QDialog):
     def __init__(self, parent, model, python, *, mode='original'):
         super().__init__(parent)
-        self.setWindowTitle('自动字幕设置')
+        self.setWindowTitle('同传模型设置')
         self.mode = mode
         self.resize(520, 300)
         box = QVBoxLayout(self)
-        hint = HintLabel('选择实时翻译插件的模型保存目录，即可复用本机识别和翻译模型，无需重复下载。')
+        hint = HintLabel('在实时翻译插件中准备本地模型，再选择包含 runtime 和识别模型的保存目录。译文和双语还需同一目录中的翻译模型。')
         hint.setWordWrap(True)
         box.addWidget(hint)
         self.picker = None
         self.connect_button = ActionButton('选择同传目录')
         self.connect_button.clicked.connect(lambda: self.choose_path(None, True))
         box.addWidget(self.connect_button)
-        self.model = self.path_row(box, 'Qwen3-ASR 模型目录', model, directory=True)
+        self.choice = SelectControl()
+        self.choice.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.choice.setAccessibleName('识别模型')
+        box.addWidget(self.choice)
+        self.choice.activated.connect(lambda: self.model.setText(self.choice.currentData()))
+        self.details = QWidget()
+        paths = QVBoxLayout(self.details)
+        paths.setContentsMargins(0, 0, 0, 0)
+        self.model = self.path_row(paths, 'Qwen3-ASR 模型目录', model, directory=True)
         default_python = sys.executable if not getattr(sys, 'frozen', False) else ''
-        self.python = self.path_row(box, 'Python 运行环境', python or default_python)
+        self.python = self.path_row(paths, 'Python 运行环境', python or default_python)
+        advanced = ActionButton('模型路径与运行环境')
+        advanced.setCheckable(True)
+        advanced.toggled.connect(self.details.setVisible)
+        box.addWidget(advanced)
+        box.addWidget(self.details)
+        self.details.hide()
+        advanced.setChecked(bool(model and not Path(python).is_dir()))
+        if model:
+            self.populate_choices(model, python)
+        else:
+            self.choice.hide()
         self.error = HintLabel('')
         self.error.setWordWrap(True)
         box.addWidget(self.error)
         self.model.textChanged.connect(self.show_status)
         self.python.textChanged.connect(self.show_status)
+        self.model.textEdited.connect(self.choice.hide)
+        self.python.textEdited.connect(self.choice.hide)
         self.show_status()
         row = QHBoxLayout()
         row.addStretch()
@@ -186,6 +217,8 @@ class RecognitionSetup(QDialog):
                 picker.selectFile(current)
         picker.setAttribute(Qt.WA_DeleteOnClose)
         picker.fileSelected.connect(self.select_root if field is None else field.setText)
+        if field is not None:
+            picker.fileSelected.connect(self.choice.hide)
         picker.finished.connect(self.picker_finished)
         self.picker = picker
         picker.open()
@@ -201,11 +234,21 @@ class RecognitionSetup(QDialog):
             return
         self.model.setText(model)
         self.python.setText(python)
+        self.populate_choices(model, python)
         self.show_status()
+
+    def populate_choices(self, model, python):
+        self.choice.clear()
+        for candidate, runtime in available_models(Path(model).parent):
+            if Path(runtime) == Path(python):
+                self.choice.addItem(Path(candidate).name, candidate)
+        index = self.choice.findData(model)
+        self.choice.setCurrentIndex(index)
+        self.choice.setVisible(index >= 0)
 
     def show_status(self):
         if not self.model.text().strip():
-            self.error.setText('也可以单独选择识别模型与 Python 运行环境。')
+            self.error.setText('尚未连接识别模型。')
             return
         try:
             validate_runtime(*self.paths())
@@ -215,9 +258,9 @@ class RecognitionSetup(QDialog):
         try:
             _, weights = translation_files(self.paths()[0])
         except ValueError:
-            self.error.setText('已找到识别文件 · 未找到本地翻译模型')
+            self.error.setText('识别 · 已就绪\n翻译 · 未找到本地翻译模型或运行程序，可使用原文模式')
         else:
-            self.error.setText(f'已找到识别文件 · 本地翻译 {weights.name}')
+            self.error.setText(f'识别 · 已就绪\n翻译 · {weights.name}')
 
     def paths(self):
         return self.model.text().strip(), self.python.text().strip()

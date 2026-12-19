@@ -819,6 +819,7 @@ class ProjectTests(unittest.TestCase):
             path.touch()
         fake = self.root/'fake-asr.py'
         fake.write_text("""import json, sys, wave
+assert sys.argv[4:] == ['', 'Japanese']
 from pathlib import Path
 with wave.open(sys.argv[2], 'rb') as file:
     assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (16000, 1, 2)
@@ -831,7 +832,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
     {'start': 4.0, 'end': 5.0, 'text': 'outside'}]}), encoding='utf-8')
 """, encoding='utf-8')
         result = transcribe_project(media.Job('speech', 'test'), ffmpeg, data, self.root/'work',
-                                    str(folder), sys.executable, worker=fake)
+                                    str(folder), sys.executable, worker=fake, language='Japanese')
         self.assertEqual([(cue['text'], cue['end']) for cue in result['cues']], [('a', 1.7), ('b', 3)])
         from ddcut_ranges_test.subtitles import set_cue
         manual = set_cue(data, '', 1.3, 1.6, 'manual')
@@ -1164,26 +1165,53 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 panel = editor.subtitle_panel
                 self.assertIs(editor.asset_pages.currentWidget().widget(), panel.recognition_page)
                 self.assertIs(editor.right_tabs.currentWidget(), panel)
-                self.assertTrue(panel.auto_button.isVisible() and panel.auto_button.isEnabled())
-                self.assertTrue(editor.materials.isAncestorOf(panel.auto_button))
-                self.assertFalse(panel.target.isVisible())
-                panel.output.setCurrentIndex(panel.output.findData('bilingual'))
-                self.assertTrue(panel.target.isVisible())
-                panel.target.setCurrentIndex(panel.target.findData('ja'))
+                speech = panel.recognition_page
+                self.assertTrue(speech.start.isVisible() and speech.start.isEnabled())
+                self.assertTrue(editor.materials.isAncestorOf(speech.start))
+                self.assertFalse(speech.target.isVisible())
+                self.assertEqual(speech.language.currentData(), '')
+                speech.language.setCurrentIndex(speech.language.findData('Chinese'))
+                speech.output.setCurrentIndex(2)
+                self.assertEqual(speech.mode, 'bilingual')
+                self.assertTrue(speech.target.isVisible())
+                speech.target.setCurrentIndex(speech.target.findData('ja'))
+                app.processEvents()
+                self.assertLessEqual(speech.width(), editor.asset_pages.currentWidget().viewport().width())
+                self.assertLess(speech.output.tabRect(2).right(), speech.output.width())
                 if args.screenshots:
                     app.processEvents()
                     host.grab().save(str(args.screenshots/'caption-options.png'))
-                self.assertTrue(panel.source.findData(1) >= 0)
+                self.assertTrue(speech.source.findData(1) >= 0)
                 self.assertEqual(editor.timeline.rows[0], ('subtitle', 0))
                 self.assertTrue(editor.caption_menu.actions()[0].isEnabled())
                 fake_result = {'cues': [{'start': .2, 'end': .9, 'text': '识别字幕'}], 'message': '已识别'}
-                with patch('ddcut_ranges_test.subtitle_panel.validate_runtime'), patch(
+                with patch.object(panel, 'recognition_paths', return_value=('', '')):
+                    panel.update_model_label()
+                    self.assertEqual(speech.start.text(), '连接同传模型')
+                    with patch.object(panel, 'setup_transcription') as setup:
+                        speech.start.click()
+                        setup.assert_called_once()
+                    self.assertIsNone(panel.recognition)
+                    with patch('ddcut_ranges_test.subtitle_recognition.validate_runtime'), patch(
+                            'ddcut_ranges_test.subtitle_recognition.translation_files', side_effect=ValueError):
+                        panel.update_model_label()
+                        self.assertEqual(speech.start.text(), '连接翻译模型')
+                        speech.output.setCurrentIndex(0)
+                        self.assertTrue(speech.target.isHidden())
+                        self.assertFalse(speech.configure)
+                        speech.output.setCurrentIndex(2)
+                with patch('ddcut_ranges_test.subtitle_recognition.validate_runtime'), patch(
+                        'ddcut_ranges_test.subtitle_recognition.translation_files', return_value=(None, Path('Qwen3-1.7B.gguf'))), patch(
                         'ddcut_ranges_test.subtitle_panel.transcribe_project', return_value=fake_result) as recognize:
-                    panel.source.setCurrentIndex(panel.source.findData(1))
-                    panel.auto_button.click()
+                    panel.update_model_label()
+                    speech.source.setCurrentIndex(speech.source.findData(1))
+                    speech.start.click()
                     self.assertIsNotNone(panel.recognition)
+                    self.assertTrue(speech.progress.isVisible() and speech.cancel.isVisible())
+                    self.assertFalse(speech.language.isEnabled())
                     until(lambda: panel.recognition is None)
-                    self.assertEqual(recognize.call_args.kwargs, {'mode': 'bilingual', 'target': 'ja'})
+                    self.assertTrue(speech.language.isEnabled() and speech.progress.isHidden())
+                    self.assertEqual(recognize.call_args.kwargs, {'mode': 'bilingual', 'target': 'ja', 'language': 'Chinese'})
                     recognized_layers = recognize.call_args.args[2]['layers']
                     self.assertTrue(any(row['kind'] == 'audio' and row['track'] == 1 and row['volume']
                                         for row in recognized_layers))

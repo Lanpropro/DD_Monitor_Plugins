@@ -333,17 +333,21 @@ class Workspace(QWidget):
             }}
             #replaySelection {{background: {panel};}}
             #replayReview QTabWidget::pane {{border: none; background: {panel};}}
-            #replayInspector QTabBar::tab {{
+            #replayInspector QTabBar::tab, #replayLibrarySidebar #projectSpeechOutput::tab {{
                 margin: 0; padding: 6px 0; background: {theme.CONTENT_HOVER};
                 border: 1px solid {panel}; border-radius: 5px;
             }}
-            #replayInspector QTabBar::tab:selected {{color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};}}
+            #replayInspector QTabBar::tab:selected, #replayLibrarySidebar #projectSpeechOutput::tab:selected {{
+                color: {theme.ACCENT}; background: {theme.ACCENT_SOFT};
+            }}
             #projectAssetRail {{
                 background: {theme.BG};
                 border: 1px solid {theme.BORDER};
                 border-radius: 7px;
             }}
             #projectAssetRail QWidget {{background: transparent;}}
+            #projectSpeechProgress {{background:{theme.CONTENT_HOVER}; border:none; border-radius:2px;}}
+            #projectSpeechProgress::chunk {{background:{theme.ACCENT}; border-radius:2px;}}
             #replayInspector #projectCaptionTabs::tab {{
                 margin: 0 14px 0 0; padding: 5px 8px;
                 background: transparent; color: {theme.TEXT2};

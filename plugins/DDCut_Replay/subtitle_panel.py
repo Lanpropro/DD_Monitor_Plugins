@@ -3,16 +3,16 @@ from copy import deepcopy
 from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtWidgets import (QDoubleSpinBox, QFileDialog,
-    QFormLayout, QHBoxLayout, QLabel, QPlainTextEdit,
+    QHBoxLayout, QLabel, QPlainTextEdit,
     QHeaderView, QSizePolicy, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from ddm.ui import ActionButton, SelectControl, SettingsSurface
+from .subtitle_recognition import RecognitionPage
 from .home_review import HomeReview
 from .project_track_state import enabled_layers
 from .review_layout import inspector_page
 from .timeline import timecode
 from .project_audio import audio_signature
-from .project_transcription import (TARGETS, RecognitionSetup, apply_transcript, recognition_paths,
-                                    transcribe_project, validate_runtime)
+from .project_transcription import (RecognitionSetup, apply_transcript, recognition_paths,
+                                    transcribe_project)
 from .subtitles import anchor_cues, caption_style, placed_cues, set_cue, set_style
 from .subtitle_style_panel import SubtitleStyleControls
 from .subtitle_srt import parse_srt, srt_text
@@ -27,62 +27,7 @@ class SubtitlePanel(QWidget):
         self.text_timer = QTimer(self, interval=260, singleShot=True)
         self.text_timer.timeout.connect(self.flush_text)
 
-        self.recognition_page = QWidget()
-        recognition = QVBoxLayout(self.recognition_page)
-        recognition.setContentsMargins(0, 2, 0, 0)
-        card = SettingsSurface()
-        card.setObjectName('SettingsSection')
-        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        recognition.addWidget(card)
-        form = QVBoxLayout(card)
-        form.setContentsMargins(10, 9, 10, 10)
-        form.setSpacing(8)
-        head = QHBoxLayout()
-        head.addWidget(QLabel('语音识别', objectName='SettingsSectionTitle'), 1)
-        self.setup_button = HomeReview.add_button(head, '同传模型设置', 'settings', self.setup_transcription)
-        form.addLayout(head)
-        self.model_label = QLabel(objectName='SettingsHint', wordWrap=True)
-        form.addWidget(self.model_label)
-        fields = QFormLayout()
-        fields.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        fields.setRowWrapPolicy(QFormLayout.WrapLongRows)
-        fields.setVerticalSpacing(8)
-        form.addLayout(fields)
-        self.source, self.output, self.target = SelectControl(), SelectControl(), SelectControl()
-        for label, field in [('音频来源', self.source), ('输出字幕', self.output), ('目标语言', self.target)]:
-            field.setAccessibleName(label)
-            field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            fields.addRow(label, field)
-        for title, mode in [('原文', 'original'), ('译文', 'translated'), ('双语 · 原文在上', 'bilingual')]:
-            self.output.addItem(title, mode)
-        for code, title in TARGETS.items():
-            self.target.addItem(title, code)
-        self.output.currentIndexChanged.connect(lambda: fields.setRowVisible(
-            self.target, self.output.currentData() != 'original'))
-        fields.setRowVisible(self.target, False)
-        self.source.setToolTip('全部音轨会按工程中的音量、淡入淡出和静音设置混合后识别。也可以选择单条音轨。')
-        self.source.currentIndexChanged.connect(self.update_recognition_actions)
-        self.output.currentIndexChanged.connect(self.update_recognition_actions)
-        self.output.currentIndexChanged.connect(self.update_model_label)
-        self.auto_button = ActionButton('识别字幕')
-        self.auto_button.setObjectName('PrimaryButton')
-        self.auto_button.setProperty('projectPrimary', True)
-        self.auto_button.setAccessibleName('自动识别字幕')
-        self.auto_button.clicked.connect(self.start_transcription)
-        form.addWidget(self.auto_button)
-        self.cancel_button = ActionButton('取消识别')
-        self.cancel_button.clicked.connect(lambda: self.cancel_transcription())
-        self.cancel_button.hide()
-        form.addWidget(self.cancel_button)
-        self.recognition_status = QLabel(objectName='SettingsHint', wordWrap=True)
-        self.recognition_status.hide()
-        form.addWidget(self.recognition_status)
-        quick = QHBoxLayout()
-        quick.addWidget(QLabel('手动添加', objectName='SettingsSectionTitle'), 1)
-        self.manual = HomeReview.add_button(quick, '在播放头添加字幕', 'plus', self.add)
-        self.from_file = HomeReview.add_button(quick, '导入 SRT 字幕', 'open_folder', self.import_srt)
-        recognition.addLayout(quick)
-        recognition.addStretch()
+        self.recognition_page = RecognitionPage(self)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -184,7 +129,7 @@ class SubtitlePanel(QWidget):
         return self.import_button, self.export_button, self.recognition_settings
 
     def audio_on_track(self, item):
-        track = self.source.currentData()
+        track = self.recognition_page.source.currentData()
         return item['kind'] == 'audio' and (track is None or item['track'] == track)
 
     def update_recognition_actions(self):
@@ -193,38 +138,20 @@ class SubtitlePanel(QWidget):
             self.audio_on_track(item) and item['volume'] > 0
             and document.data['media'][item['source']].get('has_audio')
             for item, _, _ in enabled_layers(document.data)))
-        self.auto_button.setEnabled(has_voice and self.recognition is None)
-        self.auto_button.setToolTip('生成可编辑的字幕' if has_voice else '请选择包含声音的音轨。')
-        self.cancel_button.setVisible(self.recognition is not None)
+        repeat = document and any(row.get('origin') == 'auto' for row in document.data.get('subtitles', []))
         self.recognition_settings.setEnabled(self.recognition is None)
-        self.source.setEnabled(self.recognition is None)
-        for control in (self.setup_button, self.output, self.target):
-            control.setEnabled(self.recognition is None)
-        self.auto_button.setVisible(self.recognition is None)
-        ready_text = '重新识别' if document and any(
-            row.get('origin') == 'auto' for row in document.data.get('subtitles', [])) else '识别字幕'
-        self.auto_button.setText(ready_text if has_voice else '请先添加可听的音频')
+        self.recognition_page.set_actions(self.recognition is not None, has_voice, repeat)
 
     def update_model_label(self):
-        paths = self.recognition_paths()
-        try:
-            validate_runtime(*paths, mode=self.output.currentData())
-        except ValueError:
-            hint = '选择同传模型目录以启用本地识别'
-            if paths[0] and self.output.currentData() != 'original':
-                hint = '请在同传模型设置中检查识别和翻译模型'
-        else:
-            engine = '同传模型' if Path(paths[1]).is_dir() else '本地模型'
-            hint = engine + (' · 自动检测语言' if self.output.currentData() == 'original' else ' · 本地识别与翻译')
-        self.model_label.setText(hint)
-        self.model_label.setToolTip(paths[0])
+        self.recognition_page.show_models(*self.recognition_paths())
+        self.update_recognition_actions()
 
     def recognition_paths(self):
         settings = self.editor.hub.preferences.get('project_transcription', {})
         return recognition_paths(settings)
 
     def setup_transcription(self):
-        dialog = RecognitionSetup(self, *self.recognition_paths(), mode=self.output.currentData())
+        dialog = RecognitionSetup(self, *self.recognition_paths(), mode=self.recognition_page.mode)
         if not dialog.exec():
             return False
         model, python = dialog.paths()
@@ -234,56 +161,62 @@ class SubtitlePanel(QWidget):
         return True
 
     def start_transcription(self):
-        if not self.auto_button.isEnabled():
+        page = self.recognition_page
+        if not page.start.isEnabled() or self.recognition:
             return
-        try:
-            validate_runtime(*self.recognition_paths(), mode=self.output.currentData())
-        except ValueError:
-            if not self.setup_transcription():
-                return
+        if page.configure:
+            self.setup_transcription()
+            return
+        self.update_model_label()
+        if page.configure:
+            return
         editor, document = self.editor, self.editor.document
         audio = deepcopy(document.data)
         signature = audio_signature(audio)
-        if self.source.currentData() is not None:
+        if page.source.currentData() is not None:
             for item in audio['layers']:
                 if item['kind'] in ('audio', 'video') and not self.audio_on_track(item):
                     item['volume'] = 0
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
-                                *self.recognition_paths(), mode=self.output.currentData(), target=self.target.currentData())
+                                *self.recognition_paths(), mode=page.mode, target=page.target.currentData(),
+                                language=page.language.currentData())
         self.recognition = job, document, signature
-        self.recognition_status.setText('正在准备工程音轨…')
-        self.recognition_status.show()
+        page.show_job(job)
         self.update_recognition_actions()
 
     def cancel_transcription(self, document=None):
         if self.recognition and (document is None or self.recognition[1] is document):
             self.editor.hub.cancel(self.recognition[0])
+            self.recognition_page.show_job(self.recognition[0])
 
     def tick_transcription(self):
         if not self.recognition:
             return
         job, document, signature = self.recognition
+        page = self.recognition_page
         if not job.future.done():
-            self.recognition_status.setText(job.message or '正在准备工程音轨…')
+            page.show_job(job)
             return
         self.recognition = None
         editor = self.editor
         self.update_recognition_actions()
         if document is not editor.document:
-            self.recognition_status.hide()
+            page.status.hide()
             return
-        if job.state != 'done':
-            self.recognition_status.setText(job.message)
+        if job.state == 'cancelled':
+            page.status.setText('已取消，原有字幕保持不变。')
+        elif job.state != 'done':
+            page.status.setText(job.message)
         elif audio_signature(document.data) != signature:
-            self.recognition_status.setText('识别期间工程音轨有变动，请重新识别。')
+            page.status.setText('识别期间工程音轨有变动，请重新识别。')
         elif not job.result['cues']:
-            self.recognition_status.setText('未识别到可生成字幕的语音。')
+            page.status.setText('未识别到可生成字幕的语音。')
         else:
             reviewing = self.recognition_page.isVisible()
             self.flush_text()
             count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
-            self.recognition_status.setText(f'已生成 {count} 条字幕' if count else '没有可添加的字幕，请检查手动字幕范围。')
+            page.status.setText(f'已生成 {count} 条字幕' if count else '没有可添加的字幕，请检查手动字幕范围。')
             if count and reviewing:
                 cue, start, _ = next(row for row in placed_cues(document.data) if row[0].get('origin') == 'auto')
                 editor.select_item(cue['id'])
@@ -291,13 +224,14 @@ class SubtitlePanel(QWidget):
 
     def refresh(self):
         data = self.editor.document.data
-        track = self.source.currentData()
-        with QSignalBlocker(self.source):
-            self.source.clear()
-            self.source.addItem('全部音轨（混音）', None)
+        source = self.recognition_page.source
+        track = source.currentData()
+        with QSignalBlocker(source):
+            source.clear()
+            source.addItem('全部音轨', None)
             for number in sorted({item['track'] for item in data['layers'] if item['kind'] == 'audio'}):
-                self.source.addItem(f'音频 {number}', number)
-            self.source.setCurrentIndex(max(0, self.source.findData(track)))
+                source.addItem(f'音频 {number}', number)
+            source.setCurrentIndex(max(0, source.findData(track)))
         self.update_recognition_actions()
         self.rows.clear()
         self.rows.setColumnWidth(0, self.rows.fontMetrics().horizontalAdvance('00:00:00') + 18)
@@ -317,8 +251,8 @@ class SubtitlePanel(QWidget):
         self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
         self.rows.setVisible(bool(cues))
         self.empty.setVisible(not cues)
-        self.manual.setEnabled(self.add_button.isEnabled())
-        self.from_file.setEnabled(self.import_button.isEnabled())
+        self.recognition_page.manual.setEnabled(self.add_button.isEnabled())
+        self.recognition_page.from_file.setEnabled(self.import_button.isEnabled())
 
     def style_selection(self, data):
         return [cue for cue in data.get('subtitles', []) if cue['id'] in self.editor.timeline.selection]
