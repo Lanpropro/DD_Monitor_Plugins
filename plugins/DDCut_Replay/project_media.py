@@ -1,11 +1,9 @@
 """Project media inspection, real waveforms and the shared preview/export renderer."""
 from array import array
 from itertools import groupby
-import json
 import math
 import os
 from pathlib import Path
-import shutil
 import tempfile
 
 from PySide6.QtCore import QRectF, Qt
@@ -13,7 +11,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainte
 from ddm import theme
 from .chat import load_events, write_json
 from .hls import input_options, read_segments
-from .media import Job, check_cancel, export_clip, probe, run_process, thumbnail
+from .media import Job, check_cancel, export_clip, probe, probe_data, run_process, thumbnail
 from .project import duration, placed_clips, project_has_content, validate
 from .project_effects import effect_filters, transition_map
 from .project_track_state import enabled_layers
@@ -33,13 +31,8 @@ def inspect_file(job, ffmpeg, path, work, *, thumbnails=None):
     if not image.isNull():
         return {'path': str(path), 'title': path.stem, 'type': 'image', 'duration': 0,
                 'video_width': image.width(), 'video_height': image.height(), 'has_audio': False, 'cover_path': str(path)}
-    sibling = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
-    executable = str(sibling) if sibling.is_file() else shutil.which('ffprobe')
-    if not executable:
-        raise RuntimeError('未找到ffprobe')
     inputs = input_options(path) if path.suffix.lower() == '.m3u8' else [str(path)]
-    data = json.loads(run_process(job, [executable, '-v', 'error', '-show_format', '-show_streams',
-                                      '-of', 'json', *inputs], work, capture=True))
+    data = probe_data(job, ffmpeg, path, work, input_args=inputs)
     streams = data.get('streams', [])
     video = next((row for row in streams if row.get('codec_type') == 'video'), None)
     audio = any(row.get('codec_type') == 'audio' for row in streams)

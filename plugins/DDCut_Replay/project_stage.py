@@ -4,6 +4,7 @@ import math
 import re
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QTransform
+from ddm import theme
 from .project_track_state import enabled_layers
 from .project_assets import STICKER_MIME, dragged_sticker
 from .graphic_geometry import geometry
@@ -308,7 +309,7 @@ class ProjectStage(QObject):
             return
         frame = self.drag['frame'] if self.drag else self.frame()
         guides = tuple(self.drag.get('snap_'+key, False) for key in ('x', 'y')) if self.drag else (False, False)
-        signature = (width, height, frame.getRect(), guides, tuple(item.get(key, 0) for key in ('x', 'y', 'w', 'h', 'rotation')))
+        signature = (theme.ACCENT, width, height, frame.getRect(), guides, tuple(item.get(key, 0) for key in ('x', 'y', 'w', 'h', 'rotation')))
         if signature == self.signature:
             return
         _, _, corners, rotate = geometry(item, frame)
@@ -329,7 +330,7 @@ class ProjectStage(QObject):
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.translate(-bounds.topLeft())
-        painter.setPen(QPen(QColor('#00b5e2'), 2))
+        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawPolygon(QPolygonF(corners))
         for start, end in lines:

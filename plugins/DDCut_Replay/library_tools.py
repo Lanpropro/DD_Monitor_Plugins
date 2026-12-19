@@ -3,7 +3,8 @@ from copy import deepcopy
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QDate, QObject, Qt, QTimer
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QDateEdit, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QScrollArea, QWidget)
 from ddm.ui import SelectControl, ActionButton, AnimatedMenu, ElidedLabel
@@ -19,6 +20,10 @@ class LibraryTools(QObject):
         super().__init__(workspace)
         self.view, self.hub = workspace, workspace.hub
         self.future, self.stats_job, self.stats, self.next_check = None, None, None, 0
+        self.select_all_box = QCheckBox('全选')
+        self.select_all_box.setToolTip('全选当前筛选结果 (Ctrl+A)')
+        self.select_all_box.clicked.connect(self.toggle_all)
+        self.visible_count = 0
         self.batch = QCheckBox('批量选择')
         self.batch.toggled.connect(self.batch_changed)
         self.sort = SelectControl()
@@ -40,7 +45,7 @@ class LibraryTools(QObject):
         row = QHBoxLayout(self.bar)
         row.setContentsMargins(0, 0, 0, 0)
         workspace.filters.install_tools(workspace.library, self.sort)
-        for widget in (self.batch, self.date_filter, self.date, self.calendar_toggle):
+        for widget in (self.select_all_box, self.batch, self.date_filter, self.date, self.calendar_toggle):
             row.addWidget(widget)
         row.addStretch()
         layout.insertWidget(0, self.bar)
@@ -80,12 +85,16 @@ class LibraryTools(QObject):
         self.count = QLabel()
         self.count.setObjectName('SettingsHint')
         row.addWidget(self.count)
-        for title, callback in [('全选当前结果', self.select_all), ('清除选择', self.clear)]:
-            button = ActionButton(title)
-            button.clicked.connect(callback)
-            row.addWidget(button)
-        row.addStretch()
-        layout.addWidget(self.actions)
+        self.forget_button = ActionButton('移除记录…')
+        self.forget_button.setToolTip('仅从素材库移除，保留磁盘文件')
+        self.forget_button.clicked.connect(lambda: self.remove(False))
+        self.delete_button = ActionButton('删除文件…')
+        self.delete_button.setToolTip('删除所选录像和关联文件 (Delete)')
+        self.delete_button.clicked.connect(lambda: self.remove(True))
+        row.addWidget(self.forget_button)
+        row.addWidget(self.delete_button)
+        workspace.library.installEventFilter(self)
+        workspace.listing.installEventFilter(self)
         self.actions.hide()
         self.manage_button = ActionButton('管理录像')
         menu = AnimatedMenu(self.manage_button)
@@ -115,10 +124,29 @@ class LibraryTools(QObject):
         self.actions.setVisible(checked)
         self.update_count()
 
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.KeyPress:
+            if event.matches(QKeySequence.SelectAll):
+                self.select_all()
+                return True
+            if watched is self.view.library and event.matches(QKeySequence.Delete):
+                if not event.isAutoRepeat():
+                    self.remove(True)
+                return True
+        return super().eventFilter(watched, event)
+
+    def toggle_all(self, checked):
+        if checked:
+            self.select_all()
+        else:
+            self.clear()
+
     def select_all(self):
-        for index in range(self.view.library.count()):
-            item = self.view.library.item(index)
-            item.setSelected(not item.isHidden())
+        if self.visible_count:
+            self.batch.setChecked(True)
+            self.view.library.selectAll()
+            if self.view.library.isVisible():
+                self.view.library.setFocus()
 
     def clear(self):
         self.view.library.clearSelection()
@@ -128,6 +156,10 @@ class LibraryTools(QObject):
         duration = sum(entry.get('duration') or 0 for entry in entries)
         self.count.setText(f'已选 {len(entries)} 项 · {timecode(duration)}')
         self.manage_button.setEnabled(bool(entries))
+        self.select_all_box.setEnabled(self.visible_count > 0)
+        self.select_all_box.setChecked(bool(entries) and len(entries) == self.visible_count)
+        self.forget_button.setEnabled(bool(entries))
+        self.delete_button.setEnabled(bool(entries))
         self.calendar.selected_paths = {entry['path'] for entry in entries}
         self.calendar.update()
         self.view.update_library_actions()
@@ -182,6 +214,7 @@ class LibraryTools(QObject):
         self.actions.setVisible(self.batch.isChecked())
         paths = {self.view.library.item(i).data(Qt.UserRole) for i in range(self.view.library.count())
                  if not self.view.library.item(i).isHidden()}
+        self.visible_count = len(paths)
         self.calendar.set_entries([entry for entry in self.hub.entries if entry['path'] in paths], self.date.date().toPython())
         self.update_count()
 
