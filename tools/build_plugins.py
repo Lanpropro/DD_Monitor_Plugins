@@ -19,7 +19,7 @@ def build():
         assert re.fullmatch(r"[a-z][a-z0-9_]*", plugin_id)
         assert source_dir.name == plugin_id or (source_dir.name == 'DDCut_Replay' and plugin_id == 'ddcut_replay')
         version = manifest["version"]
-        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version)
+        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}(?:-preview\.[1-9][0-9]*)?", version)
         tracked = subprocess.check_output(
             ["git", "ls-files", "-z", "--", str(source_dir.relative_to(ROOT)) + '/'], cwd=ROOT
         ).decode("utf-8").split("\0")

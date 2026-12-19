@@ -18,7 +18,13 @@ def main():
     host = args.host.resolve()
     plugin_id = 'ddcut_replay'
     with ZipFile(package) as archive:
+        assert archive.testzip() is None
+        assert len(archive.namelist()) == len(set(archive.namelist()))
+        assert all(name.startswith(plugin_id + '/') for name in archive.namelist())
         manifest = json.loads(archive.read(f'{plugin_id}/plugin.json'))
+    assert manifest['id'] == plugin_id
+    source = Path(__file__).resolve().parents[1] / 'plugins/DDCut_Replay/plugin.json'
+    assert manifest == json.loads(source.read_text(encoding='utf-8')), manifest
     assert manifest['min_app_version'] == '0.9', manifest
 
     sys.path.insert(0, str(host))

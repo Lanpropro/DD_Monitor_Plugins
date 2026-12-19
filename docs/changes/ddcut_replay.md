@@ -1,5 +1,10 @@
 # DDCut Replay 增量记录
 
+## 0.1 Preview 1 · 首次安装候选
+
+- 基于 `0a7a083` 准备 [首个预览包与试用说明](../releases/DRAFT-ddcut_replay-v0.1-preview.1.md)，内部开发版保留 0.1.3。关联 [PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43)，待集成。
+- 构建器接受宿主支持的 `-preview.N` 后缀，校验时按插件 ID 分隔文件名并逐项核对清单。
+
 ## 剪辑工程 · 识别过程中逐句校对
 
 - 语音识别和本地翻译逐句更新字幕轨、右侧列表和预览。双击轨道上的字幕可定位并修改草稿。成功时统一写入，校对过的句子按手动字幕保留，取消、失败或工程音轨变化时丢弃草稿。

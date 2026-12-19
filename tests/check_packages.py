@@ -38,7 +38,7 @@ def main():
         for path in build():
             with zipfile.ZipFile(path) as archive:
                 assert archive.testzip() is None
-                plugin_id = path.name.rsplit("-", 1)[0]
+                plugin_id = path.name.split("-", 1)[0]
                 names = archive.namelist()
                 assert all(name.startswith(plugin_id + "/") for name in names)
                 assert len(names) == len(set(names))
