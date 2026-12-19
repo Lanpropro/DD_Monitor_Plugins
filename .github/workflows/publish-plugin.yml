@@ -33,14 +33,13 @@ jobs:
           python-version: '3.13'
       - name: Validate inputs and require a draft
         run: |
-          python - <<'PY'
-          import os, re
-          plugin, tag = os.environ['PLUGIN_ID'], os.environ['RELEASE_TAG']
-          assert re.fullmatch(r'[a-z][a-z0-9_]*', plugin)
-          assert re.fullmatch(re.escape(plugin.replace('_', '-')) + r'-v\d+(?:\.\d+){0,3}', tag)
-          PY
+          python -c 'import os; from tools.verify_plugin_release import validate_tag; validate_tag(os.environ["PLUGIN_ID"], os.environ["RELEASE_TAG"])'
           gh release view "$RELEASE_TAG" --json isDraft,isPrerelease > draft.json
-          python -c 'import json; d=json.load(open("draft.json")); assert d["isDraft"]'
+          python - <<'PY'
+          import json, os
+          from tools.verify_plugin_release import validate_draft
+          validate_draft(os.environ['PLUGIN_ID'], os.environ['RELEASE_TAG'], json.load(open('draft.json')))
+          PY
       - name: Download and verify the actual draft attachment
         run: |
           mkdir candidate

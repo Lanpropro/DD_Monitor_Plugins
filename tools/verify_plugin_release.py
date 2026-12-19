@@ -14,19 +14,31 @@ def git(root, *args):
     return subprocess.check_output(['git', *args], cwd=root, stderr=subprocess.PIPE)
 
 
-def verify(root, plugin_id, tag, archive, integrated_refs=('origin/develop', 'origin/main'), build=False):
-    root, archive = Path(root), Path(archive)
+def validate_tag(plugin_id, tag):
     if not re.fullmatch(r'[a-z][a-z0-9_]*', plugin_id):
         raise ValueError('Invalid plugin ID')
-    if not re.fullmatch(re.escape(plugin_id.replace('_', '-')) + r'-v\d+(?:\.\d+){0,3}', tag):
+    if not re.fullmatch(re.escape(plugin_id.replace('_', '-')) + r'-v\d+(?:\.\d+){0,3}(?:-preview\.[1-9]\d*)?', tag):
         raise ValueError('Tag must use <plugin-id>-v<version>')
+
+
+def validate_draft(plugin_id, tag, draft):
+    validate_tag(plugin_id, tag)
+    if not draft['isDraft']:
+        raise ValueError('Expected a draft release')
+    if '-preview.' in tag and not draft['isPrerelease']:
+        raise ValueError('Preview tags require a prerelease draft')
+
+
+def verify(root, plugin_id, tag, archive, integrated_refs=('origin/develop', 'origin/main'), build=False):
+    root, archive = Path(root), Path(archive)
+    validate_tag(plugin_id, tag)
     commit = git(root, 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}').decode().strip()
     for ref in integrated_refs:
         result = subprocess.run(['git', 'merge-base', '--is-ancestor', commit, ref], cwd=root,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:
             raise ValueError(f'Tag source is not integrated into {ref}')
-    prefix = f'plugins/{plugin_id}/'
+    prefix = 'plugins/DDCut_Replay/' if plugin_id == 'ddcut_replay' else f'plugins/{plugin_id}/'
     tracked = set(git(root, 'ls-tree', '-r', '--name-only', '-z', commit).decode().split('\0')) - {''}
     paths = sorted(path for path in tracked if path.startswith(prefix))
     manifest = json.loads(git(root, 'show', f'{commit}:{prefix}plugin.json'))

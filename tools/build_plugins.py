@@ -9,11 +9,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def plugin_folder(plugin_id):
+    return 'DDCut_Replay' if plugin_id == 'ddcut_replay' else plugin_id
+
+
 def package_sources(plugin_id):
+    directory = 'plugins/' + plugin_folder(plugin_id)
     tracked = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", f"plugins/{plugin_id}/"], cwd=ROOT
+        ["git", "ls-files", "-z", "--", directory + "/"], cwd=ROOT
     ).decode("utf-8").split("\0")
-    sources = {str(Path(path).relative_to("plugins")).replace("\\", "/"): ROOT / path
+    sources = {plugin_id + "/" + Path(path).relative_to(directory).as_posix(): ROOT / path
                for path in tracked if path}
     bundles = json.loads((ROOT / "tools/platform_bundles.json").read_text(encoding="utf-8"))
     extra = bundles.get(plugin_id, {})
@@ -32,18 +37,19 @@ def build(plugin_ids=None):
     output.mkdir(exist_ok=True)
     archives = []
     selected = set(plugin_ids or ())
-    known = {path.parent.name for path in (ROOT / "plugins").glob("*/plugin.json")}
+    known = {path.parent.name.lower() for path in (ROOT / "plugins").glob("*/plugin.json")}
     if selected - known:
         raise ValueError("Unknown plugin IDs: " + ", ".join(sorted(selected - known)))
     for manifest_path in sorted((ROOT / "plugins").glob("*/plugin.json")):
-        plugin_id = manifest_path.parent.name
+        plugin_id = manifest_path.parent.name.lower()
+        assert manifest_path.parent.name == plugin_folder(plugin_id)
         if selected and plugin_id not in selected:
             continue
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         assert re.fullmatch(r"[a-z][a-z0-9_]*", plugin_id)
         assert manifest["id"] == plugin_id
         version = manifest["version"]
-        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version)
+        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,3}(?:-preview\.[1-9][0-9]*)?", version)
         sources = package_sources(plugin_id)
         assert {f"{plugin_id}/{name}" for name in ("plugin.py", "plugin.json")} <= set(sources), \
             "Add plugin files to Git before building"
