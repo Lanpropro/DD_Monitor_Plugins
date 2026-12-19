@@ -818,14 +818,13 @@ class ProjectTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         fake = self.root/'fake-asr.py'
-        fake.write_text("""import json, sys, wave
+        fake.write_text("""import json, sys
 assert sys.argv[4:] == ['', 'Japanese']
 from pathlib import Path
-with wave.open(sys.argv[2], 'rb') as file:
-    assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (16000, 1, 2)
-    assert set(file.readframes(12000)) == {0}
-    file.setpos(20000)
-    assert len(set(file.readframes(12000))) > 16
+pcm = Path(sys.argv[2]).read_bytes()
+assert len(pcm) == 3 * 16000 * 2
+assert set(pcm[:24000]) == {0}
+assert len(set(pcm[40000:64000])) > 16
 Path(sys.argv[3]).with_suffix('.jsonl').write_bytes(
     json.dumps({'start': 1.2, 'end': 1.7, 'text': 'a'}).encode() + bytes([10]) + b'{"partial":')
 Path(sys.argv[3]).write_text(json.dumps({'cues': [

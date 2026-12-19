@@ -2098,6 +2098,16 @@ class DDCutReplayTests(unittest.TestCase):
             with patch.object(ui.Preview, 'load', side_effect=RuntimeError('无法初始化本地播放器')):
                 view.review(plugin.hub.entries[0])
             self.assertEqual(view.status.text(), '无法初始化本地播放器')
+            self.assertTrue(view.review_project.isEnabled())
+            with patch.object(view, 'start_project_from_ranges') as create:
+                view.review_project.click()
+                create.assert_called_once_with([{'start': 0, 'end': view.current['duration']}])
+            self.assertFalse(view.current['ranges'])
+            with patch.object(view, '_open_project_document', side_effect=ImportError('missing module')), \
+                    patch.object(ui.QMessageBox, 'warning') as warning:
+                view.open_project_document(None)
+                warning.assert_called_once_with(view, '打开剪辑工程失败', 'missing module')
+                self.assertIn('missing module', view.status.text())
             view.inpoint.setValue(1)
             self.assertFalse(view.new_range_button.isEnabled())
             self.assertFalse(view.current['ranges'])
