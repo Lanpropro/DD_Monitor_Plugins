@@ -29,6 +29,85 @@ class CaptionModelsTests(unittest.TestCase):
         self.job = media.Job('captions', 'test')
         self.cues = [dict(start=2, end=3.5, text='こんにちは')]
 
+    def test_api_setup_is_opt_in_and_validates_destinations(self):
+        from ddcut_ranges_test.subtitle_recognition import SubtitleApiDialog
+        dialog = SubtitleApiDialog(None, {})
+        speech_enabled, url, model, key = dialog.fields['speech']
+        self.assertFalse(speech_enabled.isChecked() or dialog.fields['translation'][0].isChecked())
+        speech_enabled.setChecked(True)
+        key.setText('session-secret')
+        for invalid in ['http://example.org/v1', 'https://example.org/v1?token=bad', 'https://user@example.org']:
+            url.setText(invalid)
+            dialog.apply()
+            self.assertFalse(dialog.result())
+            self.assertNotIn(key.text(), dialog.error.text())
+        url.setText('https://example.org/v1')
+        dialog.apply()
+        self.assertEqual(set(dialog.services), {'speech'})
+        self.assertEqual(dialog.services['speech']['model'], 'whisper-1')
+        dialog.deleteLater()
+
+    def test_api_segment_timing_and_translation_on_loopback(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import json
+        import threading
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                received.append((self.path, self.headers['Authorization'], body))
+                if self.path.endswith('/transcriptions'):
+                    payload = dict(segments=[dict(start=.25, end=1.2, text='こんにちは')])
+                else:
+                    payload = dict(choices=[dict(message=dict(content='你好'))])
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(payload).encode())
+
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        url = f'http://127.0.0.1:{server.server_port}/v1'
+        asr = dict(url=url, key='speech-secret', model='speech-a')
+        chat = dict(url=url, key='chat-secret', model='translator-b')
+
+        def mix(_job, command, work):
+            Path(command[-1]).write_bytes(bytes(601 * 32000))
+
+        with patch.object(speech, 'duration', return_value=601), patch.object(speech, 'run_process', mix), \
+                patch.object(speech, 'audio_command', side_effect=lambda *a, transcription_target: [transcription_target]):
+            result = speech.transcribe_project(self.job, 'ffmpeg', {}, self.root/'work', '', '',
+                mode='bilingual', target='zh', language='Japanese', speech_api=asr, translation_api=chat)
+        self.assertEqual(result['cues'], [dict(start=.25,end=1.2,text='こんにちは\n你好'),
+                                         dict(start=600.25,end=601,text='こんにちは\n你好')])
+        self.assertEqual([path for path, _, _ in received],
+                         ['/v1/audio/transcriptions']*2 + ['/v1/chat/completions']*2)
+        self.assertEqual(received[0][1], 'Bearer speech-secret')
+        self.assertIn(b'RIFF', received[0][2])
+        self.assertIn(b'WAVEfmt ', received[0][2])
+        self.assertIn(b'\r\nja\r\n', received[0][2])
+        self.assertEqual(received[2][1], 'Bearer chat-secret')
+        self.assertEqual(json.loads(received[2][2])['model'], 'translator-b')
+        self.assertNotIn('secret', str(self.job.record()))
+
+    def test_api_without_timecodes_preserves_error_and_cancellation(self):
+        from ddcut_ranges_test import subtitle_api
+        file = self.root/'empty.pcm'
+        file.write_bytes(bytes(32000))
+        with patch.object(subtitle_api,'post',return_value={'text':'no segments'}) as post:
+            with self.assertRaisesRegex(RuntimeError, 'segments'):
+                subtitle_api.recognize(self.job, file, dict(model='speech'), '', None)
+            self.job.cancel.set()
+            with self.assertRaises(media.Cancelled):
+                subtitle_api.recognize(self.job, file, dict(model='speech'), '', None)
+            post.assert_called_once()
+
     def install_translation(self):
         directory = self.root/'translation'
         (directory/'b12211').mkdir(parents=True)

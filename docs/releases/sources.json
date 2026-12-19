@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "ddcut-replay-v0.1-preview.4",
+      "file": "RELEASE-ddcut-replay-v0.1-preview.4.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "8281214d3d7286eec18df072c79d77b4480846aa",
+      "last_edit_verified": false,
+      "sha256": "e631dcd2be116e51deecb122a0a3b8f5642ac6db8e6f61e15adbb538263908e6"
+    },
+    {
       "tag": "ddcut-replay-v0.1-preview.3",
       "file": "RELEASE-ddcut-replay-v0.1-preview.3.md",
       "status": "prepared",
