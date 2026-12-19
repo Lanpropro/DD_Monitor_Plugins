@@ -52,6 +52,21 @@ class ReleaseTests(unittest.TestCase):
     def verify(self):
         return release_check.verify(self.root, 'example', 'example-v1.0', self.archive, ('develop', 'main'))
 
+    def test_ddcut_preview_tag_and_source_directory(self):
+        folder = self.root / 'plugins/DDCut_Replay'
+        folder.mkdir()
+        (folder / 'plugin.json').write_text(json.dumps(dict(id='ddcut_replay', version='0.1-preview.1')))
+        (folder / 'plugin.py').write_text('# preview')
+        self.git('add', 'plugins/DDCut_Replay')
+        self.git('commit', '-qm', 'preview')
+        self.git('tag', 'ddcut-replay-v0.1-preview.1')
+        archive = self.root / 'ddcut_replay-0.1-preview.1.zip'
+        release_check.verify(self.root, 'ddcut_replay', 'ddcut-replay-v0.1-preview.1', archive, ('HEAD',), build=True)
+        with zipfile.ZipFile(archive) as package:
+            self.assertIn('ddcut_replay/plugin.py', package.namelist())
+        with self.assertRaisesRegex(ValueError, 'Tag must use'):
+            release_check.verify(self.root, 'ddcut_replay', 'ddcut-replay-v0.1-preview.0', archive, ('HEAD',))
+
     def test_exact_integrated_source(self):
         result = self.verify()
         self.assertEqual(result['files'], 4)

@@ -8,6 +8,8 @@
 
 ## 待发布草稿
 
+- [DDCut 录制与切片 0.1 Preview 1](RELEASE-ddcut-replay-v0.1-preview.1.md)，首次安装预览。
+
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
 
 

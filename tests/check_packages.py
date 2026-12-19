@@ -25,7 +25,7 @@ def main():
     from ddm.plugins import PluginManager
     from ddm.plugin_icons import decode_catalog_icon
     from PySide6.QtGui import QImage
-    versions = {path.parent.name: json.loads(path.read_text(encoding="utf-8"))["version"]
+    versions = {path.parent.name.lower(): json.loads(path.read_text(encoding="utf-8"))["version"]
                 for path in (ROOT / "plugins").glob("*/plugin.json")}
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert all(f"| `{plugin_id}` | {version} |" in readme for plugin_id, version in versions.items())
@@ -67,7 +67,7 @@ def main():
     assert f'proxy_control-{proxy_version}.zip' in proxy_readme
     proxy_notes = ROOT / 'docs/releases' / f'RELEASE-proxy-control-v{proxy_version}.md'
     assert proxy_notes.read_text(encoding='utf-8').startswith(f'# 网络代理 v{proxy_version}\n')
-    display_names = {'domestic_live': '国内直播平台', 'global_live': '海外直播平台', 'match_sync': '比赛二路同步', 'bili_live': 'B站直播互动', 'proxy_control': '网络代理', 'huya_live': '虎牙直播', 'douyu_live': '斗鱼直播', 'douyin_live': '抖音直播', 'twitch_live': 'Twitch直播', 'youtube_live': 'YouTube直播', 'chzzk_live': 'CHZZK直播', 'bili_watchlater': 'B站稍后再看', 'm3u_live': 'IPTV Play', 'qie_live': '企鹅体育'}
+    display_names = {'ddcut_replay': '录制与切片', 'domestic_live': '国内直播平台', 'global_live': '海外直播平台', 'match_sync': '比赛二路同步', 'bili_live': 'B站直播互动', 'proxy_control': '网络代理', 'huya_live': '虎牙直播', 'douyu_live': '斗鱼直播', 'douyin_live': '抖音直播', 'twitch_live': 'Twitch直播', 'youtube_live': 'YouTube直播', 'chzzk_live': 'CHZZK直播', 'bili_watchlater': 'B站稍后再看', 'm3u_live': 'IPTV Play', 'qie_live': '企鹅体育'}
     display_names['live_translate'] = '实时翻译'
     display_names['tencent_video_live'] = '腾讯视频直播'
     display_names['f1_play'] = 'F1 Play'
@@ -81,7 +81,7 @@ def main():
         for path in build(args.plugin):
             with zipfile.ZipFile(path) as archive:
                 assert archive.testzip() is None
-                plugin_id = path.name.rsplit("-", 1)[0]
+                plugin_id = path.name.split("-", 1)[0]
                 names = archive.namelist()
                 assert all(name.startswith(plugin_id + "/") for name in names)
                 assert len(names) == len(set(names))
