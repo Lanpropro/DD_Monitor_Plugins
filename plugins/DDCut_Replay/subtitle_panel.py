@@ -11,7 +11,7 @@ from .project_track_state import enabled_layers
 from .review_layout import inspector_page
 from .timeline import timecode
 from .project_audio import audio_signature
-from .project_transcription import (RecognitionSetup, apply_transcript, recognition_paths,
+from .project_transcription import (RecognitionSetup, apply_transcript, interpreter_models, recognition_paths,
                                     transcribe_project)
 from .subtitles import anchor_cues, caption_style, placed_cues, set_cue, set_style
 from .subtitle_style_panel import SubtitleStyleControls
@@ -143,19 +143,30 @@ class SubtitlePanel(QWidget):
         self.recognition_page.set_actions(self.recognition is not None, has_voice, repeat)
 
     def update_model_label(self):
-        self.recognition_page.show_models(*self.recognition_paths())
+        paths, shared = self.recognition_paths()
+        following = bool(shared and paths == shared[:2])
+        translation = shared[2] if following else None
+        self.recognition_page.show_models(*paths, translation=translation, following=following)
         self.update_recognition_actions()
+        return paths, translation
 
     def recognition_paths(self):
         settings = self.editor.hub.preferences.get('project_transcription', {})
-        return recognition_paths(settings)
+        shared = interpreter_models(self.editor.workspace.owner.context)
+        if shared and not (settings.get('model') or settings.get('python')):
+            return shared[:2], shared
+        return recognition_paths(settings), shared
 
     def setup_transcription(self):
-        dialog = RecognitionSetup(self, *self.recognition_paths(), mode=self.recognition_page.mode)
+        paths, shared = self.recognition_paths()
+        dialog = RecognitionSetup(self, *paths, mode=self.recognition_page.mode, shared=shared)
         if not dialog.exec():
             return False
         model, python = dialog.paths()
-        self.editor.hub.preferences['project_transcription'] = dict(model=model, python=python)
+        if shared and (model, python) == shared[:2]:
+            self.editor.hub.preferences.pop('project_transcription', None)
+        else:
+            self.editor.hub.preferences['project_transcription'] = dict(model=model, python=python)
         self.editor.guard(self.editor.hub.save)
         self.update_model_label()
         return True
@@ -164,11 +175,11 @@ class SubtitlePanel(QWidget):
         page = self.recognition_page
         if not page.start.isEnabled() or self.recognition:
             return
+        paths, translation = self.update_model_label()
         if page.configure:
             self.setup_transcription()
             return
-        self.update_model_label()
-        if page.configure:
+        if not page.start.isEnabled():
             return
         editor, document = self.editor, self.editor.document
         audio = deepcopy(document.data)
@@ -179,8 +190,8 @@ class SubtitlePanel(QWidget):
                     item['volume'] = 0
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
-                                *self.recognition_paths(), mode=page.mode, target=page.target.currentData(),
-                                language=page.language.currentData())
+                                *paths, mode=page.mode, target=page.target.currentData(),
+                                language=page.language.currentData(), translation=translation)
         self.recognition = job, document, signature
         page.show_job(job)
         self.update_recognition_actions()

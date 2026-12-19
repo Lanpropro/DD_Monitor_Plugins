@@ -1,6 +1,7 @@
 """DDCut model discovery and offline captions. No model download or account access."""
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,46 @@ class CaptionModelsTests(unittest.TestCase):
         (directory/'b12211').mkdir(parents=True)
         (directory/'b12211/llama-server.exe').touch()
         (directory/'Qwen3-0.6B-Q8_0.gguf').touch()
+
+    def test_follow_saved_interpreter_paths_without_duplicate_configuration(self):
+        from ddcut_ranges_test.subtitle_panel import SubtitlePanel
+        server = self.root.parent/'tools'/'llama-server.exe'
+        server.parent.mkdir()
+        server.touch()
+        weights = self.root.parent/'custom.gguf'
+        weights.touch()
+        shared = dict(model_dir=str(self.model), python=str(self.runtime), local_model=str(weights),
+                      local_server=str(server), setup_directory=str(self.root))
+        context = SimpleNamespace(live_translation_model_paths=lambda: shared)
+        preferences = {}
+        editor = SimpleNamespace(workspace=SimpleNamespace(owner=SimpleNamespace(context=context)),
+                                 hub=SimpleNamespace(preferences=preferences))
+        panel = SimpleNamespace(editor=editor)
+        paths, snapshot = SubtitlePanel.recognition_paths(panel)
+        self.assertEqual(paths, (str(self.model), str(self.runtime)))
+        self.assertEqual(translation.translation_files(paths[0], snapshot[2]), (server, weights))
+        self.assertEqual(preferences, {})
+        dialog = speech.RecognitionSetup(None, *paths, shared=snapshot, mode='bilingual')
+        self.addCleanup(dialog.close)
+        dialog.save()
+        self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+        changed = self.model.rename(self.root/'custom-recognizer')
+        shared['model_dir'] = str(changed)
+        self.assertEqual(SubtitlePanel.recognition_paths(panel)[0][0], str(changed))
+        preferences['project_transcription'] = dict(model='manual', python='pinned')
+        self.assertEqual(SubtitlePanel.recognition_paths(panel)[0], ('manual', 'pinned'))
+        weights.unlink()
+        speech.validate_runtime(str(changed), str(self.runtime))
+        with self.assertRaisesRegex(ValueError, '翻译模型'):
+            speech.validate_runtime(str(changed), str(self.runtime), 'bilingual', snapshot[2])
+
+    def test_setup_root_only_and_old_host(self):
+        self.assertIsNone(speech.interpreter_models(object()))
+        shared = dict(setup_directory=str(self.root), model_dir='missing', python='old')
+        context = SimpleNamespace(live_translation_model_paths=lambda: shared)
+        self.assertEqual(speech.interpreter_models(context), (str(self.model), str(self.runtime), None))
+        shared.clear()
+        self.assertIsNone(speech.interpreter_models(context))
 
     def test_detect_standard_root_and_keep_explicit_paths(self):
         paths = str(self.model), str(self.runtime)

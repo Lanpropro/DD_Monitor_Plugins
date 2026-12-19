@@ -1185,7 +1185,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 self.assertEqual(editor.timeline.rows[0], ('subtitle', 0))
                 self.assertTrue(editor.caption_menu.actions()[0].isEnabled())
                 fake_result = {'cues': [{'start': .2, 'end': .9, 'text': '识别字幕'}], 'message': '已识别'}
-                with patch.object(panel, 'recognition_paths', return_value=('', '')):
+                with patch.object(panel, 'recognition_paths', return_value=(('', ''), None)):
                     panel.update_model_label()
                     self.assertEqual(speech.start.text(), '连接同传模型')
                     with patch.object(panel, 'setup_transcription') as setup:
@@ -1211,7 +1211,8 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                     self.assertFalse(speech.language.isEnabled())
                     until(lambda: panel.recognition is None)
                     self.assertTrue(speech.language.isEnabled() and speech.progress.isHidden())
-                    self.assertEqual(recognize.call_args.kwargs, {'mode': 'bilingual', 'target': 'ja', 'language': 'Chinese'})
+                    self.assertEqual(recognize.call_args.kwargs, {'mode': 'bilingual', 'target': 'ja',
+                                                                  'language': 'Chinese', 'translation': None})
                     recognized_layers = recognize.call_args.args[2]['layers']
                     self.assertTrue(any(row['kind'] == 'audio' and row['track'] == 1 and row['volume']
                                         for row in recognized_layers))

@@ -51,7 +51,34 @@ def recognition_paths(settings):
     return '', ''
 
 
-def validate_runtime(model, python, mode='original'):
+def interpreter_models(context):
+    """Read the interpreter's saved choices on the GUI thread, without copying settings to the project."""
+    read = getattr(context, 'live_translation_model_paths', None)
+    shared = read() if callable(read) else {}
+    if not shared:
+        return None
+    model, python = shared.get('model_dir', ''), shared.get('python', '')
+    root = shared.get('setup_directory')
+    if model and not python:
+        python = str(Path(model).parent / 'runtime')
+    try:
+        if not (Path(model).is_absolute() and Path(python).is_absolute()):
+            raise ValueError
+        if Path(python).is_file() and Path(python).name.lower() not in ('python.exe', 'pythonw.exe', 'python', 'python3'):
+            raise ValueError
+        validate_runtime(model, python)
+    except (OSError, ValueError):
+        if not root or not Path(root).is_absolute():
+            return None
+        try:
+            model, python = live_translate_paths(root)
+        except (OSError, ValueError):
+            return None
+    translation = shared.get('local_server', ''), shared.get('local_model', '')
+    return model, python, translation if any(translation) else None
+
+
+def validate_runtime(model, python, mode='original', translation=None):
     if mode not in ('original', 'translated', 'bilingual'):
         raise ValueError('请选择字幕输出方式。')
     if not model or not all((Path(model)/file).is_file() for file in REQUIRED):
@@ -62,7 +89,7 @@ def validate_runtime(model, python, mode='original'):
     elif not python or not Path(python).is_file():
         raise ValueError('请选择已准备的 Python 运行环境。')
     if mode != 'original':
-        translation_files(model)
+        translation_files(model, translation)
 
 
 def _recognize(job, work, model, python, audio, result, worker, language):
@@ -82,8 +109,9 @@ def _recognize(job, work, model, python, audio, result, worker, language):
     return payload['cues']
 
 
-def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh', language=''):
-    validate_runtime(model, python, mode)
+def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh',
+                       language='', translation=None):
+    validate_runtime(model, python, mode, translation)
     if language not in LANGUAGES:
         raise ValueError('请选择支持的原声语言。')
     if mode != 'original' and target not in TARGETS:
@@ -107,7 +135,7 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
                 cues.append(dict(start=start, end=min(span, end), text=text))
     if mode != 'original' and cues:
         job.progress = .6
-        cues = translate_cues(job, cues, model, mode, target)
+        cues = translate_cues(job, cues, model, mode, target, translation)
     return {'cues': cues, 'message': f'识别到 {len(cues)} 条字幕'}
 
 
@@ -126,16 +154,22 @@ def apply_transcript(data, cues):
 
 
 class RecognitionSetup(QDialog):
-    def __init__(self, parent, model, python, *, mode='original'):
+    def __init__(self, parent, model, python, *, mode='original', shared=None):
         super().__init__(parent)
         self.setWindowTitle('同传模型设置')
         self.mode = mode
+        self.shared = shared
         self.resize(520, 300)
         box = QVBoxLayout(self)
-        hint = HintLabel('在实时翻译插件中准备本地模型，再选择包含 runtime 和识别模型的保存目录。译文和双语还需同一目录中的翻译模型。')
+        hint = HintLabel('默认跟随实时翻译的本地模型。手动选择其他目录后，仅对剪辑工程生效。'
+                         if shared else '在实时翻译插件中准备并保存本地模型，或手动选择包含 runtime 和识别模型的目录。')
         hint.setWordWrap(True)
         box.addWidget(hint)
         self.picker = None
+        if shared:
+            follow = ActionButton('使用同传当前配置')
+            follow.clicked.connect(lambda: self.select_paths(*shared[:2]))
+            box.addWidget(follow)
         self.connect_button = ActionButton('选择同传目录')
         self.connect_button.clicked.connect(lambda: self.choose_path(None, True))
         box.addWidget(self.connect_button)
@@ -232,6 +266,9 @@ class RecognitionSetup(QDialog):
         except ValueError as error:
             self.error.setText(str(error))
             return
+        self.select_paths(model, python)
+
+    def select_paths(self, model, python):
         self.model.setText(model)
         self.python.setText(python)
         self.populate_choices(model, python)
@@ -256,18 +293,22 @@ class RecognitionSetup(QDialog):
             self.error.setText(str(error))
             return
         try:
-            _, weights = translation_files(self.paths()[0])
+            _, weights = translation_files(self.paths()[0], self.shared_translation())
         except ValueError:
             self.error.setText('识别 · 已就绪\n翻译 · 未找到本地翻译模型或运行程序，可使用原文模式')
         else:
             self.error.setText(f'识别 · 已就绪\n翻译 · {weights.name}')
+
+    def shared_translation(self):
+        if self.shared and self.paths() == self.shared[:2]:
+            return self.shared[2]
 
     def paths(self):
         return self.model.text().strip(), self.python.text().strip()
 
     def save(self):
         try:
-            validate_runtime(*self.paths(), mode=self.mode)
+            validate_runtime(*self.paths(), mode=self.mode, translation=self.shared_translation())
         except ValueError as error:
             self.error.setText(str(error))
         else:

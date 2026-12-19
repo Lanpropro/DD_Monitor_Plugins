@@ -89,7 +89,7 @@ class RecognitionPage(QWidget):
     def mode(self):
         return self.output.tabData(self.output.currentIndex())
 
-    def show_models(self, model, python):
+    def show_models(self, model, python, *, translation=None, following=False):
         translate = self.mode != 'original'
         self.fields.setRowVisible(self.target, translate)
         self.configure = ''
@@ -98,7 +98,7 @@ class RecognitionPage(QWidget):
         except ValueError as error:
             self.state.setText('模型未就绪')
             self.configure = '检查识别模型' if model else '连接同传模型'
-            self.models.setText(str(error) if model else '选择实时翻译插件的模型保存目录，即可在本机识别。')
+            self.models.setText(str(error) if model else '请在实时翻译中准备本地模型，或手动连接已有模型。')
         else:
             name = Path(model).name
             if name.startswith('qwen3-asr-'):
@@ -106,13 +106,14 @@ class RecognitionPage(QWidget):
             lines = [f'识别 · {name}']
             if translate:
                 try:
-                    _, weights = translation_files(model)
+                    _, weights = translation_files(model, translation)
                 except ValueError:
                     self.configure = '连接翻译模型'
                     lines.append('翻译 · 缺少本地模型或运行程序，可切回原文')
                 else:
                     lines.append('翻译 · ' + weights.stem.removesuffix('-Q8_0').replace('Qwen3-', 'Qwen3 '))
-            self.state.setText('翻译未就绪' if self.configure else '本地模型就绪')
+            ready = '跟随同传' if following else '本地模型就绪'
+            self.state.setText('翻译未就绪' if self.configure else ready)
             self.models.setText('\n'.join(lines))
         self.models.setToolTip(model)
 
