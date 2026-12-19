@@ -1,0 +1,84 @@
+/* The title bar and both left rails belong to DD Monitor, outside the plugin. */
+body {--title:22px;--rail:48px;--strip:60px;--follow:248px}
+#window-title {height:var(--title);display:flex;align-items:center;gap:6px;background:#222428;color:#c5c8cf;font:11px "Microsoft YaHei UI",sans-serif;user-select:none}
+#window-title i {font:bold 10px "Segoe UI",sans-serif;letter-spacing:-1px;margin-left:5px;color:white;border-bottom:2px solid #6e78d1}
+#window-title div {display:flex;gap:30px;align-items:center;padding-right:16px}
+#desktop {height:calc(100dvh - var(--title));display:flex}
+#plugin-frame {flex:1;min-width:0;display:flex;flex-direction:column;container-type:inline-size}
+#bar {flex:none}
+#brand strong {font:600 18px "Microsoft YaHei UI",sans-serif;letter-spacing:0}
+body:not(.solo) #brand :is(b,.logomark),body.solo :is(#host,#window-title,#brand strong) {display:none}
+body.solo {--title:0px}
+body:not(.solo) #bar {background:#23272ef2}
+body:not(.solo) .nav-item {padding-block:7px}
+#host {display:flex;flex:none;position:relative;z-index:3;user-select:none;color:#c2cad4}
+#host button {display:grid;place-items:center;height:28px;width:28px;border-radius:6px}
+#host button:hover {background-color:#ffffff13;color:white}
+#host button:focus-visible {outline-offset:-2px}
+#host-rail {width:var(--rail);padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:6px;background:#1e2125;border-right:1px solid #ffffff0b;overflow-y:auto;scrollbar-width:none}
+#host-rail>span,#host #host-rail>button {width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:8px}
+#host-rail span {cursor:default}
+#host-rail button[data-host=home] {background:#f0f2f4;color:#22262c}
+#host-rail hr {border:0;width:24px;height:2px;background:#41454b;margin:1px 0;flex:none}
+#follow {display:flex;flex-direction:column;width:var(--strip);align-items:center;gap:7px;background:linear-gradient(#20262de8,#171c23e8),var(--backdrop) 18% center/cover;border-right:1px solid #ffffff11;padding:10px 0;min-height:0}
+#host.expanded #follow {width:var(--follow);align-items:stretch;padding:10px 12px}
+.host-head,.host-filters,.host-profile {display:flex;align-items:center;flex:none}
+.host-head strong {flex:1;font-size:16px;color:var(--text)}
+.host-head strong small {color:var(--muted);font-size:12px;font-weight:400}
+#follow input[type=search] {width:100%;height:32px;font-size:13px;background:#ffffff0e}
+.host-filters {gap:3px}
+.host-filters .active {background:#1bb7eb20}
+.host-list {flex:1;min-height:0;overflow-y:auto;width:100%;display:flex;flex-direction:column;align-items:center;gap:11px;padding:2px 6px;overscroll-behavior:contain}
+.host-list>* {flex:none}
+#host button.host-folder {display:flex;justify-content:flex-start;background:#ffffff0d;border:1px solid #ffffff0c;width:100%;height:34px;border-radius:12px;gap:3px;padding:0 9px;font-size:12px}
+.host-folder svg:first-child {color:#ffcd5d;fill:#ffcd5d}
+#host button.host-room {width:100%;height:auto;position:relative;isolation:isolate;text-align:left}
+.host-avatar {display:grid;width:32px;height:32px;position:relative;flex:none}
+.host-avatar img {border-radius:50%;width:100%;height:100%;object-fit:cover;outline:1px solid #ffffff2e}
+.host-avatar i {position:absolute;display:grid;place-items:center;background:#16c4ed;color:#122b38;width:13px;height:12px;border-radius:4px;bottom:0;left:0}
+.host-avatar svg {stroke-width:2.5}
+#host:not(.expanded) :is(.host-head strong,[data-host=manage],input,.host-filters,.host-info,.host-cover,.host-status,.host-profile>span:not(.host-avatar),.host-profile>svg) {display:none}
+#host:not(.expanded) .host-head {flex-direction:column-reverse;gap:3px}
+#host:not(.expanded) .host-list {scrollbar-width:none;gap:22px}
+#host:not(.expanded) .host-room {padding-block:3px}
+#host:not(.expanded) .host-room:hover .host-avatar img {outline:2px solid var(--accent)}
+#host.expanded .host-room {aspect-ratio:1.77;display:flex;align-items:flex-start;gap:8px;padding:10px;color:white;overflow:hidden}
+.host-cover,.host-room::after {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}
+#host.expanded .host-room::after {content:"";background:linear-gradient(#0d111bd9,#0e131960 60%,#0d111b99)}
+#host.expanded .host-room:hover {outline:2px solid var(--accent)}
+#host.expanded .host-avatar {height:27px;width:27px}
+#host.expanded .host-room .host-avatar {position:static}
+#host.expanded .host-room i {bottom:10px;left:10px}
+.host-info {min-width:0;display:grid;text-shadow:0 1px 3px #0009}
+.host-info b,.host-info small {overflow:hidden;text-overflow:ellipsis}
+.host-info b {font-size:14px}
+.host-info small {font-size:12px;color:#c8d2dd}
+.host-status {position:absolute;right:8px;bottom:7px;font:11px/17px "Microsoft YaHei UI",sans-serif;text-align:center;background:#525869b0;padding-inline:9px;border-radius:10px}
+.host-status.live {color:#331627;background:#ff799f;font-weight:600}
+.host-profile {gap:9px;font-size:12px;line-height:1.15}
+.host-profile small {display:block;color:var(--muted)}
+.host-profile>svg {margin-left:auto;color:var(--accent)}
+.expanded .host-profile {border-radius:20px;background:#ffffff0e;padding:4px 12px 4px 6px}
+.host-detail {display:grid;gap:6px}
+.host-detail img {width:100%;border-radius:7px;margin-bottom:5px}
+@media(max-height:790px) {
+  #host-rail {gap:3px;padding:6px 0}
+  #host-rail>span,#host #host-rail>button {width:30px;height:30px}
+  #host:not(.expanded) .host-list {gap:10px}
+}
+@media(max-width:979px) {
+  body {--rail:36px;--strip:44px}
+  #host-rail button,#host-rail>span {width:30px}
+  #host.expanded {width:calc(var(--rail) + var(--strip))}
+  #host.expanded #follow {position:absolute;left:var(--rail);inset-block:0;box-shadow:12px 0 24px #0006;background-color:var(--bg)}
+}
+@container(max-width:800px) {
+  #brand strong {font-size:15px}
+  #bar nav .nav-item {padding-inline:6px}
+  .dd-grid .dd-tile-sub {gap:4px;font-size:11px}
+  .dd-quick {gap:5px}
+  .dd-dashboard,.dd-dashboard.right {grid-template-columns:minmax(0,1fr) 284px}
+  .dd-dashboard.right {grid-template-columns:284px minmax(0,1fr)}
+  .dd-foot .icon-btn {width:27px}
+  .dd-clock {font-size:10px}
+}
