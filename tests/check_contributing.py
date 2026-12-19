@@ -295,7 +295,7 @@ class ContributionGuideTests(unittest.TestCase):
             manifest = json.loads(path.read_text(encoding='utf-8'))
             plugin_id = manifest['id']
             with self.subTest(plugin=plugin_id):
-                matches = [row for row in rows if f'](plugins/{plugin_id}/README.md)' in row]
+                matches = [row for row in rows if f'](plugins/{path.parent.name}/README.md)' in row]
                 self.assertEqual(len(matches), 1)
                 row = matches[0]
                 author = manifest.get('author', 'Lanpropro')
@@ -446,7 +446,7 @@ class ContributionGuideTests(unittest.TestCase):
         directory = ROOT / 'docs/changes'
         index = (directory / 'README.md').read_text(encoding='utf-8')
         for manifest in (ROOT / 'plugins').glob('*/plugin.json'):
-            plugin_id = manifest.parent.name
+            plugin_id = manifest.parent.name.lower()
             with self.subTest(plugin=plugin_id):
                 note = directory / f'{plugin_id}.md'
                 source = note.read_text(encoding='utf-8')

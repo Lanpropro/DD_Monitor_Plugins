@@ -18,7 +18,7 @@ def verify(root, plugin_id, tag, archive, integrated_refs=('origin/develop', 'or
     root, archive = Path(root), Path(archive)
     if not re.fullmatch(r'[a-z][a-z0-9_]*', plugin_id):
         raise ValueError('Invalid plugin ID')
-    if not re.fullmatch(re.escape(plugin_id.replace('_', '-')) + r'-v\d+(?:\.\d+){0,3}', tag):
+    if not re.fullmatch(re.escape(plugin_id.replace('_', '-')) + r'-v\d+(?:\.\d+){0,3}(?:-preview\.[1-9]\d*)?', tag):
         raise ValueError('Tag must use <plugin-id>-v<version>')
     commit = git(root, 'rev-parse', '--verify', f'refs/tags/{tag}^{{commit}}').decode().strip()
     for ref in integrated_refs:
@@ -26,7 +26,7 @@ def verify(root, plugin_id, tag, archive, integrated_refs=('origin/develop', 'or
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if result.returncode:
             raise ValueError(f'Tag source is not integrated into {ref}')
-    prefix = f'plugins/{plugin_id}/'
+    prefix = 'plugins/DDCut_Replay/' if plugin_id == 'ddcut_replay' else f'plugins/{plugin_id}/'
     tracked = set(git(root, 'ls-tree', '-r', '--name-only', '-z', commit).decode().split('\0')) - {''}
     paths = sorted(path for path in tracked if path.startswith(prefix))
     manifest = json.loads(git(root, 'show', f'{commit}:{prefix}plugin.json'))
