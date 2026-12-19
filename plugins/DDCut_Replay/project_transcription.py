@@ -149,7 +149,7 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
 
     work.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix='project-asr-', dir=work) as folder:
-        audio, result = Path(folder)/'audio.wav', Path(folder)/'result.json'
+        audio, result = Path(folder)/'audio.pcm', Path(folder)/'result.json'
         job.message = '导出工程音轨用于识别…'
         run_process(job, audio_command(ffmpeg, data, 0, transcription_target=audio), work)
         job.progress = .25

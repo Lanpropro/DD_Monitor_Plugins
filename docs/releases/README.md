@@ -12,7 +12,8 @@
 
 ## 待发布草稿
 
-- [DDCut 录制与切片 0.1 Preview 2](RELEASE-ddcut-replay-v0.1-preview.2.md)，修复回看、素材管理与主题色。
+- [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
+- [DDCut 录制与切片 0.1 Preview 2](RELEASE-ddcut-replay-v0.1-preview.2.md) 已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)，注意 HLS 归档删除风险。
 - [DDCut 录制与切片 0.1 Preview 1](RELEASE-ddcut-replay-v0.1-preview.1.md) 已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.1)。
 
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。

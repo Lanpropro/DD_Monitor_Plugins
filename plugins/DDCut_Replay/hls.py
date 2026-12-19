@@ -6,6 +6,37 @@ from pathlib import Path
 import re
 
 
+def local_archive(entry, metadata):
+    """Resolve a scanned archive from the directory containing its sidecar, never its old root."""
+    folder = metadata.parent
+    root = folder.parent.parent.resolve()
+    expected = root / 'DDCut_Replay' / folder.name
+    if folder.resolve() != expected or metadata.resolve() != expected / 'recording.json':
+        raise ValueError('归档目录或清单包含外部链接')
+    original = Path(entry['path'])
+
+    def local(value):
+        relative = Path(value).relative_to(original.parent)
+        target = expected / relative
+        if '..' in relative.parts or target.resolve() != target:
+            raise ValueError('归档文件不能指向其他目录')
+        return str(target)
+
+    if original.suffix.lower() not in ('.m3u8', '.edl'):
+        raise ValueError('归档索引格式不正确')
+    entry['path'] = local(original)
+    for key in ('danmaku_path', 'cover_path', 'avatar_path'):
+        if entry.get(key):
+            entry[key] = local(entry[key])
+    for segment in entry.get('segments', ()):
+        if not isinstance(segment, dict) or not segment.get('path'):
+            raise ValueError('归档片段信息不完整')
+        for key in ('path', 'init'):
+            if segment.get(key):
+                segment[key] = local(segment[key])
+    return entry
+
+
 def read_segments(playlist):
     """Read the subset emitted by our FFmpeg HLS muxer, never remote playlists."""
     playlist = Path(playlist)
