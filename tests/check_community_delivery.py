@@ -3,6 +3,9 @@ import argparse
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 import shutil
 import tempfile
@@ -100,7 +103,7 @@ def raises(fn):
     raise AssertionError('unsafe candidate accepted')
 
 
-def exercise(root, releases):
+def exercise(root, releases, *, tracker_case=False):
     remote = Local(root)
     previous = None
     report = []
@@ -134,6 +137,29 @@ def exercise(root, releases):
                 assert release(root, remote, pr, dry_run=False) is None
             if n == 3:
                 assert risk.automatic
+            # Even approved or automatically eligible candidates must have a fresh CE check.
+            os.environ['CE_CHECKS'] = '{}'
+            raises(lambda: release(root, remote, pr, action, 'write', dry_run=False))
+            assert len(remote.events) == start
+            checks = root / 'checks'
+            checks.write_text('')
+            os.environ['GITHUB_OUTPUT'] = str(checks)
+            if tracker_case and n == 2:
+                try:
+                    release(root, remote, pr, action, 'write', probe=True)
+                except ValueError as exc:
+                    assert '请升级至支持本机互动接口' in str(exc), exc
+                else:
+                    raise AssertionError('DD轨迹 1.0.2 should fail on CE v1.1.4')
+                assert not checks.read_bytes()
+                raises(lambda: release(root, remote, pr, action, 'write', dry_run=False))
+                assert len(remote.events) == start and len(remote.releases) == 1
+                report.append(dict(version=version, risk=risk.risk, minimum=manifest['min_app_version'],
+                                   blocked='on_load: 请升级至支持本机互动接口', events=[]))
+                break
+            release(root, remote, pr, probe=True, preview=True)
+            os.environ['CE_CHECKS'] = json.dumps(dict(line.split('=') for line in checks.read_text().splitlines()))
+            assert len(remote.events) == start
             if n == 1:
                 with patch.object(remote, 'download', return_value=b'bad'):
                     try:
@@ -188,21 +214,55 @@ def docs_only(result, version):
     return dict(entry, version=version, commit='f'*40), new, changed
 
 
+def tracker_probe(repo, archive, minimum, commit):
+    """Only for the two previously audited DDTracker trees, with a fresh CE data directory."""
+    with tempfile.TemporaryDirectory() as folder:
+        home = Path(folder)
+        data = subprocess.check_output(['git', 'archive', '--format=zip', commit, 'ddm', 'blivedm'], cwd=repo)
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            package.extractall(home)
+        env = {k: os.environ[k] for k in ('PATH', 'SystemRoot', 'PYTHONPATH') if k in os.environ}
+        env.update(QT_QPA_PLATFORM='offscreen', DDM_NO_SAVE='1', DDM_CHECK_MODE='offline', PYTHONUTF8='1',
+                   HTTP_PROXY='http://127.0.0.1:9', HTTPS_PROXY='http://127.0.0.1:9')
+        for key in ('LOCALAPPDATA', 'APPDATA', 'HOME', 'USERPROFILE', 'TEMP', 'TMP'):
+            env[key] = folder
+        result = subprocess.run([sys.executable, '-B', ROOT / 'tools/community_probe.py', home, archive, minimum],
+                                cwd=home, env=env, capture_output=True, timeout=60, encoding='utf8')
+        print(commit, result.stdout, result.stderr, flush=True)
+        if result.returncode or 'CE load OK' not in result.stdout:
+            raise ValueError(result.stderr)
+        assert 'workspace_registered=True' in result.stdout
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tracker', type=Path)
+    parser.add_argument('--host', type=Path)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if args.tracker:
+        if not args.host:
+            parser.error('--tracker requires --host <CE git repository>')
+        commits = {'1.1.2': '62adae49d76e033be771c4ef530134793d341800',
+                   '1.1.4': '365c8aad0604895a4032b2ee9e49ba54ac05f811'}
+        for version, commit in commits.items():
+            assert git(args.host, 'rev-parse', 'v' + version + '^{commit}') == commit
         first = tracker(args.tracker, '1.0.1', '43c31c8c76fe593ef844a2e9103c01a46761dde4')
         second = tracker(args.tracker, '1.0.2', 'f58a150dce754ad52a389347fcfba98cfe174732')
     else:
         first, second = example(), example('1.1')
     with tempfile.TemporaryDirectory() as temp:
         repo = Path(temp)
-        result = exercise(repo, [first, second, docs_only(second, '1.2.999')])
+        with patch.dict(os.environ), patch('community_host.stable_host') as stable, patch('community_host.sandbox') as probe:
+            if args.tracker:
+                stable.side_effect = commits.__getitem__
+                probe.side_effect = lambda *a: tracker_probe(args.host, *a)
+                result = exercise(repo, [first, second], tracker_case=True)
+            else:
+                stable.return_value = 'c' * 40
+                result = exercise(repo, [first, second, docs_only(second, '1.2.999')])
         if args.output:
             args.output.mkdir(exist_ok=False, parents=True)
             shutil.copytree(repo / 'work', args.output / 'work')
             (args.output / 'report.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf8')
-        print('PASS', [(item['version'], item['risk']) for item in result])
+        print('PASS', [(item['version'], item.get('blocked', item['risk'])) for item in result])

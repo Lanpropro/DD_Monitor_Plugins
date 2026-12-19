@@ -100,6 +100,7 @@ class SourceTests(unittest.TestCase):
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(review, "stable_host", return_value="c"*40))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from community_host import stable_host, HOST
 from community_source import api, application, candidate
 from community_snapshot import git, snapshot, commit_snapshot, source_commit, package_at
 from community_risk import assess, policy
@@ -35,7 +36,10 @@ def review_body(root, result, previous, issue, decision, sha):
 
     for key in ('version', 'min_app_version', 'host_capabilities', 'permissions', 'dependencies'):
         lines.append(f'| {key} | `{display(old, key)}` | `{display(manifest, key)}` |')
-    lines += ['', decision.summary(), '', '权限与依赖为作者声明。静态检查不执行作者代码。']
+    minimum = manifest['min_app_version']
+    lines += ['', decision.summary(), '', '权限与依赖为作者声明。静态检查不执行作者代码。',
+              f'合并前必须在[最低正式版 CE v{minimum}](https://github.com/{HOST}/releases/tag/v{minimum})'
+              '通过离屏商店安装及加载检查。可指定本 PR 编号手动预检，批准不能跳过此项。']
     if decision.risk == 'orange':
         lines += ['- [ ] 核对源码差异、权限、兼容性和再分发许可',
                   '- [ ] 隔离安装、功能、升级、禁用与卸载测试',
@@ -60,6 +64,7 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
     if decision.risk == 'red':
         raise ValueError('阻止发布：' + '、'.join(decision.reasons))
     if dry_run:
+        stable_host(result[1]['min_app_version'])
         print(title, review_body(root, result, previous, issue, decision, '预检'), sep='\n')
         return '校验完成，仅预检'
     existing = api(f'{API}/pulls?state=all&head=Lanpropro:{branch}&base=develop')
@@ -69,6 +74,7 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
     for pr in opened:
         if pr['head']['ref'].startswith(prefix) and pr['head']['repo'] and pr['head']['repo']['full_name'] == OFFICIAL:
             return '请先处理正在审核的候选 ' + pr['html_url']
+    stable_host(result[1]['min_app_version'])
     common = git(root, 'merge-base', base, 'origin/main')
     shared = source_commit(root, common, pid, changes)
     commit = commit_snapshot(root, base, pid, changes, title, shared=shared)

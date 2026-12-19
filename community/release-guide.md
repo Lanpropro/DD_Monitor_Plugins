@@ -31,6 +31,15 @@
 
 静态检查对包内文件全量比对，对变动的 Python 文件做语法、导入和敏感符号检查。风险提示可能有误报和漏报，无法证明插件行为安全。特权工作流不导入作者代码，不向插件传递凭据。主机功能验收在独立数据目录进行。
 
+## 最低本体兼容性
+
+生成审核草稿前，检查清单 `min_app_version` 对应的官方 CE Release 已公开且为稳定版。不能用开发分支、仅有标签、预览版或同号热修复后的源码替代。需要尚未发布的接口时，等待正式版并更新清单和说明后再提交。
+
+- 在 Community release 中填入审核 PR 编号并保持执行关闭，可以在批准前测试。定时批量扫描仅测试已符合批准条件的候选。绿色更新也要通过。
+- 只读任务核对标签对应提交，从可信 CE 依赖构建镜像。候选代码只在断网、非 root、无令牌、只读挂载和临时数据目录的 Linux 容器中运行。使用离屏 Qt 窗口、功能栏替身和真实商店、安装及插件管理器，检查版本、安装、加载和卸载。额外核对声明的工作区和本机互动接口是否可用。
+- 发布任务重新核对候选提交、作者 ZIP 摘要、最低版本和本体标签提交。仅接受本次运行中全部匹配的通过记录。超时、缺少依赖、提交变化、加载失败均停止该候选，批准不能豁免。查 compatibility 日志定位失败原因，排除环境故障后重新运行整个流程。
+- 这项检查覆盖最低版本的启动路径。它不启动直播、登录或发送互动，也不代替 Windows 正式包、实际功能、升级与权限验收。仅能在特定系统运行的插件需要维护者核实环境差异，自动发布仍保持阻止。
+
 ## 自动执行与恢复
 
 1. 从官方 main 运行审核工具，重新获取作者固定标签和 ZIP。校验身份、摘要、目录树、PR 双亲及完整候选差异。重新检查每个目标分支的已发布基线。
@@ -47,9 +56,12 @@ Python 3.13、Git、Node 22。以下命令使用临时 Git 仓库、测试发布
 python tests/check_community.py
 python tests/check_community_risk.py
 python tests/check_community_publish.py
+python tests/check_community_host.py
 python tests/check_community_delivery.py
 python tests/check_plugin_release.py
 python tests/check_store_catalog.py
 ```
 
-DD轨迹专项可运行 `python tests/check_community_delivery.py --tracker <验收目录> --output <新目录>`。验收目录需有 ddtracker-1.0.1.zip、ddtracker-1.0.2.zip 和含两个固定提交的 upstream 仓库。第三个版本 1.2.999 仅为本地生成的文档测试样本。Git 合入、打包、目录生成和签名验证实际执行，批准事件、网络与 GitHub 发布服务用本机替身。
+普通演练使用模拟的本体检查结果，覆盖首次收录、代码更新和文档自动发布。修改检查器时，贡献 CI 还会对 CE v1.1.4 运行容器正反例。
+
+DD轨迹专项可运行 `python tests/check_community_delivery.py --tracker <验收目录> --host <CE仓库> --output <新目录>`。只在隔离环境使用已审查的两个固定版本，需有 ddtracker-1.0.1.zip、ddtracker-1.0.2.zip、对应的 upstream 仓库、CE 发布标签和本体运行依赖。此专项在本机临时目录直接运行离屏探针，不使用 Docker。1.0.1 应在 v1.1.2 加载成功并完成模拟发布，1.0.2 应在 v1.1.4 安装后因缺少本机互动接口而被拦截，已批准也不能合入。GitHub 事件、网络和发布服务用本机替身。

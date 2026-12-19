@@ -169,7 +169,7 @@ def approved(reviews, sha):
     return accepted
 
 
-def run(number, command, permission, dry_run):
+def run(number, command, permission, dry_run, *, probe=False, preview=False):
     pr = api(f'{API}/pulls/{number}')
     require(pr['head']['repo']['full_name'] == OFFICIAL and (pr.get('body') or '').startswith(MARKER)
             and pr['base']['ref'] == 'develop' and pr['user']['login'] == 'github-actions[bot]'
@@ -184,12 +184,14 @@ def run(number, command, permission, dry_run):
         if approval and not command:
             command, permission = 'review ' + pr['head']['sha'], 'write'
     print(f'PR #{number} {pr["head"]["sha"]}')
-    return release(ROOT, GitHub(), pr, command, permission, dry_run=dry_run)
+    return release(ROOT, GitHub(), pr, command, permission, dry_run=dry_run, probe=probe, preview=preview)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--execute', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--execute', action='store_true')
+    mode.add_argument('--probe', action='store_true')
     args = parser.parse_args()
     require(os.environ.get('GITHUB_REPOSITORY') == OFFICIAL and os.environ.get('GITHUB_REF') == 'refs/heads/main',
             '仅限官方 main 工作流')
@@ -198,21 +200,23 @@ def main():
         user = event['comment']['user']['login']
         permission = api(f'{API}/collaborators/{user}/permission')['permission']
         require(permission in ('admin', 'maintain', 'write'), '无批准权限')
-        run(event['issue']['number'], event['comment']['body'].strip(), permission, not args.execute)
+        run(event['issue']['number'], event['comment']['body'].strip(), permission, not args.execute, probe=args.probe)
         return
     if event.get('inputs', {}).get('number'):
-        run(int(event['inputs']['number']), '', '', not args.execute)
+        run(int(event['inputs']['number']), '', '', not args.execute, probe=args.probe,
+            preview=not args.execute)
         return
     failed = []
     for pr in pages(API + '/pulls?base=develop&state=open&per_page=100'):
         if ((pr.get('body') or '').startswith(MARKER) and pr['head']['ref'].startswith('function/community/')
                 and pr['user']['login'] == 'github-actions[bot]'):
             try:
-                run(pr['number'], '', '', not args.execute)
+                run(pr['number'], '', '', not args.execute, probe=args.probe)
             except Exception as exc:
                 print(pr['number'], type(exc).__name__, str(exc)[:300])
                 failed.append(pr['number'])
-    if failed:
+    # The publish job independently rejects each missing receipt. Keep other PRs eligible.
+    if failed and not args.probe:
         raise SystemExit(f'需检查审核 PR {failed}')
 
 

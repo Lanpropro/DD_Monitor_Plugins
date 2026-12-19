@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from store_catalog import package_details
+from community_host import check_host
 from community_risk import assess, authorize, policy
 from community_snapshot import commit_snapshot, git, package_at, snapshot, source_commit
 from community_source import ID, VERSION, REPOSITORY, candidate
@@ -49,7 +50,7 @@ def validate_tree(root, pin, expected):
             '审核范围与固定源码不符')
 
 
-def prepare(root, branch, sha, command, permission):
+def prepare(root, branch, sha, command, permission, *, preview=False):
     match = re.fullmatch(rf'function/community/({ID})/v({VERSION})', branch)
     require(match and re.fullmatch('[0-9a-f]{40}', sha), '无效审核引用')
     pid, version = match.groups()
@@ -84,7 +85,7 @@ def prepare(root, branch, sha, command, permission):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as out:
             print(f'### {pid} {version} · {approval or "等待确认"}', decision.summary(), '', sep='\n', file=out)
-    if not approval:
+    if not approval and not preview:
         return None
     # A rerun can resume after either PR merged, never overwrite a later version.
     plans = {}
@@ -117,12 +118,13 @@ def prepare(root, branch, sha, command, permission):
     return result, shared, decision, approval, plans
 
 
-def release(root, remote, pr, command='', permission='', *, dry_run=True):
+def release(root, remote, pr, command='', permission='', *, dry_run=True, probe=False, preview=False):
+    require(dry_run or not (probe or preview), '兼容性测试不能执行发布')
     sha = pr['head']['sha']
-    plan = prepare(root, pr['head']['ref'], sha, command, permission)
+    plan = prepare(root, pr['head']['ref'], sha, command, permission, preview=preview)
     if not plan:
         return
-    (entry, _, contents), shared, decision, approval, plans = plan
+    (entry, manifest, contents), shared, decision, approval, plans = plan
     pid, tag = entry['id'], tag_for(entry)
     existing = git(root, 'tag', '-l', tag)
     if existing:
@@ -134,6 +136,7 @@ def release(root, remote, pr, command='', permission='', *, dry_run=True):
         refs = tuple(plans.get(k, 'origin/' + k) for k in ('main', 'develop'))
         info = verify(root, pid, tag, archive, refs, build=True)
         package_details(archive.read_bytes(), pid, entry['version'])
+        check_host(sha, entry, manifest['min_app_version'], archive, probe=probe)
         if dry_run:
             print('仅预检', info)
             return

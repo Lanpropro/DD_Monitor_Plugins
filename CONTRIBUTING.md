@@ -43,6 +43,7 @@
 | 核对项 | 示例或要求 |
 | --- | --- |
 | 清单与标签 | `id` 为 `my_plugin`，`version` 为 `1.0`，标签为 `v1.0`。版本由一至四段数字组成。 |
+| 最低本体 | `min_app_version` 填能安装并加载插件的最低 [CE 公开稳定版](https://github.com/Lanpropro/DD_Monitor_CE/releases)，按发布标签实测。同版本号的开发分支可能已增加接口。 |
 | Release 附件 | 只上传一个 ZIP，文件名为 `my_plugin-1.0.zip`，包内只有一层根目录 `my_plugin/`。 |
 | 必需文件 | 作者仓库根目录的 `plugin.py`、`plugin.json`、`README.md`、`CHANGELOG.md`、`LICENSE`、`NOTICE.md`。 |
 | 可选内容 | `icon.png`、`src/` 和 `assets/`。打包文件须与标签源码逐字节一致，最多 256 个文件，ZIP 和解压后文件总量各不超过 100 MiB。 |
