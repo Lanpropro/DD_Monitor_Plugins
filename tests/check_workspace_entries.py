@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='ddm-workspace-ui-') as directory, \
     assert record.workspace is not None and record.workspace.isVisible()
     assert not record.workspace.isWindow() and record.workspace.parentWidget() is content
     assert original_wall.isHidden() and record.action.isChecked()
-    record.workspace.back_button.click()
+    record.entry.click()
     settle()
     assert original_wall.isVisible() and not record.action.isChecked()
     assert not record.hub.closed
@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix='ddm-workspace-ui-') as directory, \
         time.sleep(.005)
     assert record.workspace.isVisible() and not match.viewer.isVisible()
     assert record.action.isChecked() and not match.button.isChecked()
-    record.workspace.back_button.click()
+    record.entry.click()
     settle()
     for _ in range(2):
         record.open()
@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix='ddm-workspace-ui-') as directory, \
         settle()
         assert record.workspace.isVisible() and match.viewer.isHidden()
         assert not match.button.isChecked()
-        record.workspace.back_button.click()
+        record.entry.click()
         settle()
         assert original_wall.isVisible()
     if args.screenshots:
@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix='ddm-workspace-ui-') as directory, \
             record.open()
             settle()
             host.grab().save(str(args.screenshots / f'ddcut-embedded-{mode}.png'))
-            record.workspace.back_button.click()
+            record.entry.click()
             settle()
         theme.apply('dark')
         host.setStyleSheet(theme.qss())
