@@ -67,6 +67,20 @@ def sign(folder, *, wrong_key=False):
     return public
 
 
+def verify_pair(temp, docs, public):
+    for channel, expected in docs.items():
+        envelope = json.loads((Path(temp) / 'work/store' / (channel + '.json')).read_bytes())
+        payload = base64.b64decode(envelope['payload'], validate=True)
+        assert json.loads(payload) == expected
+        script = """
+            const {verify} = require('node:crypto')
+            const [x,signature] = process.argv.slice(1)
+            const key = {key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(x,'base64').toString('base64url')},format:'jwk'}
+            if (!verify(null, require('fs').readFileSync(0),key,Buffer.from(signature,'base64'))) process.exit(1)
+        """
+        subprocess.run(['node', '-e', script, public, envelope['signature']], input=payload, check=True)
+
+
 class StoreCatalogTests(unittest.TestCase):
     def test_newest_per_id_and_channel_only(self):
         stable, data, _ = fixture(version='2.10')
@@ -165,17 +179,7 @@ class StoreCatalogTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 sign(temp, wrong_key=True)
             public = sign(temp)
-            for channel, expected in docs.items():
-                envelope = json.loads((Path(temp) / 'work/store' / (channel + '.json')).read_bytes())
-                payload = base64.b64decode(envelope['payload'], validate=True)
-                self.assertEqual(json.loads(payload), expected)
-                script = """
-                    const {verify} = require('node:crypto')
-                    const [x,signature] = process.argv.slice(1)
-                    const key = {key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(x,'base64').toString('base64url')},format:'jwk'}
-                    if (!verify(null, require('fs').readFileSync(0),key,Buffer.from(signature,'base64'))) process.exit(1)
-                """
-                subprocess.run(['node', '-e', script, public, envelope['signature']], input=payload, check=True)
+            verify_pair(temp, docs, public)
 
 
 if __name__ == '__main__':
