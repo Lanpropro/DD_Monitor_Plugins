@@ -1,6 +1,10 @@
 # DDCut Replay 增量记录
 
-插件 ID 为 `ddcut_replay`。上个公开预览版为 [0.1 Preview 1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.1)。
+插件 ID 为 `ddcut_replay`。上个公开预览版为 [0.1 Preview 2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)。
+
+## 0.1 Preview 3
+
+- [升级与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.3.md)。归档按当前扫描目录定位，校验删除边界。修复打包版工程加载与字幕识别，支持整段素材新建工程。
 
 ## 0.1 Preview 2
 

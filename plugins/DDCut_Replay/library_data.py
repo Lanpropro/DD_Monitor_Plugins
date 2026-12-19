@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 
+from .hls import local_archive
 from .media import check_cancel
 
 
@@ -29,14 +30,19 @@ def on_date(entry, day):
 
 def archive_files(entry):
     """HLS ownership is verified against its recording metadata before any traversal."""
-    path = Path(entry['path']).resolve()
+    source = Path(entry['path'])
+    path = source.resolve()
     if entry.get('index_format') == 'hls' or path.suffix.lower() == '.m3u8':
+        if path != source.absolute():
+            raise ValueError('归档包含外部链接，不能批量删除')
         folder = path.parent
         metadata = folder / 'recording.json'
         if folder.parent.name != 'DDCut_Replay' or not metadata.is_file():
             raise ValueError('此HLS不是本插件归档，请在外部文件管理器管理')
         saved = json.loads(metadata.read_text(encoding='utf-8'))
-        if identity(saved['path']) != identity(path):
+        if Path(saved['path']) != path and not saved.get('recording'):
+            raise ValueError('归档清单与录像路径不一致')
+        if Path(local_archive(saved, metadata)['path']) != path:
             raise ValueError('归档清单与录像路径不一致')
         files = []
         for item in folder.rglob('*'):
