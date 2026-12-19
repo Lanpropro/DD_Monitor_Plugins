@@ -580,6 +580,7 @@ class Workspace(QWidget):
         self.library_tools = LibraryTools(self, history_box)
         row.addWidget(self.library_tools.manage_button)
         row.addStretch()
+        row.addWidget(self.library_tools.actions)
         history_box.insertWidget(history_box.indexOf(self.library_stack) + 1, self.library_footer)
         self.library_footer.hide()
         self.library.itemSelectionChanged.connect(self.update_library_actions)
@@ -1779,6 +1780,7 @@ class Workspace(QWidget):
         self.open_button.setText('打开切片' if self.category.value() == 'clip' else '打开录像')
         self.open_button.setEnabled(selected)
         self.folder_button.setEnabled(selected)
+        self.library_tools.manage_button.setVisible(not self.library_tools.batch.isChecked())
         self.library_footer.setVisible(self.library_tools.batch.isChecked() or self.library_tools.calendar_toggle.isChecked())
 
     def open_library_selection(self):
