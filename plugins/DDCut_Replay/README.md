@@ -1,10 +1,10 @@
-# DDCut Replay 0.1 Preview 3
+# DDCut Replay 0.1 Preview 4
 
 搬迁或复制 HLS 归档后，请刷新素材库，删除前核对确认框中的完整路径。历史记录可能仍指向原件。未保存选区时，新建工程使用整段素材。
 
 DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回看、标记、快速切片、多轨剪辑和导出。首次试用请先备份重要素材和工程，建议先用短片验证导出。
 
-剪辑工程可导入本地视频、音频和图片，支持手动字幕、SRT 和本地语音识别。原文识别需要本地识别模型，译文和双语还需要翻译模型。宿主没有提供同传模型路径时，可在字幕设置中手动选择模型目录。
+剪辑工程可导入本地视频、音频和图片。新工程默认 1920×1080、60 帧，已有工程保留原画布和帧率。支持手动字幕、SRT、本地语音识别和可选的第三方字幕 API。默认使用本地模型，可以在字幕设置中选择识别和翻译模型目录。
 
 进入「录制与切片」后，本体功能栏和关注栏沿用原有收展状态。总览默认左侧快捷回看，右侧录制动态与常用功能，最近素材铺在下方。在最近素材中选中录像，点击「进入预览」，在片段检查器底部选择「生成切片」或「新建工程」。操作步骤见[验收清单](ACCEPTANCE.md)。
 
@@ -69,6 +69,13 @@ DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回�
 
 录像导出范围新增“完整录像：冻结当前可读范围”，手动生成单个成品；录制中只包含提交时已封口的可读分段，不跟随之后增长。硬件自动选择已接入；自动整场处理与投稿继续暂缓。
 
+### 字幕 API
+
+在工程「字幕」页点击「API」，可独立启用语音识别和字幕翻译。默认使用本地模型。填写 OpenAI 兼容的接口根地址（如 `https://api.example.com/v1`）、模型和密钥。外部服务须使用 HTTPS，本机回环地址可以使用 HTTP。配置与密钥仅在本次工作区有效，不写入工程和任务记录。
+
+- 识别调用 `/audio/transcriptions`，模型需支持 `verbose_json` 分段时间。按所选音轨导出单声道音频，每次最多发送 10 分钟，分段时间自动换算到工程时间。
+- 选择「译文」或「双语」时，翻译接口 `/chat/completions` 接收逐条字幕文本。选择「原文」不会发起翻译请求。确认服务和内容授权后再开始识别，第三方可能收取费用。
+
 ## 封面制作
 
 顶部“封面制作”在当前主窗口内打开编辑页。从录像回看进入时使用当前录像，从剪辑工程进入时按工程画面取帧，包含当时的图文、画中画及字幕；可调整取帧时间，也可导入背景图片。后台取帧期间手动换背景会取消旧请求，迟到结果不会覆盖新选择。
@@ -82,7 +89,7 @@ DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回�
 
 ## 安装与兼容
 
-预览包为 `ddcut_replay-0.1-preview.3.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
+预览包为 `ddcut_replay-0.1-preview.4.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
 
 需要本体录制服务 v1、FFmpeg 和本体自带的 libmpv。缺少 ffprobe 时自动使用本体的 PyAV，录像和回看目录可以与本体分别放在不同磁盘。请使用完整安装的 DD监控室 CE。
 
@@ -126,7 +133,7 @@ python tests/check_ddcut_ranges_chat.py --host ../DD_Monitor_CE --native --scree
 python tests/check_ddcut_burn.py --host ../DD_Monitor_CE --screenshots work/burn-check
 python tests/check_ddcut_projects.py --host ../DD_Monitor_CE --native --screenshots work/project-native
 python tests/check_ddcut_hls.py
-python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.3.zip
+python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.4.zip
 python tests/check_contributing.py
 python tests/check_packages.py --host ../DD_Monitor_CE
 ```

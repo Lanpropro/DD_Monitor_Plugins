@@ -39,7 +39,8 @@ def placement_tools(editor):
     bar.setContentsMargins(0, 0, 0, 0)
     bar.setSpacing(2)
     for label, icon, action in (('适应画面', 'fit', 'fit'), ('铺满画面', 'fill', 'fill'),
-                                ('居中', 'center', 'center')):
+                                ('左对齐', 'left', 'left'), ('居中', 'center', 'center'),
+                                ('右对齐', 'right', 'right')):
         ProjectToolButton.add(bar, label, icon, lambda _, key=action: editor.place_selected(key))
     bar.addStretch()
     HomeReview.add_button(bar, '下移一层', 'move_down', lambda: editor.move_visual(-1))
