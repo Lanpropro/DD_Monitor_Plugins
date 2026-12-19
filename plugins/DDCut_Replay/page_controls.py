@@ -75,7 +75,6 @@ def page_style():
     panel = theme.CONTENT if theme.is_light() else '#25292f'
     raised = theme.CONTENT_HOVER if theme.is_light() else '#333840'
     text = theme.TEXT1
-    accent = theme.ACCENT if theme.is_light() else '#22bbee'
     return f'''
         #replayWorkspace #replayInspector, #replayWorkspace #replayLibrarySidebar,
         #replayWorkspace #replayTimelinePanel, #replayWorkspace #replayReviewPlayer,
@@ -99,10 +98,8 @@ def page_style():
             border-radius:7px; min-height:22px;
         }}
         #replayWorkspace QPushButton#PrimaryButton:!disabled {{
-            background:{accent};color:{'#ffffff' if theme.is_light() else '#05202b'};
             padding:5px 10px;border-radius:7px;font-weight:600;border:1px solid transparent;
         }}
-        #replayWorkspace QPushButton#PrimaryButton:!disabled:hover {{background:{theme.ACCENT};}}
         #replayWorkspace #replayTaskButton {{
             padding:0; background:transparent;color:{theme.TEXT2};border:0;border-radius:6px;font-size:13px;
         }}

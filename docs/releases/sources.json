@@ -4,13 +4,26 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
-      "tag": "ddcut-replay-v0.1-preview.1",
-      "file": "RELEASE-ddcut-replay-v0.1-preview.1.md",
+      "tag": "ddcut-replay-v0.1-preview.2",
+      "file": "RELEASE-ddcut-replay-v0.1-preview.2.md",
       "status": "prepared",
       "source_kind": "repository_candidate",
-      "base_commit": "bceed7014e58554724837f718804017c15567fce",
+      "base_commit": "996044a2301a1cc2734184ae79b8638c43fbc01d",
       "last_edit_verified": false,
-      "sha256": "769369367d0f33e94b582d6f89fb8d386c842e9a7acfba097194074af8c79fe7"
+      "sha256": "00c9f767360e17f02289b9d861dc9cdd9c6f778446d75867c6da1977b10282e2"
+    },
+    {
+      "tag": "ddcut-replay-v0.1-preview.1",
+      "file": "RELEASE-ddcut-replay-v0.1-preview.1.md",
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "88e6695fcc361f21b68de8d33bc45d7a6c0b33263f67f43ffd857e662ce4b56c",
+      "release_id": 489011924,
+      "release_updated_at": "2026-12-19T11:05:36Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.1",
+      "body_sha256": "8d4415ecd70dc251e5aa549ca45eba266b10fa4a9fcd4e495149527b3df34ce2",
+      "local_heading": "# DDCut 录制与切片 v0.1-preview.1"
     },
     {
       "tag": "match-sync-v2.2.2",

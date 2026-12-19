@@ -471,6 +471,22 @@ class DDCutReplayTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(list(self.root.glob('*.log')))
 
+    def test_snapshot_and_project_without_ffprobe(self):
+        from ddcut_test_plugin.project_media import inspect_file
+        snapshot = dict(parts=[str(self.source)], room={}, session_id='offline', created_at=1, snapshot_at=5)
+        job = media.Job('snapshot', 'snapshot')
+        # Use the actual FFmpeg binary via PATH, with no adjacent probe utility.
+        with patch.object(media.shutil, 'which', return_value=None):
+            result = media.prepare_snapshot(job, Path(FFMPEG).name, snapshot, self.root / '回看', self.root)
+            self.assertAlmostEqual(result['duration'], 4.2, delta=.2)
+            self.assertEqual((result['video_width'], result['video_height']), (320, 180))
+            self.assertEqual(result['video_codec'], 'h264')
+            self.assertTrue(result['has_audio'])
+            self.assertEqual(result['frame_rate'], '30/1')
+            info = inspect_file(job, Path(FFMPEG).name, result['path'], self.root)
+            self.assertEqual(info['type'], 'video')
+            self.assertAlmostEqual(info['duration'], result['duration'], delta=.1)
+
     def test_snapshot_is_decodable_and_persists_selection_markers(self):
         snapshot = {'parts': [str(self.source)], 'room': {'uname': '测试房间'},
                     'session_id': 'offline-session', 'created_at': 1, 'snapshot_at': 5}
@@ -1991,6 +2007,26 @@ class DDCutReplayTests(unittest.TestCase):
             host.close()
             host.deleteLater()
             APP.processEvents()
+
+    def test_moved_recording_uses_discovered_file_instead_of_old_sidecar_path(self):
+        folder = self.root / 'replays'
+        folder.mkdir()
+        moved = folder / '回放.mkv'
+        moved.write_bytes(b'relocated')
+        moved.with_suffix('.mkv.recording.json').write_text(json.dumps({
+            'path': str(self.source), 'title': '移动的回放',
+            'cover_path': str(self.source.with_suffix('.cover_path.png'))}), encoding='utf-8')
+        cover = moved.with_suffix('.cover_path.png')
+        cover.write_bytes(b'cover')
+        entries = media.scan_directory(media.Job('scan', 'scan'), self.root)
+        entry = next(row for row in entries if row['title'] == '移动的回放')
+        self.assertEqual(Path(entry['path']), moved)
+        self.assertEqual(Path(entry['cover_path']), cover)
+        from ddcut_test_plugin.library_data import deletion_plan, delete_files
+        plans = deletion_plan([entry], entries)
+        delete_files(media.Job('delete', 'test'), plans)
+        self.assertFalse(moved.exists())
+        self.assertTrue(self.source.is_file())
 
     def test_scan_classifies_legacy_files_without_treating_hls_segments_as_recordings(self):
         replays = self.root / 'replays'

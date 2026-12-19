@@ -1,10 +1,14 @@
 # DDCut Replay 增量记录
 
-插件 ID 为 `ddcut_replay`。尚无公开发布。
+插件 ID 为 `ddcut_replay`。上个公开预览版为 [0.1 Preview 1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.1)。
+
+## 0.1 Preview 2
+
+- [升级与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.2.md)。本次纳入 `52019f9`，日常开发版对应 `d6867dd`。
 
 ## 0.1 Preview 1 · 首次安装候选
 
-- 基于 `34fb5c6` 准备 [首个预览包与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.1.md)，内部开发版保留 0.1.3。关联 [PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43)，待集成。
+- 基于 `34fb5c6` 准备 [首个预览包与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.1.md)，内部开发版保留 0.1.3。关联 [PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43)，已合入。
 - 构建器接受宿主支持的 `-preview.N` 后缀，校验时按插件 ID 分隔文件名并逐项核对清单。
 
 ## 剪辑工程 · 预览中断后自动恢复
@@ -330,9 +334,14 @@
 - 打开插件默认显示历史录播，切换「正在录制」可主动回看。回看顶部提供「录像库」，单击视频切换播放和暂停。
 - 已有空弹幕文件无法补录。时间轴跳动保留待现场取证。
 
-运行时 ID：`ddcut_replay`；源码目录保留 `plugins/DDCut_Replay/`。尚无公开发布基线。
+运行时 ID：`ddcut_replay`；源码目录保留 `plugins/DDCut_Replay/`。
 
 ## 待发布
+
+### 0.1 Preview 2 · 素材库与回看
+
+- 工作区主按钮与画面选框沿用本体强调色。素材库增加常驻「全选」、Ctrl+A 和批量「移除记录」「删除文件」入口。Delete 在素材网格触发删除确认，只处理当前筛选下的选中项，默认取消，保留录制、共享文件和工程引用保护。
+- 本地录像与工程素材优先使用 ffprobe，缺失时通过本体 PyAV 探测。扫描随文件搬迁的录制信息时以实际媒体路径为准。Windows 无 ffprobe 环境从 C 盘录像生成 F 盘回看副本，MKV、HLS TS 和 fMP4 完整解码通过。
 
 ### 2026-11-24｜设置两级导航与素材预览面板排布
 
