@@ -5,7 +5,7 @@
 
 直播流解析使用宿主提供的 Streamlink 8.6.1（BSD-2-Clause），
 上游：https://github.com/streamlink/streamlink 。
-播放、转流、图片及聊天由宿主接口和依赖支持，安装包不包含 VLC、FFmpeg 或第三方 Python 运行库。
+播放、转流、图片及聊天由宿主接口和依赖支持，安装包不包含 VLC、FFmpeg 或 Python 解释器。
 
 国内直播协议参考 biliup，上游：https://github.com/biliup/biliup 。
 保留原有 MIT 声明于 `plugins/domestic_live/biliup-MIT.txt`；宿主中相关协议实现
