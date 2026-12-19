@@ -1104,6 +1104,13 @@ class Workspace(QWidget):
         self.open_project_document(document)
 
     def open_project_document(self, document):
+        try:
+            self._open_project_document(document)
+        except Exception as error:
+            self.report(f'打开剪辑工程失败：{error}')
+            QMessageBox.warning(self, '打开剪辑工程失败', str(error))
+
+    def _open_project_document(self, document):
         if self.project_editor is None:
             from .project_editor import ProjectEditor
             self.project_editor = ProjectEditor(self)
@@ -1155,6 +1162,8 @@ class Workspace(QWidget):
         if not self.current:
             return
         ranges = enabled_ranges(self.current)
+        if not self.current['ranges'] and self.current['duration'] > 0:
+            ranges = [{'start': 0, 'end': self.current['duration']}]
         if not ranges or any(item['end'] <= item['start'] for item in ranges):
             self.report('请先启用至少一个有效选区。')
             return
@@ -1169,7 +1178,7 @@ class Workspace(QWidget):
         def inspect(job):
             info = inspect_file(job, ffmpeg, source['path'], self.hub.root / 'work')
             return {**info, **source, 'type': 'video', 'has_audio': info['has_audio']}
-        job = self.hub.submit('从选区创建工程', 'project_source', inspect)
+        job = self.hub.submit('创建剪辑工程', 'project_source', inspect)
         self.pending_project = job, ranges
         self.report(PROJECT_LOADING)
 
@@ -2388,7 +2397,8 @@ class Workspace(QWidget):
         self.cut_export.summary.setText(f'{clock(draft[0])} → {clock(draft[1])}' if scope == 'current' and valid_draft
                                        else label if scope == 'current' else f'整段时长 {clock(self.current["duration"])}'
                                        if scope == 'full' else f'{len(active)} 段 · 合计 {clock(total)}')
-        self.review_project.setEnabled(all_valid)
+        self.review_project.setEnabled(all_valid or (not ranges and can_export))
+        self.review_project.setToolTip('用已启用选区新建工程' if ranges else '用整段素材新建工程')
         self.selection_button.setEnabled(valid)
 
     def refresh_ranges(self):

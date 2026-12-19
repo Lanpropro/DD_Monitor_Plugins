@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import sys
-import wave
 
 
 MODEL_FILES = {
@@ -68,11 +67,13 @@ def transcribe(audio, model, *, language='', libraries=None, checkpoint=None, pu
                 yield cue
 
     cues = []
-    with wave.open(str(audio), 'rb') as source:
-        if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (RATE, 1, 2):
+    # FFmpeg writes mono, little-endian signed 16-bit PCM at RATE.
+    with audio.open('rb') as source:
+        size = audio.stat().st_size
+        if not size or size % 2:
             raise RuntimeError('识别音频的格式不正确。')
-        total = source.getnframes()/RATE
-        while block := source.readframes(window):
+        total = size / (2 * RATE)
+        while block := source.read(2 * window):
             if checkpoint:
                 checkpoint()
             samples = np.frombuffer(block, dtype='<i2').astype(np.float32) / 32768

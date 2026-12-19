@@ -12,7 +12,7 @@ import time
 import uuid
 import tempfile
 
-from .hls import input_options, write_playlist
+from .hls import input_options, local_archive, write_playlist
 from .chat import load_events, trim_events, write_json
 
 MEDIA_SUFFIXES = {'.mp4', '.mkv', '.mov', '.ts', '.flv', '.webm'}
@@ -200,10 +200,13 @@ def scan_directory(job, directory):
             check_cancel(job)
             try:
                 entry = json.loads(metadata.read_text(encoding='utf-8'))
-                if entry.get('recording') and Path(entry['path']).is_file():
+                if not isinstance(entry, dict) or not entry.get('recording'):
+                    continue
+                local_archive(entry, metadata)
+                if Path(entry['path']).is_file():
                     recover_recorded_markers(entry)
                     result.append(entry)
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
     return sorted(result, key=lambda entry: entry['created_at'], reverse=True)
 

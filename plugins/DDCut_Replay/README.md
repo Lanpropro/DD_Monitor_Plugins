@@ -1,4 +1,6 @@
-# DDCut Replay 0.1 Preview 2
+# DDCut Replay 0.1 Preview 3
+
+搬迁或复制 HLS 归档后，请刷新素材库，删除前核对确认框中的完整路径。历史记录可能仍指向原件。未保存选区时，新建工程使用整段素材。
 
 DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回看、标记、快速切片、多轨剪辑和导出。首次试用请先备份重要素材和工程，建议先用短片验证导出。
 
@@ -80,7 +82,7 @@ DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回�
 
 ## 安装与兼容
 
-预览包为 `ddcut_replay-0.1-preview.2.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
+预览包为 `ddcut_replay-0.1-preview.3.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
 
 需要本体录制服务 v1、FFmpeg 和本体自带的 libmpv。缺少 ffprobe 时自动使用本体的 PyAV，录像和回看目录可以与本体分别放在不同磁盘。请使用完整安装的 DD监控室 CE。
 
@@ -124,7 +126,7 @@ python tests/check_ddcut_ranges_chat.py --host ../DD_Monitor_CE --native --scree
 python tests/check_ddcut_burn.py --host ../DD_Monitor_CE --screenshots work/burn-check
 python tests/check_ddcut_projects.py --host ../DD_Monitor_CE --native --screenshots work/project-native
 python tests/check_ddcut_hls.py
-python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.2.zip
+python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.3.zip
 python tests/check_contributing.py
 python tests/check_packages.py --host ../DD_Monitor_CE
 ```
