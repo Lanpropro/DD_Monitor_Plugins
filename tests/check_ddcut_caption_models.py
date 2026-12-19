@@ -143,10 +143,36 @@ class CaptionModelsTests(unittest.TestCase):
         with patch.object(translation, '_server', return_value=nullcontext((1001, 'token'))), \
                 patch.object(translation, '_request', return_value='Hello') as request:
             for mode, expected in [('translated', 'Hello'), ('bilingual', 'こんにちは\nHello')]:
-                result = translation.translate_cues(self.job, self.cues, self.model, mode, 'en')
+                updates = []
+                result = translation.translate_cues(self.job, self.cues, self.model, mode, 'en', publish=updates.append)
+                self.assertEqual(updates, result)
                 self.assertEqual(result, [dict(start=2, end=3.5, text=expected)])
                 self.assertIn('英语', request.call_args.args[2]['messages'][0]['content'])
             self.assertEqual(self.cues[0]['text'], 'こんにちは')
+
+    def test_draft_correction_survives_translation_and_single_commit(self):
+        from ddcut_ranges_test.transcript_draft import TranscriptDraft
+        from ddcut_ranges_test import project
+        draft = TranscriptDraft()
+        data = project.new_project(free_tracks=True)
+        data['media']['sample'] = dict(path='sample', duration=5, title='sample', type='audio', has_audio=True)
+        project.place_media(data, 'sample', 0, length=5)
+        for cue in self.cues:
+            draft.incoming.put(cue)
+        self.assertTrue(draft.drain())
+        row = draft.preview(data)['subtitles'][0]
+        draft.edits[row['id']] = (row['text'], '校对')
+        self.assertFalse(data.get('subtitles'))
+        result = dict(self.cues[0], text='こんにちは\nHello')
+        draft.incoming.put(result)
+        draft.drain()
+        self.assertEqual(draft.preview(data)['subtitles'][0]['text'], '校对\nHello')
+        self.assertEqual(speech.apply_transcript(data, [result], draft), 1)
+        final = data['subtitles'][0]
+        self.assertEqual(final['text'], '校对\nHello')
+        self.assertEqual(row['id'], final['id'])
+        self.assertNotIn('draft', final)
+        self.assertNotIn('origin', final)
 
     def test_server_shutdown_after_cancel_and_no_partial_results_on_failure(self):
         self.install_translation()

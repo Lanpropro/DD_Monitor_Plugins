@@ -826,13 +826,17 @@ with wave.open(sys.argv[2], 'rb') as file:
     assert set(file.readframes(12000)) == {0}
     file.setpos(20000)
     assert len(set(file.readframes(12000))) > 16
+Path(sys.argv[3]).with_suffix('.jsonl').write_bytes(
+    json.dumps({'start': 1.2, 'end': 1.7, 'text': 'a'}).encode() + bytes([10]) + b'{"partial":')
 Path(sys.argv[3]).write_text(json.dumps({'cues': [
     {'start': 1.2, 'end': 1.7, 'text': 'a'},
     {'start': 1.9, 'end': 4.0, 'text': 'b'},
     {'start': 4.0, 'end': 5.0, 'text': 'outside'}]}), encoding='utf-8')
 """, encoding='utf-8')
+        updates = []
         result = transcribe_project(media.Job('speech', 'test'), ffmpeg, data, self.root/'work',
-                                    str(folder), sys.executable, worker=fake, language='Japanese')
+                                    str(folder), sys.executable, worker=fake, language='Japanese', publish=updates.append)
+        self.assertEqual(updates, [dict(start=1.2, end=1.7, text='a')])
         self.assertEqual([(cue['text'], cue['end']) for cue in result['cues']], [('a', 1.7), ('b', 3)])
         from ddcut_ranges_test.subtitles import set_cue
         manual = set_cue(data, '', 1.3, 1.6, 'manual')
@@ -1200,6 +1204,33 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                         self.assertTrue(speech.target.isHidden())
                         self.assertFalse(speech.configure)
                         speech.output.setCurrentIndex(2)
+                def stream(job, *args, publish, **kwargs):
+                    publish(dict(start=.2, end=.9, text='临时原文'))
+                    job.cancel.wait(6)
+                    media.check_cancel(job)
+                    return fake_result
+
+                with patch('ddcut_ranges_test.subtitle_recognition.validate_runtime'), patch(
+                        'ddcut_ranges_test.subtitle_recognition.translation_files', return_value=(None, Path('model.gguf'))), patch(
+                        'ddcut_ranges_test.subtitle_panel.transcribe_project', side_effect=stream):
+                    panel.update_model_label()
+                    original = deepcopy(doc.data.get('subtitles', []))
+                    speech.start.click()
+                    until(lambda: panel.rows.topLevelItemCount() and panel.rows.topLevelItem(0).text(1) == '临时原文')
+                    block = next(b for b in editor.timeline.blocks if b[0].get('draft'))
+                    self.assertEqual(block[0]['text'], '临时原文')
+                    self.assertEqual(doc.data.get('subtitles', []), original)
+                    editor.timeline.captionRequested.emit(block[0]['id'])
+                    self.assertEqual(panel.text.textCursor().selectedText(), '临时原文')
+                    panel.text.setPlainText('逐句校对')
+                    until(lambda: panel.rows.topLevelItem(0).text(1) == '逐句校对')
+                    panel.draft.incoming.put(dict(start=.2, end=.9, text='临时原文\nTranslation'))
+                    until(lambda: panel.text.toPlainText() == '逐句校对\nTranslation')
+                    speech.cancel.click()
+                    until(lambda: panel.recognition is None)
+                    self.assertFalse(any(b[0].get('draft') for b in editor.timeline.blocks))
+                    self.assertEqual(doc.data.get('subtitles', []), original)
+                    self.assertEqual(project.read_project(doc.path).get('subtitles', []), original)
                 with patch('ddcut_ranges_test.subtitle_recognition.validate_runtime'), patch(
                         'ddcut_ranges_test.subtitle_recognition.translation_files', return_value=(None, Path('Qwen3-1.7B.gguf'))), patch(
                         'ddcut_ranges_test.subtitle_panel.transcribe_project', return_value=fake_result) as recognize:
@@ -1211,8 +1242,9 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                     self.assertFalse(speech.language.isEnabled())
                     until(lambda: panel.recognition is None)
                     self.assertTrue(speech.language.isEnabled() and speech.progress.isHidden())
-                    self.assertEqual(recognize.call_args.kwargs, {'mode': 'bilingual', 'target': 'ja',
-                                                                  'language': 'Chinese', 'translation': None})
+                    options = dict(recognize.call_args.kwargs)
+                    self.assertTrue(callable(options.pop('publish')))
+                    self.assertEqual(options, {'mode': 'bilingual', 'target': 'ja', 'language': 'Chinese', 'translation': None})
                     recognized_layers = recognize.call_args.args[2]['layers']
                     self.assertTrue(any(row['kind'] == 'audio' and row['track'] == 1 and row['volume']
                                         for row in recognized_layers))

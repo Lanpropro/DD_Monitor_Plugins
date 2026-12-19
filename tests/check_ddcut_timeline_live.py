@@ -366,6 +366,40 @@ class LiveTimelineTests(unittest.TestCase):
         self.assertEqual(additions, [True])
         self.assertFalse(line.scrubbing)
 
+    def test_caption_text_hover_handles_and_double_click(self):
+        line = self.timeline
+        data = recording('clip')
+        place_media(data, 'clip', 0, length=10)
+        data['subtitles'] = [dict(id='cue', start=1, end=6, text='原文\nTranslation'),
+                             dict(id='short', start=6, end=6.06, text='<短句>')]
+        line.set_project(data)
+        app.processEvents()
+        rect, small = [b[3] for b in line.blocks if b[0].get('kind') == 'subtitle']
+        self.assertAlmostEqual(small.right(), line.x(6.06))
+        point = rect.center().toPoint()
+        requested = []
+        line.captionRequested.connect(requested.append)
+        QTest.mouseDClick(line, Qt.LeftButton, pos=point)
+        self.assertEqual(requested, ['cue'])
+        line.update_hover(QPointF(rect.right()-1, rect.center().y()))
+        self.assertEqual(line.edge_hover, ('cue', 'right'))
+        pixmap = line.grab()
+        image = pixmap.toImage()
+        scale = pixmap.devicePixelRatio()
+        for y in (rect.top(), rect.center().y()):
+            colors = {image.pixel(int(scale*x), int(scale*py))
+                      for x in range(int(rect.left()+9), int(rect.left()+54))
+                      for py in range(int(y+4), int(y+rect.height()/2-4))}
+            self.assertGreater(len(colors), 3)
+        from PySide6.QtGui import QHelpEvent
+        with patch.object(project_timeline, 'QToolTip') as tooltip:
+            pos = small.center().toPoint()
+            app.sendEvent(line, QHelpEvent(QEvent.ToolTip, pos, line.mapToGlobal(pos)))
+            self.assertIn('&lt;短句&gt;', tooltip.showText.call_args.args[1])
+        if args.screenshots:
+            args.screenshots.mkdir(exist_ok=True, parents=True)
+            pixmap.save(str(args.screenshots/'caption-edge.png'))
+
     def test_caption_row_and_added_tracks_survive_reopen_and_history(self):
         with tempfile.TemporaryDirectory() as folder:
             doc = ProjectDocument(Path(folder)/'tracks.ddcut.json', new_project(free_tracks=True))

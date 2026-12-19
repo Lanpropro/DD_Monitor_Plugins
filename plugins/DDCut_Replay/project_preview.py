@@ -456,6 +456,17 @@ class ProjectPreview(QObject):
         if self.clock:
             self.clock.core.pause = True
 
+    def update_captions(self, data):
+        if self.project is None:
+            return
+        for name in ('subtitles', 'subtitle_style'):
+            if name in data:
+                self.project[name] = deepcopy(data[name])
+            else:
+                self.project.pop(name, None)
+        self.frame_signature = None
+        self.refresh_frame(self.editor.inspector_draft)
+
     def refresh_frame(self, draft=None):
         if self.trim is not None:
             return

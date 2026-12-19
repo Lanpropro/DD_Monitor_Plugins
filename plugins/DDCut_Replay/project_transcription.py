@@ -14,7 +14,7 @@ from .project import duration
 from .project_asr_worker import REQUIRED, transcribe
 from .project_audio import audio_command
 from .project_translation import TARGETS, translate_cues, translation_files
-from .subtitles import ASR_STYLE, anchor_cues
+from .transcript_draft import apply_transcript
 
 
 LANGUAGES = {'': '自动检测', 'Chinese': '中文', 'Japanese': '日语', 'English': '英语', 'Korean': '韩语'}
@@ -92,17 +92,35 @@ def validate_runtime(model, python, mode='original', translation=None):
         translation_files(model, translation)
 
 
-def _recognize(job, work, model, python, audio, result, worker, language):
+def _recognize(job, work, model, python, audio, result, worker, language, publish):
     libraries = Path(python)/'Lib/site-packages' if Path(python).is_dir() else None
     if libraries and getattr(sys, 'frozen', False):
-        return transcribe(audio, Path(model), language=language, libraries=libraries, checkpoint=lambda: check_cancel(job))
+        return transcribe(audio, Path(model), language=language, libraries=libraries,
+                          checkpoint=lambda: check_cancel(job), publish=publish)
     worker = worker or Path(__file__).with_name('project_asr_worker.py')
     command = [sys.executable if libraries else str(python), '-B']
     if libraries:
         command.append('-I')
     command.extend([str(worker), str(model), str(audio), str(result)])
     command.extend([str(libraries) if libraries else '', language])
-    run_process(job, command, work)
+    partial = result.with_suffix('.jsonl')
+    offset = 0
+
+    def read_updates():
+        nonlocal offset
+        if not partial.is_file():
+            return
+        with partial.open('rb') as stream:
+            stream.seek(offset)
+            for line in stream:
+                if not line.endswith(b'\n'):
+                    break
+                publish(json.loads(line))
+                offset = stream.tell()
+
+    run_process(job, command, work, on_poll=read_updates if publish else None)
+    if publish:
+        read_updates()
     payload = json.loads(result.read_text(encoding='utf-8'))
     if payload.get('error'):
         raise RuntimeError(payload['error'])
@@ -110,7 +128,7 @@ def _recognize(job, work, model, python, audio, result, worker, language):
 
 
 def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh',
-                       language='', translation=None):
+                       language='', translation=None, publish=None):
     validate_runtime(model, python, mode, translation)
     if language not in LANGUAGES:
         raise ValueError('请选择支持的原声语言。')
@@ -119,6 +137,16 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
     check_cancel(job)
     span = duration(data)
     work = Path(work).resolve()
+
+    def normalized(row):
+        start, end, text = row['start'], row['end'], row['text'].strip()
+        if math.isfinite(start) and math.isfinite(end) and 0 <= start < min(span, end) and text:
+            return dict(start=start, end=min(span, end), text=text)
+
+    def report(row):
+        if cue := normalized(row):
+            publish(cue)
+
     work.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix='project-asr-', dir=work) as folder:
         audio, result = Path(folder)/'audio.wav', Path(folder)/'result.json'
@@ -126,31 +154,13 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
         run_process(job, audio_command(ffmpeg, data, 0, transcription_target=audio), work)
         job.progress = .25
         job.message = 'Qwen3-ASR 正在本地识别…'
-        rows = _recognize(job, work, model, python, audio, result, worker, language)
+        rows = _recognize(job, work, model, python, audio, result, worker, language, report if publish else None)
         check_cancel(job)
-        cues = []
-        for row in rows:
-            start, end, text = row['start'], row['end'], row['text'].strip()
-            if math.isfinite(start) and math.isfinite(end) and 0 <= start < min(span, end) and text:
-                cues.append(dict(start=start, end=min(span, end), text=text))
+        cues = [cue for row in rows if (cue := normalized(row))]
     if mode != 'original' and cues:
         job.progress = .6
-        cues = translate_cues(job, cues, model, mode, target, translation)
+        cues = translate_cues(job, cues, model, mode, target, translation, publish=publish)
     return {'cues': cues, 'message': f'识别到 {len(cues)} 条字幕'}
-
-
-def apply_transcript(data, cues):
-    manual = [cue for cue in data.get('subtitles', []) if cue.get('origin') != 'auto']
-    rows = [dict(cue, origin='auto') for cue in anchor_cues(data, cues)
-            if not any(cue['start'] < other['end'] and cue['end'] > other['start'] for other in manual)]
-    if rows and not data.get('subtitle_style'):
-        if manual:
-            for row in rows:
-                row['style'] = dict(ASR_STYLE)
-        else:
-            data['subtitle_style'] = dict(ASR_STYLE)
-    data['subtitles'] = manual + rows
-    return len(rows)
 
 
 class RecognitionSetup(QDialog):

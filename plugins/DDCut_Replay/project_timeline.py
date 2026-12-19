@@ -4,7 +4,7 @@ from html import escape
 from math import ceil, floor
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QScrollArea, QToolTip, QWidget
 from ddm import theme
 from .home_review import draw_location_pin
@@ -50,6 +50,7 @@ class TrackIcons(ProjectToolButton):
 
 class ProjectTimeline(QWidget):
     selected = Signal(str)
+    captionRequested = Signal(str)
     selectionChanged = Signal(object)
     seekRequested = Signal(float)
     zoomRequested = Signal(float, float)
@@ -121,7 +122,7 @@ class ProjectTimeline(QWidget):
             return
         if width is None:
             width = self.parentWidget().width() if self.parentWidget() else self.width()
-        clips, layers, captions = placed_clips(self.project), placed_layers(self.project), placed_cues(self.project)
+        clips, layers = placed_clips(self.project), placed_layers(self.project)
         self.videos = clips + [row for row in layers if row[0]['kind'] == 'video']
         self.refresh_annotations()
         self.length = max((end for _, _, end in clips + layers), default=0)
@@ -142,13 +143,23 @@ class ProjectTimeline(QWidget):
         if next_audio <= 999 and not self.project.get('free_tracks'):
             self.rows.append(('audio_new', next_audio))
         self.blocks = []
-        for items, lane in ((clips, 'main'), (layers, 'layer'), (captions, 'subtitle')):
+        for items, main in ((clips, True), (layers, False)):
             for item, start, end in items:
-                if lane == 'subtitle':
-                    item = dict(item, kind='subtitle')
                 rect = QRectF(self.x(start), 0, max(5, (end - start) * self.scale), 0)
-                self.blocks.append((item, start, end, rect, lane == 'main'))
+                self.blocks.append((item, start, end, rect, main))
         self.layout_rows()
+        self.update_captions(self.project)
+
+    def update_captions(self, project):
+        # Streaming subtitles must not reset the media tracks, zoom or drag state.
+        self.project = project
+        while self.blocks and self.blocks[-1][0].get('kind') == 'subtitle':
+            self.blocks.pop()
+        for cue, start, end in placed_cues(project):
+            rect = QRectF(self.x(start), self.row_top(0), max(1, (end-start)*self.scale), self.row_height(0)-6)
+            self.blocks.append((dict(cue, kind='subtitle'), start, end, rect, False))
+        self.selection.intersection_update(row[0]['id'] for row in self.blocks)
+        self.update()
 
     def layout_rows(self):
         # Track height is a workspace preference. Keep an in-progress resize out of project edits.
@@ -468,7 +479,11 @@ class ProjectTimeline(QWidget):
             edge = QColor('#28d9ff' if selected else border)
         painter.setBrush(fill)
         painter.setPen(QPen(edge, 2 if selected else 1))
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4)
+        outline = rect.adjusted(1, 1, -1, -1)
+        if kind == 'subtitle':
+            inset = min(rect.width()/2, painter.pen().widthF()/2)
+            outline = rect.adjusted(inset, inset, -inset, -inset)
+        painter.drawRoundedRect(outline, 4, 4)
         if (self.media_tools and self.isVisible() and self.project.get('free_tracks')
                 and kind == 'video' and not dragging):
             self.media_tools.paint_frames(painter, item, rect, canvas, self.scale)
@@ -504,11 +519,13 @@ class ProjectTimeline(QWidget):
                     y = rect.bottom() - 4
                     painter.drawLine(QPointF(x, y), QPointF(x, y - peaks[index] * 15))
             painter.restore()
-        label = info.get('title', '') if main or kind in ('video', 'audio', 'image') else {'text': '文字', 'image': '贴纸', 'video': '画中画',
-                                                   'audio': '音频', 'subtitle': '字幕'}[kind]
-        if kind in ('text', 'subtitle'):
-            label += ' · ' + item['text']
-        label_rect = rect.adjusted(7, 3, -7, -4)
+        if kind == 'subtitle':
+            label = item['text'].strip()
+            pad = 3 if rect.width() < 70 else 6
+            label_rect = rect.adjusted(pad, 2, -pad, -2)
+        else:
+            label = '文字 · ' + item['text'] if kind == 'text' else info.get('title', '')
+            label_rect = rect.adjusted(7, 3, -7, -4)
         label_rect.setLeft(max(label_rect.left(), canvas.left()))
         label_rect.setRight(min(label_rect.right(), canvas.right()))
         if kind in ('main', 'video') and rect.right() <= canvas.right():
@@ -518,15 +535,50 @@ class ProjectTimeline(QWidget):
                                                 QRectF(label_rect.right()-16, rect.top()+3, 16, 16))
                     label_rect.adjust(0, 0, -20, 0)
         painter.setPen(theme.qcolor(theme.TEXT1))
-        painter.drawText(label_rect, Qt.AlignTop | Qt.AlignLeft,
-                         painter.fontMetrics().elidedText(label, Qt.ElideRight, max(0, int(label_rect.width()))))
+        if kind == 'subtitle':
+            self.paint_caption(painter, label_rect, label)
+        else:
+            painter.drawText(label_rect, Qt.AlignTop | Qt.AlignLeft,
+                             painter.fontMetrics().elidedText(label, Qt.ElideRight, max(0, int(label_rect.width()))))
         edge = self.drag['edge'] if self.drag and self.drag['id'] == item['id'] else None
         if self.edge_hover and item['id'] == self.edge_hover[0] and not self.drag:
             edge = self.edge_hover[1]
         if edge in ('left', 'right'):
-            left = rect.left() if edge == 'left' else rect.right() - 7
-            painter.fillRect(QRectF(left, rect.top()+1, 7, rect.height()-2), theme.qcolor(theme.ACCENT))
-            painter.fillRect(QRectF(left+3, rect.center().y()-7, 1, 14), theme.qcolor(theme.BG))
+            width = min(7, rect.width())
+            left = rect.left() if edge == 'left' else rect.right() - width
+            painter.save()
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, 4, 4)
+            painter.setClipPath(clip, Qt.IntersectClip)
+            painter.fillRect(QRectF(left, rect.top(), width, rect.height()), theme.qcolor(theme.ACCENT))
+            if width >= 4:
+                painter.fillRect(QRectF(left+(width-1)/2, rect.center().y()-7, 1, 14), theme.qcolor(theme.BG))
+            painter.restore()
+
+    @staticmethod
+    def paint_caption(painter, rect, text):
+        if rect.width() <= 0 or not text:
+            return
+        painter.save()
+        painter.setClipRect(rect, Qt.IntersectClip)
+        metrics = painter.fontMetrics()
+        lines = text.splitlines()
+        if len(lines) == 1 and metrics.horizontalAdvance(text) > rect.width() and rect.height() >= 2*metrics.height():
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignTop | Qt.TextWrapAnywhere, text)
+            painter.restore()
+            return
+        if len(lines) == 1 or rect.height() < 2*metrics.height():
+            lines = [' '.join(lines)]
+        else:
+            lines = [lines[0], ' '.join(lines[1:])]
+        height = rect.height()/len(lines)
+        for index, line in enumerate(lines):
+            visible = metrics.elidedText(line, Qt.ElideRight, int(rect.width()))
+            if visible in ('', '…'):
+                visible = line
+            area = QRectF(rect.left(), rect.top()+index*height, rect.width(), height)
+            painter.drawText(area, Qt.AlignVCenter | Qt.AlignLeft | Qt.TextSingleLine, visible)
+        painter.restore()
 
     def drag_rect(self, rect):
         move = self.drag
@@ -534,10 +586,11 @@ class ProjectTimeline(QWidget):
             return None
         draft = QRectF(rect)
         x = self.x(move['preview'])
+        minimum = 1 if move['kind'] == 'subtitle' else 5
         if move['edge'] == 'left':
-            draft.setLeft(min(x, draft.right() - 5))
+            draft.setLeft(min(x, draft.right() - minimum))
         elif move['edge'] == 'right':
-            draft.setRight(max(x, draft.left() + 5))
+            draft.setRight(max(x, draft.left() + minimum))
         else:
             draft.moveTo(x, self.row_top(move['row']))
             draft.setHeight(self.row_height(move['row']) - (4 if move['main'] else 6))
@@ -612,7 +665,7 @@ class ProjectTimeline(QWidget):
         for item, start, end, rect, _ in reversed(self.blocks):
             if not rect.contains(point):
                 continue
-            if self.block_locked(rect):
+            if item.get('draft') or self.block_locked(rect):
                 return None
             stamp = self.seconds(point.x())
             if self.snap and abs(point.x()-self.x(self.position)) <= CUT_SNAP_DISTANCE:
@@ -643,6 +696,10 @@ class ProjectTimeline(QWidget):
         if (event.button() == Qt.LeftButton and not self.cut_mode and point.x() >= visible.left() + HEADER_WIDTH
                 and point.y() >= visible.top() + RULER_HEIGHT):
             hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
+            if hit and hit[0].get('kind') == 'subtitle':
+                self.cancel_drag()
+                self.captionRequested.emit(hit[0]['id'])
+                return
             if hit and (hit[4] or hit[0].get('kind') == 'video'):
                 self.cancel_drag()
                 self.sourceRequested.emit(hit[0]['id'], min(hit[2], max(hit[1], self.seconds(point.x()))))
@@ -710,7 +767,7 @@ class ProjectTimeline(QWidget):
             return
         self.selection = {item['id']}
         self.selected.emit(item['id'])
-        if self.block_locked(rect):
+        if item.get('draft') or self.block_locked(rect):
             self.update()
             return
         edge = self.block_edge(rect, point)
@@ -762,7 +819,7 @@ class ProjectTimeline(QWidget):
             cursor = None
         elif point.x() >= visible.left() + HEADER_WIDTH and point.y() >= visible.top() + RULER_HEIGHT:
             hit = next((block for block in reversed(self.blocks) if block[3].contains(point)), None)
-            if hit and not self.block_locked(hit[3]):
+            if hit and not hit[0].get('draft') and not self.block_locked(hit[3]):
                 edge = self.block_edge(hit[3], point)
                 if edge != 'move':
                     self.edge_hover = hit[0]['id'], edge
@@ -846,6 +903,14 @@ class ProjectTimeline(QWidget):
             if control:
                 QToolTip.showText(event.globalPos(), control[2], self)
                 return True
+            visible = self.visible_window()
+            if event.pos().x() >= visible.left()+HEADER_WIDTH and event.pos().y() >= visible.top()+RULER_HEIGHT:
+                for item, start, end, rect, _ in reversed(self.blocks):
+                    if item.get('kind') == 'subtitle' and rect.contains(event.pos()):
+                        span = f'{timecode(start, milliseconds=True)} – {timecode(end, milliseconds=True)}'
+                        text = escape(item['text']).replace('\n', '<br>')
+                        QToolTip.showText(event.globalPos(), f'<b>{span}</b><br>{text}', self, rect.toRect())
+                        return True
         if (event.type() in (QEvent.UngrabMouse, QEvent.FocusOut)
                 and (self.drag or self.resize_drag or self.box_origin is not None)):
             self.cancel_drag()

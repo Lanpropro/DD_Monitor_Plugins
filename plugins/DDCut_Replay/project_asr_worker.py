@@ -16,7 +16,7 @@ REQUIRED = (MODEL_FILES['conv_frontend'], MODEL_FILES['encoder'], MODEL_FILES['d
 RATE = 16000
 
 
-def transcribe(audio, model, *, language='', libraries=None, checkpoint=None):
+def transcribe(audio, model, *, language='', libraries=None, checkpoint=None, publish=None):
     # The live interpreter's graphical installer prepares wheels without a Python executable.
     if libraries:
         sys.path.append(str(libraries))
@@ -62,7 +62,10 @@ def transcribe(audio, model, *, language='', libraries=None, checkpoint=None):
             recognizer.decode_stream(stream)
             text = ' '.join(stream.result.text.split())
             if text:
-                yield {'start': start, 'end': end, 'text': text}
+                cue = {'start': start, 'end': end, 'text': text}
+                if publish:
+                    publish(cue)
+                yield cue
 
     cues = []
     with wave.open(str(audio), 'rb') as source:
@@ -85,8 +88,13 @@ def transcribe(audio, model, *, language='', libraries=None, checkpoint=None):
 if __name__ == '__main__':
     model, audio, output = (Path(arg) for arg in sys.argv[1:4])
     try:
-        result = {'cues': transcribe(audio, model, libraries=sys.argv[4] if len(sys.argv) > 4 else None,
-                                     language=sys.argv[5] if len(sys.argv) > 5 else '')}
+        with output.with_suffix('.jsonl').open('w', encoding='utf-8') as partial:
+            def publish(cue):
+                partial.write(json.dumps(cue, ensure_ascii=False) + '\n')
+                partial.flush()
+
+            result = {'cues': transcribe(audio, model, libraries=sys.argv[4] if len(sys.argv) > 4 else None,
+                                         language=sys.argv[5] if len(sys.argv) > 5 else '', publish=publish)}
     except Exception as error:
         result = {'error': str(error)}
     output.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')

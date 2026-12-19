@@ -55,7 +55,7 @@ def check_cancel(job):
         raise Cancelled()
 
 
-def run_process(job, command, folder, *, duration=0, capture=False, frames=None):
+def run_process(job, command, folder, *, duration=0, capture=False, frames=None, on_poll=None):
     """Drain into files, support cancellation, and always reap the child."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -91,6 +91,8 @@ def run_process(job, command, folder, *, duration=0, capture=False, frames=None)
                 while process.poll() is None:
                     if job.cancel.wait(.1):
                         raise Cancelled()
+                    if on_poll:
+                        on_poll()
                     if capture and time.monotonic() - started > 30:
                         raise RuntimeError('媒体探测超时')
                     if duration and progress_file.exists():

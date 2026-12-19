@@ -487,6 +487,7 @@ class ProjectEditor(QWidget):
         self.timeline.sourceRequested.connect(self.open_source)
         self.snap.toggled.connect(lambda value: setattr(self.timeline, 'snap', value))
         self.timeline.selected.connect(self.select_item)
+        self.timeline.captionRequested.connect(self.subtitle_panel.edit_caption)
         self.timeline.selectionChanged.connect(self.select_items)
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.zoomRequested.connect(self.zoom)
@@ -782,7 +783,7 @@ class ProjectEditor(QWidget):
         self.bin.set_project(data)
         self.timeline.waveforms = {path: value for path, (fingerprint, value) in self.wave_sources.items()
                                    if path in data['media'] and self.wave_fingerprint(data['media'][path]) == fingerprint}
-        self.timeline.set_project(data, self.timeline.selection)
+        self.timeline.set_project(self.subtitle_panel.display_data(), self.timeline.selection)
         self.wave_queue_pending = True
         self.undo_button.setEnabled(bool(self.document.undo_stack))
         self.redo_button.setEnabled(bool(self.document.redo_stack))
@@ -916,7 +917,9 @@ class ProjectEditor(QWidget):
         self.image_flip.setVisible(image_visible)
         if image_visible:
             self.image_flip.setChecked(selected[0].get('flip', False))
-        caption = bool(ids) and ids <= {cue['id'] for cue in self.document.data.get('subtitles', [])}
+        captions = self.timeline.project.get('subtitles', [])
+        caption = bool(ids) and ids <= {cue['id'] for cue in captions}
+        pending = any(cue.get('draft') and cue['id'] in ids for cue in captions)
         self.subtitle_panel.select(item_id)
         if reveal:
             previous = self.right_tabs.currentIndex()
@@ -933,11 +936,11 @@ class ProjectEditor(QWidget):
             self.inspector_title.setText(self.clip_title())
         self.update_link_control(selected)
         self.ripple_button.setEnabled(bool(ids) and not caption)
-        self.remove_button.setEnabled(bool(ids))
-        self.split_button.setEnabled(bool(self.timeline.blocks))
+        self.remove_button.setEnabled(bool(ids) and not pending)
+        self.split_button.setEnabled(bool(self.timeline.blocks) and not pending)
         if not self.timeline.blocks:
             self.timeline.set_cut_mode(False)
-        self.duplicate_button.setEnabled(bool(selected or (caption and len(ids) == 1)))
+        self.duplicate_button.setEnabled(bool(selected or (caption and len(ids) == 1)) and not pending)
         self.visual_tools.setVisible(bool(kind and kind != 'audio'))
         self._loading_fields = False
         self.stage.update()
@@ -1561,7 +1564,7 @@ class ProjectEditor(QWidget):
                 self.runtime = ProjectPreview(self)
                 self.runtime.stamp = self._position
                 self.runtime.want_play = self._playing
-            self.runtime.set_project(self.document.data, force=self._force_preview)
+            self.runtime.set_project(self.subtitle_panel.display_data(), force=self._force_preview)
         except Exception as error:
             if self.runtime:
                 if self.runtime.clock:

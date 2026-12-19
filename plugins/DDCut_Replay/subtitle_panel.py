@@ -13,6 +13,7 @@ from .timeline import timecode
 from .project_audio import audio_signature
 from .project_transcription import (RecognitionSetup, apply_transcript, interpreter_models, recognition_paths,
                                     transcribe_project)
+from .transcript_draft import TranscriptDraft
 from .subtitles import anchor_cues, caption_style, placed_cues, set_cue, set_style
 from .subtitle_style_panel import SubtitleStyleControls
 from .subtitle_srt import parse_srt, srt_text
@@ -22,7 +23,9 @@ class SubtitlePanel(QWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
+        self.draft_dirty = False
         self.recognition = None
+        self.draft = None
         self.pending_text = None
         self.text_timer = QTimer(self, interval=260, singleShot=True)
         self.text_timer.timeout.connect(self.flush_text)
@@ -62,7 +65,7 @@ class SubtitlePanel(QWidget):
         self.rows.setHeaderHidden(True)
         self.rows.setRootIsDecorated(False)
         self.rows.setIndentation(0)
-        self.rows.setUniformRowHeights(True)
+        self.rows.setUniformRowHeights(False)
         self.rows.setMinimumHeight(78)
         self.rows.setMaximumHeight(320)
         self.rows.header().setSectionResizeMode(0, QHeaderView.Fixed)
@@ -77,6 +80,7 @@ class SubtitlePanel(QWidget):
         detail.setContentsMargins(0, 0, 0, 0)
         detail.setSpacing(4)
         row = QHBoxLayout()
+        self.time_buttons = []
         row.addWidget(QLabel('字幕文字', objectName='SettingsHint'), 1)
         remove = HomeReview.add_button(row, '删除当前字幕', 'clear', self.remove)
         detail.addLayout(row)
@@ -104,8 +108,8 @@ class SubtitlePanel(QWidget):
             field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             field.valueChanged.connect(self.apply)
             time_row.addWidget(field, 1)
-            HomeReview.add_button(time_row, '以播放头设置'+title, icon,
-                                  lambda _checked, field=field: field.setValue(self.editor.position))
+            self.time_buttons.append(HomeReview.add_button(
+                time_row, '以播放头设置'+title, icon, lambda _checked, field=field: field.setValue(self.editor.position)))
             group.addLayout(time_row)
             row.addLayout(group, 1)
         detail.addLayout(row)
@@ -188,10 +192,12 @@ class SubtitlePanel(QWidget):
             for item in audio['layers']:
                 if item['kind'] in ('audio', 'video') and not self.audio_on_track(item):
                     item['volume'] = 0
+        draft = TranscriptDraft()
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
                                 *paths, mode=page.mode, target=page.target.currentData(),
-                                language=page.language.currentData(), translation=translation)
+                                language=page.language.currentData(), translation=translation, publish=draft.incoming.put)
+        self.draft = draft
         self.recognition = job, document, signature
         page.show_job(job)
         self.update_recognition_actions()
@@ -201,21 +207,54 @@ class SubtitlePanel(QWidget):
             self.editor.hub.cancel(self.recognition[0])
             self.recognition_page.show_job(self.recognition[0])
 
+    def display_data(self):
+        data = self.editor.document.data
+        if (self.draft and self.draft.rows and self.recognition[1] is self.editor.document
+                and audio_signature(data) == self.recognition[2]):
+            return self.draft.preview(data)
+        return data
+
+    def show_drafts(self):
+        editor = self.editor
+        data = self.display_data()
+        selection = editor.timeline.selection.copy()
+        editor.timeline.update_captions(data)
+        self.refresh_rows(data)
+        if selection != editor.timeline.selection:
+            editor.select_items(editor.timeline.selection, reveal=False)
+        else:
+            self.select(editor.selected_id)
+        if editor.runtime:
+            editor.runtime.update_captions(data)
+
+    def edit_caption(self, identity):
+        self.tabs.setCurrentIndex(0)
+        self.editor.select_item(identity)
+        self.editor.seek(self.start.value())
+        self.text.setFocus(Qt.OtherFocusReason)
+        self.text.selectAll()
+
     def tick_transcription(self):
         if not self.recognition:
             return
         job, document, signature = self.recognition
         page = self.recognition_page
+        editor = self.editor
+        if editor.timeline.drag or editor.timeline.resize_drag or editor.timeline.box_origin is not None:
+            return
         if not job.future.done():
             page.show_job(job)
+            if document is editor.document and not job.cancel.is_set() and self.draft.drain():
+                self.show_drafts()
             return
+        draft, self.draft = self.draft, None
+        self.draft_dirty = False
         self.recognition = None
-        editor = self.editor
         self.update_recognition_actions()
         if document is not editor.document:
             page.status.hide()
             return
-        if job.state == 'cancelled':
+        if job.state == 'cancelled' or job.cancel.is_set():
             page.status.setText('已取消，原有字幕保持不变。')
         elif job.state != 'done':
             page.status.setText(job.message)
@@ -224,14 +263,18 @@ class SubtitlePanel(QWidget):
         elif not job.result['cues']:
             page.status.setText('未识别到可生成字幕的语音。')
         else:
-            reviewing = self.recognition_page.isVisible()
+            reviewing = self.recognition_page.isVisible() and not self.text.hasFocus()
+            selected_draft = any(row['id'] == editor.selected_id for row in draft.rows.values())
             self.flush_text()
-            count = editor.change(lambda data: apply_transcript(data, job.result['cues']))
+            count = editor.change(lambda data: apply_transcript(data, job.result['cues'], draft))
             page.status.setText(f'已生成 {count} 条字幕' if count else '没有可添加的字幕，请检查手动字幕范围。')
-            if count and reviewing:
-                cue, start, _ = next(row for row in placed_cues(document.data) if row[0].get('origin') == 'auto')
-                editor.select_item(cue['id'])
-                editor.seek(start)
+            if count and reviewing and not selected_draft:
+                first = next((row for row in placed_cues(document.data) if row[0].get('origin') == 'auto'), None)
+                if first:
+                    editor.select_item(first[0]['id'])
+                    editor.seek(first[1])
+        if draft.rows and editor.timeline.project is not document.data:
+            self.show_drafts()
 
     def refresh(self):
         data = self.editor.document.data
@@ -244,26 +287,35 @@ class SubtitlePanel(QWidget):
                 source.addItem(f'音频 {number}', number)
             source.setCurrentIndex(max(0, source.findData(track)))
         self.update_recognition_actions()
-        self.rows.clear()
-        self.rows.setColumnWidth(0, self.rows.fontMetrics().horizontalAdvance('00:00:00') + 18)
-        cues = placed_cues(data)
+        self.refresh_rows(self.editor.timeline.project)
         self.add_button.setEnabled(bool(data['clips'] or data['layers']))
         self.import_button.setEnabled(self.add_button.isEnabled())
-        self.export_button.setEnabled(bool(cues))
-        for cue, start, _ in cues:
+        self.export_button.setEnabled(bool(placed_cues(data)))
+        self.recognition_page.manual.setEnabled(self.add_button.isEnabled())
+        self.recognition_page.from_file.setEnabled(self.import_button.isEnabled())
+
+    def refresh_rows(self, data):
+        self.rows.setColumnWidth(0, self.rows.fontMetrics().horizontalAdvance('00:00:00') + 18)
+        cues = placed_cues(data)
+        while self.rows.topLevelItemCount() > len(cues):
+            self.rows.takeTopLevelItem(self.rows.topLevelItemCount()-1)
+        for index, (cue, start, _) in enumerate(cues):
+            item = self.rows.topLevelItem(index)
+            if item is None:
+                item = QTreeWidgetItem(self.rows)
             stamp = timecode(start)
-            item = QTreeWidgetItem([stamp[3:] if start < 3600 else stamp, cue['text']])
+            item.setText(0, stamp[3:] if start < 3600 else stamp)
+            item.setText(1, cue['text'])
             item.setToolTip(0, timecode(start, milliseconds=True))
             item.setData(0, Qt.UserRole, cue['id'])
             item.setToolTip(1, cue['text'])
-            self.rows.addTopLevelItem(item)
         hidden = len(data.get('subtitles', []))-len(cues)
-        self.hint.setText(f'字幕列表 · {len(cues)}')
-        self.hint.setToolTip(f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
+        title = '识别草稿' if any(row[0].get('draft') for row in cues) else '字幕列表'
+        self.hint.setText(f'{title} · {len(cues)}')
+        self.hint.setToolTip('双击轨道字幕可校对，识别成功后统一保存。取消会丢弃本次草稿。'
+                             if title == '识别草稿' else f'{hidden} 条字幕在裁剪范围外。' if hidden else '')
         self.rows.setVisible(bool(cues))
         self.empty.setVisible(not cues)
-        self.recognition_page.manual.setEnabled(self.add_button.isEnabled())
-        self.recognition_page.from_file.setEnabled(self.import_button.isEnabled())
 
     def style_selection(self, data):
         return [cue for cue in data.get('subtitles', []) if cue['id'] in self.editor.timeline.selection]
@@ -281,14 +333,15 @@ class SubtitlePanel(QWidget):
 
     def select(self, identity):
         document = self.editor.document
-        cues = placed_cues(document.data)
+        cues = placed_cues(self.editor.timeline.project)
         index = next((i for i, row in enumerate(cues) if row[0]['id'] == identity), None)
         row = cues[index] if index is not None else None
         self.rows.setCurrentItem(self.rows.topLevelItem(index) if row else None)
         self.load_style(document.data)
         self.detail.setVisible(row is not None)
-        for control in self.cue_controls:
-            control.setEnabled(row is not None)
+        editing_draft = bool(row and row[0].get('draft'))
+        for control in (*self.cue_controls, *self.time_buttons):
+            control.setEnabled(row is not None and (not editing_draft or control is self.text))
         with QSignalBlocker(self.start), QSignalBlocker(self.end), QSignalBlocker(self.text):
             self.start.setValue(row[1] if row else self.editor.position)
             self.end.setValue(row[2] if row else self.editor.position+2)
@@ -296,7 +349,13 @@ class SubtitlePanel(QWidget):
             if self.pending_text and self.pending_text[:2] == (document, identity):
                 text = self.pending_text[2]
             if self.text.toPlainText() != text:
+                cursor = self.text.textCursor()
+                position = cursor.position() if self.text.hasFocus() and row and self.text.toPlainText() else None
                 self.text.setPlainText(text)
+                if position is not None:
+                    cursor = self.text.textCursor()
+                    cursor.setPosition(min(position, self.text.document().characterCount()-1))
+                    self.text.setTextCursor(cursor)
 
     def pick(self, item, *_):
         identity = item.data(0, Qt.UserRole)
@@ -305,12 +364,23 @@ class SubtitlePanel(QWidget):
 
     def queue_text(self):
         editor = self.editor
+        if self.draft:
+            for cue in self.draft.rows.values():
+                if cue['id'] == editor.selected_id:
+                    self.draft.edits[cue['id']] = (cue['text'], self.text.toPlainText())
+                    self.draft_dirty = True
+                    self.text_timer.start()
+                    return
         self.pending_text = editor.document, editor.selected_id, self.text.toPlainText()
         self.text_timer.start()
 
     def flush_text(self):
+        draft_changed, self.draft_dirty = self.draft_dirty, False
         self.text_timer.stop()
         pending, self.pending_text = self.pending_text, None
+        if draft_changed and not pending and self.draft and self.editor.document is self.recognition[1]:
+            self.show_drafts()
+            return
         if not pending or pending[0] is not self.editor.document:
             return
         _, identity, text = pending
