@@ -122,13 +122,24 @@ def run_process(job, command, folder, *, duration=0, capture=False, frames=None,
         progress_file.unlink(missing_ok=True)
 
 
-def probe(job, ffmpeg, path, work, *, input_args=None):
+def probe_data(job, ffmpeg, path, work, *, input_args=None):
+    inputs = input_args if input_args is not None else [str(path)]
     sibling = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
     executable = str(sibling) if sibling.is_file() else shutil.which('ffprobe')
-    if not executable:
-        raise RuntimeError('未找到 ffprobe，请将它放在 FFmpeg 同目录')
-    data = json.loads(run_process(job, [executable, '-v', 'error', '-show_format',
-        '-show_streams', '-of', 'json', *(input_args if input_args is not None else [str(path)])], work, capture=True))
+    if executable:
+        return json.loads(run_process(job, [executable, '-v', 'error', '-show_format',
+            '-show_streams', '-of', 'json', *inputs], work, capture=True))
+
+    # Packaged hosts can provide FFmpeg and PyAV without the separate ffprobe executable.
+    check_cancel(job)
+    from .media_probe import inspect_local
+    data = inspect_local(inputs)
+    check_cancel(job)
+    return data
+
+
+def probe(job, ffmpeg, path, work, *, input_args=None):
+    data = probe_data(job, ffmpeg, path, work, input_args=input_args)
     streams = data.get('streams', [])
     if not any(stream.get('codec_type') == 'video' for stream in streams):
         raise RuntimeError('文件中没有可回看的视频轨道')
@@ -172,7 +183,12 @@ def scan_directory(job, directory):
                     try:
                         details = json.loads(metadata.read_text(encoding='utf-8'))
                         if isinstance(details, dict):
-                            entry.update(details)
+                            # A moved or copied recording can still name its old disk in the sidecar.
+                            entry.update(details, path=str(path.resolve()), size=info.st_size)
+                            for key in ('cover_path', 'avatar_path'):
+                                local = path.with_suffix(f'.{key}.png')
+                                if local.is_file():
+                                    entry[key] = str(local.resolve())
                             if details.get('kind') == 'recording' and details.get('ended_at') and details.get('room'):
                                 entry['recording_origin'] = 'host'
                     except (OSError, ValueError):
