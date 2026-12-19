@@ -10,15 +10,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python tests/check_contributing.py
       - run: python tests/check_plugin_release.py
       - run: python tests/check_community.py
+      - run: python tests/check_community_risk.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: python tests/check_store_catalog.py
+      - run: python tests/check_community_delivery.py
+      - run: python tests/check_community_publish.py
+      - name: Minimum CE checks and container smoke test on probe changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- tools/community_host.* tools/community_probe.py tests/check_community_host.py; then
+            export DDM_TEST_MINIMUM_CE=1
+          fi
+          python tests/check_community_host.py
       - run: python -m compileall -q plugins tests tools
       - run: git diff --check

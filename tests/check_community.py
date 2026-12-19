@@ -100,6 +100,7 @@ class SourceTests(unittest.TestCase):
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(review, "stable_host", return_value="c"*40))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -168,6 +169,7 @@ class SnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as remote:
             git(Path(remote), 'init', '--bare', '-q')
             git(self.root, 'remote', 'add', 'origin', remote)
+            git(self.root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
             with patch.object(review, 'api', side_effect=[[], [], {'html_url': 'review-url'}]) as api:
                 self.assertIn('review-url', review.propose(self.root, result, issue=14))
                 data = api.call_args.args[1]
