@@ -5,6 +5,8 @@ from math import ceil, floor, isfinite, log2
 from pathlib import Path
 import tempfile
 
+from .project_thumbnail_cache import cached_preview
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QImage
 
@@ -52,9 +54,11 @@ def read_heat(job, info):
 
 
 def read_frame(job, ffmpeg, work, path, stamp):
-    """Bound seek work to one frame. Keep no files after the task finishes."""
-    if not Path(path).is_file():
-        return b''
+    return cached_preview(work, path, f'frame-{stamp:.6f}',
+                          lambda: extract_frame(job, ffmpeg, work, path, stamp))
+
+
+def extract_frame(job, ffmpeg, work, path, stamp):
     inputs = input_options(path) if Path(path).suffix.lower() == '.m3u8' else ['-i', path]
     Path(work).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='timeline-', dir=work) as folder:

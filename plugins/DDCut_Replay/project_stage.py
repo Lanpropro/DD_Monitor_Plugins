@@ -198,7 +198,7 @@ class ProjectStage(QObject):
             return
         if action == 'down' and not self.drag:
             if self.editor.playing:
-                self.editor.playing = False
+                return
             current = self.current()
             mode = 'move'
             corner = None

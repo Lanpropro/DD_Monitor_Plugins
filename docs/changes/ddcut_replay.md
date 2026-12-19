@@ -2,6 +2,11 @@
 
 插件 ID 为 `ddcut_replay`。上个公开预览版为 [0.1 Preview 2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)。
 
+## 0.1 Preview 4 · 待集成
+
+- 预览图缓存、拖入素材库、预览与画面对齐、第三方字幕接口来自日常版 8e0af61、cce1aa3、7b99396，新工程默认 1080p60 来自 95fe617、44946b9。已在 CE 1.1.4 的隔离实例验证本地拖入、预览和回环字幕接口。外部付费接口和真实 Billfish 客户端仍待人工验证。
+- 原生工程测试中，未归属窗口的画质下拉框在后台回收，残留列表布局定时器。4cd1c69 改为主线程随窗口释放，Windows 工程 26 项整组通过。未拖入也能复现该测试问题，未确认与用户拖入崩溃同源。
+
 ## 0.1 Preview 3
 
 - [升级与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.3.md)。归档按当前扫描目录定位，校验删除边界。修复打包版工程加载与字幕识别，支持整段素材新建工程。
