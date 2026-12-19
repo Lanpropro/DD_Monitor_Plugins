@@ -1,5 +1,6 @@
 """Embedded project editor: external file bin, preview, inspector and timeline."""
 from copy import deepcopy
+import logging
 from math import ceil
 from pathlib import Path
 
@@ -1567,10 +1568,10 @@ class ProjectEditor(QWidget):
             self.runtime.set_project(self.subtitle_panel.display_data(), force=self._force_preview)
         except Exception as error:
             if self.runtime:
-                if self.runtime.clock:
-                    self.runtime.clock.core.pause = True
-                self.runtime.error, self.runtime.ready, self.runtime.want_play = str(error), False, False
-            self.preview_hint.setText('预览失败：'+str(error))
+                self.runtime.fail(error, 'prepare')
+            else:
+                logging.getLogger(__name__).exception('DDCut preview failed stage=create position=%.3f', self._position)
+                self.preview_hint.setText('预览失败：'+str(error))
         finally:
             self._preview_pending, self._force_preview = False, False
 
@@ -1686,7 +1687,9 @@ class ProjectEditor(QWidget):
             self.wave_queue_pending = False
             self.queue_visible_audio()
         if self.runtime:
-            if self.runtime.error:
+            if self.runtime.recovering:
+                self.preview_hint.setText('正在恢复工程预览…')
+            elif self.runtime.error:
                 self.preview_hint.setText('预览失败：'+self.runtime.error)
             elif self.runtime.trim is None:
                 self.preview_hint.setText('正在准备当前位置的声音与画面…' if not self.runtime.ready else '')
