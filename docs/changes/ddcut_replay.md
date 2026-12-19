@@ -4,8 +4,8 @@
 
 ## 0.1 Preview 4
 
-- [升级与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.4.md)。功能提交 79f65dd，待双分支集成。
-
+- [升级与试用说明](../releases/RELEASE-ddcut-replay-v0.1-preview.4.md)。功能提交 79f65dd，发布提交 8281214。通过 [#254](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/254) 和 [#255](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/255) 分别合入 develop（9195d78）与 main（374d5f1）。
+- [Preview 4 公开附件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/ddcut-replay-v0.1-preview.4/ddcut_replay-0.1-preview.4.zip) 与 CE 1.1.4 插件商店预览渠道下载的 SHA-256 均为 `8532250c0bf74dd8eee940653b7f13372b69505ad695b69a3a578df480b0a77c`。官网仅同步稳定版，旧预览版保留。插件单包校验通过，跨插件检查在宿主拒绝已退役的 bili_live 时中止。
 - 预览图缓存、拖入素材库、预览与画面对齐、第三方字幕接口来自日常版 8e0af61、cce1aa3、7b99396，新工程默认 1080p60 来自 95fe617、44946b9。已在 CE 1.1.4 的隔离实例验证本地拖入、预览和回环字幕接口。外部付费接口和真实 Billfish 客户端仍待人工验证。
 - 原生工程测试中，未归属窗口的画质下拉框在后台回收，残留列表布局定时器。4cd1c69 改为主线程随窗口释放，Windows 工程 26 项整组通过。未拖入也能复现该测试问题，未确认与用户拖入崩溃同源。
 

@@ -6,20 +6,46 @@
     {
       "tag": "ddcut-replay-v0.1-preview.4",
       "file": "RELEASE-ddcut-replay-v0.1-preview.4.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "8281214d3d7286eec18df072c79d77b4480846aa",
-      "last_edit_verified": false,
-      "sha256": "e631dcd2be116e51deecb122a0a3b8f5642ac6db8e6f61e15adbb538263908e6"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "367935a8a240a2c262cb416d073d5bacee03d36885aefb151b31a5fcd2880340",
+      "release_id": 489152470,
+      "release_updated_at": "2026-12-19T14:26:08Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4",
+      "source_commit": "8281214d3d7286eec18df072c79d77b4480846aa",
+      "title": "DDCut 0.1 Preview 4",
+      "assets": [
+        {
+          "name": "ddcut_replay-0.1-preview.4.zip",
+          "size": 457918,
+          "sha256": "8532250c0bf74dd8eee940653b7f13372b69505ad695b69a3a578df480b0a77c",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/ddcut-replay-v0.1-preview.4/ddcut_replay-0.1-preview.4.zip"
+        }
+      ],
+      "local_heading": "# DDCut 录制与切片 v0.1-preview.4",
+      "body_sha256": "e631dcd2be116e51deecb122a0a3b8f5642ac6db8e6f61e15adbb538263908e6"
     },
     {
       "tag": "ddcut-replay-v0.1-preview.3",
       "file": "RELEASE-ddcut-replay-v0.1-preview.3.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "521959eb950f2083ae4fafa4fd25a14b9d2b2e35",
-      "last_edit_verified": false,
-      "sha256": "1cba873b9e633b15448a20e088aec27317827ddd96a00a53191f66d042b2ce5a"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "1cba873b9e633b15448a20e088aec27317827ddd96a00a53191f66d042b2ce5a",
+      "release_id": 489099259,
+      "release_updated_at": "2026-12-19T13:12:46Z",
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.3",
+      "source_commit": "521959eb950f2083ae4fafa4fd25a14b9d2b2e35",
+      "title": "DDCut 0.1 Preview 3",
+      "assets": [
+        {
+          "name": "ddcut_replay-0.1-preview.3.zip",
+          "size": 451789,
+          "sha256": "0d86021cccf23f761a1eb8ae43cb14e6b44e5f4ef2a484f59c77904f3eb3dd8c",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/ddcut-replay-v0.1-preview.3/ddcut_replay-0.1-preview.3.zip"
+        }
+      ]
     },
     {
       "tag": "ddcut-replay-v0.1-preview.2",
