@@ -316,7 +316,11 @@ class ContributionGuideTests(unittest.TestCase):
                     self.assertIn(tag, release_tags)
                 else:
                     candidate = f'{plugin_id.replace("_", "-")}-v{manifest["version"]}'
-                    if candidate in bundled:
+                    if '-preview.' in manifest['version'] and candidate not in prepared:
+                        self.assertIn(candidate, release_tags)
+                        self.assertIn(f"[v{manifest['version']}](https://github.com/Lanpropro/"
+                                      f"DD_Monitor_Plugins/releases/tag/{candidate})", row)
+                    elif candidate in bundled:
                         self.assertIn(f'[本体内置]({bundled[candidate]})', row)
                     else:
                         self.assertIn(candidate, prepared)

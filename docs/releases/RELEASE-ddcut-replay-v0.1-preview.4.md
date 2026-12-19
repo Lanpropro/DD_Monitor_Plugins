@@ -1,3 +1,5 @@
+# DDCut 录制与切片 v0.1-preview.4
+
 # DDCut 录制与切片 0.1 Preview 4
 
 使用 DD 监控室 CE 1.1.4 的用户只需更新插件。在插件商店选择预览版，或在「设置 → 插件」导入 `ddcut_replay-0.1-preview.4.zip`。保存工程后重启本体。试用前建议备份重要工程与素材。
