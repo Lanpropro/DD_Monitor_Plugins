@@ -92,7 +92,10 @@ class SettingsIndex(QListWidget):
 
     def apply_theme(self):
         card = theme.CONTENT if theme.is_light() else '#25292f'
-        self.setStyleSheet(f'QListWidget {{background:{card}; border:1px solid {theme.BORDER};'
+        border = theme.BORDER
+        if self.window().property('settings_glass_enabled'):
+            card = border = 'transparent'
+        self.setStyleSheet(f'QListWidget {{background:{card}; border:1px solid {border};'
                            'border-radius:10px; padding:6px; font-size:14px; outline:none;}')
         self.viewport().setAutoFillBackground(False)
         for item in self.pages.values():

@@ -339,6 +339,56 @@ class SettingsTests(unittest.TestCase):
             dialog.close()
             view.close()
 
+    def test_glass_shares_one_static_blur_and_preserves_opaque_panels(self):
+        from ddm import ui
+        from ddcut_settings_check.home_settings import HomeSettings
+        if not hasattr(ui, 'frosted_pixmap'):
+            self.skipTest('Host does not publish static wallpaper blur')
+        image = QImage(1280, 720, QImage.Format_RGB32)
+        image.fill(Qt.black)
+        with QPainter(image) as painter:
+            painter.fillRect(640, 0, 640, 720, Qt.white)
+        self.owner.context.workspace_background_image = lambda: image
+        view = self.owner.workspace = module.Workspace(self.owner)
+        self.host.setCentralWidget(view)
+        self.host.resize(1360, 900)
+        self.host.show()
+        home = view.home
+        dialog = HomeSettings(view)
+        try:
+            calendar_style = home.calendar_panel.styleSheet()
+            tasks_style = view.task_panel.styleSheet()
+            solid_directory = dialog.directory.styleSheet()
+            with patch.object(ui, 'frosted_pixmap', wraps=ui.frosted_pixmap) as blur:
+                dialog.material.setCurrentIndex(dialog.material.findData('glass'))
+                dialog.opacity.setValue(57)
+                home.dashboard.grab()
+                dialog.sample.grab()
+                self.assertEqual(blur.call_count, 1)
+                cache = home.card_material.image
+                self.assertEqual(cache.width(), 960)
+                self.assertTrue(0 < cache.toImage().pixelColor(474, 240).red() < 255)
+                self.assertIs(dialog.sample_watch.material, home.card_material)
+                self.assertNotEqual(dialog.directory.styleSheet(), solid_directory)
+                self.assertEqual(home.calendar_panel.styleSheet(), calendar_style)
+                self.assertEqual(view.task_panel.styleSheet(), tasks_style)
+                image.fill(Qt.blue)
+                home.card_material.refresh_background()
+                self.assertEqual(blur.call_count, 2)
+                self.assertEqual(home.card_material.image.toImage().pixelColor(480, 270), QColor(Qt.blue))
+                dialog.opacity.setValue(100)
+                self.assertTrue(home.card_material.image.isNull())
+                self.owner.context.workspace_background_image = QImage
+                dialog.opacity.setValue(64)
+                self.assertTrue(home.card_material.image.isNull())
+                self.assertEqual(blur.call_count, 2)
+                dialog.material.setCurrentIndex(dialog.material.findData('solid'))
+                self.assertEqual(dialog.directory.styleSheet(), solid_directory)
+                self.assertEqual(blur.call_count, 2)
+        finally:
+            dialog.close()
+            view.close()
+
     def test_overview_settings_navigation_and_swap_preserve_the_player(self):
         from ddcut_settings_check.home_settings import HomeSettings
         background = QImage(128, 72, QImage.Format_RGB32)
@@ -406,13 +456,14 @@ class SettingsTests(unittest.TestCase):
             dialog.opacity.setValue(0)
             bare_glass = dashboard_pixels()
             self.assertEqual(bare_glass[:2], follow[:2])
-            self.assertEqual(bare_glass[-1], background.pixelColor(0, 0))
+            for actual, expected in zip(bare_glass[-1].getRgb(), background.pixelColor(0, 0).getRgb()):
+                self.assertAlmostEqual(actual, expected, delta=1)
             glass_controls = control_pixels()
             dialog.opacity.setValue(41)
             self.assertEqual(home.card_material.opacity, 41)
             self.assertTrue(dialog.property('settings_glass_enabled'))
             self.assertEqual(dialog.property('settings_glass_opacity'), 41)
-            self.assertEqual(home.card_material.image.width(), 48)
+            self.assertFalse(home.card_material.image.isNull())
             tinted_glass = dashboard_pixels()
             self.assertEqual(tinted_glass[:2], follow[:2])
             self.assertNotEqual(tinted_glass[-1], bare_glass[-1])

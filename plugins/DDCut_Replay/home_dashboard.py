@@ -62,7 +62,7 @@ class OverviewMetric(ActionButton):
     def __init__(self, material, title, icon, opened):
         super().__init__()
         self.material = material
-        material.cards.append(self)
+        material.changed.connect(self.update)
         self.setObjectName('replayOverviewMetric')
         self.clicked.connect(opened)
         row, self.value = metric_row(self, title, icon)

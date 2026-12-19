@@ -12,7 +12,7 @@ from ddm.ui import ActionButton, HintLabel, SettingsSlider, SettingsValueLabel
 
 from .chat_render import CHAT_SPEEDS
 from .highlights import SC_DEFAULT_WEIGHTS
-from .home_appearance import MATERIALS, POSITIONS, OverviewCard, OverviewCardMaterial, overview_appearance
+from .home_appearance import MATERIALS, POSITIONS, OverviewCard, overview_appearance
 from .review_layout_settings import PaneOrderThumbnail
 from .review_chat_settings import ReviewChatSliders
 from .settings_groups import SettingsGroups, SettingsStepper, settings_choice, settings_row, settings_toggle
@@ -75,15 +75,14 @@ class HomeSettings(SettingsWindow):
         self.placement = settings_choice(POSITIONS, placement)
         settings_row(playback, '录制动态与快捷回看', '换位后保留当前素材和回看进度。', self.placement)
         self.sample = QWidget()
-        self.sample_material = OverviewCardMaterial(view.owner.context, self.sample)
         self.sample.setStyleSheet('#replayHomeSection {background: transparent;}')
         sample_box = QVBoxLayout(self.sample)
         sample_box.setContentsMargins(10, 7, 10, 8)
         sample_box.addWidget(QLabel('总览预览', objectName='SectionLabel'))
         self.sample_columns = QHBoxLayout()
         sample_box.addLayout(self.sample_columns)
-        self.sample_library = OverviewCard(self.sample_material)
-        self.sample_watch = OverviewCard(self.sample_material)
+        self.sample_library = OverviewCard(view.home.card_material, canvas=self.sample)
+        self.sample_watch = OverviewCard(view.home.card_material, canvas=self.sample)
         for card, title, width in ((self.sample_library, '录制动态', 4), (self.sample_watch, '快捷回看', 7)):
             card_box = QVBoxLayout(card)
             card_box.setContentsMargins(8, 8, 8, 8)
@@ -217,7 +216,10 @@ class HomeSettings(SettingsWindow):
             presentation['settings_glass_enabled'] = material == 'glass'
         if material == 'glass':
             presentation['settings_glass_opacity'] = opacity
+        was_glass = self.property('settings_glass_enabled')
         self.set_material(presentation)
+        if was_glass != self.property('settings_glass_enabled'):
+            self.directory.apply_theme()
         if read is not None:
             self.input_focus.set_wheel_speed(presentation['settings_wheel_speed'])
 
@@ -487,12 +489,10 @@ class HomeSettings(SettingsWindow):
 
     def refresh_sample(self):
         material = self.material.currentData()
-        opacity = self.opacity.value()
         self.opacity_row.setEnabled(material == 'glass')
         self.placement.setEnabled(self.visible.isChecked())
         self.sample_watch.setVisible(self.visible.isChecked())
         self.sample_columns.setDirection(QBoxLayout.RightToLeft if self.placement.currentData() == 'watch' else QBoxLayout.LeftToRight)
-        self.sample_material.set_material(material, opacity)
 
     def apply_theme(self, *_):
         self.setProperty('appearanceLight', theme.is_light())
