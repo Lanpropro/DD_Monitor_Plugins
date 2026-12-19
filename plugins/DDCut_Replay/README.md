@@ -1,4 +1,4 @@
-# DDCut Replay 0.1 Preview 1
+# DDCut Replay 0.1 Preview 2
 
 DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回看、标记、快速切片、多轨剪辑和导出。首次试用请先备份重要素材和工程，建议先用短片验证导出。
 
@@ -33,7 +33,7 @@ DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回�
 
 ## 录像批量管理与录播日历
 
-历史录播/成品页提供批量选择、当前结果全选、清除选择，以及按日期、标题、时长和实际文件大小排序；默认最新优先。批量模式点击卡片只选中，选择一项后仍可使用“回看并切片”。过滤会清除隐藏项的选择，刷新保留仍可见的选择。
+历史录播/成品页提供批量选择、全选当前结果（Ctrl+A）、移除记录和确认删除文件（Delete），以及按日期、标题、时长和实际文件大小排序；默认最新优先。批量模式点击卡片只选中，选择一项后仍可使用“回看并切片”。过滤会清除隐藏项的选择，刷新保留仍可见的选择。
 
 “录播日历”在同页切换12/24小时时间范围，按录像分行，跨午夜按可见范围裁切；日期控件可弹出月历。上一/下一时段每次移动半个跨度，也可拖动画面或横向滚轮（Shift+竖向滚轮）平移；普通竖向滚轮继续滚动录像行。空时段保留时间尺和导航。单击选择，非批量模式双击回看，拖动不误选；短录像保留最小可点宽度，下方列完整起止时间。日历与关键词/分类共用过滤结果，关闭“按日期”退出日历并恢复全部日期。
 
@@ -80,9 +80,9 @@ DD监控室 CE 的录制与切片插件。沿用本体录制按钮，支持回�
 
 ## 安装与兼容
 
-预览包为 `ddcut_replay-0.1-preview.1.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
+预览包为 `ddcut_replay-0.1-preview.2.zip`，ZIP 顶层和安装目录均为小写 `ddcut_replay/`。源码按维护者要求保留 `plugins/DDCut_Replay/`，由构建器映射，禁止将源码目录直接改名安装。
 
-需要本体录制服务 v1、FFmpeg、ffprobe 和本体自带的 libmpv。请使用完整安装的 DD监控室 CE。
+需要本体录制服务 v1、FFmpeg 和本体自带的 libmpv。缺少 ffprobe 时自动使用本体的 PyAV，录像和回看目录可以与本体分别放在不同磁盘。请使用完整安装的 DD监控室 CE。
 
 在配套本体“设置 → 插件”导入候选 ZIP，勾选并按正常流程保存重启。插件不自动重启程序、不登录账号、不发弹幕或上传。
 
@@ -124,7 +124,7 @@ python tests/check_ddcut_ranges_chat.py --host ../DD_Monitor_CE --native --scree
 python tests/check_ddcut_burn.py --host ../DD_Monitor_CE --screenshots work/burn-check
 python tests/check_ddcut_projects.py --host ../DD_Monitor_CE --native --screenshots work/project-native
 python tests/check_ddcut_hls.py
-python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.1.zip
+python tests/check_ddcut_replay_native.py --host ../DD_Monitor_CE --package dist/ddcut_replay-0.1-preview.2.zip
 python tests/check_contributing.py
 python tests/check_packages.py --host ../DD_Monitor_CE
 ```
