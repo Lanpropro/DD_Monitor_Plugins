@@ -50,7 +50,7 @@ def audio_command(ffmpeg, project, begin, *, transcription_target=None):
                        f'{fades},asetpts=PTS-STARTPTS,adelay={round((max(start,begin)-begin)*48000)}S:all=1[a{stream}]')
         sounds.append(f'[a{stream}]')
     filters.append(''.join(sounds)+f'amix=inputs={len(sounds)}:normalize=0:duration=first,alimiter=limit=0.95:latency=1[mixed]')
-    output = ['-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', str(transcription_target)] if transcription_target else [
+    output = ['-ar', '16000', '-ac', '1', '-f', 's16le', str(transcription_target)] if transcription_target else [
         '-ar', '48000', '-ac', '2', '-f', 's16le', 'pipe:1']
     return [ffmpeg, '-hide_banner', '-v', 'error', *inputs, '-filter_complex_threads', '1',
             '-filter_complex', ';'.join(filters), '-map', '[mixed]', '-t', f'{span:.9f}', *output]

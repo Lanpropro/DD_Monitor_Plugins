@@ -3,6 +3,7 @@ from datetime import date, datetime
 import importlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -180,6 +181,53 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.deletion_plan([dict(path=str(foreign))], [])
         self.assertTrue(foreign.exists())
+
+    def test_moved_archive_owns_only_scanned_copy(self):
+        original = self.archive()
+        original['recording'] = True
+        a = Path(original['path']).parent
+        original.update(segments=[dict(path=str(a/'part.ts'), duration=30, init=str(a/'init.mp4'))],
+                        cover_path=str(a/'cover.png'), danmaku_path=str(a/'danmaku.jsonl'))
+        for name in ('init.mp4', 'cover.png', 'danmaku.jsonl'):
+            (a/name).touch()
+        (a/'recording.json').write_text(json.dumps(original), encoding='utf8')
+        b = self.root/'副本'/'DDCut_Replay'/'owned'
+        shutil.copytree(a, b)
+        clip = self.entry()
+        target = b.parents[1]/'sample.mp4'
+        shutil.copyfile(clip['path'], target)
+        target.with_suffix('.mp4.recording.json').write_text(json.dumps(clip), encoding='utf8')
+        for moved in (False, True):
+            if moved:
+                a.rename(a.with_name('offline'))
+            with self.subTest(moved=moved):
+                rows = media.scan_directory(media.Job('scan','test'), b.parents[1])
+                self.assertEqual(len(rows), 2)
+                plans = data.deletion_plan(rows, rows)
+                self.assertEqual({Path(plan['path']) for plan in plans}, {target, b/'source.m3u8'})
+                self.assertTrue(all(Path(name).resolve().is_relative_to(b.parents[1])
+                                    for plan in plans for name in plan['files']))
+                item = next(x for x in rows if x.get('index_format') == 'hls')
+                self.assertEqual(Path(item['segments'][0]['path']), b/'part.ts')
+                self.assertEqual(Path(item['segments'][0]['init']), b/'init.mp4')
+                self.assertEqual(Path(item['cover_path']), b/'cover.png')
+                self.assertEqual(Path(item['danmaku_path']), b/'danmaku.jsonl')
+                with self.assertRaises(ValueError):
+                    data.deletion_plan([item], rows, references=[b/'part.ts'])
+        (b/'source.m3u8').unlink()
+        self.assertEqual([entry['path'] for entry in media.scan_directory(
+            media.Job('scan','test'), b.parents[1])], [str(target)])
+
+    def test_archive_rejects_external_segment_and_mismatched_playlist(self):
+        entry = self.archive()
+        folder = Path(entry['path']).parent
+        metadata = folder/'recording.json'
+        for bad in (dict(segments=[dict(path=str(folder/'..'/'outside.ts'))]),
+                    dict(path=str(folder/'missing.m3u8'))):
+            metadata.write_text(json.dumps(dict(entry, recording=True, **bad)), encoding='utf8')
+            self.assertEqual(media.scan_directory(media.Job('scan','test'), self.root), [])
+            with self.assertRaises(ValueError):
+                data.deletion_plan([entry], [entry])
 
     def test_hls_delete_can_retry_after_a_file_is_locked(self):
         archive = self.archive()

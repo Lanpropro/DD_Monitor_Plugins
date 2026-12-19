@@ -2,6 +2,6 @@
   "id": "ddcut_replay",
   "name": "录制与切片",
   "description": "DDCut 预览版。支持录制回看、标记切片、多轨剪辑、本地语音字幕和视频导出。",
-  "version": "0.1-preview.2",
+  "version": "0.1-preview.3",
   "min_app_version": "0.9"
 }
