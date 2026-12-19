@@ -1,6 +1,7 @@
 """Live cues, track actions and locally decoded filmstrip frames in edited projects."""
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from check_ddcut_ranges_chat import app, args, ffmpeg, remainder, run, until
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QScrollArea
 from ddcut_ranges_test import project_timeline
@@ -45,6 +46,23 @@ class LiveTimelineTests(unittest.TestCase):
         self.scroll.close()
         self.scroll.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_track_icons_render_without_sidebar_paths(self):
+        from ddm.sidebar_navigation import PATHS
+        spec = importlib.util.spec_from_file_location(project_timeline.__name__, project_timeline.__file__)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(PATHS, clear=True):
+            spec.loader.exec_module(module)
+            pictures = set()
+            for kind in ('plus', 'lock', 'unlock', 'eye', 'hidden'):
+                image = QImage(24, 24, QImage.Format_ARGB32)
+                image.fill(Qt.transparent)
+                with QPainter(image) as painter:
+                    module.TrackIcons.draw_icon(painter, kind, QColor('white'), image.rect())
+                pixels = image.constBits().tobytes()
+                self.assertTrue(any(pixels), kind)
+                pictures.add(pixels)
+            self.assertEqual(len(pictures), 5)
 
     def test_live_cues_follow_split_speed_and_reused_source(self):
         data = recording('saved.mp4')

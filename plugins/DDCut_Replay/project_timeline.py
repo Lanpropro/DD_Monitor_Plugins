@@ -7,7 +7,6 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QScrollArea, QToolTip, QWidget
 from ddm import theme
-from ddm.sidebar_navigation import PATHS
 from .home_review import draw_location_pin
 from .project import next_project_track, placed_clips, placed_layers, project_track_numbers
 from .project_assets import accept_file_reference
@@ -34,10 +33,13 @@ TICK_INTERVALS = (.05, .1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800,
 
 
 class TrackIcons(ProjectToolButton):
+    _eye = '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="2.5"/>'
     PATHS = {
-        'plus': PATHS['plus'],
-        'lock': PATHS['lock'], 'unlock': PATHS['unlock'], 'eye': PATHS['eye'],
-        'hidden': PATHS['eye'] + '<path d="M3 3l18 18"/>',
+        'plus': '<path d="M12 5v14M5 12h14"/>',
+        'lock': '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/>',
+        'unlock': '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.8-1.2M12 14v2"/>',
+        'eye': _eye,
+        'hidden': _eye + '<path d="M3 3l18 18"/>',
         'speaker': '<path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>',
         'muted': '<path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/>',
         'previous': '<path d="M5 5v14m13-14-9 7 9 7Z"/>',
