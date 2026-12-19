@@ -33,6 +33,12 @@ timeline_module = importlib.import_module('ddcut_ranges_test.project_timeline')
 audio_preview.AudioClock.output_options = {'ao': 'null'}
 
 
+def dispose_test_widget(widget):
+    # Cyclic GC can run on a rendering worker while a combo still has a queued layout timer.
+    widget.deleteLater()
+    QCoreApplication.sendPostedEvents(widget, QEvent.DeferredDelete)
+
+
 def load_headless_preview(view, path):
     from ddm.player import EMBEDDED_OPTIONS
     import mpv
@@ -247,6 +253,19 @@ class ProjectTests(unittest.TestCase):
         self.assertNotEqual(keys['jump'], keys['other'])
         self.assertNotIn(('overlay', 'a'), keys.values())
 
+    def test_new_project_defaults_and_saved_render_settings(self):
+        for free_tracks in (False, True):
+            with self.subTest(free_tracks=free_tracks):
+                data = project.new_project(free_tracks=free_tracks)
+                path = self.root / f'default-{free_tracks}.ddcut.json'
+                project.write_project(path, data)
+                self.assertEqual(project.read_project(path)['render'], dict(width=1920, height=1080, fps=60))
+                data['render'].update(width=1280, height=720, fps=30)
+                project.write_project(path, data)
+                self.assertEqual(project.read_project(path)['render'], dict(width=1280, height=720, fps=30))
+                self.assertEqual(project.new_project(free_tracks=free_tracks)['render'],
+                                 dict(width=1920, height=1080, fps=60))
+
     def test_document_split_anchors_trim_move_history_and_portability(self):
         value, first, second = self.document()
         layer = project.add_layer(value, 'text', 2, text='分割字幕')
@@ -400,6 +419,13 @@ class ProjectTests(unittest.TestCase):
                 self.assertFalse(hasattr(editor, 'caption_button'))
                 self.assertFalse(hasattr(editor, 'add_track_button'))
                 self.assertEqual(editor.preview_quality.currentData(), 960)
+                self.assertEqual(editor.canvas.currentData(), (1920, 1080))
+                self.assertEqual(editor.frame_rate.value(), 60)
+                self.assertEqual(editor.canvas.currentText(), '横屏 1920×1080')
+                count = editor.canvas.count()
+                editor.refresh()
+                self.assertEqual(editor.canvas.count(), count)
+                self.assertEqual(editor.canvas.currentText(), '横屏 1920×1080')
                 self.assertIs(editor.home_button.parentWidget(), editor.materials)
                 self.assertTrue(editor.inspector.isAncestorOf(editor.task_button))
                 self.assertTrue(editor.inspector.isAncestorOf(editor.cover_button))
@@ -1105,7 +1131,10 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 drop = QDropEvent(QPointF(20, 20), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
                 app.sendEvent(library, drop)
                 self.assertTrue(drop.isAccepted())
-                self.assertEqual(library.root, folder)
+                self.assertIsNone(library.root)
+                for control in (library.stores, library.kind, editor.preview_quality, editor.stage_scale):
+                    self.assertTrue(editor.isAncestorOf(control))
+                until(lambda: library.root == folder)
                 until(lambda: gallery.rowCount() == 2 and len(gallery.cache) == 2)
                 self.assertEqual(Path(gallery.mimeData([gallery.index(1, 0)]).urls()[0].toLocalFile()), child/'video.mp4')
                 self.assertNotIn(str(child/'video.mp4'), doc.data['media'])
@@ -1496,6 +1525,54 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
             stage.pointer('move', origin)
             draw.assert_not_called()
             read_frame.assert_not_called()
+            editor.playing = True
+            stage.pointer('down', origin)
+            stage.pointer('up', origin)
+            self.assertTrue(editor.playing)
+            self.assertIsNone(stage.drag)
+            self.assertEqual(editor.place_item.call_count, 1)
+
+    def test_reopen_uses_cached_frames_and_gallery_thumbnails(self):
+        from ddcut_ranges_test import project_timeline_media as film, project_library_grid as grid
+        work = self.root/'preview-cache'
+        job = media.Job('preview','test')
+        source = self.root/'replaceable.mp4'
+        shutil.copyfile(self.red, source)
+        first = film.read_frame(job, ffmpeg, work, str(source), .25)
+        self.assertGreater(QImage.fromData(first).pixelColor(48, 27).red(), 180)
+        with patch.object(film, 'extract_frame', wraps=film.extract_frame) as decode:
+            self.assertEqual(first, film.read_frame(job, ffmpeg, work, str(source), .25))
+            decode.assert_not_called()
+            film.read_frame(job, ffmpeg, work, str(source), .75)
+            shutil.copyfile(self.blue, source)
+            replaced = film.read_frame(job, ffmpeg, work, str(source), .25)
+            self.assertGreater(QImage.fromData(replaced).pixelColor(48, 27).blue(), 180)
+            self.assertEqual(decode.call_count, 2)
+        self.assertFalse(grid.preview(job, self.image, ffmpeg, work).isNull())
+        with patch.object(grid, 'QImageReader', side_effect=AssertionError('decoded twice')):
+            self.assertFalse(grid.preview(job, self.image, ffmpeg, work).isNull())
+        source.unlink()
+        self.assertFalse(film.read_frame(job, ffmpeg, work, str(source), .25))
+
+    def test_alignment_and_preview_controls(self):
+        from ddcut_ranges_test.project_editor import ProjectEditor
+        from ddcut_ranges_test.project_tools import PreviewSelect, ProjectToolButton
+        item = dict(id='a', kind='video', x=.25, y=.12, w=.4, h=.28)
+        editor = Mock()
+        editor.selected.return_value = (item, 0, 1)
+        for side, x in [('left', 0), ('right', .6)]:
+            ProjectEditor.place_selected(editor, side)
+            editor.place_item.assert_called_with('a', {'x': x})
+        ProjectEditor.place_selected(editor, 'center')
+        editor.place_item.assert_called_with('a', dict(x=.3, y=.36, w=.4, h=.28))
+        self.assertEqual(len({ProjectToolButton.PATHS[k] for k in ('transition','left','center','right')}),4)
+        box = PreviewSelect()
+        self.addCleanup(dispose_test_widget, box)
+        original = app.isEffectEnabled(Qt.UI_AnimateCombo)
+        with patch.object(SelectControl, 'showPopup', side_effect=lambda: self.assertFalse(
+                app.isEffectEnabled(Qt.UI_AnimateCombo))):
+            box.showPopup()
+        self.assertEqual(app.isEffectEnabled(Qt.UI_AnimateCombo), original)
 
     def test_stage_handles_submit_only_visible_bounds_including_snap_guides(self):
         from ddcut_ranges_test.project_stage import ProjectStage
@@ -1542,9 +1619,11 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
         editor.preview = QWidget(editor)
         editor.muted = SimpleNamespace(isChecked=lambda: True)
         editor.playback_rate = SimpleNamespace(rate=lambda: 1)
-        editor.preview_quality = SelectControl()
+        self.addCleanup(dispose_test_widget, editor)
+        editor.preview_quality = SelectControl(editor)
         editor.stage = SimpleNamespace(frame=lambda: QRectF(0, 0, 1920, 1080))
         runtime = preview_module.ProjectPreview(editor)
+        self.addCleanup(runtime.close)
         runtime.project = project.new_project('画质')
         render = runtime.project['render'] = dict(width=1920, height=1080, fps=30)
         for limit, size in ((640, (640, 360)), (960, (960, 540)), (1920, (1920, 1080))):
@@ -1557,7 +1636,6 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
         render.update(width=1080, height=1920)
         runtime.draw()
         self.assertEqual(runtime.last_frame.size().toTuple(), (360, 640))
-        runtime.close()
 
     def test_preview_overlay_keeps_its_bgra_pixels_independent_of_qimage(self):
         from PySide6.QtCore import QRectF
@@ -1819,6 +1897,7 @@ Path(sys.argv[3]).write_text(json.dumps({'cues': [
                 editor = view.project_editor
                 self.assertTrue(view.status.isHidden())
                 self.assertIs(view.library_review.currentWidget(), editor)
+                self.assertEqual(editor.document.data['render'], dict(width=1920, height=1080, fps=60))
                 clips = [row for row in editor.document.data['layers'] if row['kind'] == 'video']
                 self.assertEqual([(row['in'], row['duration'], row['at']) for row in clips], [(1, 1, 0), (3, 1, 1)])
                 internal = editor.document.path

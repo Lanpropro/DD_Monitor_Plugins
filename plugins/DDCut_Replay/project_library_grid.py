@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle
 from .media import Job
 from .project_assets import MEDIA_SUFFIXES
 from .project_timeline_media import read_frame
+from .project_thumbnail_cache import cached_preview
 
 
 def media_type(path):
@@ -26,7 +27,8 @@ def scan_files(job, root):
     for folder, dirs, names in os.walk(root):
         if job.cancel.is_set():
             return []
-        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not (Path(folder)/d).is_junction())
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not (Path(folder)/d).is_junction()
+                          and not (Path(folder)/d).is_symlink())
         for name in sorted(names):
             file = Path(folder)/name
             if file.suffix.casefold() in MEDIA_SUFFIXES and not name.startswith('.'):
@@ -36,11 +38,13 @@ def scan_files(job, root):
 
 def preview(job, file, ffmpeg, work):
     if media_type(file) == '图片':
-        reader = QImageReader(str(file))
-        reader.setAutoTransform(True)
-        if reader.size().isValid():
-            reader.setScaledSize(reader.size().scaled(192, 144, Qt.KeepAspectRatio))
-        return reader.read()
+        def scaled_image():
+            reader = QImageReader(str(file))
+            reader.setAutoTransform(True)
+            if reader.size().isValid():
+                reader.setScaledSize(reader.size().scaled(192, 144, Qt.KeepAspectRatio))
+            return reader.read()
+        return cached_preview(work, file, 'gallery', scaled_image, image=True)
     if ffmpeg and file.suffix.lower() != '.m3u8':
         return QImage.fromData(read_frame(job, ffmpeg, work, str(file), 0))
     return QImage()

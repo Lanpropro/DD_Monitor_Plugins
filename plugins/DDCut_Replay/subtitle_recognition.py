@@ -2,13 +2,69 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QProgressBar,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QSizePolicy, QTabBar, QVBoxLayout, QWidget)
 from ddm.ui import ActionButton, SelectControl, SettingsSurface
 
 from .home_review import HomeReview
+from .subtitle_api import endpoint
 from .project_transcription import LANGUAGES, TARGETS, validate_runtime
 from .project_translation import translation_files
+
+
+class SubtitleApiDialog(QDialog):
+    def __init__(self, parent, services):
+        super().__init__(parent)
+        self.setWindowTitle('字幕 API')
+        self.setMinimumWidth(440)
+        box = QVBoxLayout(self)
+        note = QLabel('支持 OpenAI 兼容接口。启用识别会向指定服务发送所选音轨，启用翻译会发送字幕文本。'
+                      '未勾选的功能使用本地模型。密钥只在本次工作区内保留。', wordWrap=True)
+        box.addWidget(note)
+        self.fields = {}
+        for kind, title, default in [('speech', '语音识别', 'whisper-1'), ('translation', '字幕翻译', 'gpt-4o-mini')]:
+            service = services.get(kind, {})
+            enabled = QCheckBox(title + '使用 API')
+            box.addWidget(enabled)
+            form = QFormLayout()
+            url, model, key = QLineEdit(), QLineEdit(), QLineEdit()
+            url.setPlaceholderText('https://api.example.com/v1')
+            model.setText(service.get('model', default))
+            key.setEchoMode(QLineEdit.Password)
+            key.setPlaceholderText('仅本机服务可留空')
+            for label, field in [('接口根地址', url), ('模型', model), ('API 密钥', key)]:
+                field.setAccessibleName(title + label)
+                field.setEnabled(bool(service))
+                enabled.toggled.connect(field.setEnabled)
+                form.addRow(label, field)
+            url.setText(service.get('url', ''))
+            key.setText(service.get('key', ''))
+            enabled.setChecked(bool(service))
+            self.fields[kind] = enabled, url, model, key
+            box.addLayout(form)
+        self.error = QLabel(wordWrap=True)
+        self.error.setTextFormat(Qt.PlainText)
+        box.addWidget(self.error)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        for title, action in [('取消', self.reject), ('应用', self.apply)]:
+            button = ActionButton(title)
+            button.clicked.connect(action)
+            buttons.addWidget(button)
+        box.addLayout(buttons)
+
+    def apply(self):
+        self.services = {}
+        for kind, (enabled, url, model, key) in self.fields.items():
+            if enabled.isChecked():
+                service = dict(url=url.text().strip(), model=model.text().strip(), key=key.text().strip())
+                try:
+                    endpoint(service)
+                except ValueError as error:
+                    self.error.setText(enabled.text() + ' · ' + str(error))
+                    return
+                self.services[kind] = service
+        self.accept()
 
 
 class RecognitionPage(QWidget):
@@ -24,9 +80,19 @@ class RecognitionPage(QWidget):
         form.setContentsMargins(12, 10, 12, 12)
         form.setSpacing(10)
         head = QHBoxLayout()
+        head.setSpacing(3)
         head.addWidget(QLabel('语音识别', objectName='SettingsSectionTitle'), 1)
-        self.state = QLabel(objectName='SettingsHint')
+        self.state = QLabel(objectName='SettingsHint', wordWrap=True)
         head.addWidget(self.state)
+        self.services = {}
+        self.panel = panel
+        self.api_button = ActionButton('API')
+        self.api_button.setAccessibleName('字幕 API 设置')
+        self.api_button.setToolTip('语音识别和字幕翻译 API')
+        self.api_button.setFixedWidth(44)
+        self.api_button.setStyleSheet('padding: 0 4px;')
+        self.api_button.clicked.connect(self.configure_api)
+        head.addWidget(self.api_button)
         self.setup = HomeReview.add_button(head, '同传模型设置', 'settings', panel.setup_transcription)
         form.addLayout(head)
 
@@ -85,6 +151,13 @@ class RecognitionPage(QWidget):
         box.addStretch()
         self.configure = ''
 
+    def configure_api(self):
+        dialog = SubtitleApiDialog(self, self.services)
+        if dialog.exec():
+            self.services = dialog.services
+            self.panel.update_model_label()
+        dialog.deleteLater()
+
     @property
     def mode(self):
         return self.output.tabData(self.output.currentIndex())
@@ -93,8 +166,11 @@ class RecognitionPage(QWidget):
         translate = self.mode != 'original'
         self.fields.setRowVisible(self.target, translate)
         self.configure = ''
+        speech = self.services.get('speech')
+        translator = self.services.get('translation') if translate else None
         try:
-            validate_runtime(model, python)
+            if not speech:
+                validate_runtime(model, python)
         except ValueError as error:
             self.state.setText('模型未就绪')
             self.configure = '检查识别模型' if model else '连接同传模型'
@@ -103,8 +179,10 @@ class RecognitionPage(QWidget):
             name = Path(model).name
             if name.startswith('qwen3-asr-'):
                 name = 'Qwen3-ASR ' + name.removeprefix('qwen3-asr-').removesuffix('-int8').upper()
-            lines = [f'识别 · {name}']
-            if translate:
+            lines = ['识别 API · ' + speech['model'] if speech else f'识别 · {name}']
+            if translator:
+                lines.append('翻译 API · ' + translator['model'])
+            elif translate:
                 try:
                     _, weights = translation_files(model, translation)
                 except ValueError:
@@ -113,12 +191,14 @@ class RecognitionPage(QWidget):
                 else:
                     lines.append('翻译 · ' + weights.stem.removesuffix('-Q8_0').replace('Qwen3-', 'Qwen3 '))
             ready = '跟随同传' if following else '本地模型就绪'
+            if speech or translator:
+                ready = '使用 API'
             self.state.setText('翻译未就绪' if self.configure else ready)
             self.models.setText('\n'.join(lines))
-        self.models.setToolTip(model)
+        self.models.setToolTip(self.models.text() if speech or translator else model)
 
     def set_actions(self, running, audible, repeat):
-        for field in (self.setup, self.source, self.language, self.output, self.target):
+        for field in (self.api_button, self.setup, self.source, self.language, self.output, self.target):
             field.setEnabled(not running)
         self.start.setVisible(not running)
         self.start.setEnabled(not running and (audible or bool(self.configure)))
@@ -126,6 +206,8 @@ class RecognitionPage(QWidget):
         self.progress.setVisible(running)
         self.source.setToolTip('混音会合并未静音的音轨，保留音量和淡入淡出。也可以单选人声轨道。')
         action = ('重新识别' if repeat else '识别字幕') if audible else '请先添加可听的音频'
+        if audible and ('speech' in self.services or self.mode != 'original' and 'translation' in self.services):
+            action += ' · API'
         self.start.setText(self.configure or action)
         self.start.setToolTip(self.configure or ('保留手动字幕，替换自动识别的字幕' if repeat else action))
 

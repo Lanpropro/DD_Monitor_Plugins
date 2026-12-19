@@ -163,7 +163,9 @@ class SubtitlePanel(QWidget):
 
     def setup_transcription(self):
         paths, shared = self.recognition_paths()
-        dialog = RecognitionSetup(self, *paths, mode=self.recognition_page.mode, shared=shared)
+        page = self.recognition_page
+        mode = 'original' if 'translation' in page.services else page.mode
+        dialog = RecognitionSetup(self, *paths, mode=mode, shared=shared)
         if not dialog.exec():
             return False
         model, python = dialog.paths()
@@ -193,10 +195,15 @@ class SubtitlePanel(QWidget):
                 if item['kind'] in ('audio', 'video') and not self.audio_on_track(item):
                     item['volume'] = 0
         draft = TranscriptDraft()
+        api = {}
+        if 'speech' in page.services:
+            api['speech_api'] = page.services['speech']
+        if page.mode != 'original' and 'translation' in page.services:
+            api['translation_api'] = page.services['translation']
         job = editor.hub.submit('自动识别工程字幕', 'project_transcription', transcribe_project,
                                 editor.workspace.service.options()['ffmpeg'], audio, editor.hub.root/'work',
                                 *paths, mode=page.mode, target=page.target.currentData(),
-                                language=page.language.currentData(), translation=translation, publish=draft.incoming.put)
+                                language=page.language.currentData(), translation=translation, publish=draft.incoming.put, **api)
         self.draft = draft
         self.recognition = job, document, signature
         page.show_job(job)

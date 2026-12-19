@@ -11,6 +11,7 @@ from ddm.ui import ActionButton, HintLabel, SelectControl
 
 from .media import check_cancel, run_process
 from .project import duration
+from . import subtitle_api
 from .project_asr_worker import REQUIRED, transcribe
 from .project_audio import audio_command
 from .project_translation import TARGETS, translate_cues, translation_files
@@ -128,8 +129,18 @@ def _recognize(job, work, model, python, audio, result, worker, language, publis
 
 
 def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, mode='original', target='zh',
-                       language='', translation=None, publish=None):
-    validate_runtime(model, python, mode, translation)
+                       language='', translation=None, publish=None, speech_api=None, translation_api=None):
+    if mode not in ('original', 'translated', 'bilingual'):
+        raise ValueError('请选择字幕输出方式。')
+    if speech_api:
+        subtitle_api.endpoint(speech_api)
+    else:
+        validate_runtime(model, python)
+    if mode != 'original':
+        if translation_api:
+            subtitle_api.endpoint(translation_api)
+        else:
+            translation_files(model, translation)
     if language not in LANGUAGES:
         raise ValueError('请选择支持的原声语言。')
     if mode != 'original' and target not in TARGETS:
@@ -153,13 +164,17 @@ def transcribe_project(job, ffmpeg, data, work, model, python, *, worker=None, m
         job.message = '导出工程音轨用于识别…'
         run_process(job, audio_command(ffmpeg, data, 0, transcription_target=audio), work)
         job.progress = .25
-        job.message = 'Qwen3-ASR 正在本地识别…'
-        rows = _recognize(job, work, model, python, audio, result, worker, language, report if publish else None)
+        if speech_api:
+            job.message = '正在通过 API 识别字幕…'
+            rows = subtitle_api.recognize(job, audio, speech_api, language, report if publish else None)
+        else:
+            job.message = 'Qwen3-ASR 正在本地识别…'
+            rows = _recognize(job, work, model, python, audio, result, worker, language, report if publish else None)
         check_cancel(job)
         cues = [cue for row in rows if (cue := normalized(row))]
     if mode != 'original' and cues:
         job.progress = .6
-        cues = translate_cues(job, cues, model, mode, target, translation, publish=publish)
+        cues = translate_cues(job, cues, model, mode, target, translation, publish=publish, api=translation_api)
     return {'cues': cues, 'message': f'识别到 {len(cues)} 条字幕'}
 
 

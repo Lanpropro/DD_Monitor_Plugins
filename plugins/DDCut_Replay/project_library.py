@@ -1,7 +1,7 @@
 """Use Billfish original files or local media folders without changing the library."""
 from pathlib import Path
 
-from PySide6.QtCore import QDir, QMimeData, QSignalBlocker, QSortFilterProxyModel, Qt, QUrl
+from PySide6.QtCore import QDir, QMimeData, QSignalBlocker, QSortFilterProxyModel, Qt, QTimer, QUrl
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFileSystemModel, QHBoxLayout,
                                QLineEdit, QTreeView, QVBoxLayout, QWidget)
@@ -83,6 +83,7 @@ class ExternalMaterialLibrary(QWidget):
         box.addWidget(self.tree, 1)
         self.model = QFileSystemModel(self)
         self.model.setReadOnly(True)
+        self.model.setOption(QFileSystemModel.DontUseCustomDirectoryIcons, True)
         self.model.setFilter(QDir.AllDirs | QDir.Files | QDir.NoDotAndDotDot)
         self.model.setNameFilters(['*'+suffix for suffix in sorted(MEDIA_SUFFIXES | {'.lnk'})])
         self.model.setNameFilterDisables(False)
@@ -117,6 +118,9 @@ class ExternalMaterialLibrary(QWidget):
         self.search.setEnabled(not tree)
         self.kind.setEnabled(not tree)
         self.gallery.setVisible(not tree)
+        if tree and self.root and self.root.is_dir():
+            index = self.model.setRootPath(str(self.root))
+            self.tree.setRootIndex(self.filter.mapFromSource(index))
         self.tree.setVisible(tree)
         self.browse.setToolTip('返回缩略图' if tree else '展开文件夹树')
         self.count.setVisible(not tree)
@@ -136,7 +140,8 @@ class ExternalMaterialLibrary(QWidget):
             return
         for url in event.mimeData().urls():
             if url.isLocalFile() and (root := library_root(url.toLocalFile())):
-                self.connect_folder(str(root))
+                # Finish the Windows drop before replacing the widgets under the cursor.
+                QTimer.singleShot(0, self, lambda path=str(root): self.connect_folder(path))
                 return
         self.editor.show_status('无法定位 Billfish 库，请直接拖入素材文件夹。')
         event.ignore()
@@ -167,7 +172,11 @@ class ExternalMaterialLibrary(QWidget):
         if not path:
             self.editor.show_status('素材库路径不可用。')
             return
-        root = str(path.resolve())
+        try:
+            root = str(path.resolve(strict=True))
+        except (OSError, RuntimeError):
+            self.editor.show_status('无法读取素材库，请检查路径和访问权限。')
+            return
         if root not in self.roots:
             self.roots.append(root)
         self.select_root(root)
@@ -209,10 +218,7 @@ class ExternalMaterialLibrary(QWidget):
         self.tools.setVisible(active)
         self.add.setVisible(active)
         self.toggle_tree(self.browse.isChecked())
-        if active:
-            index = self.model.setRootPath(str(self.root))
-            self.tree.setRootIndex(self.filter.mapFromSource(index))
-        else:
+        if not active:
             self.tree.hide()
             self.gallery.hide()
             self.count.hide()
