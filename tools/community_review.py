@@ -6,13 +6,14 @@ import subprocess
 import sys
 
 from community_source import api, application, candidate
-from community_snapshot import git, snapshot, commit_snapshot
+from community_snapshot import git, snapshot, commit_snapshot, source_commit, package_at
+from community_risk import assess, policy
 
 OFFICIAL = 'Lanpropro/DD_Monitor_Plugins'
 API = 'repos/' + OFFICIAL
 
 
-def review_body(root, result, previous, issue):
+def review_body(root, result, previous, issue, decision, sha):
     entry, manifest, _ = result
     pid = entry['id']
     url = 'https://github.com/' + entry['repository']
@@ -33,12 +34,18 @@ def review_body(root, result, previous, issue):
 
     for key in ('version', 'min_app_version', 'host_capabilities', 'permissions', 'dependencies'):
         lines.append(f'| {key} | `{display(old, key)}` | `{display(manifest, key)}` |')
-    lines += ['', '以下项目待维护者确认。权限与依赖为作者声明。',
+    lines += ['', decision.summary(), '', '权限与依赖为作者声明。静态检查不执行作者代码。',
               '- [ ] 核对源码差异、权限、兼容性和再分发许可',
               '- [ ] 隔离安装、功能、升级、禁用与卸载测试',
               f'- [ ] 人工验收通过后记录到 docs/changes/{pid}.md，核对发布说明',
               '- [ ] 核对合入范围，按[发布及归档流程](https://github.com/' + OFFICIAL +
               '/blob/main/CONTRIBUTING.md#发布收尾)完成官方分发']
+    if decision.risk == 'orange':
+        lines.append(f'人工验收通过后，由维护者评论 `/accept {sha} 验收记录或链接` 批准此提交并发布。')
+    elif decision.risk == 'yellow':
+        lines.append(f'维护者确认后评论 `/publish {sha}` 批准此提交并发布。')
+    elif decision.automatic:
+        lines.append('发布自动化启用后再次核验并自动发布。')
     return '\n'.join(lines)
 
 
@@ -50,9 +57,11 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
     prefix = f'function/community/{pid}/'
     branch = prefix + 'v' + version
     title = f'[社区插件] {pid} ' + (f"{previous['version']} → " if previous else '首次收录 ') + 'v' + version
-    body = review_body(root, result, previous, issue)
+    decision = assess(result, previous, package_at(root, base, pid), policy(pid, entry))
+    if decision.risk == 'red':
+        raise ValueError(decision.summary().splitlines()[1])
     if dry_run:
-        print(title, body, sep='\n')
+        print(title, review_body(root, result, previous, issue, decision, '预检'), sep='\n')
         return '校验完成，仅预检'
     existing = api(f'{API}/pulls?state=all&head=Lanpropro:{branch}&base=develop')
     if existing:
@@ -61,15 +70,19 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
     for pr in opened:
         if pr['head']['ref'].startswith(prefix) and pr['head']['repo'] and pr['head']['repo']['full_name'] == OFFICIAL:
             return '请先处理正在审核的候选 ' + pr['html_url']
-    commit = commit_snapshot(root, base, pid, changes, title)
+    common = git(root, 'merge-base', base, 'origin/main')
+    shared = source_commit(root, common, pid, changes)
+    commit = commit_snapshot(root, base, pid, changes, title, shared=shared)
     ref = 'refs/heads/' + branch
     if git(root, 'ls-remote', '--heads', 'origin', ref):
         # Retry after a successful push followed by a failed PR API call.
         git(root, 'fetch', '--no-tags', 'origin', ref)
         if git(root, 'rev-parse', 'FETCH_HEAD^{tree}') != git(root, 'rev-parse', commit + '^{tree}'):
             raise ValueError('同名审核分支已有其他内容，请维护者核对后重试')
+        commit = git(root, 'rev-parse', 'FETCH_HEAD')
     else:
         git(root, 'push', 'origin', f'{commit}:{ref}')
+    body = review_body(root, result, previous, issue, decision, commit)
     pr = api(f'{API}/pulls', dict(base='develop', head=branch, title=title, body=body, draft=True))
     return '待维护者验收 ' + pr['html_url']
 

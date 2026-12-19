@@ -115,7 +115,7 @@ def git(root, *args, data=None, env=None):
     return subprocess.check_output(['git', *args], cwd=root, input=data, env=env).decode().strip()
 
 
-def commit_snapshot(root, base, plugin_id, changes, title):
+def commit_snapshot(root, base, plugin_id, changes, title, *, shared=None):
     # A temporary index isolates multiple updates and removes files deleted upstream.
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / 'index'),
@@ -123,11 +123,27 @@ def commit_snapshot(root, base, plugin_id, changes, title):
                    GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com',
                    GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com')
         git(root, 'read-tree', base, env=env)
-        git(root, 'rm', '--cached', '-qr', '--ignore-unmatch', '--', f'plugins/{plugin_id}', env=env)
+        if plugin_id:
+            git(root, 'rm', '--cached', '-qr', '--ignore-unmatch', '--', f'plugins/{plugin_id}', env=env)
         rows = []
         for path, data in changes.items():
             oid = git(root, 'hash-object', '-w', '--stdin', data=data)
             rows.append(f'100644 {oid}\t{path}\0')
         git(root, 'update-index', '-z', '--index-info', data=''.join(rows).encode(), env=env)
         tree = git(root, 'write-tree', env=env)
-        return git(root, 'commit-tree', tree, '-p', base, '-m', title, env=env)
+        extra = ['-p', shared] if shared else []
+        return git(root, 'commit-tree', tree, '-p', base, *extra, '-m', title, env=env)
+
+
+def source_commit(root, base, pid, changes):
+    # Both PRs share only the plugin payload. Never promote unrelated develop history.
+    payload = {k: v for k, v in changes.items()
+               if k.startswith(f'plugins/{pid}/') or k == f'community/{pid}.json'}
+    return commit_snapshot(root, base, pid, payload, f'Community source: {pid}')
+
+
+def package_at(root, ref, pid):
+    prefix = f'plugins/{pid}/'
+    names = git(root, 'ls-tree', '-rz', '--name-only', ref, '--', prefix)
+    return {name[len(prefix):]: subprocess.check_output(['git', 'show', f'{ref}:{name}'], cwd=root)
+            for name in names.split('\0') if name}
