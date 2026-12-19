@@ -2,8 +2,14 @@
 
 ## 0.1 Preview 1 · 首次安装候选
 
-- 基于 `0a7a083` 准备 [首个预览包与试用说明](../releases/DRAFT-ddcut_replay-v0.1-preview.1.md)，内部开发版保留 0.1.3。关联 [PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43)，待集成。
+- 基于 `34fb5c6` 准备 [首个预览包与试用说明](../releases/DRAFT-ddcut_replay-v0.1-preview.1.md)，内部开发版保留 0.1.3。关联 [PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43)，待集成。
 - 构建器接受宿主支持的 `-preview.N` 后缀，校验时按插件 ID 分隔文件名并逐项核对清单。
+
+## 剪辑工程 · 预览中断后自动恢复
+
+- 工程预览发生临时异常后，松开时间尺并停止定位约半秒，会按最后选中的位置重建画面和音频，保留播放或暂停状态。自动重试一次，持续失败时可从工程菜单手动更新预览。来源文件缺失或无权访问时直接提示。
+- 本体日志记录预览阶段、工程时间、拖动和播放状态、异常堆栈及恢复结果。退出工程会取消重试。
+- 实时预览 8 项离屏及 Windows 原生检查通过。使用根 `run.cmd` 在隔离实例注入解码异常，确认从 0.3 秒拖到 5.5 秒后恢复、可以继续播放且工程文件未变。现场首次异常原因仍待采集。[PR #43](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/43) 本地开发候选，待远端集成和人工验收。
 
 ## 剪辑工程 · 识别过程中逐句校对
 

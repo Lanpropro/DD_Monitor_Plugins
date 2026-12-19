@@ -2,6 +2,7 @@
 from copy import deepcopy
 import ctypes
 from itertools import groupby
+import logging
 import time
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from .project_audio import AudioClock, audio_signature
 from .project_media import ProjectGraphics
 from .project_video import VideoFrames
 from .subtitle_render import SubtitleGraphics
+
+logger = logging.getLogger(__name__)
 
 
 def main_source_keys(clips):
@@ -112,6 +115,10 @@ class ProjectPreview(QObject):
         self.stamp, self.pending_seek, self.seek_changed = 0, None, 0
         self.last_frame, self.buffer, self.frame_signature = None, None, None
         self.error, self.frame_ready = '', False
+        self.recovering = False
+        self.last_recovery = None
+        self.retry_timer = QTimer(self, singleShot=True, interval=500)
+        self.retry_timer.timeout.connect(self.retry_preview)
         self.generation = 0
         self.timer = QTimer(self)
         self.timer.setInterval(33)
@@ -126,6 +133,10 @@ class ProjectPreview(QObject):
         return self.clock.position if self.clock else self.stamp
 
     def set_project(self, project, *, force=False):
+        self.retry_timer.stop()
+        if force:
+            self.recovering = False
+            self.last_recovery = None
         validate(project)
         for item in project['clips']+project['layers']:
             if item.get('source') and not Path(project['media'][item['source']]['path']).is_file():
@@ -162,8 +173,9 @@ class ProjectPreview(QObject):
             for source in self.sources.values():
                 source.close()
             self.sources.clear()
-        if self.display is None or previous_size != project['render']:
+        if force or self.display is None or previous_size != project['render']:
             self.create_display()
+            self.buffer = None
         key = audio_signature(project)
         if force or self.clock is None or key != self.audio_key:
             self.audio_key = key
@@ -204,8 +216,16 @@ class ProjectPreview(QObject):
         # requested position so that a successful prepare starts at this point.
         self.stamp = max(0, stamp) if self.project is None else max(0, min(duration(self.project), stamp))
         self.pending_seek, self.seek_changed = self.stamp, time.monotonic()
+        if self.error:
+            if self.retry_timer.isActive():
+                self.retry_timer.start()
+            return
         if self.clock and not self.preparing:
-            self.clock.core.pause = True
+            try:
+                self.clock.core.pause = True
+            except Exception as error:
+                self.fail(error, 'seek')
+                return
         self.preparing, self.ready, self.ended = True, False, False
         if not self.editor.timeline.scrubbing:
             self.tick()
@@ -418,18 +438,22 @@ class ProjectPreview(QObject):
             try:
                 self.draw()
             except Exception as error:
+                logger.exception('DDCut preview failed stage=trim position=%.3f', self.position)
                 self.set_trim(None)
                 self.editor.show_status('裁剪预览失败：' + str(error))
             return
+        stage = 'scrub'
         try:
             if self.editor.timeline.scrubbing:
                 # Coalesce mouse moves on the preview timer. Rebuild the mixed
                 # audio stream only after the ruler releases its final target.
                 self.draw()
                 return
+            stage = 'audio'
             if self.pending_seek is not None and (self.want_play or time.monotonic()-self.seek_changed >= .08):
                 if self.clock:
-                    self.clock.close()
+                    old, self.clock = self.clock, None
+                    old.close()
                 self.clock = AudioClock(self.editor.workspace.service.options()['ffmpeg'], self.project,
                     min(self.pending_seek,max(0,duration(self.project)-.001)), self.editor.hub.root/'work',self.muted)
                 self.clock.core.speed = self.rate
@@ -442,19 +466,53 @@ class ProjectPreview(QObject):
                 if self.clock.core.eof_reached and self.want_play:
                     self.stamp, self.want_play, self.ended = duration(self.project), False, True
                     self.clock.core.pause = True
+            stage = 'frame'
             self.draw(self.editor.stage.drag['draft'] if self.editor.stage.drag else getattr(self.editor, 'inspector_draft', None))
             displayed = self.display is None or self.display.current_vo == 'null' or self.buffer is not None
             if self.preparing and self.clock and self.clock.ready and self.pending_seek is None and self.frame_ready and displayed:
                 self.preparing, self.ready = False, True
             if self.clock:
                 self.clock.core.pause = not (self.want_play and self.ready)
+            if self.recovering and self.ready:
+                self.recovering = False
+                self.last_recovery = time.monotonic()
+                logger.info('DDCut preview recovered position=%.3f playing=%s', self.position, self.want_play)
         except Exception as error:
-            self.fail(error)
+            self.fail(error, stage)
 
-    def fail(self, error):
-        self.error, self.ready, self.want_play = str(error), False, False
-        if self.clock:
-            self.clock.core.pause = True
+    def retry_preview(self):
+        if self.closed or not self.error:
+            return
+        if self.editor.timeline.scrubbing:
+            self.retry_timer.start()
+            return
+        self.editor.request_preview()
+
+    def fail(self, error, stage):
+        # A single good frame between failures must not start a restart loop.
+        stable = self.last_recovery is None or time.monotonic() - self.last_recovery >= 2
+        retry = stable and not self.recovering and not isinstance(error, (FileNotFoundError, PermissionError))
+        self.timer.stop()
+        self.retry_timer.stop()
+        self.error, self.ready = str(error) or type(error).__name__, False
+        try:
+            self.pending_seek = self.position
+            if self.clock:
+                self.clock.core.pause = True
+        except Exception:
+            logger.exception('DDCut preview failed to pause audio')
+            if self.pending_seek is None:
+                self.pending_seek = self.stamp
+            old, self.clock = self.clock, None
+            old.close()
+        logger.error('DDCut preview failed stage=%s position=%.3f scrubbing=%s playing=%s retry=%s',
+                     stage, self.pending_seek, self.editor.timeline.scrubbing, self.want_play, retry,
+                     exc_info=error)
+        self.recovering = retry
+        if retry:
+            self.retry_timer.start()
+        else:
+            self.want_play = False
 
     def update_captions(self, data):
         if self.project is None:
@@ -473,12 +531,13 @@ class ProjectPreview(QObject):
         try:
             self.draw(draft)
         except Exception as error:
-            self.fail(error)
+            self.fail(error, 'refresh')
 
     def close(self):
         if self.closed:
             return
         self.closed = True
+        self.retry_timer.stop()
         self.timer.stop()
         self.set_trim(None)
         if self.display is not None:

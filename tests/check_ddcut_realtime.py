@@ -179,6 +179,77 @@ class RealtimeTests(unittest.TestCase):
             self.assertTrue(all(source.core is None and source.context is None for source in sources))
             self.assertIsNotNone(process.poll())
 
+    def test_scrub_retry_uses_last_target_and_logs_recovery(self):
+        with self.editor(self.document(), 'scrub-retry') as (editor, view, host, hub):
+            runtime = editor.runtime
+            previous = runtime.clock
+            before = deepcopy(editor.document.data)
+            with self.assertLogs(fixtures.preview_module.logger, 'INFO') as logs:
+                editor.timeline.scrubbing = True
+                editor.seek(.25)
+                with patch.object(runtime, 'draw', side_effect=RuntimeError('decoder interrupted')):
+                    runtime.tick()
+                self.assertTrue(runtime.retry_timer.isActive())
+                self.assertTrue(previous.core.pause)
+                runtime.retry_preview()
+                self.assertIs(runtime.clock, previous)
+                editor.seek(1.45)
+                editor.timeline.scrubbing = False
+                editor.seek(1.5)
+                until(lambda: runtime.ready, timeout=10)
+            self.assertFalse(runtime.error or runtime.recovering or runtime.want_play)
+            self.assertIsNot(runtime.clock, previous)
+            self.assertAlmostEqual(runtime.position, 1.5, delta=.05)
+            self.assertGreater(self.color(editor,.5,.5).blue(),180)
+            self.assertEqual(editor.document.data, before)
+            self.assertIn('stage=scrub position=0.250 scrubbing=True', logs.output[0])
+            self.assertIn('decoder interrupted', logs.output[0])
+            self.assertIn('preview recovered', logs.output[-1])
+
+    def test_preview_resumes_playback_but_does_not_loop_on_immediate_relapse(self):
+        with self.editor(self.document(), 'playing-retry') as (editor, view, host, hub):
+            runtime = editor.runtime
+            runtime.play(True)
+            with self.assertLogs(fixtures.preview_module.logger, 'INFO'):
+                with patch.object(runtime, 'draw', side_effect=RuntimeError('display interrupted')):
+                    runtime.tick()
+                until(lambda: runtime.ready, timeout=10)
+                self.assertTrue(runtime.want_play)
+                self.assertFalse(runtime.clock.core.pause)
+                with patch.object(runtime, 'draw', side_effect=RuntimeError('display interrupted')):
+                    runtime.tick()
+            self.assertTrue(runtime.error)
+            self.assertFalse(runtime.want_play or runtime.retry_timer.isActive())
+
+    def test_audio_retry_stops_and_manual_refresh_still_works(self):
+        with self.editor(self.document(), 'audio-retry') as (editor, view, host, hub):
+            runtime = editor.runtime
+            with self.assertLogs(fixtures.preview_module.logger, 'ERROR') as logs, patch.object(
+                    fixtures.preview_module, 'AudioClock', side_effect=RuntimeError('clock unavailable')) as clock:
+                editor.seek(.45)
+                until(lambda: runtime.error and not runtime.recovering, timeout=10)
+                self.assertIsNone(runtime.clock)
+                self.assertFalse(runtime.retry_timer.isActive() or runtime.timer.isActive())
+                self.assertEqual(clock.call_count, 2)
+                self.assertIn('stage=audio', logs.output[0])
+                self.assertIn('retry=False', logs.output[-1])
+            editor.request_preview(force=True)
+            until(lambda: runtime.ready, timeout=10)
+            self.assertAlmostEqual(runtime.position, .45, delta=.05)
+            self.assertFalse(runtime.error)
+
+    def test_preview_shutdown_cancels_retry(self):
+        with self.editor(self.document(), 'cancel-retry') as (editor, view, host, hub):
+            runtime = editor.runtime
+            with self.assertLogs(fixtures.preview_module.logger, 'ERROR'), patch.object(
+                    runtime, 'draw', side_effect=RuntimeError('frame unavailable')):
+                runtime.refresh_frame()
+            self.assertTrue(runtime.retry_timer.isActive())
+            editor.shutdown_preview()
+            self.assertFalse(runtime.retry_timer.isActive())
+            runtime.retry_preview()
+            self.assertFalse(editor.debounce.isActive())
+
     def test_hls_av1_frames_and_missing_source_recovery(self):
         folder=self.root/'av1-live'
         folder.mkdir()
@@ -199,8 +270,11 @@ class RealtimeTests(unittest.TestCase):
             def break_source(value):
                 value['media'][absent]={**info,'path':absent}
                 next(row for row in value['layers'] if row['id'] == identity)['source'] = absent
-            editor.change(break_source)
-            until(lambda:bool(editor.runtime.error))
+            with self.assertLogs(fixtures.preview_module.logger, 'ERROR') as logs:
+                editor.change(break_source)
+                until(lambda:bool(editor.runtime.error))
+            self.assertIn('stage=prepare', logs.output[0])
+            self.assertFalse(editor.runtime.retry_timer.isActive())
             self.assertFalse(editor.runtime.want_play)
             self.assertTrue(editor.runtime.clock.core.pause)
             editor.place_item(identity, {'source': str(playlist)})
