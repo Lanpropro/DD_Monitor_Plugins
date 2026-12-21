@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: '首次收录的 Issue 编号。留空扫描已收录插件'
+        description: '首次收录的 Issue 编号。留空扫描待首次收录和已收录插件'
         required: false
         type: string
       dry_run:
