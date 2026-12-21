@@ -181,5 +181,90 @@ class SnapshotTests(unittest.TestCase):
                 self.assertIn('retried', review.propose(self.root, result, issue=14))
 
 
+
+    def pending(self):
+        base = git(self.root, 'rev-parse', 'HEAD')
+        git(self.root, 'update-ref', 'refs/remotes/origin/main', base)
+        result = release()
+        sha = commit_snapshot(self.root, base, 'sample_test', snapshot(self.root, result, None, base), 'old')
+        pr = dict(number=238, state='open', base=dict(ref='develop'), user=dict(login='github-actions[bot]'),
+                  head=dict(ref='function/community/sample_test/v1.0', repo=dict(full_name=review.OFFICIAL), sha=sha),
+                  body='## 社区插件 sample_test v1.0\n\n收录申请及人工验收步骤见 #237。')
+        issue = dict(user=dict(login='alice'), state='open', title='[社区插件] Test',
+                     body='### 作者仓库\n\nalice/test\n\n### 申请版本\n\nv1.0\n\n'
+                          '### 功能及验收步骤\n\n启动插件\n\n### 维护与分发\n\n- [x] ' + source.CONSENT)
+        return pr, issue, result[0]
+
+    def test_pending_uses_original_consent_and_never_writes_on_preview(self):
+        old, issue, pin = self.pending()
+        new = release('1.1')
+        with patch.object(review, 'api', return_value=issue) as api, patch.object(review, 'candidate') as fetch:
+            for other in [dict(old, user=dict(login='human')), dict(old, state='closed'),
+                          dict(old, body='manual'), dict(old, base=dict(ref='main'))]:
+                self.assertIsNone(review.pending_update(self.root, other, False))
+            api.assert_not_called()
+            api.return_value = dict(issue, state='closed')
+            self.assertIsNone(review.pending_update(self.root, old, False))
+            api.return_value = dict(issue, user=dict(login='eve'))
+            with self.assertRaises(ValueError):
+                review.pending_update(self.root, old, False)
+            fetch.assert_not_called()
+            api.return_value = issue
+            fetch.return_value = None
+            self.assertIn('暂无新版', review.pending_update(self.root, old, False))
+            fetch.assert_called_once_with('alice/test', previous=pin)
+            fetch.return_value = new
+            with patch('builtins.print') as output:
+                review.pending_update(self.root, old, True)
+                self.assertIn('L0', output.call_args.args[1])
+            with patch.object(review, 'stable_host', side_effect=ValueError('unpublished')):
+                with self.assertRaises(ValueError):
+                    review.pending_update(self.root, old, True)
+            (self.root / 'community/sample_test.json').write_text('{}')
+            self.assertIsNone(review.pending_update(self.root, old, False))
+            self.assertTrue(all(c.args == (review.API + '/issues/237',) for c in api.call_args_list))
+
+    def test_pending_creates_before_closing_and_recovers_after_interruption(self):
+        old, issue, pin = self.pending()
+        new = release('1.1')
+        writes = []
+        with tempfile.TemporaryDirectory() as folder:
+            remote = Path(folder)
+            git(remote, 'init', '--bare', '-q')
+            git(self.root, 'remote', 'add', 'origin', folder)
+            def serve(path, data=None, method=None):
+                if path.endswith('/issues/237'):
+                    return issue
+                if '?state=all' in path:
+                    return []
+                if '?state=open' in path:
+                    return [old]
+                if path.endswith('/pulls'):
+                    self.assertTrue(data['draft'])
+                    self.assertIn('接续审核 #238。', data['body'])
+                    self.assertIn('/accept ', data['body'])
+                    head = dict(old['head'], ref=data['head'], sha=git(remote, 'rev-parse', data['head']))
+                    writes.append(dict(old, number=245, head=head, body=data['body']))
+                    raise RuntimeError('network lost after creation')
+                raise AssertionError(path)
+            with patch.object(review, 'api', side_effect=serve), patch.object(review, 'candidate', return_value=new):
+                with self.assertRaisesRegex(RuntimeError, 'network lost'):
+                    review.pending_update(self.root, old, False)
+            replacement, = writes
+            self.assertEqual(review.first_review(replacement), ('sample_test', '1.1', 237))
+            changed = dict(old, head=dict(old['head'], sha='d'*40))
+            with patch.object(review, 'candidate', return_value=new), patch.object(review, 'api') as api:
+                api.side_effect = [issue, [replacement], replacement, changed]
+                with self.assertRaises(ValueError):
+                    review.pending_update(self.root, old, False)
+                self.assertEqual(api.call_count, 4)
+                api.side_effect = [issue, [replacement], replacement, old, {}]
+                self.assertIn('#245', review.pending_update(self.root, old, False))
+                self.assertEqual(api.call_args.args[0], review.API + '/pulls/238')
+                self.assertEqual(api.call_args.kwargs, dict(method='PATCH'))
+                self.assertEqual(api.call_args.args[1]['state'], 'closed')
+                self.assertIn('#245', api.call_args.args[1]['body'])
+
+
 if __name__ == '__main__':
     unittest.main()
