@@ -1,12 +1,13 @@
 """Open draft reviews for first submissions and newer stable author releases."""
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
 
 from community_host import stable_host, HOST
-from community_source import api, application, candidate
+from community_source import ID, VERSION, api, application, candidate, version_key
 from community_snapshot import git, snapshot, commit_snapshot, source_commit, package_at
 from community_risk import assess, policy
 
@@ -52,7 +53,82 @@ def review_body(root, result, previous, issue, decision, sha):
     return '\n'.join(lines)
 
 
-def propose(root, result, previous=None, issue=None, dry_run=False):
+def open_reviews():
+    page = 1
+    while True:
+        path = f'{API}/pulls?state=open&base=develop&per_page=100'
+        batch = api(path if page == 1 else f'{path}&page={page}')
+        yield from batch
+        if len(batch) < 100:
+            break
+        page += 1
+
+
+def first_review(pr):
+    """Recognize both original intake PRs and the current bot format."""
+    head = pr['head']
+    if (pr['state'] != 'open' or pr['base']['ref'] != 'develop'
+            or pr['user']['login'] != 'github-actions[bot]'
+            or (head.get('repo') or {}).get('full_name') != OFFICIAL):
+        return None
+    match = re.fullmatch(rf'function/community/({ID})/v({VERSION})', head['ref'])
+    if not match or not re.fullmatch('[0-9a-f]{40}', head['sha']):
+        return None
+    pid, version = match.groups()
+    body = (pr.get('body') or '').replace('\r\n', '\n').removeprefix(MARKER + '\n')
+    prefix = f'## 社区插件 {pid} v{version}\n\n收录申请及人工验收步骤见 #'
+    link = re.match(re.escape(prefix) + r'([1-9][0-9]*)。', body)
+    return (pid, version, int(link[1])) if link else None
+
+
+def pending_update(root, pr, dry_run):
+    match = first_review(pr)
+    if not match:
+        return
+    pid, version, number = match
+    if (root / 'community' / f'{pid}.json').exists():
+        return
+    issue = api(f'{API}/issues/{number}')
+    if issue['state'] != 'open' or 'pull_request' in issue or not issue['title'].startswith('[社区插件]'):
+        return
+    repo, _ = application(issue)
+    sha = pr['head']['sha']
+    pinned = json.loads(git(root, 'show', f'{sha}:community/{pid}.json'))
+    if (pinned['id'] != pid or pinned['version'] != version or pinned['repository'] != repo
+            or not pinned['update_check'] or git(root, 'show', '-s', '--format=%an', sha) != 'github-actions[bot]'):
+        raise ValueError('待收录申请与机器人快照不符')
+    policy(pid, pinned)
+    # Check identity and monotonic versions against the snapshot, but keep L0 for approval.
+    result = candidate(repo, previous=pinned)
+    if not result:
+        return f'{pid} v{version} 待首次收录，暂无新版'
+    if result[0]['id'] != pid or version_key(result[0]['version']) <= version_key(version):
+        raise ValueError('待收录插件 ID 或版本不符')
+    return propose(root, result, issue=number, dry_run=dry_run, replaces=pr)
+
+
+def supersede(root, old, new, entry, issue):
+    """Close only after GitHub confirms the linked replacement and both pinned heads."""
+    current = api(f"{API}/pulls/{new['number']}")
+    previous = api(f"{API}/pulls/{old['number']}")
+    old_id = first_review(old)
+    if (not old_id or (old_id[0], old_id[2]) != (entry['id'], issue)
+            or version_key(old_id[1]) >= version_key(entry['version'])
+            or first_review(previous) != old_id or previous['head']['sha'] != old['head']['sha']
+            or first_review(current) != (entry['id'], entry['version'], issue)
+            or not current['body'].startswith(MARKER)
+            or f"接续审核 #{old['number']}。" not in current['body']
+            or current['head']['sha'] != new['head']['sha']):
+        raise ValueError('审核身份或关联已变化，保留旧 PR')
+    sha = current['head']['sha']
+    if json.loads(git(root, 'show', f"{sha}:community/{entry['id']}.json")) != entry:
+        raise ValueError('新版审核快照不符，保留旧 PR')
+    body = previous['body'] + f"\n\n已由新版审核 #{current['number']} 接续，旧版不合并。"
+    api(f"{API}/pulls/{old['number']}", dict(body=body, state='closed'), method='PATCH')
+    return f"已由 #{current['number']} 接续 #{old['number']}"
+
+
+def propose(root, result, previous=None, issue=None, dry_run=False, *, replaces=None):
     entry = result[0]
     pid, version = entry['id'], entry['version']
     base = git(root, 'rev-parse', 'HEAD')
@@ -69,9 +145,12 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
         return '校验完成，仅预检'
     existing = api(f'{API}/pulls?state=all&head=Lanpropro:{branch}&base=develop')
     if existing:
+        if replaces and existing[0]['state'] == 'open':
+            return supersede(root, replaces, existing[0], entry, issue)
         return '该版本已有审核记录 ' + existing[0]['html_url']
-    opened = api(f'{API}/pulls?state=open&base=develop&per_page=100')
-    for pr in opened:
+    for pr in open_reviews():
+        if replaces and pr['number'] == replaces['number']:
+            continue
         if pr['head']['ref'].startswith(prefix) and pr['head']['repo'] and pr['head']['repo']['full_name'] == OFFICIAL:
             return '请先处理正在审核的候选 ' + pr['html_url']
     stable_host(result[1]['min_app_version'])
@@ -88,7 +167,11 @@ def propose(root, result, previous=None, issue=None, dry_run=False):
     else:
         git(root, 'push', 'origin', f'{commit}:{ref}')
     body = review_body(root, result, previous, issue, decision, commit)
+    if replaces:
+        body += f"\n\n接续审核 #{replaces['number']}。请按本次提交重新验收。"
     pr = api(f'{API}/pulls', dict(base='develop', head=branch, title=title, body=body, draft=True))
+    if replaces:
+        return supersede(root, replaces, pr, entry, issue)
     return '待维护者验收 ' + pr['html_url']
 
 
@@ -140,6 +223,14 @@ def main():
         return
 
     failures = []
+    for pr in list(open_reviews()):
+        try:
+            message = pending_update(root, pr, args.dry_run)
+            if message:
+                print(message)
+        except Exception as error:
+            print(pr['number'], type(error).__name__, error, file=sys.stderr)
+            failures.append(f"#{pr['number']}")
     for path in sorted((root / 'community').glob('*.json')):
         try:
             entry = json.loads(path.read_bytes())

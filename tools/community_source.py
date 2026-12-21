@@ -16,8 +16,10 @@ REPOSITORY = r'[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}'
 CONSENT = '我愿意在作者仓库接收反馈并维护插件，确认许可允许官方保存源码快照、构建和分发。'
 
 
-def api(path, data=None):
+def api(path, data=None, *, method=None):
     command = ['gh', 'api', path]
+    if method:
+        command.extend(['--method', method])
     if data is not None:
         command.extend(['--input', '-'])
     result = subprocess.run(command, input=json.dumps(data).encode() if data is not None else None,
