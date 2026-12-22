@@ -6,7 +6,7 @@
 
 ## 待发布 v1.5.1
 
-- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.5.1.md) · 源码 `684c597`。
+- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.5.1.md) · 源码 `dd1d513`。
 
 - 优化访客首次播放长视频的等待时间。优先使用 B 站提供的 DASH 音视频流，避免连续等待多条单文件线路超时。保留原有画质选择、单文件回退与备线。
 
