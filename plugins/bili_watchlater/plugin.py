@@ -174,6 +174,8 @@ class BiliWatchLaterPlugin(api.Plugin):
         super().__init__()
         self.context = None
         self.host = HostPlaybackAdapter(lambda:self.context,self._log)
+        from .link_playback import LinkPlayback
+        self.links = LinkPlayback(self)
         self.playback = PlaybackCoordinator(self)
         self.input = PlaybackInput(self)
         self.presentation = TilePresentation(self)
@@ -807,6 +809,9 @@ class BiliWatchLaterPlugin(api.Plugin):
             except Exception:
                 item = None
         if item is None:
+            item = next((entry for entry in self.watch_order.snapshot(include_finished=True)
+                         if entry.bvid == bvid), None)
+        if item is None:
             self._notify_warning("列表里没有找到这个视频，请先刷新稍后再看列表。")
             self._on_open_list()
             return
@@ -990,10 +995,15 @@ class BiliWatchLaterPlugin(api.Plugin):
         self.playback.refresh_items(items)
         self._sync_watch_order(items)
 
-    def _sync_watch_order(self, items=None):
+    def _sync_watch_order(self, items=None, *, linked=None):
         if items is None:
             items = self.page.items_snapshot()
-        self.watch_order.update(items, self.page._cookies.get('DedeUserID', ''), self.page.sort_combo.currentData())
+        from .playback_session import account_key
+        cookies = self.page._cookies or self._cookie_snapshot()
+        self.watch_order.update(items, self.page._cookies.get('DedeUserID', ''),
+                                self.page.sort_combo.currentData(), link_account=account_key(cookies))
+        if linked is not None:
+            self.watch_order.add_link(linked)
         if self.order_sidebar is not None:
             self.order_sidebar.refresh()
         self._watch_order_changed()
@@ -1187,6 +1197,7 @@ class BiliWatchLaterPlugin(api.Plugin):
                 isinstance(payload, dict)
                 and payload.get("platform") == "bilibili"
             ):
+                self.links.pending.clear()
                 self.playback.advance_generation()
                 self.playback_session.clear()
                 self.playback.clear_prefetch()
@@ -1221,6 +1232,7 @@ class BiliWatchLaterPlugin(api.Plugin):
         if self._shutting_down:
             return
         self._shutting_down = True
+        self.links.pending.clear()
         container = getattr(self, '_order_container', None)
         if container is not None:
             self.context.unregister_sidebar_page('watch_order')
@@ -1318,6 +1330,7 @@ class BiliWatchLaterPlugin(api.Plugin):
             self.page.removal_undo.snapshot_order = lambda: list(self.watch_order.keys)
             self.page.removal_undo.restore_order = self._restore_removed_order
             self.page.closed.connect(self._page_closed)
+            self.page.search.returnPressed.connect(self.links.search)
             self.page.items_changed.connect(self._watch_items_changed)
             self.page.sort_changed.connect(self._sync_watch_order)
             self.page.refreshing_changed.connect(self._order_refreshing)
@@ -1465,7 +1478,7 @@ class BiliWatchLaterPlugin(api.Plugin):
     def tile_actions(self, tile):
         if self._shutting_down or self.wall is None:
             return []
-        return self.wall.tile_actions(tile)
+        return self.wall.tile_actions(tile) + [('通过链接播放…', lambda: self.links.prompt(tile))]
 
     # ----------------------------------------------------------------- icon
     @staticmethod

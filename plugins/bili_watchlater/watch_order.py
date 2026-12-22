@@ -1,5 +1,6 @@
 """Local order over the canonical account list; never writes to Bilibili."""
-from .models import SORT_RECENT, sort_items
+from dataclasses import replace
+from .models import SORT_RECENT, WatchLaterItem, sort_items
 from .preferences import read_preferences
 
 
@@ -8,6 +9,9 @@ class WatchOrder:
         self.context = context
         self.account = None
         self.items = []
+        self._link_account = None
+        self._links = {}
+        self._gallery = []
         self.keys = []
         self._manual = False
         self._sort_mode = SORT_RECENT
@@ -23,7 +27,7 @@ class WatchOrder:
     def manual(self):
         return self._manual
 
-    def update(self, items, account, sort_mode=SORT_RECENT):
+    def update(self, items, account, sort_mode=SORT_RECENT, *, link_account=None):
         account = str(account or '')
         if account != self.account:
             self.account = account
@@ -31,22 +35,67 @@ class WatchOrder:
             saved = reader('watch_order', {}) if callable(reader) else {}
             self.keys = list(dict.fromkeys(key for key in saved.get('keys', []) if isinstance(key, str))) if isinstance(saved, dict) and saved.get('account') == account else []
             self._manual = bool(self.keys)
-        self.items = list(items)
+        # Older hosts expose a session but no UID. Keep the original ordering key
+        # intact while isolating local video metadata by the same key as resume.
+        link_account = account if link_account is None else link_account
+        if link_account != self._link_account:
+            self._link_account = link_account
+            reader = getattr(self.context, 'setting', None)
+            records = reader('linked_videos', {}) if callable(reader) else {}
+            self._links.clear()
+            saved_links = records.get(link_account) if isinstance(records, dict) else None
+            if isinstance(saved_links, list):
+                for raw in saved_links:
+                    item = WatchLaterItem.from_api(raw)
+                    if item and item.bvid:
+                        self._links[item.bvid] = replace(item, link_only=True)
+        self._gallery = list(items)
+        shared = self._links.keys() & {item.bvid for item in self._gallery}
+        if shared:
+            for key in shared:
+                del self._links[key]
+            self._save_links()
+        self.items = [*self._links.values(), *self._gallery]
         self._sort_mode = sort_mode
         # Keep saved keys across transient empty/loading states, prune on a real list.
         if self.items:
-            ordered = sort_items(self.items, SORT_RECENT if self._manual else sort_mode)
+            ordered = [*self._links.values(), *sort_items(
+                self._gallery, SORT_RECENT if self._manual else sort_mode)]
             keys = list(dict.fromkeys(item.bvid for item in ordered))
             if self._manual:
                 available = set(keys)
                 existing = set(self.keys)
                 new = [key for key in keys if key not in existing]
-                updated = new + [key for key in self.keys if key in available]
+                updated = new + [key for key in self.keys if not self._gallery or key in available]
                 if updated != self.keys:
                     self.keys = updated
                     self.context.set_setting('watch_order', dict(account=self.account, keys=list(updated)))
             else:
                 self.keys = keys
+
+    def _save_links(self):
+        # Store public metadata only. No share URL, credentials or media endpoints.
+        saved = self.context.setting('linked_videos', {})
+        records = dict(saved) if isinstance(saved, dict) else {}
+        records[self._link_account] = [
+            dict(bvid=item.bvid, aid=item.aid, title=item.title, duration=item.duration,
+                 videos=item.parts, cid=item.cid, pic=item.cover_url,
+                 owner=dict(name=item.owner_name, mid=item.owner_mid, face=item.owner_face),
+                 pages=[dict(cid=page.cid, part=page.title, duration=page.duration)
+                        for page in item.pages])
+            for item in self._links.values()]
+        self.context.set_setting('linked_videos', records)
+
+    def add_link(self, item):
+        key = item.bvid
+        if key in self._excluded.get(self.account, ()):
+            self._excluded[self.account].remove(key)
+            self._save_exclusions()
+        if not any(entry.bvid == key for entry in self._gallery):
+            self._links.pop(key, None)
+            self._links = {key: replace(item, link_only=True), **self._links}
+            self._save_links()
+        self.update(self._gallery, self.account, self._sort_mode, link_account=self._link_account)
 
     def follow_gallery(self):
         if not self._manual:
@@ -54,7 +103,7 @@ class WatchOrder:
         self._manual = False
         self.keys = []
         self.context.set_setting('watch_order', {})
-        self.update(self.items, self.account, self._sort_mode)
+        self.update(self._gallery, self.account, self._sort_mode, link_account=self._link_account)
         return True
 
     def snapshot(self, *, include_finished=None, include_excluded=False):
@@ -95,12 +144,23 @@ class WatchOrder:
     def remove(self, bvid):
         if bvid not in self.keys or bvid in self._excluded.get(self.account, ()):
             return False
+        if bvid in self._links:
+            del self._links[bvid]
+            self.keys.remove(bvid)
+            if self._manual:
+                self.context.set_setting('watch_order', dict(account=self.account, keys=list(self.keys)))
+            self._save_links()
+            self.update(self._gallery, self.account, self._sort_mode, link_account=self._link_account)
+            return True
         self._excluded.setdefault(self.account, set()).add(bvid)
+        self._save_exclusions()
+        return True
+
+    def _save_exclusions(self):
         setter = getattr(self.context, 'set_setting', None)
         if callable(setter):
             setter('watch_order_excluded',
                    {account: sorted(keys) for account, keys in self._excluded.items()})
-        return True
 
     def restore(self, keys, restored):
         """Insert only the restored video; keep subsequent edits to other videos."""

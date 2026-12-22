@@ -259,6 +259,7 @@ class WatchLaterItem:
     pages: tuple[VideoPage, ...] = ()
     last_cid: int = 0
     last_page: int = 0
+    link_only: bool = False
 
     @property
     def key(self) -> str:

@@ -1,7 +1,7 @@
-"""QThread wrappers for the watch-later HTTP calls.
+"""Background workers for the watch-later HTTP calls.
 
 A worker never touches widgets or the host context.  It owns its API object,
-its requests.Session and a cancellation event; results leave only via signals.
+its requests.Session and a cancellation event. Writes return through a Future.
 """
 from __future__ import annotations
 
@@ -59,30 +59,43 @@ class ListRequest(_WatchLaterRequest):
         return api.list_all(self.cookies, cancelled=self.cancelled.is_set)
 
 
-class RemoveRequest(_WatchLaterRequest):
-    def __init__(
-        self,
-        cookies: Mapping[str, Any],
-        generation: int,
-        request_id: int,
-        aid: int,
-    ) -> None:
-        super().__init__(cookies, generation, request_id)
-        self.aid = int(aid)
+class _WriteRequest:
+    """Data-only write job. No QObject, widget or callback crosses into the pool."""
+    def __init__(self, cookies, generation, request_id, aid=None):
+        self.cookies = dict(cookies)
+        self.generation = generation
+        self.request_id = request_id
+        self.aid = aid
+        self.cancelled = threading.Event()
 
-    def _run_api(self, api: BiliWatchLaterAPI) -> Any:
-        return api.remove(
-            self.cookies, self.aid, cancelled=self.cancelled.is_set
-        )
+    def cancel(self):
+        self.cancelled.set()
+
+    def run(self):
+        try:
+            if self.cancelled.is_set():
+                return
+            api = BiliWatchLaterAPI()
+            try:
+                return self._run_api(api)
+            finally:
+                api.close()
+        finally:
+            self.cookies.clear()
 
 
-class AddRequest(RemoveRequest):
-    def _run_api(self, api: BiliWatchLaterAPI) -> Any:
+class RemoveRequest(_WriteRequest):
+    def _run_api(self, api):
+        return api.remove(self.cookies, self.aid, cancelled=self.cancelled.is_set)
+
+
+class AddRequest(_WriteRequest):
+    def _run_api(self, api):
         return api.add(self.cookies, self.aid, cancelled=self.cancelled.is_set)
 
 
-class ClearRequest(_WatchLaterRequest):
-    def _run_api(self, api: BiliWatchLaterAPI) -> Any:
+class ClearRequest(_WriteRequest):
+    def _run_api(self, api):
         return api.clear(self.cookies, cancelled=self.cancelled.is_set)
 
 
