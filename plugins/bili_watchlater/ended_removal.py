@@ -37,7 +37,7 @@ class EndedRemovalMenu(QMenu):
             return next((item for item in page.items_snapshot() if item.bvid == bvid), None)
 
         def remove_local():
-            if not current() or not find_item():
+            if not current() or not any(entry.bvid == bvid for entry in order.items):
                 return
             if self.owner.order_sidebar is not None:
                 self.owner.order_sidebar.remove(bvid)
@@ -51,7 +51,7 @@ class EndedRemovalMenu(QMenu):
         item = find_item()
         local = self.addAction("从本机播放列表移除", remove_local)
         local.setToolTip("保留 B 站稍后再看中的视频")
-        local.setEnabled(item is not None and any(
+        local.setEnabled(any(
             entry.bvid == bvid for entry in order.snapshot(include_finished=True)
         ))
         undo = page.removal_undo

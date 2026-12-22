@@ -103,10 +103,13 @@ class RemovedEntries(QListView):
             button.clicked.connect(self._undo_row)
             self._undo_buttons.append(button)
         for position,button in enumerate(self._undo_buttons):
-            button.setVisible(position < len(visible))
-            if position < len(visible):
-                index = visible[position]
-                item = index.data(Qt.UserRole)
+            index = visible[position] if position < len(visible) else None
+            item = index.data(Qt.UserRole) if index is not None else None
+            key = item.key if item is not None else None
+            if button.property('itemKey') != key:
+                button.setDown(False)  # Do not release a press onto a recycled row.
+            button.setVisible(item is not None)
+            if item is not None:
                 rect = self.visualRect(index)
                 width = self.undo_button_width()
                 button.setGeometry(rect.right()-width-8,rect.center().y()-17,width,34)
@@ -119,8 +122,11 @@ class RemovedEntries(QListView):
                 button.setAccessibleName('撤回移除')
 
     def _undo_row(self):
-        if self._undo_enabled:
-            self.undo_requested.emit(self.sender().property('itemKey'))
+        button = self.sender()
+        if self._undo_enabled and button in self._undo_buttons and button.isVisible():
+            key = button.property('itemKey')
+            if key:
+                self.undo_requested.emit(key)
 
     def showEvent(self, event):
         super().showEvent(event)

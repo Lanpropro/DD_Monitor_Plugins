@@ -89,6 +89,7 @@ class CustomGridEvents(QObject):
             menu = QMenu(wall)
             add = menu.addAction('添加稍后再看视频…')
             add.triggered.connect(lambda: self.open_picker(wall, point, tile))
+            menu.addAction('通过链接播放…', lambda: self.plugin.links.prompt(tile))
             menu.addAction('添加弹幕格', lambda: grid.add_danmaku(point))
             menu.aboutToHide.connect(menu.deleteLater)
             menu.popup(event.globalPos())
@@ -110,6 +111,11 @@ class CustomGridEvents(QObject):
             else:
                 self.show_guide(tile)
             return True
+        if mime.hasUrls() or mime.hasText():
+            unit = grid._unit_at(point)
+            tile = self.tile_at_unit(wall, unit) if unit is not None else None
+            if self.plugin.links.drag(tile, event):
+                return True
         if kind == QEvent.Type.Drop and mime.hasFormat('application/x-ddm-tile'):
             plan = grid._placement(mime, point)
             source, target = getattr(plan, 'source', None), getattr(plan, 'destination', None)
