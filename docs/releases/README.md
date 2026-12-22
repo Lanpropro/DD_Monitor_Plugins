@@ -12,8 +12,6 @@
 
 ## 待发布草稿
 
-- [B站稍后再看 1.5](RELEASE-bili-watchlater-v1.5.md) · 待受检发布。
-
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
 - [DDCut 录制与切片 0.1 Preview 2](RELEASE-ddcut-replay-v0.1-preview.2.md) 已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)，注意 HLS 归档删除风险。
@@ -30,7 +28,7 @@
 | 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.2](RELEASE-m3u-live-v1.2.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
-| B站稍后再看 | [1.4](RELEASE-bili-watchlater-v1.4.md) | [bili-watchlater-v1.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.4) |
+| B站稍后再看 | [1.5](RELEASE-bili-watchlater-v1.5.md) | [bili-watchlater-v1.5](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5) |
 | 比赛二路同步 | [2.2.2](RELEASE-match-sync-v2.2.2.md) | [match-sync-v2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
@@ -64,6 +62,7 @@
 | 企鹅体育 | [1.0](RELEASE-qie-live-v1.0.md) | [qie-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/qie-live-v1.0) | [1.1](RELEASE-qie-live-v1.1.md) |
 | IPTV Play | [1.0](RELEASE-m3u-live-v1.0.md) | [m3u-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/m3u-live-v1.0) | [1.1](RELEASE-m3u-live-v1.1.md) |
 | 实时翻译 | [1.0](RELEASE-live-translate-v1.0.md) | [live-translate-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/live-translate-v1.0) | [1.1](RELEASE-live-translate-v1.1.md) |
+| B站稍后再看 | [1.4](RELEASE-bili-watchlater-v1.4.md) | [bili-watchlater-v1.4 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.4) | [1.5](RELEASE-bili-watchlater-v1.5.md) |
 | B站稍后再看 | [1.3.1](RELEASE-bili-watchlater-v1.3.1.md) | [bili-watchlater-v1.3.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.3.1) | [1.4](RELEASE-bili-watchlater-v1.4.md) |
 | B站稍后再看 | [1.3](RELEASE-bili-watchlater-v1.3.md) | [bili-watchlater-v1.3 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.3) | [1.3.1](RELEASE-bili-watchlater-v1.3.1.md) |
 | B站稍后再看 | [1.2](RELEASE-bili-watchlater-v1.2.md) | [bili-watchlater-v1.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.2) | [1.3](RELEASE-bili-watchlater-v1.3.md) |
