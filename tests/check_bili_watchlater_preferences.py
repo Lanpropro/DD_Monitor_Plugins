@@ -51,6 +51,22 @@ class PreferenceTests(unittest.TestCase):
         self.assertFalse(read_preferences(context(dict(prefetch_next=True, autoplay=False)))['prefetch_next'])
         self.assertTrue(read_preferences(context(dict(prefetch_next=True, autoplay=True)))['prefetch_next'])
 
+    def test_default_quality_autosaves_and_reopens_with_valid_tiers_only(self):
+        for invalid in (None, True, 0, 81, '116', [], 64.0):
+            self.assertEqual(read_preferences(context(dict(default_quality=invalid)))['default_quality'], 80)
+        values = {}
+        page = self.page(values)
+        page._open_settings()
+        dialog = page._settings_dialog
+        choice = dialog.default_quality
+        self.assertEqual(choice.currentData(), 80)
+        for qn in (16, 32, 64, 80, 116, 120):
+            self.assertGreaterEqual(choice.findData(qn), 0)
+        choice.setCurrentIndex(choice.findData(116))
+        self.assertEqual(values, {'default_quality': 116})
+        dialog.reopen(read_preferences(page.context))
+        self.assertEqual(choice.currentData(), 116)
+
     def test_disable_history_keeps_local_settings_and_survives_reopen(self):
         values = {}
         page = self.page(values)
@@ -190,15 +206,17 @@ class PreferenceTests(unittest.TestCase):
 
     def test_new_binding_respects_auto_play_setting(self):
         plugin = plugin_module.BiliWatchLaterPlugin()
-        plugin.context = context(dict(auto_play=False))
+        plugin.context = context(dict(auto_play=False, default_quality=64))
         tile = TileFixture({})
         plugin.host.window = lambda: SimpleNamespace(_play_on=Mock())
         plugin._resolve_cell_from_tile = lambda _: object()
         plugin.host.tiles = lambda: [tile]
         item = models.WatchLaterItem(aid=1, bvid='fixture')
-        with patch.object(plugin.playback, 'start_resolution') as resolve, patch.object(plugin.playback, 'ensure_tick_timer'):
+        from ddm_plugin_bili_watchlater.workers import VodResolveRequest
+        with patch.object(VodResolveRequest, 'start'), patch.object(plugin.playback, 'ensure_tick_timer'):
             plugin._start_vod_for_tile(tile, item)
-        self.assertTrue(resolve.call_args.args[0].resume_paused)
+        self.assertTrue(plugin._bindings[item.bvid].resume_paused)
+        self.assertEqual(next(iter(plugin.playback.vod_requests)).qn, 64)
 
     def test_card_preview_gate_release_and_original_cover_preserved(self):
         from ddm_plugin_bili_watchlater import card_preview
@@ -413,9 +431,28 @@ class PrefetchTests(unittest.TestCase):
             manager.clear()
             manager.deleteLater()
 
+    def test_default_quality_matches_next_video_prefetch_and_handoff(self):
+        plugin = plugin_module.BiliWatchLaterPlugin()
+        plugin.context = context(dict(autoplay=True, prefetch_next=True, default_quality=116))
+        plugin.playback.cookie_snapshot = lambda: {}
+        plugin._next_prefetch = Mock()
+        tile = TileFixture({})
+        item = models.WatchLaterItem(aid=2, bvid='next', cid=42)
+        plugin._next_item_for = lambda _: item
+        plugin._host_tiles = lambda: [tile]
+        binding = SimpleNamespace(item=SimpleNamespace(parts=1), bvid='current', tile=tile,
+                                  part=0, quality=32, state='playing', duration=100, progress=80)
+        plugin._maybe_prefetch(binding)
+        key = (plugin._account_generation, 'next', 0, 116)
+        plugin._next_prefetch.prepare.assert_called_once_with(id(binding), key, {}, 42)
+        with patch.object(plugin.playback, 'start_vod_for_tile') as start:
+            plugin.playback.next_binding(binding)
+        plugin._next_prefetch.take.assert_called_once_with(id(binding), key)
+        start.assert_called_once_with(tile, item, prepared=plugin._next_prefetch.take.return_value)
+
     def test_prefetch_near_end_selects_next_part_and_setting_off_clears(self):
         plugin = plugin_module.BiliWatchLaterPlugin()
-        plugin.context = context(dict(autoplay=True, prefetch_next=True))
+        plugin.context = context(dict(autoplay=True, prefetch_next=True, default_quality=32))
         plugin._account_generation = 2
         plugin.playback.cookie_snapshot = lambda: {}
         plugin._next_prefetch = Mock()

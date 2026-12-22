@@ -6,7 +6,8 @@ from dataclasses import replace
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 from .audio_watch import DashAudioWatch
-from .custom_grid import sync_visibility
+from .stream_recovery import StreamRecovery
+from .custom_grid import move_to_vacancy, sync_visibility
 from .motion_trace import measure
 from .subtitle_position import SubtitlePosition
 from .watch_progress import WatchProgress
@@ -235,7 +236,7 @@ class PlaybackCoordinator:
         if cell is None:
             self.owner._notify_warning("这个格子没有注册稍后再看控件，无法内嵌播放。")
             return
-        # 同一视频只在一个格子播：换格起播 = 把旧格子还原。
+        # 同一视频只在一个格子播，优先移动已有播放器。
         old = self.bindings.get(bvid)
         if old is not None:
             if old.tile is tile:
@@ -250,7 +251,9 @@ class PlaybackCoordinator:
             # 同一个正在播放的视频再次拖到另一个格子 = 移动画面，保留解码器。
             if old.state in ("playing", "paused"):
                 from .tile_swap import swap_tiles_preserving_players
-                if swap_tiles_preserving_players(self.owner._host_window(), old.tile, tile):
+                host = self.owner._host_window()
+                if (move_to_vacancy(getattr(host, 'wall', None), old.tile, tile)
+                        or swap_tiles_preserving_players(host, old.tile, tile)):
                     self.owner._sync_tile_widgets(old.tile)
                     self.owner._sync_tile_widgets(tile)
                     return
@@ -267,7 +270,8 @@ class PlaybackCoordinator:
             prev_room = dict(room)
         binding = _VodBinding(item, cell, tile)
         from .preferences import read_preferences
-        binding.resume_paused = not read_preferences(self.owner.context)['auto_play']
+        preferences = read_preferences(self.owner.context)
+        binding.resume_paused = not preferences['auto_play']
         saved = self.progress_store.begin(binding, self.cookie_snapshot(), restore=resume is not None,
                                           interrupted=interrupted)
         item = binding.item
@@ -281,6 +285,7 @@ class PlaybackCoordinator:
             if binding.part or (prepared and not item.pages and binding.allow_remote_resume
                                 and getattr(prepared.stream, 'last_play_cid', 0) not in (0, prepared.stream.cid)):
                 prepared = None  # A prepared next video always contains its first page.
+        binding.quality = binding.quality or preferences['default_quality']
         binding.cid = item.part_cid(binding.part)
         binding.progress = start
         binding.prev_room = prev_room
@@ -368,8 +373,10 @@ class PlaybackCoordinator:
         return cookies
 
     def start_resolution(self, binding, *, start: float,
-                          qn: int | None = None, prepared=None, part=None) -> None:
+                          qn: int | None = None, prepared=None, part=None, recovering=False) -> None:
         """起一次取流（首播/重试/重播/秒切回退续播/清晰度切换共用）。"""
+        if not recovering:
+            binding.recovery = StreamRecovery()
         cookies = self.cookie_snapshot()
         generation = self.account_generation
         cell = binding.cell
@@ -657,6 +664,7 @@ class PlaybackCoordinator:
             old_lease.close()
         binding.warm_lease = getattr(binding, 'pending_warm_lease', None)
         binding.pending_warm_lease = None
+        linked_chat = self.owner.host.linked_chat_panels(tile)
         self.owner._stop_host_tile(tile)
         current = getattr(tile, "room", None) or {}
         danmaku_enabled = bool(current.get("video_danmaku_enabled", True)) \
@@ -701,6 +709,7 @@ class PlaybackCoordinator:
         if player is None:
             self.release_binding(binding, restart=True)
             return
+        self.owner.host.clear_chat_sources(linked_chat)
         # VOD：EOF 不是冻屏（宿主 _check 会把 eof 当 stall 计分）。
         try:
             player.freeze_watch = False
@@ -722,6 +731,7 @@ class PlaybackCoordinator:
             # 节拍器在文件加载后校验位置，丢了才补 seek（v1.0 实际运行环境证据）。
             binding.pending_seek = start
         binding.stream = stream
+        binding.recovery.pending_session = None
         self.prepare_audio(binding, getattr(player, 'play_session', None))
         self.owner.input.cancel_hold(binding, restore=False)
         binding.speed_pending = binding.speed != 1.0
@@ -807,6 +817,7 @@ class PlaybackCoordinator:
 
     @staticmethod
     def prepare_audio(binding, session) -> None:
+        binding.recovery.video_end_sample = None
         binding.audio_session = session
         binding.audio_attempts = 0
         audio_url = getattr(binding.stream, 'audio_url', '') if getattr(binding.stream, 'is_dash', False) else ''
@@ -820,6 +831,8 @@ class PlaybackCoordinator:
         room = getattr(binding.tile, 'room', None) or {}
         if room.get('watchlater_bvid') != binding.bvid:
             return
+        if state == 'playing':
+            binding.recovery.pending_session = None
         if state == 'playing' and binding.state == 'error':
             # 慢加载可能先触发宿主超时。只撤销当前视频、当前播放会话的超时提示。
             player = self.owner._host_player(binding.tile)
@@ -843,10 +856,40 @@ class PlaybackCoordinator:
                 return  # EOF 由节拍器走 ended，不算错误
         except Exception:
             pass
+        # The host already waited through its buffer timeout. Do not replace a
+        # player synchronously inside its own stateChanged callback.
+        session = getattr(player, 'play_session', None)
+        if (session and binding.state == 'playing' and not binding.tile.paused
+                and getattr(binding.stream, 'url', '')
+                and (binding.progress > 0 or getattr(binding.stream, 'backup_urls', ())
+                 or binding.recovery.attempts or binding.recovery.refreshed)):
+            binding.recovery.pending_session = session
+            binding.tile.set_buffering(True)
+            return
         self.show_card_error(binding, "播放中断或失败，可重试",
                              host_session=getattr(player, 'play_session', None))
 
+    def recover_stream(self, binding, position, session):
+        recovery = binding.recovery
+        recovery.pending_session = None
+        binding.progress = position
+        # Prefetched URLs are local proxies that close during reinjection.
+        stream = binding.warm_lease.stream if binding.warm_lease else binding.stream
+        backup = recovery.backup(stream)
+        if backup is not None:
+            self.inject_playback(binding, backup, position)
+        elif not recovery.refreshed:
+            recovery.refreshed = True
+            binding.state = 'error'  # A failed re-resolve cannot fall back to a stalled file.
+            binding.tile.set_status("正在重新取流…")
+            self.start_resolution(binding, start=position, recovering=True)
+        else:
+            self.show_card_error(binding, "播放中断或失败，可重试", host_session=session)
+
     def show_card_error(self, binding, message: str, *, host_session=None) -> None:
+        if binding.recovery.refreshed:
+            binding.tile.set_buffering(False)
+            binding.tile.set_status('')
         binding.host_error_session = host_session
         binding.state = "error"
         self.owner._ensure_tile_widgets(binding)
@@ -946,6 +989,7 @@ class PlaybackCoordinator:
             self._finish_manual_seek(binding, target, target > current)
 
     def _finish_manual_seek(self, binding, target, forward):
+        binding.recovery.video_end_sample = None
         # 立即回写进度：节拍器下一拍前滑杆/时间显示不闪回。
         binding.progress = target
         binding.pending_seek = 0.0
@@ -975,7 +1019,6 @@ class PlaybackCoordinator:
         self.progress_store.reset_part(binding)
         binding.dm_cursor = 0
         binding.dm_last_pos = 0.0
-        binding.eof_recovery_part = None
         self.start_resolution(binding, start=0.0)
 
     def open_binding_browser(self, binding) -> None:
@@ -1024,7 +1067,6 @@ class PlaybackCoordinator:
         pages = getattr(binding.item, 'pages', ())
         binding.duration = pages[index].duration if index < len(pages) else 0
         binding.progress = binding.pending_seek = 0.
-        binding.eof_recovery_part = None
         binding.dm_cursor = 0
         binding.dm_last_pos = 0.0
 
@@ -1034,6 +1076,7 @@ class PlaybackCoordinator:
         复用 :meth:`_start_vod_for_tile` 的既有换片路径（同格不同 bvid 会
         先 ``_release_binding(restart=False)`` 静默替换），不新建播放器路径。
         """
+        from .preferences import read_preferences
         if self.owner._shutting_down or binding is None:
             return
         parts = int(getattr(binding.item, "parts", 1) or 1)
@@ -1044,7 +1087,6 @@ class PlaybackCoordinator:
             # v1.0 需求：：同一个多 P 视频先播下一 P，播完所有 P 再进下一条。
             prepared = self.take_prefetched(binding, binding.item, binding.part + 1, int(binding.quality or 0))
             self._prepare_part(binding, binding.part + 1)
-            from .preferences import read_preferences
             binding.resume_paused = not read_preferences(self.owner.context)['auto_play']
             if prepared is not None:
                 self.start_resolution(binding, start=0.0, prepared=prepared)
@@ -1060,7 +1102,7 @@ class PlaybackCoordinator:
         if tile is None or tile not in self.owner._host_tiles():
             self.owner._notify_warning("这个格子已经不在了，无法播放下一个视频。")
             return
-        prepared = self.take_prefetched(binding, item, 0, 0)
+        prepared = self.take_prefetched(binding, item, 0, read_preferences(self.owner.context)['default_quality'])
         if prepared is not None:
             self.start_vod_for_tile(tile, item, prepared=prepared)
         else:
@@ -1321,8 +1363,8 @@ class PlaybackCoordinator:
 
     def maybe_prefetch(self, binding):
         from .preferences import read_preferences
-        enabled = read_preferences(self.owner.context)['prefetch_next']
-        if not enabled:
+        preferences = read_preferences(self.owner.context)
+        if not preferences['prefetch_next']:
             if self.next_prefetch is not None:
                 self.next_prefetch.drop(id(binding))
             return
@@ -1332,7 +1374,7 @@ class PlaybackCoordinator:
         if binding.part + 1 < parts:
             item, part, quality = binding.item, binding.part + 1, int(binding.quality or 0)
         else:
-            item, part, quality = self.owner._next_item_for(binding.bvid), 0, 0
+            item, part, quality = self.owner._next_item_for(binding.bvid), 0, preferences['default_quality']
             if item is None or item.bvid in self.bindings:
                 return
         cookies = self.cookie_snapshot()
@@ -1393,18 +1435,6 @@ class PlaybackCoordinator:
                     except RuntimeError:
                         pass
             new_cell = self.owner._resolve_cell_from_tile(tile)
-            if new_cell is None and self.owner.wall is not None:
-                # 需求：加固：宿主链暂时查不到（布局过渡期）就按
-                # _cell_tiles 反查，绝不让 binding.cell 留在旧格子上——
-                # 否则旧格子下一次起播的 _cancel_cell_requests 会误杀
-                # 本格子的续播请求。
-                try:
-                    for candidate in list(self.owner.wall._cells.values()):
-                        if self.owner._cell_tiles.get(id(candidate)) is tile:
-                            new_cell = candidate
-                            break
-                except Exception:
-                    new_cell = None
             if new_cell is not None:
                 binding.cell = new_cell
                 if self.owner.wall is not None:
@@ -1498,19 +1528,23 @@ class PlaybackCoordinator:
                     binding.pending_seek = 0.0
                     self.owner._notify_warning('恢复进度定位失败，可手动拖动进度条。')
         position_ready = position is not None and not binding.pending_seek and not seeking
+        recovery = binding.recovery
+        if recovery.pending_session is not None and not tile.paused and binding.state != 'paused':
+            if (session == recovery.pending_session and binding.state == 'playing'
+                    and self.bindings.get(bvid) is binding and not prop('eof-reached', False)):
+                self.recover_stream(binding, position if position_ready else binding.progress, session)
+                return
+            recovery.pending_session = None
+        if recovery.attempts or recovery.refreshed:
+            recovery.observe(position if position_ready and binding.state == 'playing'
+                             and not prop('paused-for-cache', False) else None)
         if (binding.state == "playing" and not binding.pending_seek and not seeking
                 and bool(prop("eof-reached", False))):
             end_position = position if position_ready else binding.progress
             if max(duration, binding.duration) - end_position > 5.0:
                 # mpv also signals EOF when the source cuts off before the part ends.
-                binding.progress = end_position
                 self.cancel_host_retries(tile)
-                if binding.eof_recovery_part == binding.part:
-                    self.show_card_error(binding, "视频提前中断，可从当前位置重试")
-                else:
-                    binding.eof_recovery_part = binding.part
-                    binding.state = 'error'  # Retrying cannot fall back to the ended stream.
-                    self.retry_binding(binding)
+                self.recover_stream(binding, end_position, None)
                 return
             self.enter_ended(binding, tile, player)
         # 宿主暂停按钮/快捷键改了 tile.paused → 同步绑定状态。
@@ -1525,6 +1559,14 @@ class PlaybackCoordinator:
             binding.state = "playing"
         if binding.audio_watch is not None:
             monitor = binding.state == 'playing' and position_ready and not binding.pending_audio
+            if (recovery.video_ended_early(player, position if monitor else None,
+                                           duration or binding.duration)
+                    and self.bindings.get(bvid) is binding):
+                self.cancel_host_retries(tile)
+                # Stop the orphan audio while a new URL is resolved, even if that fails.
+                player.set_paused(True)
+                self.recover_stream(binding, position, None)
+                return
             binding.audio_watch.sample(player, position if monitor else None,
                                        duration or binding.duration, self.owner._notify_warning)
         # 宿主暂停期间不检查播放时钟，首帧就绪和播放中途补缓冲都可能留下「连接中」。

@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 import requests
 
 from .bili_api import UA, BiliAPIError, BiliCancelled
-from .models import safe_int, valid_bvid
+from .models import HQ_DEFAULT_QN, QUALITY_LABELS, safe_int, valid_bvid
 
 __all__ = [
     "VodCancelled",
@@ -100,7 +100,6 @@ MIXIN_KEY_ENC_TAB: tuple[int, ...] = (
 WBI_CACHE_TTL = 600.0
 _WBI_CACHE: dict[str, tuple[float, str]] = {}
 
-HQ_DEFAULT_QN = 80
 # DASH | HDR | 4K | Dolby audio | Dolby Vision | 8K | AV1.  These are
 # response capabilities, NOT quality/permission overrides.  Request the menu
 # candidates but open only one video (1080P by default), preferring AVC.
@@ -170,23 +169,6 @@ class VodStream:
     last_play_time: int = 0
 
 
-# Fallback labels for the well-known qn tiers, used when the API does not
-# provide ``accept_description``.  UI text: Chinese, no emoji.
-_QUALITY_LABELS: dict[int, str] = {
-    127: "8K 超高清",
-    126: "杜比视界",
-    125: "HDR 真彩",
-    120: "4K 超清",
-    116: "1080P60",
-    112: "1080P 高码率",
-    80: "1080P",
-    74: "720P60",
-    64: "720P",
-    32: "480P",
-    16: "360P",
-}
-
-
 def quality_label(qn: int) -> str:
     """Chinese fallback label for one quality tier (pure, never raises).
 
@@ -194,7 +176,7 @@ def quality_label(qn: int) -> str:
     ``qn{value}`` so an unexpected API value still produces readable text.
     """
     value = safe_int(qn)
-    return _QUALITY_LABELS.get(value, f"qn{value}")
+    return QUALITY_LABELS.get(value, f"qn{value}")
 
 
 def qualities_from_stream(stream: VodStream) -> list[tuple[int, str]]:

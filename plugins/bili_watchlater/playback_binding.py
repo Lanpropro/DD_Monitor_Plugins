@@ -1,4 +1,7 @@
 """Binding data and value conversion helpers, without Qt object ownership."""
+from .stream_recovery import StreamRecovery
+
+
 def _as_int(value) -> int:
     from .models import safe_int
 
@@ -71,7 +74,7 @@ class VodBinding:
         self.badge = None
         #: v1.0 任务 6：EOF 死锁存（一旦 ended 就不再接受续播/重连路径）。
         self.ended = False
-        self.eof_recovery_part = None
+        self.recovery = StreamRecovery()
         self._state_slot = None   # stateChanged 连接句柄（重注入先断旧连接）
         self._state_player = None  # 连接时的播放器实例（重建后不对旧对象断连）
 

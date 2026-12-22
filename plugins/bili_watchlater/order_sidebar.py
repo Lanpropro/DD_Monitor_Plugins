@@ -1,6 +1,6 @@
 """Virtualized large cards: one drag works both inside the queue and on wall tiles."""
 from PySide6.QtCore import QMimeData, QPersistentModelIndex, QPoint, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDrag, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDrag, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QListView, QMenu,
                               QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget)
 from ddm import motion, theme
@@ -19,9 +19,23 @@ ORDER_MIME = 'application/x-bili-watchlater-order'
 
 
 class OrderDelegate(QStyledItemDelegate):
+    title_flags = Qt.AlignTop | Qt.AlignLeft | Qt.TextWrapAnywhere
+
+    def title_height(self, item):
+        view = self.parent()
+        width = max(1, view.viewport().width() - 8 - 48 - (40 if item.is_finished else 10))
+        metrics = QFontMetrics(relative_font(view.font(), 1, bold=True))
+        if metrics.horizontalAdvance(item.title) <= width:
+            return 0
+        return metrics.boundingRect(0, 0, width, 10000, self.title_flags, item.title).height()
+
     def sizeHint(self, option, index):
         # 按列表宽度计算，避免滚动条出现后行高变小，又立即隐藏滚动条。
-        return QSize(160, max(100, round((self.parent().width()-12)*9/16))+12)
+        view = self.parent()
+        height = max(100, round((view.width()-12)*9/16))
+        if index.row() == view.feedback.expanded:
+            height = max(height, self.title_height(index.data(Qt.UserRole)) + 2 * view.fontMetrics().height() + 30)
+        return QSize(160, height + 12)
 
     def paint(self, painter, option, index):
         view = self.parent()
@@ -55,6 +69,9 @@ class OrderDelegate(QStyledItemDelegate):
             painter.fillRect(rect, QColor(255,255,255,round(14*opacity)))
         if view.feedback.pressed == index.row():
             painter.fillRect(rect, QColor(0,0,0,32))
+        expanded = view.feedback.expanded == index.row() and self.title_height(item) > 0
+        if expanded:
+            painter.fillRect(rect, QColor(0,0,0,95))
         avatar_rect = QRectF(rect.left()+10,rect.top()+10,30,30)
         painter.save()
         avatar_path = QPainterPath()
@@ -68,11 +85,17 @@ class OrderDelegate(QStyledItemDelegate):
         painter.setPen(QColor('white'))
         painter.setFont(relative_font(view.font(), 1, bold=True))
         title_right = 40 if item.is_finished else 10
-        title = painter.fontMetrics().elidedText(item.title, Qt.ElideRight, int(rect.width()-48-title_right))
-        painter.drawText(rect.adjusted(48,10,-title_right,-10), Qt.AlignTop|Qt.AlignLeft, title)
+        area = rect.adjusted(48,10,-title_right,-10)
+        if expanded:
+            painter.drawText(area, self.title_flags, item.title)
+            owner_top = 14 + self.title_height(item)
+        else:
+            title = painter.fontMetrics().elidedText(item.title, Qt.ElideRight, int(area.width()))
+            painter.drawText(area, Qt.AlignTop|Qt.AlignLeft, title)
+            owner_top = 32
         painter.setFont(relative_font(view.font(), .88))
         owner = painter.fontMetrics().elidedText(item.owner_name, Qt.ElideRight, int(rect.width()-60))
-        painter.drawText(rect.adjusted(48,32,-10,-10), Qt.AlignTop|Qt.AlignLeft, owner)
+        painter.drawText(rect.adjusted(48,owner_top,-10,-10), Qt.AlignTop|Qt.AlignLeft, owner)
         painter.drawText(rect.adjusted(10,10,-10,-10), Qt.AlignBottom|Qt.AlignLeft, str(index.row()+1))
         painter.drawText(rect.adjusted(10,10,-10,-10), Qt.AlignBottom|Qt.AlignRight, format_duration(item.duration))
         if item.is_finished:
