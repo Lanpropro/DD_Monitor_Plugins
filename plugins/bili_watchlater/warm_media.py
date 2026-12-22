@@ -113,7 +113,7 @@ class PreparedMedia:
                         session_factory=lambda p=prefix: PrefixSession(p)))
             stream = replace(self.stream, url=proxies[0].url,
                 audio_url=proxies[1].url if self.audio is not None else self.stream.audio_url)
-            return stream, WarmLease(proxies)
+            return stream, WarmLease(proxies, self.stream)
         except Exception:
             for proxy in proxies:
                 proxy.stop()
@@ -121,8 +121,9 @@ class PreparedMedia:
 
 
 class WarmLease:
-    def __init__(self, proxies):
+    def __init__(self, proxies, stream):
         self.proxies = proxies
+        self.stream = stream
 
     def close(self):
         for proxy in self.proxies:

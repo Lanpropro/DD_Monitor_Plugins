@@ -37,6 +37,24 @@ class HostPlaybackAdapter:
                 if cell not in chat_cells and tile in tiles
                 and (cells is None or cells[cell] is not None)]
 
+    def linked_chat_panels(self, tile):
+        # Capture the effective source before set_room makes VOD ineligible.
+        room = getattr(tile, 'room', None) or {}
+        if not room.get('room_id') or room.get('watchlater_bvid'):
+            return ()
+        panes = getattr(getattr(self.window(), 'wall', None), 'pane_danmaku', None)
+        if not all(callable(getattr(panes, name, None)) for name in ('rendered', 'target', 'choose_source')):
+            return ()
+        return tuple(panel for panel in panes.rendered() if panes.target(panel) is tile)
+
+    def clear_chat_sources(self, panels):
+        if not panels:
+            return
+        panes = self.window().wall.pane_danmaku
+        for panel in panels:
+            # -1 explicitly unlinks the pane. None would follow the main video.
+            panes.choose_source(panel, -1)
+
     def player(self, tile):
         window = self.window()
         players = getattr(window, "players", None)
@@ -73,8 +91,13 @@ class HostPlaybackAdapter:
             return
         try:
             start(tile)
+            # Publish the restored room before the next manual source selection.
+            # Otherwise the host treats the replaced BV as a newly departed room.
+            sync = getattr(window, 'sync_danmaku', None)
+            if callable(sync):
+                sync()
         except Exception as error:
-            self.log("host tile start failed type=" + type(error).__name__)
+            self.log("host live restore failed type=" + type(error).__name__)
 
     def play(self, tile, url: str, headers: dict, *, start_paused=False) -> bool:
         """v1.0 核心：把点播直链注入宿主自己的格子播放器。
