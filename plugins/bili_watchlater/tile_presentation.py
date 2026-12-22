@@ -50,8 +50,8 @@ class _TileEventFilter(QObject):
     * ContextMenu：空房间格子弹插件选片菜单；**点播格**（watchlater_bvid）
       弹插件自建的菜单（画质/选集/长按倍速/视频流信息/声道/全屏）；
       直播格一律放行，宿主菜单一个字节不动。
-    * DragEnter/DragMove/Drop：只认插件自己的 ``VOD_MIME``（弹窗视频卡
-      拖入），宿主 ROOM_MIME/TILE_MIME/DANMAKU_MIME 全部放行。
+    * DragEnter/DragMove/Drop：识别插件卡片与单个 B 站视频链接。
+      内部直播间、弹幕和画面拖动仍走原来的路由。
     * Resize/Move/Show/WinIdChange：排队同步进度条/状态卡几何与全屏态
       （全屏进出会 setWindowFlags → WinIdChange）。
     * video 左键 Release/DblClick：点播格按 B 站语义单击暂停/双击全屏
@@ -107,7 +107,8 @@ class _TileEventFilter(QObject):
                 if plugin._handle_tile_drag(watched, event):
                     return True
             if mime is None or not mime.hasFormat(VOD_MIME):
-                return False  # 不涉及点播的宿主拖拽，放行
+                return bool(mime is not None and watched in plugin._host_tiles()
+                            and plugin.links.drag(watched, event))
             grid_events = plugin.presentation._grid_events
             if kind == QEvent.Type.Drop:
                 if grid_events is not None:
@@ -601,6 +602,7 @@ class TilePresentation:
         cell = self.resolve_cell_from_tile(tile)
         menu = QMenu(tile)
         pick = menu.addAction("选择稍后再看视频…")
+        menu.addAction("通过链接播放…", lambda: self.owner.links.prompt(tile))
         pick.setEnabled(cell is not None)
         if cell is not None:
             pick.triggered.connect(lambda: self.owner._on_pick_requested(cell))
@@ -1048,6 +1050,7 @@ class TilePresentation:
         from .vod_stream import quality_label
 
         menu = QMenu(tile)
+        menu.addAction("通过链接播放…", lambda: self.owner.links.prompt(tile))
         quality_menu = menu.addMenu("画质")
         qualities = list(binding.qualities or [])
         if not qualities and binding.quality > 0:

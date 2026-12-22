@@ -71,6 +71,8 @@ class UndoNotice(QWidget):
         self.hide()
 
     def set_items(self, items):
+        if len(items) == len(self.items) and all(a is b for a,b in zip(items,self.items)):
+            return
         self.items = list(items)
         self.pile.set_items(self.items)
         self.title.setVisible(len(self.items) == 1)
@@ -161,6 +163,9 @@ class UndoNotice(QWidget):
 
     def dismiss(self, *, animated=True):
         self.animation.stop()
+        self.details_animation.stop()
+        self.undo.setEnabled(False)
+        self.details.set_undo_enabled(False)
         if animated and self.isVisible() and motion.enabled():
             self.animation.setStartValue(self.progress)
             self.animation.setEndValue(0.)

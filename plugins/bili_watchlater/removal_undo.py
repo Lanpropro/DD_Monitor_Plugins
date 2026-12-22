@@ -31,7 +31,7 @@ class RemovalUndo(QObject):
         self.entries[item.key] = item
 
     def show_result(self, message=None):
-        if not self.entries:
+        if self.controller.closing or not self.entries:
             return
         busy = bool(self.controller.busy_operation or self.controller.remove_queue)
         self.notice.set_items(list(self.entries.values()))
@@ -88,8 +88,10 @@ class RemovalUndo(QObject):
         if not self.controller.complete_restore(request_id,generation,item,self.baseline,has_more=bool(self.queue)):
             return
         self.restore_order(self.order_keys,item.bvid)
+        if self.controller.closing or generation != self.controller.generation:
+            return
         if self.queue:
-            QTimer.singleShot(0,self._start_next)
+            QTimer.singleShot(0, self, self._start_next)
         elif self.entries:
             self.show_result(f'已撤回该视频，另有 {len(self.entries)} 个可撤回')
         else:

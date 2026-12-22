@@ -221,7 +221,8 @@ class PlaybackCoordinator:
                 pass
         self.owner._sync_subtitle_control(tile)
 
-    def start_vod_for_tile(self, tile, item, *, prepared=None, resume=None, interrupted=False) -> None:
+    def start_vod_for_tile(self, tile, item, *, prepared=None, resume=None, interrupted=False,
+                           link_position=None) -> None:
         if self.owner._shutting_down or tile is None or item is None:
             return
         bvid = str(getattr(item, "bvid", "") or "")
@@ -236,10 +237,14 @@ class PlaybackCoordinator:
         if cell is None:
             self.owner._notify_warning("这个格子没有注册稍后再看控件，无法内嵌播放。")
             return
+        self.owner.links.pending.pop(tile, None)
         # 同一视频只在一个格子播，优先移动已有播放器。
         old = self.bindings.get(bvid)
         if old is not None:
             if old.tile is tile:
+                if link_position is not None:
+                    self._open_link_position(old, item, link_position)
+                    return
                 if old.state in ('playing', 'paused', 'resolving'):
                     return  # Dropping the current video must not erase its position.
                 old.item = item
@@ -254,6 +259,8 @@ class PlaybackCoordinator:
                 host = self.owner._host_window()
                 if (move_to_vacancy(getattr(host, 'wall', None), old.tile, tile)
                         or swap_tiles_preserving_players(host, old.tile, tile)):
+                    if link_position is not None:
+                        self._open_link_position(old, item, link_position)
                     self.owner._sync_tile_widgets(old.tile)
                     self.owner._sync_tile_widgets(tile)
                     return
@@ -275,7 +282,10 @@ class PlaybackCoordinator:
         saved = self.progress_store.begin(binding, self.cookie_snapshot(), restore=resume is not None,
                                           interrupted=interrupted)
         item = binding.item
-        if resume is not None:
+        if link_position is not None:
+            binding.allow_remote_resume = False
+            binding.part, start = link_position
+        elif resume is not None:
             binding.part = resume['part']
             binding.quality = resume['quality']
             binding.resume_paused = binding.resume_paused or resume['paused']
@@ -1040,6 +1050,18 @@ class PlaybackCoordinator:
             card.set_next_available(self.has_next(binding))
         except (AttributeError, RuntimeError):
             pass
+
+    def _open_link_position(self, binding, item, position):
+        part, start = position
+        binding.allow_remote_resume = False
+        self.progress_store.flush(binding)
+        binding.item = item
+        if binding.card is not None:
+            binding.card.hide()
+        if binding.part == part and binding.state in ('playing', 'paused'):
+            self.seek_binding(binding, start)
+        else:
+            self.start_resolution(binding, part=part, start=start)
 
     def select_part(self, binding, index):
         if (self.owner._shutting_down or self.bindings.get(binding.bvid) is not binding
