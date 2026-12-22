@@ -137,6 +137,36 @@ class ProtocolTests(unittest.TestCase):
             streams.resolve_vod('BV1xx411c7mD', cid=101, session=session)
         self.assertEqual(session.get.call_count, 1)
 
+    def test_guest_playback_prefers_dash_at_requested_quality(self):
+        stream = streams.VodStream('https://a.bilivideo.com/v.m4s', is_dash=True)
+        with patch.object(streams, '_strategy_dash', return_value=stream) as dash, \
+                patch.object(streams, '_strategy_durl') as durl:
+            result = streams.resolve_vod('BV1xx411c7mD', cid=202, qn=32, hq=True, session=Mock())
+        self.assertIs(result, stream)
+        self.assertEqual(dash.call_args.args[2:], (202, {}, None, 32))
+        durl.assert_not_called()
+
+    def test_guest_missing_dash_falls_back_without_losing_part_or_quality(self):
+        stream = streams.VodStream('https://a.bilivideo.com/v.mp4')
+        with patch.object(streams, '_resolve_cid', return_value=202) as cid, \
+                patch.object(streams, '_strategy_dash', side_effect=streams.VodStreamError('no dash')) as dash, \
+                patch.object(streams, '_strategy_durl', return_value=stream) as durl:
+            result = streams.resolve_vod('BV1xx411c7mD', page=1, qn=32, hq=True, session=Mock())
+        cid.assert_called_once()
+        self.assertEqual(cid.call_args.kwargs['page'], 1)
+        dash.assert_called_once()
+        self.assertEqual(durl.call_args.args[2:], (202, {}, None, 32))
+        self.assertEqual(result.cid, 202)
+
+    def test_guest_terminal_dash_error_does_not_retry(self):
+        stop = streams.VodStreamError('permission denied', terminal=True)
+        with patch.object(streams, '_strategy_dash', side_effect=stop), \
+                patch.object(streams, '_strategy_durl') as durl:
+            with self.assertRaises(streams.VodStreamError) as failure:
+                streams.resolve_vod('BV1xx411c7mD', cid=202, hq=True, session=Mock())
+        self.assertIs(failure.exception, stop)
+        durl.assert_not_called()
+
     def test_second_part_durl_uses_second_cid(self):
         session = Mock()
         def get(url, **kwargs):
