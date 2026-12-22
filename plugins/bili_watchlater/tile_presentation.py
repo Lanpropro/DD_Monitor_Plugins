@@ -365,7 +365,14 @@ class TilePresentation:
             cells = list(self.owner.wall._cells.values())
         except Exception:
             return None
+        # The host can dock this tile's entire control row in a chat pane.
+        # Its registered owner stays the same even when its Qt parents change.
         for cell in cells:
+            if self._cell_tiles.get(id(cell)) is tile:
+                return cell
+        for cell in cells:
+            if self._cell_tiles.get(id(cell)) is not None:
+                continue
             widget = cell
             seen: set[int] = set()
             while widget is not None and id(widget) not in seen:

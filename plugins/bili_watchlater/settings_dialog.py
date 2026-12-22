@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 from ddm.ui import HintLabel, SelectControl, SettingsSurface, TitleLabel, ToggleSwitch
+from .models import QUALITY_LABELS
 from .page_shell import InlinePanel
 from .preferences import HOLD_SPEEDS
 
@@ -50,6 +51,9 @@ class WatchLaterSettings(InlinePanel):
         playback = self._section(body, '播放行为', '自动播放决定进入格子后的状态；自动连播决定结束后的行为。')
         self.auto_play = self._toggle(values['auto_play'], '自动播放')
         self._row(playback, '自动播放', '视频进入格子后立即播放；关闭后保持暂停，手动点击播放。', self.auto_play)
+        self.default_quality = self._select([(label, qn) for qn, label in QUALITY_LABELS.items()],
+                                            values['default_quality'])
+        self._row(playback, '默认播放画质', '新视频优先使用所选画质。视频或账号不支持时，自动选择可用画质。', self.default_quality)
         self.sync_history = self._toggle(values['sync_history'], '同步观看进度到 B 站')
         self._row(playback, '同步观看进度到 B 站', '登录后将实际观看的分 P 和进度写入 B 站观看历史。关闭后仍可在本机续播。', self.sync_history)
         self.hold_speed = self._select([(f'{speed:g}×', speed) for speed in HOLD_SPEEDS], values['hold_speed'])
@@ -121,7 +125,7 @@ class WatchLaterSettings(InlinePanel):
 
     def _controls(self):
         return dict(default_view=self.view, grid_columns=self.columns, card_size=self.card_size,
-                    undo_expand_rows=self.undo_expand_rows, hold_speed=self.hold_speed,
+                    undo_expand_rows=self.undo_expand_rows, hold_speed=self.hold_speed, default_quality=self.default_quality,
                     **{key: getattr(self, key) for key in ('autoplay', 'video_preview', 'remember_state',
                                                          'auto_play', 'prefetch_next', 'resume_session', 'show_watch_order', 'order_include_finished', 'sync_history')})
 

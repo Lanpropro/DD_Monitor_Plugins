@@ -1,5 +1,5 @@
 """Adapter for free-placement walls, whose events arrive on the wall itself."""
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QMimeData, QObject
 from PySide6.QtWidgets import QMenu
 from .models import VOD_MIME
 
@@ -13,6 +13,29 @@ def sync_visibility(wall):
     grid = getattr(wall, 'snap_grid', None)
     if grid is not None and grid.size:
         grid.sync_visibility()
+
+
+def move_to_vacancy(wall, source, target):
+    """Move the existing player like a wall drag. Empty grid tiles are hidden."""
+    grid = getattr(wall, 'snap_grid', None)
+    if grid is None or not grid.interactive() or getattr(wall, '_sidebar_animating', False):
+        return False
+    bvid = source.room.get('watchlater_bvid')
+    if (not bvid or source.room.get('room_id') != bvid
+            or target.room.get('room_id') or target.room.get('watchlater_bvid')):
+        return False
+    panes = wall.pane_danmaku
+    origin = panes.cell_for_tile(source)
+    destination = panes.cell_for_tile(target)
+    rect = panes.rectangles.get(destination)
+    if origin is None or rect is None or rect.isEmpty() or grid.vacant_unit_at(rect.center()) is None:
+        return False
+    # Anchor the original footprint at the selected cell. The host handles
+    # multi-cell bounds, persisted layout and position-specific settings.
+    mime = QMimeData()
+    mime.setData('application/x-ddm-tile', bvid.encode())
+    mime.setData('application/x-ddm-grid-grab', bytes((origin, 0, 0)))
+    return grid.drop(mime, rect.center())
 
 
 class CustomGridEvents(QObject):

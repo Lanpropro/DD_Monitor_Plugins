@@ -18,6 +18,22 @@ FILTER_ALL = "all"
 FILTER_UNFINISHED = "unfinished"
 FILTER_FINISHED = "finished"
 
+HQ_DEFAULT_QN = 80
+# Shared by the default quality selector and streams without API labels.
+QUALITY_LABELS: dict[int, str] = {
+    127: "8K 超高清",
+    126: "杜比视界",
+    125: "HDR 真彩",
+    120: "4K 超清",
+    116: "1080P60",
+    112: "1080P 高码率",
+    80: "1080P",
+    74: "720P60",
+    64: "720P",
+    32: "480P",
+    16: "360P",
+}
+
 SORT_RECENT = "recent"
 SORT_OLDEST = "oldest"
 SORT_DURATION_DESC = "duration_desc"

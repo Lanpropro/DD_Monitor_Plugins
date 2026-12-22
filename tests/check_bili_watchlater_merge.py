@@ -15,6 +15,7 @@ from shiboken6 import isValid
 pages = importlib.import_module('ddm_plugin_bili_watchlater.page')
 widgets = importlib.import_module('ddm_plugin_bili_watchlater.widgets')
 models = importlib.import_module('ddm_plugin_bili_watchlater.models')
+recovery = importlib.import_module('ddm_plugin_bili_watchlater.stream_recovery')
 
 
 class PlaybackMergeTests(unittest.TestCase):
@@ -27,15 +28,17 @@ class PlaybackMergeTests(unittest.TestCase):
             self.assertEqual((command, mode), ('seek', 'relative+exact'))
             position[0] += delta
         player = SimpleNamespace(player=SimpleNamespace(command=Mock(side_effect=seek)))
-        binding = SimpleNamespace(progress=10, duration=200)
+        binding = SimpleNamespace(progress=10, duration=200, recovery=recovery.StreamRecovery())
         with patch.object(self.plugin, '_player_for_binding', return_value=player):
+            binding.recovery.video_end_sample = (1.0, 2.0, 2.0)
             for _ in range(3):
                 self.plugin._seek_binding_relative(binding, 5)
         self.assertEqual(position[0], 95)
+        self.assertIsNone(binding.recovery.video_end_sample)
 
     def test_seek_without_command_uses_clamped_absolute_fallback(self):
         player = SimpleNamespace(_set=Mock())
-        binding = SimpleNamespace(progress=95, duration=100)
+        binding = SimpleNamespace(progress=95, duration=100, recovery=recovery.StreamRecovery())
         with patch.object(self.plugin, '_player_for_binding', return_value=player):
             self.plugin._seek_binding_relative(binding, 10)
             player._set.assert_called_once_with('time-pos', 100)
