@@ -1,26 +1,113 @@
 """Removal feedback and real re-add semantics, using only offline API substitutes."""
+from concurrent.futures import Future
 from contextlib import contextmanager
 from types import SimpleNamespace
+import threading
 import unittest
 from unittest.mock import Mock,patch
 from check_bili_watchlater import APP,models,http_api
 import check_bili_watchlater_page_controls as controls
-from ddm_plugin_bili_watchlater import page as pages,removal_undo,workers,undo_notice,list_controller
+from ddm_plugin_bili_watchlater import page as pages,removal_undo,workers,undo_notice
 from ddm_plugin_bili_watchlater.watch_order import WatchOrder
-from PySide6.QtCore import QObject,Qt,Signal
+from PySide6.QtCore import QEvent,QObject,QTimer,Qt
 from PySide6.QtTest import QTest
 
 
-class Request(QObject):
-    completed=Signal(int,int,object)
-    failed=Signal(int,int,object)
-    def __init__(self,cookies,generation,request_id,aid):
+class Request(Future):
+    def __init__(self,controller,worker):
         super().__init__()
-        self.cookies=dict(cookies)
-        self.generation,self.request_id,self.aid=generation,request_id,aid
-    def cancel(self): pass
-    def success(self): self.completed.emit(self.request_id,self.generation,{})
-    def failure(self,error): self.failed.emit(self.request_id,self.generation,error)
+        self.set_running_or_notify_cancel()
+        self.controller,self.aid=controller,getattr(worker,'aid',None)
+    def success(self):
+        self.set_result({})
+        self.controller._finish_write()
+    def failure(self,error):
+        self.set_exception(error)
+        self.controller._finish_write()
+
+
+class WriteLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        controls.PageControlsTests.setUp(self)
+        self.addCleanup(self.dispose_page)
+        self.controller=self.page.list_controller
+        self.controller.has_session=self.controller.has_csrf=True
+        self.controller.cookies={'SESSDATA':'fixture','bili_jct':'fixture'}
+        self.items=[models.WatchLaterItem(aid=i+1,bvid=f'fixture{i}',title=f'视频{i}') for i in range(8)]
+        self.controller.items=list(self.items)
+        api=patch.object(workers,'BiliWatchLaterAPI')
+        self.api=api.start().return_value
+        self.addCleanup(api.stop)
+
+    def dispose_page(self):
+        if self.page is not None:
+            controls.PageControlsTests.tearDown(self)
+            self.page=None
+
+    def settle(self):
+        for _ in range(400):
+            QTest.qWait(5)
+            if not self.controller.busy_operation and not self.controller.remove_queue:
+                return
+        self.fail('write queue did not settle')
+
+    def test_real_card_clicks_and_undo_reuse_one_thread_outside_ui(self):
+        threads,publications=[],[]
+        self.api.remove.side_effect=self.api.add.side_effect=lambda *a,**kw: threads.append(threading.get_ident())
+        self.page.items_changed.connect(lambda _: publications.append(threading.get_ident()))
+        self.page._view_mode="grid"
+        self.page._render()
+        for _ in range(5):
+            button=self.page._cards[0].remove_button
+            button.click()
+            self.assertTrue(self.controller.busy_operation)
+            self.assertNotIsInstance(self.controller.active_operation,QObject)
+            self.settle()
+        self.assertEqual(len(self.controller.items),3)
+        self.page.removal_undo.notice.undo.click()
+        self.settle()
+        self.assertEqual(self.controller.items,self.items)
+        self.assertEqual(self.api.remove.call_count,5)
+        self.assertEqual(self.api.add.call_count,5)
+        self.assertEqual(self.api.close.call_count,10)
+        self.assertEqual(len(set(threads)),1)
+        self.assertNotIn(threading.get_ident(),threads)
+        self.assertEqual(publications,[threading.get_ident()]*10)
+        self.assertFalse(self.controller._write_timer.isActive())
+
+    def test_result_waits_for_rebuild_and_cannot_reach_deleted_page(self):
+        self.api.remove.return_value={}
+        with patch.object(self.page,'_publish_to_wall') as publish:
+            self.page._confirm_remove(self.items[0])
+            self.controller._write_future.result(timeout=3)
+            with patch.object(self.page.renderer,'_building_rows',True):
+                self.controller._finish_write()
+                self.assertEqual(len(self.controller.items),8)
+                publish.assert_not_called()
+            self.settle()
+            publish.assert_called_once()
+            self.assertEqual(len(self.controller.items),7)
+
+        entered,release=threading.Event(),threading.Event()
+        def late(*a,**kw):
+            entered.set()
+            release.wait(3)
+            return {}
+        self.api.add.side_effect=late
+        self.page.removal_undo.undo()
+        future=self.controller._write_future
+        try:
+            self.assertTrue(entered.wait(2))
+            self.page.shutdown()
+            self.assertFalse(self.controller._write_timer.isActive())
+            self.dispose_page()
+            self.assertFalse(future.done())
+        finally:
+            release.set()
+        future.result(timeout=3)
+        APP.processEvents()
+        self.assertFalse(self.controller.items)
+        self.assertIsNone(self.controller._write_callbacks)
 
 
 class RemovalTests(unittest.TestCase):
@@ -32,9 +119,11 @@ class RemovalTests(unittest.TestCase):
         self.page._cookies={'SESSDATA':'fixture','bili_jct':'fixture-csrf'}
         self.page._generation=3
         self.sent=[]
-        self.patches=[patch.object(list_controller,'RemoveRequest',Request),
-            patch.object(list_controller,'AddRequest',Request),
-            patch.object(self.page.list_controller,'track',side_effect=self.sent.append),
+        def submit(run):
+            request=Request(self.page.list_controller,run.__self__)
+            self.sent.append(request)
+            return request
+        self.patches=[patch.object(self.page.list_controller._writes,'submit',side_effect=submit),
             patch.object(self.page,'_render_after_remove'),patch.object(self.page,'_render')]
         for patcher in self.patches:
             patcher.start()
@@ -55,6 +144,84 @@ class RemovalTests(unittest.TestCase):
             self.page.show()
             APP.processEvents()
             yield
+
+    def test_expanded_entries_supply_accessible_text_without_a_wall(self):
+        details=self.page.removal_undo.notice.details
+        details.model().replace(self.items)
+        self.assertEqual(details.model().data(details.model().index(0,0), Qt.AccessibleTextRole),
+                         self.items[0].title+' · '+self.items[0].owner_name)
+
+    def test_account_change_cancels_queued_deletes_even_for_matching_keys(self):
+        self.page.list_controller.remove_many(self.items[:2])
+        self.sent[-1].success()
+        self.page.on_account_changed()
+        self.page._items=list(self.items)
+        self.page._has_session=self.page._has_csrf=True
+        APP.processEvents()
+        self.assertEqual(len(self.sent),1)
+        self.assertFalse(self.page._multi_remove_queue)
+
+    def test_account_reset_during_card_batch_discards_unpublished_widgets(self):
+        self.check_interrupted_build('grid')
+
+    def test_account_reset_during_row_batch_discards_unpublished_widgets(self):
+        self.check_interrupted_build('list')
+
+    def check_interrupted_build(self,mode):
+        from ddm_plugin_bili_watchlater import gallery_renderer as gallery
+        renderer=self.page.renderer
+        items=[models.WatchLaterItem(aid=i+1,bvid=f'item{i}',title=str(i)) for i in range(70)]
+        self.page._items=items
+        self.page._visible=True
+        self.page._view_mode=mode
+        renderer._render_limit=len(items)
+        observed=[]
+        def reset():
+            observed.append(renderer._building_rows)
+            self.page.list_controller.clear_account_data()
+        QTimer.singleShot(0,renderer,reset)
+        if mode=='grid':
+            renderer.rebuild_cards(items[:])
+        else:
+            renderer.rebuild_rows(items[:])
+        self.assertEqual(observed,[True])
+        self.assertFalse(renderer._cards or renderer._rows)
+        self.assertFalse(renderer._cards_by_key or renderer._rows_by_key)
+        APP.sendPostedEvents(None,QEvent.DeferredDelete)
+        self.assertFalse(self.page.findChildren(gallery.GridCard))
+        self.assertFalse(self.page.findChildren(gallery.RowCard))
+
+    def test_shutdown_during_clear_render_stops_publication(self):
+        self.page._render.side_effect=self.page.shutdown
+        with patch.object(self.page,'_publish_to_wall') as publish, patch.object(self.page,'_flash_status') as flash:
+            self.page.list_controller.begin_clear()
+            self.sent[-1].success()
+            publish.assert_not_called()
+            flash.assert_not_called()
+
+    def test_shutdown_during_remove_render_stops_publication(self):
+        controller=self.page.list_controller
+        self.page._render_after_remove.side_effect=self.page.shutdown
+        with patch.object(self.page,'_publish_to_wall') as publish:
+            self.remove(self.items[0])
+            publish.assert_not_called()
+        self.assertTrue(controller.closing)
+
+    def test_reused_undo_button_cannot_restore_a_different_or_missing_item(self):
+        with self.shown(),patch.object(undo_notice.motion,'enabled',return_value=False):
+            self.remove(self.items[0])
+            self.remove(self.items[1])
+            notice=self.page.removal_undo.notice
+            notice.toggle_details()
+            APP.processEvents()
+            button=notice.details._undo_buttons[0]
+            QTest.mousePress(button,Qt.LeftButton)
+            notice.set_items([self.items[1],self.items[0]])
+            QTest.mouseRelease(button,Qt.LeftButton)
+            self.assertEqual(len(self.sent),2)
+            button.setProperty('itemKey',None)
+            button.click()
+            self.assertEqual(len(self.sent),2)
 
     def test_no_confirmation_success_shows_one_in_window_undo_action(self):
         with self.shown(),patch.object(undo_notice.motion,'enabled',return_value=False):
@@ -391,18 +558,18 @@ class RemovalTests(unittest.TestCase):
     def test_add_worker_clears_cookie_snapshot_on_success_failure_and_cancel(self):
         for fail,cancel in ((False,False),(True,False),(False,True)):
             worker=workers.AddRequest(self.page._cookies,3,1,123)
-            done,failed=Mock(),Mock()
-            worker.completed.connect(done)
-            worker.failed.connect(failed)
+            self.assertNotIsInstance(worker,QObject)
             if cancel: worker.cancel()
             with patch.object(workers,'BiliWatchLaterAPI') as api:
                 if fail: api.return_value.add.side_effect=http_api.BiliAPIError('fixture failure')
-                worker.run()
-                api.return_value.close.assert_called_once()
+                if fail and not cancel:
+                    with self.assertRaises(http_api.BiliAPIError):
+                        worker.run()
+                else:
+                    worker.run()
                 self.assertFalse(worker.cookies)
-                self.assertEqual(done.call_count,int(not fail and not cancel))
-                self.assertEqual(failed.call_count,int(fail))
-            worker.deleteLater()
+                self.assertEqual(api.return_value.add.call_count,int(not cancel))
+                self.assertEqual(api.return_value.close.call_count,int(not cancel))
 
 
 if __name__=='__main__': unittest.main()
