@@ -105,7 +105,7 @@
 | 录制与切片 | `ddcut_replay` | 0.1-preview.4 |
 | F1 Play（Preview） | `f1_play` | 1.0 |
 | B站直播互动 | `bili_live` | 1.1 |
-| B站稍后再看 | `bili_watchlater` | 1.4 |
+| B站稍后再看 | `bili_watchlater` | 1.5 |
 | 网络代理 | `proxy_control` | 1.0 |
 | 实时翻译 | `live_translate` | 1.1 |
 | IPTV Play | `m3u_live` | 1.2 |

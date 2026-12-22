@@ -25,6 +25,36 @@ class OrderTests(unittest.TestCase):
     def keys(self):
         return [item.bvid for item in self.order.snapshot()]
 
+    def test_sidebar_expands_title_in_place_after_reorder(self):
+        from dataclasses import replace
+
+        title = '【双教练】' + '长标题' * 24 + '  <b>原文</b> & 结尾'
+        self.order.update([replace(self.items[0], title=title), self.items[1]], 'account-A')
+        page = self.page()
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        with patch.object(page, 'refresh_from_wall'), patch.object(page.covers, '_pump'):
+            panel.resize(240, 660)
+            panel.show()
+            APP.processEvents()
+        view = panel.list
+        model = view.model()
+        for row in (0, 1):
+            index = model.index(row, 0)
+            self.assertEqual(index.data(Qt.DisplayRole), title)
+            self.assertIsNone(index.data(Qt.ToolTipRole))
+            original = view.visualRect(index)
+            view.feedback.hover(row)
+            QTest.qWait(280)
+            self.assertEqual(view.visualRect(index).topLeft(), original.topLeft())
+            self.assertGreater(view.visualRect(index).height(), original.height())
+            self.assertFalse(view.grab().isNull())
+            view.feedback.hover(-1)
+            APP.processEvents()
+            self.assertEqual(view.visualRect(index), original)
+            if not row:
+                panel.reorder('video1', 'video0')
+
     def test_default_order_matches_recent_gallery_after_refresh(self):
         from dataclasses import replace
 
