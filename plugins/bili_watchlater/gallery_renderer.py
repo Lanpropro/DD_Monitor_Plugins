@@ -361,6 +361,8 @@ class GalleryRenderer(QObject):
             self.rebuild_cards(selected, append_only=self._grow_busy and prev_signature == signature)
         else:
             self.rebuild_rows(selected)
+        if self.page.list_controller.closing or self.page.list_controller.items_version != signature[-1]:
+            return
         scroll = self.active_scroll()
         self.page.stack.setCurrentWidget(scroll)
         if self._grow_busy and scroll is self.page.grid_scroll:
@@ -481,6 +483,15 @@ class GalleryRenderer(QObject):
 
     def clear_rows(self) -> None:
         self.release_covers()
+        if self._building_rows:
+            # Batch construction indexes new widgets before inserting them in layouts.
+            for view in self._rows_by_key.values():
+                if self.page.list_layout.indexOf(view) < 0:
+                    view.deleteLater()
+            for view in self._cards_by_key.values():
+                if self.page.grid_layout.indexOf(view) < 0:
+                    view.deleteLater()
+            self._render_pending = False
         # 预建的末尾卡片仍是 grid_widget 的子控件，清空时无需先触发布局。
         for card in self._cards[self.page.grid_layout.count():]:
             card.hide()
@@ -580,6 +591,8 @@ class GalleryRenderer(QObject):
                 created += 1
                 if allow_yield and created % GRID_BUILD_BATCH == 0:
                     self.yield_during_build()
+                    if existing.get(item.key) is not card:
+                        return  # Account reset or shutdown invalidated this batch.
             elif append_only:
                 continue
             else:
@@ -672,6 +685,8 @@ class GalleryRenderer(QObject):
                 created += 1
                 if allow_yield and created % ROW_BUILD_BATCH == 0:
                     self.yield_during_build()
+                    if existing.get(key) is not row:
+                        return
             else:
                 row.update_item(item)
             ordered.append(row)
@@ -711,9 +726,6 @@ class GalleryRenderer(QObject):
                     if views is not None:
                         row.set_view_count(views)
         self.page._destructive_ready = None
-        if self._render_pending:
-            self._render_pending = False
-            QTimer.singleShot(0, self.render)
 
     def yield_during_build(self) -> None:
         """Let Qt paint/respond between row batches.
@@ -732,6 +744,9 @@ class GalleryRenderer(QObject):
                 QCoreApplication.processEvents()
         finally:
             self._building_rows = False
+        if self._render_pending:
+            self._render_pending = False
+            QTimer.singleShot(0, self, self.render)
 
     @measure('cover_ready')
     def cover_ready(self, url: str) -> None:

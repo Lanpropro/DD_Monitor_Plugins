@@ -361,6 +361,15 @@ class ContributionGuideTests(unittest.TestCase):
                 for platform in replacements:
                     self.assertIn(f'/releases/tag/{platform}-live-v', notes)
 
+    def test_watchlater_151_notes_cover_links_history_and_guest_startup(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        entry = next(item for item in entries if item['tag'] == 'bili-watchlater-v1.5.1')
+        notes = (directory / entry['file']).read_text(encoding='utf-8')
+        for expected in ('bili_watchlater-1.5.1.zip', 'Ctrl+V', '本机播放列表', '不会自动加入',
+                         'DASH', '切换账号', '0.8 热修复 1', '/commit/' + entry['base_commit']):
+            self.assertIn(expected, notes)
+
     def test_watchlater_15_notes_cover_quality_drag_and_failover(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']

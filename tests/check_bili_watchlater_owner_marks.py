@@ -103,8 +103,10 @@ class OwnerTests(unittest.TestCase):
         plugin.watch_order = Mock()
         plugin.order_sidebar = None
         plugin._watch_order_changed = Mock()
-        plugin._watch_items_changed([item])
-        plugin.watch_order.update.assert_called_once_with([item], '', models.SORT_OLDEST)
+        with patch.object(plugin, '_cookie_snapshot', return_value={'DedeUserID': 'fixture-account'}):
+            plugin._watch_items_changed([item])
+        plugin.watch_order.update.assert_called_once_with(
+            [item], '', models.SORT_OLDEST, link_account='fixture-account')
         self.assertIs(binding.item, item)
         tile.set_uname_title.assert_called_once()
 

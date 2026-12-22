@@ -142,6 +142,12 @@ class _VodKeyFilter(QObject):
         ):
             plugin.input.cancel_hold()
             return False
+        if (kind in (QEvent.ShortcutOverride, QEvent.KeyPress)
+                and event.matches(QKeySequence.Paste)
+                and not isinstance(QApplication.focusWidget() or watched,
+                                   (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox))
+                and plugin.links.paste(event, watched)):
+            return True
         if kind == QEvent.Type.ShortcutOverride:
             if plugin._vod_key_action(event, watched) is None:
                 return False
