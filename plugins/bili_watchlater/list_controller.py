@@ -1,5 +1,6 @@
 """Canonical list/account/operations and QThread ownership; the page renders results."""
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import time
 from typing import Any
@@ -47,6 +48,11 @@ class ListController(QObject):
         self.pending_remove: WatchLaterItem | None = None
         self.requests: set[Any] = set()
         self.remove_queue: list[str] = []
+        self._writes = ThreadPoolExecutor(max_workers=1, thread_name_prefix="watchlater-write")
+        self._write_future = self._write_callbacks = None
+        self._write_timer = QTimer(self)
+        self._write_timer.setInterval(16)
+        self._write_timer.timeout.connect(self._finish_write)
 
     def read_account(self) -> Account:
         try:
@@ -76,6 +82,7 @@ class ListController(QObject):
         )
 
     def clear_account_data(self, *, clear_credentials: bool = True) -> None:
+        self._cancel_writes()
         self.clearing.emit()
         self.view.card_preview.unavailable.clear()
         self.items.clear()
@@ -103,16 +110,13 @@ class ListController(QObject):
     def on_account_changed(self, generation: Any = None) -> None:
         if self.closing:
             return
+        self._cancel_writes()
         self.clearing.emit()
         self.view.card_preview.unavailable.clear()
         self.view.browse_state.clear()
         self.request_seq += 1
-        self.operation_seq += 1
         self.cancel_request(self.active_list)
-        self.cancel_request(self.active_operation)
         self.active_list = None
-        self.active_operation = None
-        self.busy_operation = ""
         self.items.clear()
         self.items_version += 1
         self.view._clear_rows()
@@ -274,6 +278,8 @@ class ListController(QObject):
             return "插件正在关闭"
         if not self.has_session:
             return "请先登录 B 站"
+        if getattr(item, 'link_only', False):
+            return "仅在本机播放列表中"
         if item.aid <= 0:
             return "该条目缺少 aid，请到网页版处理"
         if not self.has_csrf:
@@ -282,8 +288,47 @@ class ListController(QObject):
             return "正在执行其他操作，请稍候"
         return ""
 
+    def _start_write(self, worker, completed, failed):
+        self.active_operation = worker
+        try:
+            self._write_future = self._writes.submit(worker.run)
+        except RuntimeError as error:
+            self.active_operation = None
+            worker.cookies.clear()
+            failed(worker.request_id, worker.generation, error)
+            return
+        self._write_callbacks = (completed, failed)
+        self._write_timer.start()
+
+    def _finish_write(self):
+        future = self._write_future
+        if future is None or not future.done() or self.view.renderer._building_rows:
+            return
+        worker = self.active_operation
+        completed, failed = self._write_callbacks
+        self._write_timer.stop()
+        self._write_future = self._write_callbacks = self.active_operation = None
+        if self.closing or worker.cancelled.is_set() or future.cancelled():
+            return
+        error = future.exception()
+        if error is None:
+            completed(worker.request_id, worker.generation, future.result())
+        else:
+            failed(worker.request_id, worker.generation, error)
+
+    def _cancel_writes(self):
+        self.operation_seq += 1
+        self.remove_queue.clear()
+        self._write_timer.stop()
+        self.cancel_request(self.active_operation)
+        if self._write_future is not None and self._write_future.cancel():
+            self.active_operation.cookies.clear()
+        self._write_future = self._write_callbacks = self.active_operation = None
+        self.busy_operation = ""
+        self.pending_remove = None
+
     def begin_remove(self, item: WatchLaterItem) -> None:
-        if self.busy_operation or not self.has_csrf:
+        if self.remove_reason(item) or not any(current is item for current in self.items):
             return
         self.cancel_refresh_for_operation()
         self.operation_seq += 1
@@ -299,25 +344,18 @@ class ListController(QObject):
             request_id,
             item.aid,
         )
-        self.active_operation = worker
-        worker.completed.connect(self.remove_completed)
-        worker.failed.connect(self.operation_failed)
-        self.track(worker)
+        self._start_write(worker, self.remove_completed, self.operation_failed)
 
     def remove_completed(
         self, request_id: int, generation: int, _payload: Any
     ) -> None:
-        if self.closing:
-            return
-        if (
-            request_id != self.operation_seq
-            or generation != self.generation
-            or self.busy_operation != "remove"
-        ):
+        if not self.current_operation(request_id, generation, "remove"):
             return
         item = self.pending_remove
         if item is not None:
             self.removed.emit(item)
+            if not self.current_operation(request_id, generation, "remove"):
+                return
             self.items = [
                 current
                 for current in self.items
@@ -329,14 +367,18 @@ class ListController(QObject):
         self.last_update_epoch = time.time()
         self.end_operation()
         self.view._render_after_remove()
+        if not self._current_write(request_id, generation):
+            return
         self.view._publish_to_wall()
+        if not self._current_write(request_id, generation):
+            return
         self.operation_finished.emit()
         self.view._log("remove endpoint=del status=200 code=0 count=1")
         # v1.0 需求 10：多选删除串行推进下一个（队列空时立即返回）。
-        QTimer.singleShot(0, self.pump_multi_remove)
+        QTimer.singleShot(0, self, self.pump_multi_remove)
 
     def begin_clear(self) -> None:
-        if self.busy_operation or not self.has_csrf:
+        if self.closing or self.busy_operation or not self.has_session or not self.has_csrf:
             return
         self.clearing.emit()
         self.cancel_refresh_for_operation()
@@ -349,21 +391,12 @@ class ListController(QObject):
         worker = ClearRequest(
             self.cookies, self.generation, request_id
         )
-        self.active_operation = worker
-        worker.completed.connect(self.clear_completed)
-        worker.failed.connect(self.operation_failed)
-        self.track(worker)
+        self._start_write(worker, self.clear_completed, self.operation_failed)
 
     def clear_completed(
         self, request_id: int, generation: int, _payload: Any
     ) -> None:
-        if self.closing:
-            return
-        if (
-            request_id != self.operation_seq
-            or generation != self.generation
-            or self.busy_operation != "clear"
-        ):
+        if not self.current_operation(request_id, generation, "clear"):
             return
         self.items.clear()
         self.items_version += 1
@@ -373,7 +406,11 @@ class ListController(QObject):
         self.last_update_epoch = time.time()
         self.end_operation()
         self.view._render()
+        if not self._current_write(request_id, generation):
+            return
         self.view._publish_to_wall()
+        if not self._current_write(request_id, generation):
+            return
         self.view._flash_status("已清空")
         self.view._log("clear endpoint=clear status=200 code=0 count=0")
 
@@ -428,7 +465,7 @@ class ListController(QObject):
         key = self.remove_queue.pop(0)
         item = next((it for it in self.items if it.key == key), None)
         if item is None:
-            QTimer.singleShot(0, self.pump_multi_remove)
+            QTimer.singleShot(0, self, self.pump_multi_remove)
             return
         self.begin_remove(item)
 
@@ -454,8 +491,6 @@ class ListController(QObject):
             list_failed = self.active_list is worker
             if self.active_list is worker:
                 self.active_list = None
-            if self.active_operation is worker:
-                self.active_operation = None
             dispose_finished_request(worker)
             self.busy_operation = ""
             self.view._set_refreshing(False)
@@ -479,13 +514,14 @@ class ListController(QObject):
         self.requests.discard(worker)
         if self.active_list is worker:
             self.active_list = None
-        if self.active_operation is worker:
-            self.active_operation = None
         dispose_finished_request(worker)
 
-    def current_operation(self, request_id, generation, kind):
+    def _current_write(self, request_id, generation):
         return (not self.closing and request_id == self.operation_seq
-                and generation == self.generation and self.busy_operation == kind)
+                and generation == self.generation)
+
+    def current_operation(self, request_id, generation, kind):
+        return self._current_write(request_id, generation) and self.busy_operation == kind
 
     def start_restore(self, item, completed, failed):
         self.cancel_refresh_for_operation()
@@ -495,10 +531,7 @@ class ListController(QObject):
         self.view._update_destructive_controls()
         self.view.error_bar.clear_error()
         worker = AddRequest(self.cookies,self.generation,self.operation_seq,item.aid)
-        self.active_operation = worker
-        worker.completed.connect(completed)
-        worker.failed.connect(failed)
-        self.track(worker)
+        self._start_write(worker, completed, failed)
         return self.active_operation is not None
 
     def complete_restore(self, request_id, generation, item, baseline, *, has_more):
@@ -513,16 +546,16 @@ class ListController(QObject):
         if not has_more:
             self.end_operation()
         self.view._render_after_remove()
-        if self.closing or generation != self.generation:
+        if not self._current_write(request_id, generation):
             return False
         self.view._publish_to_wall()
-        return True
+        return self._current_write(request_id, generation)
 
     def shutdown(self):
         self.request_seq += 1
-        self.operation_seq += 1
+        self._cancel_writes()
+        self._writes.shutdown(wait=False)
         self.cancel_request(self.active_list)
-        self.cancel_request(self.active_operation)
         for worker in tuple(self.requests):
             self.cancel_request(worker)
         for worker in tuple(self.requests):
@@ -533,9 +566,7 @@ class ListController(QObject):
                     signal.disconnect()
             retire_page_request(worker)
             self.requests.discard(worker)
-        self.active_list = self.active_operation = None
-        self.busy_operation = ''
-        self.pending_remove = None
+        self.active_list = None
 
     def remove_many(self, items):
         self.remove_queue = [item.key for item in items]

@@ -960,11 +960,10 @@ def resolve_vod(
     This also applies to DASH in the playinfo fallback; durl reports the tier
     actually returned.  ``hq=False`` keeps legacy selection/accept lists.
 
-    HQ with a nonempty ``SESSDATA`` snapshot tries WBI DASH first; cookie
-    presence does NOT establish session validity.  fnval=4048/fourk=1 request
+    HQ tries WBI DASH first even for guests. Long combined MP4 files can
+    stall during probing on multiple mirrors. fnval=4048/fourk=1 request
     candidate formats for the menu, never permission or maximum playback.
     Only API-provided URLs are selected, with no login/VIP-limit bypass.
-    Without that cookie the legacy durl-first order remains.
 
     The result's ``cid`` carries the supplied/resolved part id, even after a
     DASH failure and fallback; unknown stays 0 without an extra legacy lookup.
@@ -979,7 +978,7 @@ def resolve_vod(
         tier = HQ_DEFAULT_QN
     jar = _cookie_dict(cookies)
     order = STRATEGY_ORDER
-    if hq and jar.get("SESSDATA"):
+    if hq:
         order = (STRATEGY_DASH, STRATEGY_DURL, STRATEGY_PLAYINFO)
     owns_session = session is None
     http = requests.Session() if owns_session else session

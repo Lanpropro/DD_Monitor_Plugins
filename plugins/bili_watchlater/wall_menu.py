@@ -153,6 +153,8 @@ class WallController(QObject):
             return "请先登录 B 站"
         if self._busy:
             return "正在执行其他操作，请稍候"
+        if getattr(item, 'link_only', False):
+            return "仅在本机播放列表中"
         if item.aid <= 0:
             return "该条目缺少 aid，请到网页版处理"
         return ""
