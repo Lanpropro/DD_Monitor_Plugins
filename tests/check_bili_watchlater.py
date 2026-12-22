@@ -589,6 +589,114 @@ class HostTests(unittest.TestCase):
         self.assertEqual(tile.room['watchlater_bvid'], self.item.bvid)
         self.assertTrue(tile.isVisible())
 
+    def test_video_replaces_live_with_docked_chat_and_only_unlinks_its_panes(self):
+        wall = self.window.wall
+        wall.set_layout('custom_grid16')
+        APP.processEvents()
+        live, other = wall.tiles[:2]
+        for index, tile in enumerate((live, other)):
+            tile.set_room(dict(room_id=str(90001 + index), live=True))
+            self.window.players[tile] = Mock()
+        wall.snap_grid.sync_visibility()
+        panes = wall.pane_danmaku
+        panes.apply({5: live, 10: other, 15: live})
+        # Keep the host's source tracking active, with no network clients.
+        self.window.start_tile = Mock()
+        self.window.start_danmaku = Mock()
+        self.window._ensure_danmaku_client = Mock(return_value=None)
+        self.window.sync_danmaku = self.window.danmaku_lifecycle.sync_danmaku
+        self.window.sync_danmaku()
+        original = dict(panes.bindings())
+        other_player = self.window.players[other]
+        self.assertIsNotNone(live._plugin_controls._panel)
+        self.plugin._ensure_page().list_controller.items = [self.item]
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        playback = self.plugin.playback
+        with patch.object(workers.VodResolveRequest, 'start'), \
+                patch.object(workers.DanmakuRequest, 'start'), \
+                patch.object(self.plugin, '_notify_warning') as warn, \
+                patch('ddm.app.TilePlayer', return_value=Mock()) as player:
+            self.plugin._on_video_dropped(live, self.item.bvid)
+            warn.assert_not_called()
+            binding = self.plugin._bindings[self.item.bvid]
+            self.assertEqual(panes.bindings(), original)
+            stream = streams.VodStream(url='https://a.bilivideo.com/v.mp4', cid=101)
+            playback.on_vod_completed(binding.request_id, playback.account_generation, stream)
+        self.assertIs(self.window.players[live], player.return_value)
+        self.assertIs(self.window.players[other], other_player)
+        self.assertEqual(live.room.get('watchlater_bvid'), self.item.bvid)
+        self.assertEqual(panes.bindings(), {5: -1, 10: other, 15: -1})
+        self.assertIsNone(live._plugin_controls._panel)
+        self.assertIs(self.plugin._resolve_cell_from_tile(live), binding.cell)
+        self.assertIsNone(panes.target(panes.panels[5]))
+        self.assertIs(panes.target(panes.panels[10]), other)
+        self.plugin._on_restore_requested(binding.cell)
+        self.assertEqual(live.room['room_id'], '90001')
+        self.assertIsNone(panes.target(panes.panels[15]))
+        panes.choose_source(panes.panels[5], live)
+        self.assertIs(panes.target(panes.panels[5]), live)
+        self.assertIsNone(panes.target(panes.panels[15]))
+
+    def test_failed_video_resolution_keeps_live_and_chat(self):
+        wall = self.window.wall
+        wall.set_layout('custom_grid9')
+        APP.processEvents()
+        tile = wall.tiles[0]
+        tile.set_room(dict(room_id='90001', live=True))
+        self.window.players[tile] = player = Mock()
+        wall.snap_grid.sync_visibility()
+        wall.pane_danmaku.apply({8: tile})
+        workers = importlib.import_module('ddm_plugin_bili_watchlater.workers')
+        playback = self.plugin.playback
+        with patch.object(workers.VodResolveRequest, 'start'):
+            self.plugin._start_vod_for_tile(tile, self.item)
+            binding = self.plugin._bindings[self.item.bvid]
+            playback.on_vod_failed(binding.request_id, playback.account_generation,
+                                   SimpleNamespace(message='No stream'))
+        self.assertIs(self.window.players[tile], player)
+        self.assertEqual(tile.room['room_id'], '90001')
+        self.assertEqual(wall.pane_danmaku.bindings(), {8: tile})
+
+    def test_repeat_card_moves_existing_video_to_hidden_custom_vacancy(self):
+        from PySide6.QtCore import QMimeData, QPointF
+        from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+        wall = self.window.wall
+        self.plugin._ensure_page().list_controller.items = [self.item]
+        self.tile.set_room({'room_id': self.item.bvid, 'watchlater_bvid': self.item.bvid})
+        binding = self.binding()
+        binding.progress = 123.5
+        self.window.players[self.tile] = player = Mock()
+        mime = QMimeData()
+        mime.setData(models.VOD_MIME, self.item.bvid.encode())
+        for layout, state in (('custom_grid9', 'playing'), ('custom_grid16', 'paused')):
+            with self.subTest(layout=layout):
+                wall.set_layout(layout)
+                APP.processEvents()
+                binding.state = state
+                grid = wall.snap_grid
+                point = grid.drag_units()[-1].center()
+                index = next(i for i, rect in wall.pane_danmaku.rectangles.items()
+                             if rect.contains(point))
+                target = wall.pane_danmaku.cell_tiles()[index]
+                self.assertTrue(target.isHidden())
+                self.assertFalse(target.room.get('room_id'))
+                with patch.object(self.plugin, '_notify_warning') as warn, \
+                        patch.object(self.window, '_stop_tile') as stop, \
+                        patch.object(self.window, 'start_tile') as start:
+                    enter = QDragEnterEvent(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                    drop = QDropEvent(QPointF(point), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+                    APP.sendEvent(wall, enter)
+                    APP.sendEvent(wall, drop)
+                    self.assertTrue(drop.isAccepted())
+                    warn.assert_not_called()
+                    stop.assert_not_called()
+                    start.assert_not_called()
+                self.assertTrue(self.tile.geometry().contains(point))
+                self.assertIs(self.window.players[self.tile], player)
+                self.assertIs(self.plugin._bindings[self.item.bvid], binding)
+                self.assertEqual((binding.state, binding.progress), (state, 123.5))
+
     def test_custom_grid_drop_retains_vod_player_with_offline_and_live_rooms(self):
         from PySide6.QtCore import QByteArray, QMimeData, QPointF
         from PySide6.QtGui import QDragEnterEvent, QDropEvent

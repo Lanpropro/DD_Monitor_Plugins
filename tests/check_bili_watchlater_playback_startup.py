@@ -384,6 +384,208 @@ class StartupTests(unittest.TestCase):
             sample(202., None)
         player.player.command_async.assert_not_called()
 
+    def stalled_video(self):
+        owner, binding, tile, player, props = self.make_playback(position=946., duration=6341.)
+        binding.state, tile.paused = 'playing', False
+        binding.progress, binding.quality, binding.part = 945.8, 80, 1
+        binding.stream = streams.VodStream(
+            'https://video/main', ('https://video/main', 'file:///bad', 'https://video/a',
+                                   'https://video/a', 'https://video/b', 'https://video/c'),
+            is_dash=True, audio_url='https://audio/main', audio_backup_urls=('https://audio/b',),
+            qn=80, cid=42)
+        owner._bindings[binding.bvid] = binding
+        owner._ensure_tile_widgets = Mock()
+        player.play_session = 's1'
+        player.state = 'error'
+        props['paused-for-cache'] = True
+        return owner.playback, binding, tile, player, props
+
+    def video_only_eof(self):
+        playback, binding, tile, player, props = self.stalled_video()
+        player.state = 'playing'
+        playback.prepare_audio(binding, player.play_session)
+        playback.inject_playback = Mock()
+        props.update({'paused-for-cache': False, 'eof-reached': False,
+                      'track-list': [dict(type='audio', external=True, selected=True)],
+                      'audio-out-params': {'samplerate': 48000},
+                      'demuxer-cache-duration': 0., 'cache-speed': 0,
+                      'demuxer-cache-state': {'eof': True, 'fw-bytes': 0, 'cache-end': 2029.918}})
+
+        def tick(position, audio=None):
+            props.update({'time-pos': position, 'audio-pts': position if audio is None else audio})
+            with patch.object(trace, 'record'):
+                playback.tick_binding(binding, [tile])
+
+        return playback, binding, player, props, tick
+
+    def test_video_only_eof_recovers_at_current_position_while_audio_keeps_playing(self):
+        playback, binding, player, props, tick = self.video_only_eof()
+        tick(2030.1)
+        tick(2031.1)
+        playback.inject_playback.assert_not_called()
+        tick(2031.4)
+        playback.inject_playback.assert_called_once()
+        _, stream, start = playback.inject_playback.call_args.args
+        self.assertEqual((stream.url, stream.qn, stream.cid, start, binding.part),
+                         ('https://video/a', 80, 42, 2031.4, 1))
+        self.assertEqual(binding.recovery.attempts, 1)
+        self.assertFalse(binding.ended)
+
+    def test_video_only_eof_without_backup_silences_old_track_during_refetch(self):
+        playback, binding, player, props, tick = self.video_only_eof()
+        binding.stream.backup_urls = ()
+        playback.start_resolution = Mock()
+        tick(2031.1)
+        tick(2031.4)
+        tick(2031.7)
+        player.set_paused.assert_called_once_with(True)
+        playback.inject_playback.assert_not_called()
+        playback.start_resolution.assert_called_once_with(binding, start=2031.4, recovering=True)
+
+    def test_video_only_eof_needs_drained_video_and_advancing_audio_away_from_end(self):
+        for change in ('muxed', 'pause', 'seeking', 'paused-for-cache', 'no-output',
+                       'cached', 'not-eof', 'missing-end', 'end', 'still-audio', 'closed'):
+            with self.subTest(change=change):
+                playback, binding, player, props, tick = self.video_only_eof()
+                cache = props['demuxer-cache-state']
+                if change == 'muxed':
+                    binding.stream.is_dash = False
+                    playback.prepare_audio(binding, player.play_session)
+                elif change == 'no-output':
+                    props['audio-out-params'] = None
+                elif change == 'cached':
+                    cache['fw-bytes'] = 4096
+                elif change == 'not-eof':
+                    cache['eof'] = False
+                elif change == 'missing-end':
+                    del cache['cache-end']
+                elif change == 'end':
+                    props['duration'] = 2035.
+                elif change == 'closed':
+                    playback.bindings.clear()
+                elif change != 'still-audio':
+                    props[change] = True
+                for pos in (2031.2, 2031.5, 2031.8, 2032.1):
+                    tick(pos, 2031.2 if change == 'still-audio' else pos)
+                playback.inject_playback.assert_not_called()
+
+    def test_video_only_eof_confirmation_does_not_cross_seek_session_or_recovery(self):
+        for change in ('seek', 'manual', 'session', 'recovered', 'jump'):
+            with self.subTest(change=change):
+                playback, binding, player, props, tick = self.video_only_eof()
+                tick(2031.2)
+                if change == 'session':
+                    player.play_session = 'replacement'
+                elif change == 'manual':
+                    playback._finish_manual_seek(binding, 2031., False)
+                elif change == 'seek':
+                    props['seeking'] = True
+                    tick(2031.4)
+                    props['seeking'] = False
+                elif change == 'recovered':
+                    props['demuxer-cache-duration'] = 3.
+                    tick(2031.4)
+                    props['demuxer-cache-duration'] = 0.
+                tick(2040. if change == 'jump' else 2031.6)
+                playback.inject_playback.assert_not_called()
+
+    def test_stall_uses_distinct_backups_then_one_fresh_resolve(self):
+        playback, binding, tile, player, props = self.stalled_video()
+        playback.inject_playback = Mock()
+        playback.start_resolution = Mock()
+        binding.card = Mock()
+        for index, suffix in enumerate(('a', 'b')):
+            player.play_session = str(index)
+            playback.on_host_player_state(binding, 'error')
+            binding.card.show_error.assert_not_called()
+            playback.tick_binding(binding, [tile])
+            _, stream, position = playback.inject_playback.call_args.args
+            self.assertEqual((stream.url, stream.qn, stream.cid, position),
+                             ('https://video/' + suffix, 80, 42, 946.))
+            self.assertTrue(stream.audio_url.startswith('https://audio/'))
+            binding.stream = stream
+            props['time-pos'] = None
+            playback.tick_binding(binding, [tile])
+            self.assertEqual(playback.inject_playback.call_count, index + 1)
+        playback.on_host_player_state(binding, 'error')
+        playback.tick_binding(binding, [tile])
+        playback.start_resolution.assert_called_once_with(binding, start=946., recovering=True)
+        binding.state = 'playing'
+        playback.on_host_player_state(binding, 'error')
+        playback.tick_binding(binding, [tile])
+        self.assertEqual(binding.state, 'error')
+        binding.card.show_error.assert_called_once()
+        self.assertEqual(playback.inject_playback.call_count, 2)
+        playback.start_resolution.assert_called_once()
+
+    def test_cancel_pending_failover_after_pause_recovery_replacement_or_close(self):
+        for change in ('pause', 'playing', 'session', 'resolving', 'close'):
+            with self.subTest(change=change):
+                playback, binding, tile, player, _ = self.stalled_video()
+                playback.inject_playback = Mock()
+                playback.start_resolution = Mock()
+                playback.on_host_player_state(binding, 'error')
+                if change == 'pause':
+                    tile.paused = True
+                elif change == 'playing':
+                    playback.on_host_player_state(binding, 'playing')
+                elif change == 'session':
+                    player.play_session = 'replacement'
+                elif change == 'resolving':
+                    binding.state = 'resolving'
+                else:
+                    playback.bindings.clear()
+                playback.tick_binding(binding, [tile])
+                playback.inject_playback.assert_not_called()
+                playback.start_resolution.assert_not_called()
+
+    def test_recovery_uses_original_warm_urls_and_keeps_unconfirmed_seek(self):
+        playback, binding, tile, player, props = self.stalled_video()
+        binding.warm_lease = SimpleNamespace(stream=binding.stream)
+        binding.stream = streams.VodStream('http://127.0.0.1:1/local')
+        binding.pending_seek = binding.progress = 946.
+        binding.seek_issued = True
+        props['time-pos'] = 0.
+        playback.inject_playback = Mock()
+        playback.on_host_player_state(binding, 'error')
+        playback.tick_binding(binding, [tile])
+        _, stream, start = playback.inject_playback.call_args.args
+        self.assertEqual((stream.url, stream.audio_url, start),
+                         ('https://video/a', 'https://audio/b', 946.))
+
+    def test_recovery_budget_requires_sustained_playback_after_reconnect(self):
+        playback, binding, tile, player, props = self.stalled_video()
+        binding.recovery.refreshed = True
+        props['paused-for-cache'] = False
+        with patch.object(trace, 'record'):
+            for second in (946, 947, 1010, 1011):
+                props['time-pos'] = float(second)
+                playback.tick_binding(binding, [tile])
+            self.assertTrue(binding.recovery.refreshed)
+            for second in range(1012, 1042):
+                props['time-pos'] = float(second)
+                playback.tick_binding(binding, [tile])
+            self.assertFalse(binding.recovery.refreshed)
+
+    def test_failed_refresh_stops_buffering_and_manual_retry_rearms_recovery(self):
+        from ddm_plugin_bili_watchlater.workers import VodResolveRequest
+        playback, binding, tile, player, _ = self.stalled_video()
+        binding.stream.backup_urls = ()
+        playback.owner._host_tiles = lambda: [tile]
+        binding.card = Mock()
+        with patch.object(playback, 'cookie_snapshot', return_value={}), patch.object(VodResolveRequest, 'start'):
+            playback.on_host_player_state(binding, 'error')
+            playback.tick_binding(binding, [tile])
+            self.assertEqual(binding.state, 'resolving')
+            ctx = playback.vod_context[binding.request_id]
+            self.assertEqual((ctx['qn'], ctx['target_part'], ctx['start']), (80, 1, 946.))
+            playback.on_vod_failed(binding.request_id, playback.account_generation, ValueError())
+            tile.set_buffering.assert_called_with(False)
+            self.assertEqual(binding.state, 'error')
+            self.assertTrue(binding.recovery.refreshed)
+            playback.retry_binding(binding)
+            self.assertFalse(binding.recovery.refreshed)
+
     def test_premature_eof_retries_current_part_from_interrupted_position_once(self):
         owner, binding, tile, _, props = self.make_playback(position=1052.4, duration=7210.1)
         binding.state = 'playing'
@@ -392,11 +594,11 @@ class StartupTests(unittest.TestCase):
         tile.paused = False
         props['eof-reached'] = True
         playback = owner.playback
-        with patch.object(playback, 'retry_binding') as retry, \
+        with patch.object(playback, 'start_resolution') as retry, \
                 patch.object(playback, 'show_card_error') as show_error, \
                 patch.object(playback, 'enter_ended') as ended:
             playback.tick_binding(binding, [tile])
-            retry.assert_called_once_with(binding)
+            retry.assert_called_once_with(binding, start=1052.4, recovering=True)
             self.assertEqual(binding.progress, 1052.4)
             self.assertEqual(binding.state, 'error')
             binding.state = 'playing'  # The replacement stream was loaded, then also ended early.
@@ -410,10 +612,10 @@ class StartupTests(unittest.TestCase):
         binding.state, binding.progress = 'playing', 30.
         tile.paused = False
         props['eof-reached'] = True
-        with patch.object(owner.playback, 'retry_binding') as retry, \
+        with patch.object(owner.playback, 'start_resolution') as retry, \
                 patch.object(owner.playback, 'enter_ended') as ended:
             owner.playback.tick_binding(binding, [tile])
-        retry.assert_called_once_with(binding)
+        retry.assert_called_once_with(binding, start=30., recovering=True)
         ended.assert_not_called()
         self.assertEqual(binding.progress, 30.)
 
@@ -422,7 +624,7 @@ class StartupTests(unittest.TestCase):
         binding.state = 'playing'
         tile.paused = False
         props['eof-reached'] = True
-        with patch.object(owner.playback, 'retry_binding') as retry, \
+        with patch.object(owner.playback, 'start_resolution') as retry, \
                 patch.object(owner.playback, 'enter_ended') as ended:
             owner.playback.tick_binding(binding, [tile])
         retry.assert_not_called()
@@ -470,7 +672,7 @@ class StartupTests(unittest.TestCase):
     def test_resumed_stream_clears_transient_error_when_the_host_starts_playing(self):
         owner, binding, tile, _, _ = self.make_playback()
         binding.state = 'playing'
-        binding.eof_recovery_part = binding.part
+        binding.recovery.refreshed = True
         binding.card = Mock()
         with patch.object(owner.playback, 'cancel_host_retries') as cancel, \
                 patch.object(owner, '_ensure_tile_widgets'):
