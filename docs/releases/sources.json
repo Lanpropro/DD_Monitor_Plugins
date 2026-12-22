@@ -307,9 +307,9 @@
       "file": "RELEASE-bili-watchlater-v1.5.1.md",
       "status": "prepared",
       "source_kind": "repository_candidate",
-      "base_commit": "684c597b9338b6f850a4c68a090ff8bf3aabd6a9",
+      "base_commit": "dd1d513fc788ddcb38e739ca3c7378df28fa1628",
       "last_edit_verified": false,
-      "sha256": "7b313cd5ca9359d8b5891a327311fb58590cf1d73670131a3998793493f9327a"
+      "sha256": "8ead119010fe093c31e435b0603315f594f103808b2eb9d77724d5682676fafd"
     },
     {
       "tag": "bili-watchlater-v1.5",

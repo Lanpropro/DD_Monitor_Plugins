@@ -19,4 +19,4 @@
 ## 验证与已知限制
 
 - 隔离实例使用同一公开视频、分 P、画质及起点测得，访客首次出画从约 20.5 秒缩短到约 2 秒。实际起播时间受视频和网络线路影响。
-- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/684c597b9338b6f850a4c68a090ff8bf3aabd6a9)
+- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/dd1d513fc788ddcb38e739ca3c7378df28fa1628)
