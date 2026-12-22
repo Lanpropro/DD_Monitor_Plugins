@@ -1,5 +1,5 @@
 """One interruptible opacity transition for the visible queue, never per-card timers."""
-from PySide6.QtCore import QEvent, QObject, Qt, QVariantAnimation
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QCursor
 from ddm import motion
 
@@ -9,6 +9,10 @@ class OrderFeedback(QObject):
         super().__init__(view)
         self.view = view
         self.hovered = -1
+        self.expanded = -1
+        self.expand_timer = QTimer(self)
+        self.expand_timer.setSingleShot(True)
+        self.expand_timer.timeout.connect(lambda: self.expand_title(self.hovered))
         self.pressed = -1
         self.dragging = False
         self.weights = {}
@@ -36,9 +40,30 @@ class OrderFeedback(QObject):
         self.weights = {row: value for row, value in self.weights.items() if value > .001}
         self.update_rows(rows)
 
+    def expand_title(self, row):
+        if self.expanded == row:
+            return
+        view = self.view
+        index = view.model().index(row if row >= 0 else self.expanded, 0)
+        if not index.isValid():
+            self.expanded = -1
+            return
+        if row >= 0 and not view.itemDelegate().title_height(index.data(Qt.UserRole)):
+            return
+        before = view.sizeHintForRow(index.row())
+        self.expanded = row
+        if before != view.sizeHintForRow(index.row()):
+            view.itemDelegate().sizeHintChanged.emit(index)
+        view.viewport().update(view.visualRect(index))
+
     def hover(self, row, *, immediate=False):
         if row == self.hovered and not immediate:
             return
+        if row != self.hovered:
+            self.expand_timer.stop()
+            self.expand_title(-1)
+        if row >= 0 and row != self.expanded:
+            self.expand_timer.start(180)
         self.view.viewport().setCursor(Qt.PointingHandCursor if row >= 0 else Qt.ArrowCursor)
         self.animation.stop()
         rows = set(self.weights) | {row}
@@ -62,6 +87,8 @@ class OrderFeedback(QObject):
         self.hover(row, immediate=True)
 
     def clear(self):
+        self.expand_timer.stop()
+        self.expand_title(-1)
         self.animation.stop()
         rows = set(self.weights) | {self.pressed}
         self.hovered = self.pressed = -1
