@@ -43,7 +43,8 @@ class ModuleTests(unittest.TestCase):
 
     def test_implementation_modules_import_without_running_the_entry(self):
         for name in ('platform_base', 'huya_protocol', 'douyin_errors', 'diagnostic_errors', 'huya_platform', 'douyu_platform',
-                     'douyin_platform', 'platform_logo', 'playback_diagnostics'):
+                     'douyin_platform', 'huya_accounts', 'huya_playback', 'douyu_accounts', 'douyu_playback',
+                     'douyin_accounts', 'douyin_rooms', 'douyin_playback', 'platform_logo', 'playback_diagnostics'):
             code = '''import importlib, sys, types
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -67,13 +68,36 @@ assert not hasattr(package, 'plugin')
             self.assertIs(getattr(self.entry, name), getattr(implementation, name))
 
     def test_protocol_and_platforms_do_not_depend_on_the_entry_or_ui(self):
-        for name in ('platform_base', 'huya_protocol', 'douyin_errors', 'diagnostic_errors', 'huya_platform', 'douyu_platform', 'douyin_platform'):
+        for name in ('platform_base', 'huya_protocol', 'douyin_errors', 'diagnostic_errors', 'huya_platform', 'douyu_platform', 'douyin_platform',
+                     'huya_accounts', 'huya_playback', 'douyu_accounts', 'douyu_playback',
+                     'douyin_accounts', 'douyin_rooms', 'douyin_playback'):
             tree = ast.parse((SOURCE / (name + '.py')).read_text(encoding='utf-8'))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom):
                     self.assertNotEqual(node.module, 'plugin', name)
                     self.assertNotIn(node.module, ('platform_logo', 'douyu_composer', 'ddm.dialogs'), name)
                     self.assertFalse((node.module or '').startswith('PySide6.QtWidgets'), name)
+
+    def test_douyin_operations_share_the_provider(self):
+        provider = self.manager.platforms['douyin']
+        for method, module in [('resolve_follow_account', 'douyin_accounts'),
+                               ('room_data', 'douyin_rooms'), ('_streams', 'douyin_playback')]:
+            operation = getattr(provider, method)
+            self.assertIs(operation.__self__, provider)
+            self.assertEqual(operation.__module__, 'ddm_plugin_domestic_live.' + module)
+        self.assertIsNot(provider._anchor_uids, self.entry.DouyinPlatform()._anchor_uids)
+
+    def test_follow_and_playback_operations_keep_platform_state(self):
+        for kind in ('huya', 'douyu'):
+            platform = self.manager.platforms[kind]
+            for name, suffix in [('account_info', 'accounts'), ('follow_rooms', 'accounts'),
+                                 ('report_playback_failure', 'playback'), ('_playback_cookies', 'playback')]:
+                method = getattr(platform, name)
+                self.assertIs(method.__self__, platform)
+                self.assertEqual(method.__module__, 'ddm_plugin_domestic_live.' + kind + '_' + suffix)
+            other = type(platform)()
+            self.assertIsNot(other._failed_cdns, platform._failed_cdns)
+            self.assertIsNot(other._cdn_lock, platform._cdn_lock)
 
     def test_platform_state_is_owned_by_each_adapter_instance(self):
         douyu, douyin = self.manager.platforms['douyu'], self.manager.platforms['douyin']
