@@ -1,0 +1,22 @@
+{
+  "id": "ddtracker",
+  "name": "DD轨迹",
+  "icon": "icon.png",
+  "description": "仅记录本机 B 站可见播放时长、互动与消费。可选全部、仅关注或仅画面墙，支持补录、北京时间日报、周报、月报、年报与生涯报告。",
+  "version": "1.0.2",
+  "min_app_version": "1.1.5",
+  "author": "laplace-dragon",
+  "host_capabilities": [
+    "workspace",
+    "local_interactions",
+    "worker_command",
+    "tile_actions"
+  ],
+  "permissions": [
+    "local_storage",
+    "worker_process"
+  ],
+  "dependencies": [
+    "PySide6"
+  ]
+}
