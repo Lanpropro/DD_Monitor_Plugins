@@ -17,7 +17,9 @@
     "interaction_input.py": "plugins/domestic_live/interaction_input.py",
     "interaction_control.py": "plugins/domestic_live/interaction_control.py",
     "interaction_composer.py": "plugins/domestic_live/interaction_composer.py",
-    "huya_composer.py": "plugins/domestic_live/huya_composer.py"
+    "huya_composer.py": "plugins/domestic_live/huya_composer.py",
+    "huya_accounts.py": "plugins/domestic_live/huya_accounts.py",
+    "huya_playback.py": "plugins/domestic_live/huya_playback.py"
   },
   "douyu_live": {
     "platform_base.py": "plugins/domestic_live/platform_base.py",
@@ -39,7 +41,9 @@
     "interaction_composer.py": "plugins/domestic_live/interaction_composer.py",
     "douyu_input.py": "plugins/domestic_live/douyu_input.py",
     "douyu_gifts.py": "plugins/domestic_live/douyu_gifts.py",
-    "douyu_gift_models.py": "plugins/domestic_live/douyu_gift_models.py"
+    "douyu_gift_models.py": "plugins/domestic_live/douyu_gift_models.py",
+    "douyu_accounts.py": "plugins/domestic_live/douyu_accounts.py",
+    "douyu_playback.py": "plugins/domestic_live/douyu_playback.py"
   },
   "douyin_live": {
     "platform_base.py": "plugins/domestic_live/platform_base.py",

@@ -57,8 +57,8 @@ class DomesticInstallTests(unittest.TestCase):
     def test_only_own_controls_and_dependencies(self):
         app = QApplication.instance() or QApplication([])
         modules = {
-            'douyu': {'douyu_input', 'douyu_gifts', 'douyu_gift_models'},
-            'huya': {'huya_composer'},
+            'douyu': {'douyu_input', 'douyu_gifts', 'douyu_gift_models', 'douyu_accounts', 'douyu_playback'},
+            'huya': {'huya_composer', 'huya_accounts', 'huya_playback'},
             'douyin': {'douyin_composer', 'douyin_browser', 'douyin_emoticons',
                        'douyin_accounts', 'douyin_rooms', 'douyin_playback'},
         }
