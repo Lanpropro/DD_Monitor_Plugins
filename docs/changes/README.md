@@ -8,6 +8,7 @@
 
 | 插件 | 增量记录 | 上次公开发布基线 |
 | --- | --- | --- |
+| DD轨迹 | [ddtracker](ddtracker.md) | 待首次发布 |
 | 国内直播平台 | [domestic_live](domestic_live.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台 | [global_live](global_live.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 比赛二路同步 | [match_sync](match_sync.md) | [2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
