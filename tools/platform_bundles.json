@@ -66,7 +66,10 @@
     "interaction_input.py": "plugins/domestic_live/interaction_input.py",
     "interaction_control.py": "plugins/domestic_live/interaction_control.py",
     "interaction_composer.py": "plugins/domestic_live/interaction_composer.py",
-    "douyin_composer.py": "plugins/domestic_live/douyin_composer.py"
+    "douyin_composer.py": "plugins/domestic_live/douyin_composer.py",
+    "douyin_accounts.py": "plugins/domestic_live/douyin_accounts.py",
+    "douyin_rooms.py": "plugins/domestic_live/douyin_rooms.py",
+    "douyin_playback.py": "plugins/domestic_live/douyin_playback.py"
   },
   "twitch_live": {
     "public_live.py": "plugins/global_live/public_live.py",

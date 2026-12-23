@@ -59,7 +59,8 @@ class DomesticInstallTests(unittest.TestCase):
         modules = {
             'douyu': {'douyu_input', 'douyu_gifts', 'douyu_gift_models'},
             'huya': {'huya_composer'},
-            'douyin': {'douyin_composer', 'douyin_browser', 'douyin_emoticons'},
+            'douyin': {'douyin_composer', 'douyin_browser', 'douyin_emoticons',
+                       'douyin_accounts', 'douyin_rooms', 'douyin_playback'},
         }
         for kind in KINDS:
             name = kind + '_live'

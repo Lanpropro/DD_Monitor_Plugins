@@ -39,6 +39,21 @@ class BlockNetwork(QWebEngineUrlRequestInterceptor):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_reload_discards_old_document_callback_without_touching_new_poll(self):
+        owner = SimpleNamespace(platform=SimpleNamespace(_chat_delivery=object()),
+                                context=SimpleNamespace(window=SimpleNamespace()))
+        request = dict(room='douyin:123', params=dict(room_id='123', content='draft'))
+        dialog, page = Mock(), Mock()
+        submission = module._SendSession(owner, request, (), (), dialog, Mock(), page, 'fixture')
+        submission.reload_page('retry')
+        dialog.browser.load.assert_called_once_with('fixture')
+        submission.state['polling'] = True
+        submission.received('{"buttonX":1,"buttonY":2}', 0, 'verify', Mock())
+        self.assertTrue(submission.state['polling'])
+        self.assertNotIn('submitted', request)
+        self.assertEqual(submission.task['documentEpoch'], 1)
+
+
     def exercise(self, *, text="中文🙂 hello", uid="42", room="999999", duplicate=False,
                  existing="", mismatch=False, receive="matched", cancel_before=False,
                  cancel_input=False, close_before=False, reload_before=False, late_context=False,

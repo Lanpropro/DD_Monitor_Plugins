@@ -5,3 +5,9 @@
 仅斗鱼的 `douyu_input.py` 使用 `douyu_gifts.py` 和 `douyu_gift_models.py`。虎牙使用 `huya_composer.py`，抖音使用 `douyin_composer.py`，后者持有表情和官网桥接。旧组合和第三方仍可从 `douyu_composer.py` 导入相应类。
 
 修改映射后重新构建国内三包和旧组合，运行 `tests/check_domestic_install.py --host <宿主目录>`，在临时目录检查安装、迁移、重启、升级回滚和按需加载。共享交互另跑 `check_domestic_modules.py` 与 `check_douyu_interaction.py`。所有专项使用隔离数据。
+
+## 抖音
+
+`douyin_platform.py` 持有 UID、主页、头像和回执缓存。账号与未开播关注映射在 `douyin_accounts.py`，房间查询与页面解析在 `douyin_rooms.py`，分享媒体与流选择在 `douyin_playback.py`。模块函数绑定到原平台实例，保留原调用入口。
+
+`douyin_browser.py` 中 BrowserChat 管理预加载、空闲页面和关闭。每次发送由一个 _SendSession 管理文档代次、输入、回执和复核。轮询及复核定时器归对话框，后台广播观察归 BrowserChat。重载及回收页面时，旧文档回调失效。运行账号、查询与 Qt 浏览器专项，另需人工确认官网验证交互。
