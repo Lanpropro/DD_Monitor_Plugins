@@ -1,5 +1,8 @@
 """Offline install matrix for the three domestic ZIPs. All plugin data is temporary."""
 from copy import deepcopy
+from importlib import import_module
+from zipfile import ZipFile
+from PySide6.QtWidgets import QApplication, QWidget
 import json
 from itertools import permutations
 from pathlib import Path
@@ -50,6 +53,40 @@ class DomesticInstallTests(unittest.TestCase):
         finally:
             manager.unload()
         return manager
+
+    def test_only_own_controls_and_dependencies(self):
+        app = QApplication.instance() or QApplication([])
+        modules = {
+            'douyu': {'douyu_input', 'douyu_gifts', 'douyu_gift_models'},
+            'huya': {'huya_composer'},
+            'douyin': {'douyin_composer', 'douyin_browser', 'douyin_emoticons'},
+        }
+        for kind in KINDS:
+            name = kind + '_live'
+            with self.subTest(kind=kind), ZipFile(archive_for(name)) as archive:
+                files = {Path(path).stem for path in archive.namelist()}
+                self.assertEqual(files & set.union(*modules.values()), modules[kind])
+                manager = self.install([name])
+                try:
+                    manager.load()
+                    entry = 'ddm_plugin_' + name
+                    owner = sys.modules[entry].plugin._interaction
+                    cls = owner.composer_class
+                    self.assertEqual(cls.__bases__, (import_module(entry + '.interaction_composer').TextComposer,))
+                    self.assertIs(cls, getattr(import_module(entry + '.douyu_composer'), cls.__name__))
+                    parent = QWidget()
+                    widget = cls(owner, parent)
+                    self.assertIs(widget.parent(), parent)
+                    self.assertIs(widget.identity_timer.parent(), widget)
+                    self.assertEqual(widget.identity_timer.interval(), 250)
+                    self.assertEqual(hasattr(widget, 'gifts'), kind == 'douyu')
+                    self.assertEqual(hasattr(widget, 'emote_button'), kind == 'douyin')
+                    widget.shutdown()
+                    self.assertFalse(widget.identity_timer.isActive())
+                    parent.deleteLater()
+                    app.processEvents()
+                finally:
+                    manager.unload()
 
     def test_single_pairs_and_all_orders(self):
         for count in range(1, 4):
