@@ -49,7 +49,7 @@
 
 | 插件 | 功能 | 作者与维护 | 下载 |
 | --- | --- | --- | --- |
-| <img src="plugins/ddtracker/icon.png" width="24" alt=""> [DD轨迹](plugins/ddtracker/README.md) | [社区插件](https://github.com/laplace-dragon/DDTracker-CE) · [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) | [@laplace-dragon](https://github.com/laplace-dragon) | [待发布](docs/releases/RELEASE-ddtracker-v1.0.2.md) |
+| <img src="plugins/ddtracker/icon.png" width="24" alt=""> [DD轨迹](plugins/ddtracker/README.md) | [社区插件](https://github.com/laplace-dragon/DDTracker-CE) · [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) | [@laplace-dragon](https://github.com/laplace-dragon) | [v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | <img src="plugins/match_sync/icon.png" width="24" alt=""> [比赛二路同步](plugins/match_sync/README.md) | 对齐比赛主画面与多路解说，混合声音及弹幕。使用其他平台前先启用对应平台插件。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
 | [录制与切片](plugins/DDCut_Replay/README.md) | 录制中回看与标记、多轨剪辑、本地字幕识别和视频导出。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v0.1-preview.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4) |
 | <img src="plugins/f1_play/icon.png" width="24" alt=""> [F1 Play](plugins/f1_play/README.md) | 赛事工作区、直播对齐、画中画与遥测。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)（Preview） |
