@@ -6,11 +6,31 @@
     {
       "tag": "ddtracker-v1.0.2",
       "file": "RELEASE-ddtracker-v1.0.2.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "04898a9f61b43cf36a5955b39b5aa23a07d063a0",
-      "last_edit_verified": false,
-      "sha256": "9f454110ae1dc97ea3674d81f4eed901fb5605052053958229b2b7bdb63c7221"
+      "last_edit_verified": true,
+      "sha256": "9f454110ae1dc97ea3674d81f4eed901fb5605052053958229b2b7bdb63c7221",
+      "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/269",
+      "review_commit": "446e3b7a9d4782291e4085db1031e6200f244550",
+      "author_commit": "75b63f84243daadb58dd2e1514daffea82657b76",
+      "author_sha256": "a102bc78f9930da49e3e151c3d13e6cdd99e6ae6c05e9e48235aad79cb5d3697",
+      "release_id": 494593694,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2",
+      "release_updated_at": "2026-12-23T13:01:57Z",
+      "release_published_at": "2026-12-23T13:01:57Z",
+      "source_commit": "c902ffd9376ab307a78fd33ac4ba2548ff064758",
+      "release_author": "github-actions[bot]",
+      "plugin_author": "laplace-dragon",
+      "assets": [
+        {
+          "name": "ddtracker-1.0.2.zip",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/ddtracker-v1.0.2/ddtracker-1.0.2.zip",
+          "sha256": "7d76d8d9f4e33c4cffc00401c5eec151aa8ca0b2b14698335fb288b761a4d302",
+          "size": 118391,
+          "id": 928069147
+        }
+      ]
     },
     {
       "tag": "ddcut-replay-v0.1-preview.4",
