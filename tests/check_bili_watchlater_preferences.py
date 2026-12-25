@@ -280,13 +280,18 @@ class PreferenceTests(unittest.TestCase):
 
 
 @contextmanager
-def media_server():
-    data = bytes(range(256)) * 64
+def media_server(payload=None, cut=None, mismatch=False, after_first=False):
+    full = payload or bytes(range(256)) * 64
     seen = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
         def do_GET(self):
+            data = full
+            if self.path == '/media.mp4' and (not after_first or seen):
+                data = full[:cut]
+            if mismatch and self.path != '/media.mp4':
+                data = b'!' + data[1:]
             raw = self.headers.get('Range', '')
             seen.append(raw)
             match = re.fullmatch(r'bytes=(\d+)-(\d*)', raw)
@@ -303,7 +308,7 @@ def media_server():
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=.02), daemon=True)
     thread.start()
     try:
-        yield f'http://127.0.0.1:{server.server_port}/media.mp4', data, seen
+        yield f'http://127.0.0.1:{server.server_port}/media.mp4', full, seen
     finally:
         server.shutdown()
         server.server_close()
@@ -314,6 +319,73 @@ def session():
     result = requests.Session()
     result.trust_env = False
     return result
+
+
+class VideoRecoveryTests(unittest.TestCase):
+    def test_unknown_index_or_missing_backup_keeps_direct_stream(self):
+        from ddm_plugin_bili_watchlater.track_range import protect_tracks, indexed_end
+        url = 'https://media/video'
+        for index, backups in [('bad', ('https://media/b',)), ('4-47', ()), ('4-47', ('file:///x',))]:
+            stream = streams.VodStream(url, backups, is_dash=True, video_index=index)
+            self.assertEqual(protect_tracks(stream), (stream, None))
+        self.assertEqual(indexed_end(b'\0' * 44), 0)
+
+    def test_audio_uses_only_mirrors_of_the_same_representation(self):
+        from ddm_plugin_bili_watchlater.track_range import protect_tracks
+        import struct
+        index = struct.pack('>I4s6I3I', 44, b'sidx', 0, 1, 1000, 0, 0, 1, 16384, 5000, 0)
+        with media_server(b'init' + index + bytes(range(256)) * 64, 1024) as (url, data, seen):
+            stream = streams.VodStream('https://media/video', is_dash=True, audio_index='4-47',
+                                       audio_url=url, audio_backup_urls=(url + '.lower',))
+            self.assertEqual(protect_tracks(stream), (stream, None))
+            stream.audio_mirrors = (url + '.mirror',)
+            local, lease = protect_tracks(stream)
+            try:
+                self.assertEqual(local.url, stream.url)
+                with session() as client:
+                    response = client.get(local.audio_url, headers={'Range': 'bytes=0-'}, timeout=4)
+                    self.assertEqual(response.content, data)
+                    self.assertTrue(seen[-1].startswith('bytes=1024-'))
+            finally:
+                lease.close()
+
+    def test_video_seek_can_continue_a_later_truncated_response(self):
+        from ddm_plugin_bili_watchlater.track_range import protect_tracks
+        import struct
+        index = struct.pack('>I4s3I2Q4I', 52, b'sidx', 1 << 24, 1, 1000, 0, 0, 1, 16384, 5000, 0)
+        payload = b'init' + index + bytes(range(256)) * 64
+        with media_server(payload, 1024, after_first=True) as (url, data, seen):
+            stream = streams.VodStream(url, (url + '.backup',), is_dash=True, video_index='4-55')
+            local, lease = protect_tracks(stream)
+            try:
+                with session() as client:
+                    self.assertEqual(client.get(local.url, headers={'Range': 'bytes=0-'}, timeout=4).content, data)
+                    self.assertEqual(seen, ['bytes=0-'])
+                    result = client.get(local.url, headers={'Range': 'bytes=700-'}, timeout=4)
+                    self.assertEqual(result.content, data[700:])
+                    self.assertEqual(result.headers['Content-Range'], f'bytes 700-{len(data)-1}/{len(data)}')
+            finally:
+                lease.close()
+
+    def test_short_video_requires_identical_init_and_index_before_splicing(self):
+        from ddm_plugin_bili_watchlater.track_range import protect_tracks
+        import struct
+        index = struct.pack('>I4s6I3I', 44, b'sidx', 0, 1, 1000, 0, 0, 1, 16384, 5000, 0)
+        payload = b'init' + index + bytes(range(256)) * 64
+        for mismatch in (False, True):
+            with self.subTest(mismatch=mismatch), media_server(payload, 1024, mismatch) as (url, data, seen):
+                stream = streams.VodStream(url, (url + '.backup',), is_dash=True, video_index='4-47')
+                local, lease = protect_tracks(stream)
+                try:
+                    with session() as client:
+                        response = client.get(local.url, headers={'Range': 'bytes=0-'}, timeout=4)
+                        self.assertEqual(response.content, data[:1024] if mismatch else data)
+                        self.assertEqual(any(r.startswith('bytes=1024-') for r in seen), not mismatch)
+                        if not mismatch:
+                            later = client.get(local.url, headers={'Range': 'bytes=1200-1299'}, timeout=4)
+                            self.assertEqual(later.content, data[1200:1300])
+                finally:
+                    lease.close()
 
 
 class PrefetchTests(unittest.TestCase):

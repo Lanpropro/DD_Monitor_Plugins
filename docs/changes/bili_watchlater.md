@@ -4,9 +4,12 @@
 
 插件 ID：`bili_watchlater`。当前公开基线为 [v1.5.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.1)。
 
-## 待发布
+## 待发布 v1.5.2
 
-暂无新增条目。
+- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.5.2.md) · 源码 `db5af36`。
+
+- DASH 视频或音频主线提前结束时，核对备线的初始化段和索引，匹配后按字节续播，减少画面格刷新。
+- DASH 音频时钟消失时提前重载独立音轨。主音轨未恢复时单独尝试备用音轨，保留画面和进度。
 
 ## 已发布 v1.5.1（2026-12-22）
 
