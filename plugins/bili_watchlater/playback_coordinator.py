@@ -674,6 +674,10 @@ class PlaybackCoordinator:
             old_lease.close()
         binding.warm_lease = getattr(binding, 'pending_warm_lease', None)
         binding.pending_warm_lease = None
+        if binding.warm_lease is None and (getattr(stream, 'video_index', '') or getattr(stream, 'audio_index', '')):
+            from .track_range import protect_tracks
+            stream, binding.warm_lease = protect_tracks(stream)
+            url = stream.url
         linked_chat = self.owner.host.linked_chat_panels(tile)
         self.owner._stop_host_tile(tile)
         current = getattr(tile, "room", None) or {}
@@ -1590,7 +1594,8 @@ class PlaybackCoordinator:
                 self.recover_stream(binding, position, None)
                 return
             binding.audio_watch.sample(player, position if monitor else None,
-                                       duration or binding.duration, self.owner._notify_warning)
+                                       duration or binding.duration, self.owner._notify_warning,
+                                       getattr(binding.stream, 'audio_backup_urls', ()))
         # 宿主暂停期间不检查播放时钟，首帧就绪和播放中途补缓冲都可能留下「连接中」。
         if paused and binding.state == "paused":
             active = getattr(tile, "_player_active", False)

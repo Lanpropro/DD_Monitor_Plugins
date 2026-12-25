@@ -167,6 +167,9 @@ class VodStream:
     audio_backup_urls: tuple[str, ...] = ()
     last_play_cid: int = 0
     last_play_time: int = 0
+    video_index: str = ""
+    audio_index: str = ""
+    audio_mirrors: tuple[str, ...] = ()
 
 
 def quality_label(qn: int) -> str:
@@ -686,6 +689,13 @@ def _dash_audio_urls(audios: list) -> tuple[str, ...]:
     ))
 
 
+def _index_range(entry):
+    segment = entry.get("SegmentBase") or entry.get("segment_base")
+    if isinstance(segment, dict):
+        return segment.get("indexRange") or segment.get("index_range") or ""
+    return ""
+
+
 def _from_dash(
     data: Mapping[str, Any], strategy: str, endpoint: str, *, qn: int = 0,
     best: bool = False,
@@ -715,6 +725,8 @@ def _from_dash(
 
     audios = dash.get("audio")
     audio_urls = _dash_audio_urls(audios) if isinstance(audios, list) else ()
+    selected_audio = next((a for a in audios if isinstance(a, dict)
+                           and _first_url(a) == audio_urls[0]), {}) if audio_urls else {}
 
     if quality <= 0:  # Legacy payloads may omit the video id; HQ rejects these.
         quality = safe_int(dash.get("quality")) or safe_int(data.get("quality"))
@@ -725,6 +737,9 @@ def _from_dash(
     return VodStream(
         url=video_url,
         backup_urls=backup,
+        video_index=_index_range(chosen),
+        audio_index=_index_range(selected_audio),
+        audio_mirrors=tuple(url for url in _backup_urls(selected_audio) if url in audio_urls[1:]),
         quality=quality,
         strategy=strategy,
         is_dash=True,
