@@ -52,7 +52,8 @@ class StreamRecovery:
             audio = alternatives.pop(0)
             alternatives.append(stream.audio_url)
         return replace(stream, url=urls[0], backup_urls=tuple(urls[1:]),
-                       audio_url=audio, audio_backup_urls=tuple(alternatives))
+                       audio_url=audio, audio_backup_urls=tuple(alternatives),
+                       audio_mirrors=stream.audio_mirrors if audio in stream.audio_mirrors else ())
 
     def observe(self, position):
         """Re-arm only after sustained progress, never on the first restored frame."""
