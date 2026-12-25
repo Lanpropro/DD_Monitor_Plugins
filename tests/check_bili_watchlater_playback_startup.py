@@ -251,10 +251,12 @@ class StartupTests(unittest.TestCase):
         dash = dict(video=[dict(id=80, baseUrl='https://media/v')], audio=[
             dict(id=30216, bandwidth=1, baseUrl='https://media/low'),
             dict(id=30280, bandwidth=9, baseUrl='https://media/main',
+                 segment_base=dict(index_range='9-88'),
                  backupUrl=['https://media/main', 'file:///no', 'https://media/alt']),
             dict(id=30250, bandwidth=10, baseUrl='https://media/dolby')])
         stream = streams._from_dash(dict(dash=dash), 'test', 'fixture')
         self.assertEqual(stream.audio_url, 'https://media/main')
+        self.assertEqual((stream.audio_index, stream.audio_mirrors), ('9-88', ('https://media/alt',)))
         self.assertEqual(stream.audio_backup_urls, ('https://media/alt','https://media/low'))
 
     def test_failed_external_audio_tries_backup_without_pausing_or_adding_twice(self):
@@ -322,16 +324,36 @@ class StartupTests(unittest.TestCase):
                 owner.playback.tick_binding(binding, [tile])
         return binding, player, sample
 
+    def test_missing_clock_reloads_early_then_replaces_only_failed_track(self):
+        binding, player, sample = self.watch_audio()
+        binding.stream.audio_backup_urls = ('file:///bad', 'https://audio/alt')
+        player.player.command_async.return_value = Future()
+        sample(10., 10.)
+        sample(10.3, 10.3)
+        sample(10.6, None)
+        player.player.command_async.assert_not_called()
+        sample(10.9, None)
+        player.player.command_async.assert_called_once_with('audio-reload', 7)
+        player.player.command_async.return_value.set_result(None)
+        for i in range(1, 7):
+            sample(10.9 + i * .3, None)
+        player.player.command_async.assert_called_with('audio-add', 'https://audio/alt', 'select')
+        sample(13., 13., **{'track-list': [
+            dict(id=7, type='audio', selected=False, external=True),
+            dict(id=9, type='audio', selected=True, external=True)]})
+        player.player.command_async.assert_called_with('audio-remove', 7)
+        self.assertEqual(player.player.command_async.call_count, 3)
+        self.assertEqual(binding.state, 'playing')
+
     def test_detached_audio_clock_reloads_only_the_external_track_once(self):
         for stalled_pts in (None, 1068.):
             with self.subTest(stalled_pts=stalled_pts):
                 binding, player, sample = self.watch_audio()
                 sample(1067., 1067.)
                 sample(1068., 1068.)
-                for second in range(1069, 1071):
-                    sample(second, stalled_pts)
+                sample(1069., stalled_pts)
                 player.player.command_async.assert_not_called()
-                for second in range(1071, 1085):
+                for second in range(1070, 1085):
                     sample(second, stalled_pts)
                 player.player.command_async.assert_called_once_with('audio-reload', 7)
                 self.assertEqual(binding.progress, 1084.)
@@ -373,6 +395,9 @@ class StartupTests(unittest.TestCase):
         _, player, sample = self.watch_audio()
         sample(10., 10.)
         sample(11., 11.)
+        sample(11.3, 11.)
+        sample(11.6, None)
+        sample(11.9, 11.9)
         for key in ('seeking', 'pause', 'paused-for-cache'):
             for second in range(12, 27):
                 sample(second, None, **{key: True})
