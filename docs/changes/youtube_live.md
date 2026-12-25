@@ -4,6 +4,10 @@
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
+## 待发布
+
+- 网页登录直接进入 YouTube 登录页。确认账号时仅解析登录配置，跳过非 JSON 脚本，导入关注时再读取订阅列表。无法解析时区分登录配置与订阅页面错误。
+
 ## 已发布 v1.1（2026-11-25）
 
 ### 2026-11-25｜恢复 YouTube 直播的 2K／4K 画质选项

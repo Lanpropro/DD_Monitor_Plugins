@@ -29,7 +29,7 @@ class YouTubePlatform(PublicLivePlatform):
     image_hosts = ("ytimg.com", "ggpht.com", "googleusercontent.com")
 
     oauth_provider = "youtube"
-    browser_login_url = "https://www.youtube.com/"
+    browser_login_url = "https://www.youtube.com/signin"
     browser_cookie_domains = ("youtube.com", "google.com")
 
     def browser_account_info(self, session, cancelled):
