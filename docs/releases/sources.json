@@ -334,16 +334,36 @@
     {
       "tag": "bili-watchlater-v1.5.2",
       "file": "RELEASE-bili-watchlater-v1.5.2.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "db5af3648d14ba64f0b2d63d4a143d349cc6c99d",
-      "last_edit_verified": false,
-      "sha256": "91388a01c67758b3d0aeafdd3d84f6767a8267bbefa922ceff16f1c429162ec7"
+      "last_edit_verified": true,
+      "sha256": "91388a01c67758b3d0aeafdd3d84f6767a8267bbefa922ceff16f1c429162ec7",
+      "release_id": 497533694,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.2",
+      "raw_body_sha256": "91388a01c67758b3d0aeafdd3d84f6767a8267bbefa922ceff16f1c429162ec7",
+      "release_name": "B站稍后再看 v1.5.2",
+      "release_author": "Lanpropro",
+      "plugin_author": "Mrhaimian",
+      "release_created_at": "2026-12-25T16:55:40Z",
+      "release_published_at": "2026-12-25T17:02:23Z",
+      "release_updated_at": "2026-12-25T17:02:23Z",
+      "source_commit": "db5af3648d14ba64f0b2d63d4a143d349cc6c99d",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 941725108,
+          "name": "bili_watchlater-1.5.2.zip",
+          "size": 366939,
+          "sha256": "5a8e52fd1fcef0d76b6a0e732b3edcf245579b236cff764115c5ac69dd0dffab",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.5.2/bili_watchlater-1.5.2.zip"
+        }
+      ]
     },
     {
       "tag": "bili-watchlater-v1.5.1",
       "file": "RELEASE-bili-watchlater-v1.5.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "base_commit": "dd1d513fc788ddcb38e739ca3c7378df28fa1628",
       "last_edit_verified": true,
@@ -367,7 +387,9 @@
           "sha256": "46b25c3344f3733fc10fc2ade4c5ec177698f3383f70eed1522d8bfa53a60a1e",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.5.1/bili_watchlater-1.5.1.zip"
         }
-      ]
+      ],
+      "superseded_by": "bili-watchlater-v1.5.2",
+      "archived_at": "2026-12-25T17:05:11Z"
     },
     {
       "tag": "bili-watchlater-v1.5",
