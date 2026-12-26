@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLab
                                QVBoxLayout, QWidget)
 from ddm import theme
 from ddm.ui import ActionButton, DisclosureButton, HintLabel, SettingsSurface, SelectControl
-from .configuration import USER_AGENTS
+from .configuration import NODE_DNS, USER_AGENTS
 
 
 def build_profile_editor(panel, options):
@@ -113,6 +113,19 @@ def build_profile_editor(panel, options):
     runtime = QVBoxLayout(panel.runtime)
     runtime.setContentsMargins(14, 12, 14, 12)
     runtime.setSpacing(8)
+    dns_label = QLabel('节点域名解析')
+    runtime.addWidget(dns_label)
+    panel.node_dns = SelectControl()
+    panel.node_dns.setAccessibleName('节点域名解析')
+    panel.node_dns.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    panel.node_dns.installEventFilter(panel)
+    dns_label.setBuddy(panel.node_dns)
+    for mode, (label, _resolver) in NODE_DNS.items():
+        panel.node_dns.addItem(label, mode)
+    panel.set_node_dns(options.node_dns)
+    panel.node_dns.activated.connect(lambda index: panel.nodeDnsRequested.emit(panel.node_dns.itemData(index)))
+    runtime.addWidget(panel.node_dns)
+    runtime.addWidget(HintLabel('手动选择优先于订阅 DNS，所选服务商可见节点域名。所有配置共用，下次启动内核时生效。'))
     runtime.addWidget(HintLabel('首次启用会自动准备内核，也可选择本机已有的 Mihomo。'))
     panel.core = QLineEdit(options.core)
     panel.core.setMinimumWidth(0)

@@ -108,7 +108,7 @@
 | F1 Play（Preview） | `f1_play` | 1.0 |
 | B站直播互动 | `bili_live` | 1.1 |
 | B站稍后再看 | `bili_watchlater` | 1.5.2 |
-| 网络代理 | `proxy_control` | 1.0 |
+| 网络代理 | `proxy_control` | 1.1 |
 | 实时翻译 | `live_translate` | 1.1 |
 | IPTV Play | `m3u_live` | 1.2 |
 | 企鹅体育 | `qie_live` | 1.1 |
