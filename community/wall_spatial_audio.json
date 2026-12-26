@@ -1,0 +1,13 @@
+{
+  "id": "wall_spatial_audio",
+  "name": "画面墙空间音频",
+  "author": "Nier4ever",
+  "repository": "NieR4ever/DDM-Spatial-Audio",
+  "repository_id": 1512754295,
+  "issues": "https://github.com/NieR4ever/DDM-Spatial-Audio/issues",
+  "version": "1.0.11",
+  "commit": "72da8a870084d33ede627890cbce15b78c3823d9",
+  "sha256": "608b3dfc8e3ed9beb9cd401c8e1d2d56a94a04acc7809b81dc9dc1d000c4aeca",
+  "size": 1138772,
+  "update_check": true
+}

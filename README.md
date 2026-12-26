@@ -49,6 +49,7 @@
 
 | 插件 | 功能 | 作者与维护 | 下载 |
 | --- | --- | --- | --- |
+| <img src="plugins/wall_spatial_audio/icon.png" width="24" alt=""> [画面墙空间音频](plugins/wall_spatial_audio/README.md) | [社区插件](https://github.com/NieR4ever/DDM-Spatial-Audio) · [反馈问题](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) | [@Nier4ever](https://github.com/Nier4ever) | [待发布](docs/releases/RELEASE-wall-spatial-audio-v1.0.11.md) |
 | <img src="plugins/ddtracker/icon.png" width="24" alt=""> [DD轨迹](plugins/ddtracker/README.md) | [社区插件](https://github.com/laplace-dragon/DDTracker-CE) · [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) | [@laplace-dragon](https://github.com/laplace-dragon) | [v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | <img src="plugins/match_sync/icon.png" width="24" alt=""> [比赛二路同步](plugins/match_sync/README.md) | 对齐比赛主画面与多路解说，混合声音及弹幕。使用其他平台前先启用对应平台插件。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
 | [录制与切片](plugins/DDCut_Replay/README.md) | 录制中回看与标记、多轨剪辑、本地字幕识别和视频导出。 | 维护 [@Lanpropro](https://github.com/Lanpropro) | [v0.1-preview.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4) |
@@ -96,6 +97,7 @@
 
 | 插件 | ID | 源码版本 |
 | --- | --- | --- |
+| 画面墙空间音频 | `wall_spatial_audio` | 1.0.11 |
 | DD轨迹 | `ddtracker` | 1.0.2 |
 | 虎牙直播 | `huya_live` | 1.0.1 |
 | 斗鱼直播 | `douyu_live` | 1.0.1 |
