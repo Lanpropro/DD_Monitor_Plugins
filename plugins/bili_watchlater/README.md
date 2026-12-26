@@ -34,7 +34,7 @@ DD监控室CE 插件 · 版本 **1.5.3**
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.2) 获取 `bili_watchlater-1.5.2.zip`，或使用维护者提供的同版本验收包。
+1. 从 [GitHub Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.3) 获取 `bili_watchlater-1.5.3.zip`，或使用维护者提供的同版本验收包。
 2. 在本体“设置 → 插件”导入 ZIP，勾选「B站稍后再看」，保存并重启。
 3. 源码版从本体根 `run.cmd` 启动，按 [验收步骤](ACCEPTANCE.md) 测试。
 
