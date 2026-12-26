@@ -30,6 +30,7 @@ body:
         - 网络代理
         - 实时翻译
         - DD轨迹
+        - 弹幕浮窗历史
         - 多个插件或暂不确定
     validations:
       required: true
