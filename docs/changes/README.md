@@ -10,6 +10,11 @@
 | --- | --- | --- |
 | DD轨迹 | [ddtracker](ddtracker.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
+| CHZZK 直播 | [chzzk_live](chzzk_live.md) | [chzzk-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
+| YouTube 直播 | [youtube_live](youtube_live.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
+| Twitch 直播 | [twitch_live](twitch_live.md) | [twitch-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
+| 斗鱼直播 | [douyu_live](douyu_live.md) | [douyu-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
+| 虎牙直播 | [huya_live](huya_live.md) | [huya-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
 | 腾讯视频直播 | [腾讯视频直播](tencent_video_live.md) · [1.1 发布说明](../releases/RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 国内直播平台 | [domestic_live](domestic_live.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台 | [global_live](global_live.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
@@ -61,9 +66,3 @@
 ## 独立平台候选
 
 六个0.1独立候选尚未公开发布，迁移进度分别记在国内和海外组合的待发布段，设计见[平台独立包迁移](../development/platform-packages.md)。正式发布前再建立各平台独立公开基线，不把候选写成已发布版本。
-
-- [虎牙直播候选记录](huya_live.md)
-- [斗鱼直播候选记录](douyu_live.md)
-- [Twitch直播候选记录](twitch_live.md)
-- [YouTube 直播记录](youtube_live.md) · [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1)
-- [CHZZK直播候选记录](chzzk_live.md)

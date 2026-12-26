@@ -8,6 +8,13 @@
 
 ## 待发布草稿
 
+- [抖音直播 1.1.1](RELEASE-douyin-live-v1.1.1.md)
+- [虎牙直播 1.0.1](RELEASE-huya-live-v1.0.1.md)
+- [斗鱼直播 1.0.1](RELEASE-douyu-live-v1.0.1.md)
+- [Twitch 直播 1.0.1](RELEASE-twitch-live-v1.0.1.md)
+- [YouTube 直播 1.1.1](RELEASE-youtube-live-v1.1.1.md)
+- [CHZZK 直播 1.1](RELEASE-chzzk-live-v1.1.md)
+
 
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
@@ -17,10 +24,6 @@
 - [F1 Play 1.0 Preview](RELEASE-f1-play-v1.0.md) · [GitHub 预览版](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0)。
 
 
-- [虎牙直播1.0](RELEASE-huya-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
-- [斗鱼直播1.0](RELEASE-douyu-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
-- [Twitch直播1.0](RELEASE-twitch-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
-- [CHZZK直播1.0](RELEASE-chzzk-live-v1.0.md)：独立平台首发，保留最新海外及平台拆分修复，待受检发布。
 
 
 - [0.8 热修复 1 与 B站稍后再看 1.0 联发记录](DRAFT-bili-watchlater-v1.0.md)
@@ -29,6 +32,10 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| CHZZK 直播 | [1.0](RELEASE-chzzk-live-v1.0.md) | [chzzk-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
+| Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
+| 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
+| 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
 | DD轨迹 | [1.0.2](RELEASE-ddtracker-v1.0.2.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
 | 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |

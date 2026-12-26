@@ -199,7 +199,7 @@ class PackageTests(unittest.TestCase):
 
     def test_selected_build_leaves_other_platform_archives_untouched(self):
         import subprocess
-        other=ROOT/'dist/twitch_live-1.0.zip'
+        other=archive_for('twitch_live')
         before=other.stat().st_mtime_ns
         result=subprocess.run([sys.executable,str(ROOT/'tools/build_plugins.py'),'--plugin','youtube_live'],
                               capture_output=True,text=True,timeout=30)
@@ -216,7 +216,7 @@ class PackageTests(unittest.TestCase):
                 self.assertIsNone(archive.testzip())
                 self.assertLess(len(archive.namelist()),256)
 
-    def test_youtube_1_1_store_offer_and_restart_upgrade(self):
+    def test_youtube_store_offer_and_restart_upgrade(self):
         if args.previous_youtube_archive is None:
             self.skipTest('Pass the verified public YouTube 1.0 archive to run the upgrade check')
         from ddm import online, plugin_updates
@@ -224,7 +224,8 @@ class PackageTests(unittest.TestCase):
         plugin_id = 'youtube_live'
         candidate = archive_for(plugin_id)
         previous = args.previous_youtube_archive
-        tag = 'youtube-live-v1.1'
+        version = json.loads((ROOT / 'plugins' / plugin_id / 'plugin.json').read_text(encoding='utf-8'))['version']
+        tag = f'youtube-live-v{version}'
         url = f'https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/{tag}'
         releases = [{'html_url': url, 'assets': [dict(
             name=candidate.name, size=candidate.stat().st_size,
@@ -233,7 +234,7 @@ class PackageTests(unittest.TestCase):
         )]}]
         with patch.object(online, 'releases', return_value=releases), patch.object(online, 'download', return_value=candidate):
             offer, = online.plugin_catalog(None, '0.8')
-        self.assertEqual((offer['id'], offer['version'], offer['min_app_version']), (plugin_id, '1.1', '0.8'))
+        self.assertEqual((offer['id'], offer['version'], offer['min_app_version']), (plugin_id, version, '0.8'))
         self.assertTrue(offer['available'] and offer['icon_png'])
         with tempfile.TemporaryDirectory() as directory:
             manager = PluginManager(plugins_dir=directory, enabled=[plugin_id])
@@ -242,11 +243,11 @@ class PackageTests(unittest.TestCase):
             marker.write_text('keep', encoding='utf-8')
             self.assertEqual(manager.catalog()[0]['version'], '1.0')
             self.assertEqual(plugin_updates.install(manager, str(candidate), offer), plugin_id)
-            self.assertEqual(plugin_updates.pending_versions(manager), {plugin_id: '1.1'})
+            self.assertEqual(plugin_updates.pending_versions(manager), {plugin_id: version})
             manager.load()
             try:
                 self.assertFalse(manager.skipped)
-                self.assertEqual(manager.catalog()[0]['version'], '1.1')
+                self.assertEqual(manager.catalog()[0]['version'], version)
                 self.assertEqual(set(manager.platforms), {'youtube'})
                 self.assertEqual(marker.read_text(encoding='utf-8'), 'keep')
             finally:

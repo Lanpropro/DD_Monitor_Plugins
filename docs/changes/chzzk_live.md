@@ -1,22 +1,33 @@
 # CHZZK直播增量记录
 
-插件 ID 为 `chzzk_live`，上次发布基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0)。
+插件ID：`chzzk_live`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0)。
+
+协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
 
+维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)、[#278](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/278)，发布范围见 [v1.1 说明](../releases/RELEASE-chzzk-live-v1.1.md)。
+
 ### 2026-12-26｜接入 CHZZK 游客弹幕
 
-- 在 #277 之后从本机既有候选 `467581c` 保留访客接收协议及心跳、重连、消息过滤测试，分支 `function/global-chzzk-1226`。独立包和旧组合包按房间提供普通实时消息，不提供登录、发言或回看。未发布。
-- 3 项离线聊天测试、9 项 CHZZK 专项和 6 项模块检查通过。新增未开播、未开放、受年龄限制时不建立聊天连接的断言。原候选于 2026-11-29 有公开频道接收记录，本次真实画面、声音、消息显示与切房仍待人工验收。
+- 在 #277 之后从本机既有候选 `467581c` 保留访客接收协议及心跳、重连、消息过滤测试，分支 `function/global-chzzk-1226`。独立包和旧组合包按房间提供普通实时消息，不提供登录、发言或回看。
+- 3 项离线聊天测试、9 项 CHZZK 专项和 6 项模块检查通过。新增未开播、未开放、受年龄限制时不建立聊天连接的断言。原候选于 2026-11-29 有公开频道接收记录，维护者已确认本次人工验收通过。
 
 ### 2026-12-26｜海外平台职责重构
 
-- [PR #277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277) 已合入 develop（`d3a0a5a`）。候选 `80e8e5f` 与合入文件树一致，三包安装和 9 项跨包回归通过。未发布，真实场景另行验收。
+- [PR #277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277) 已合入 develop（`d3a0a5a`）。候选 `80e8e5f` 与合入文件树一致，三包安装和 9 项跨包回归通过。
 - 独立包验收增加 15 种安装顺序、组合包逐步迁移、禁用重启、卸载和升级回滚。临时目录实装回归 check_global_install.py 通过，未改安装协议。
 - 公共 HTTP 与 HLS 画质逻辑独立，平台继续管理会话与缓存。模块、网页登录、授权错误、高清播放和 CHZZK 离线检查共 57 项通过。
 - CHZZK 的 Streamlink 直播流适配独立，原模块兼容导出 LiveChzzk。9 项专项与 6 项模块检查通过，覆盖公开直播、受限直播、仅低延迟流及不取回看。该重构提交不包含账号或聊天功能。
 
-### 2026-11-19｜1.0正式发布准备
+## 已发布 v1.0（2026-11-19）
+
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/chzzk-live-v1.0/chzzk_live-1.0.zip)
+- 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 22594 字节，SHA-256 `75fa71ef15613b6ce5e7abb019a38dfacd3a50878521e3be954a1ae3dd4aa943`。
+
+## 开发历史
+
+### 2026-11-19｜1.0正式发布准备（历史记录）
 
 维护者要求随0.8热修复1发布，六个独立平台插件的版本统一为1.0，稍后再看保持1.0。保留最新develop中的海外播放、账号、音频同步和平台拆分修复；旧组合包版本及附件不覆盖。源码先经PR进入develop/main，再从标签Git对象构建并由受检工作流公开。尚未公开发布，最终包大小和SHA256在发布后核对记录。
 

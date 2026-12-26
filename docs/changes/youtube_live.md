@@ -6,9 +6,11 @@
 
 ## 待发布
 
+维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)，发布范围见 [v1.1.1 说明](../releases/RELEASE-youtube-live-v1.1.1.md)。
+
 ### 2026-12-26｜海外平台职责重构
 
-- [PR #277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277) 已合入 develop（`d3a0a5a`）。候选 `80e8e5f` 与合入文件树一致，三包安装和 9 项跨包回归通过。未发布，真实场景另行验收。
+- [PR #277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277) 已合入 develop（`d3a0a5a`）。候选 `80e8e5f` 与合入文件树一致，三包安装和 9 项跨包回归通过。
 - 独立包验收增加 15 种安装顺序、组合包逐步迁移、禁用重启、卸载和升级回滚。临时目录实装回归 check_global_install.py 通过，未改安装协议。
 - 公共 HTTP 与 HLS 画质逻辑独立，平台继续管理会话与缓存。模块、网页登录、授权错误、高清播放和 CHZZK 离线检查共 57 项通过。
 - YouTube 频道、直播资料与 Google OAuth 订阅分离，保留已验收的 554865c 网页登录解析与登录地址。模块、协议、网页登录和账号错误共 32 项通过，重构后真实登录与订阅仍待复核。
@@ -16,7 +18,7 @@
 
 ### 2026-12-26｜YouTube 网页登录
 
-- 本机登录验收通过。插件 `554865c` 配合宿主日常版 `30462aaa`，在默认 Edge 的独立窗口登录并手动关窗后，软件成功识别账号。保留该流程，暂缓自动返回。本次未验证订阅导入。
+- 本机登录验收通过。插件 `554865c` 配合宿主日常版 `30462aaa`，在默认 Edge 的独立窗口登录并手动关窗后，软件成功识别账号。保留该流程，暂缓自动返回。该次登录复测未覆盖订阅导入。
 - 网页登录直接进入 YouTube 登录页。确认账号时仅解析登录配置，跳过非 JSON 脚本，导入关注时再读取订阅列表。无法解析时区分登录配置与订阅页面错误。
 
 ## 已发布 v1.1（2026-11-25）
@@ -35,7 +37,7 @@
 - 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布，现由 1.1 替代。[归档发布说明](../releases/RELEASE-youtube-live-v1.0.md)与[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.0)继续保留。
 - 正式安装包 12163116 字节，SHA-256 `cd81a1b67aabb44286dcd8e13e45cb4114c3da674cfd20210c15c0d9037e115d`。
 
-## 待发布
+## 开发历史
 
 ### 2026-11-19｜1.0正式发布准备（历史记录）
 
