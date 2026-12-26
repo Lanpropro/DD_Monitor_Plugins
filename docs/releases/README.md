@@ -8,6 +8,8 @@
 
 ## 待发布草稿
 
+- [B站稍后再看 1.5.3](RELEASE-bili-watchlater-v1.5.3.md) · 待受检发布。
+
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
 - [DDCut 录制与切片 0.1 Preview 2](RELEASE-ddcut-replay-v0.1-preview.2.md) 已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)，注意 HLS 归档删除风险。
