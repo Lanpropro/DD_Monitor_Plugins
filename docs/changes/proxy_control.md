@@ -1,6 +1,6 @@
 # 网络代理增量记录
 
-插件 ID：`proxy_control`。公开发布基线：[proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0)。
+插件 ID：`proxy_control`。公开发布基线：[proxy-control-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.1)。
 
 ## 2026-11-16：已发布源码集成确认
 
@@ -10,45 +10,58 @@
 
 ## 待发布
 
+暂无新增条目。
+
+## 已发布 v1.1（2026-12-26）
+
+- [开发线 #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283) 合入 `5e8c987`，[发布线 #284](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/284) 合入 `29ae19e`。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/proxy-control-v1.1) 指向共同提交 `dbf05d77cb9603252256d0dca118915959f2100f`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51940931988) 和[商店签名](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51940966482) 均已通过。
+- [正式下载包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/proxy-control-v1.1/proxy_control-1.1.zip) 共 137126 字节，SHA-256 `ad45e43f506d43733b0b4c708b79f20cc29a5a17224900788dff8b3d6a5b85da`。归档 1.0 原文和两个附件，保留旧版发布页及其下载地址，供旧版镜像回退使用。
+- 代理回归 128 项、发布工具 12 项、签名目录 7 项和宿主根入口导航 3 项通过。最低本体版本仍为 0.7.3。在临时数据目录使用正式本体 0.7.3 和 1.1.5 的源码执行 1.0 到 1.1 升级，调用启动时的更新流程后核对全部 74 个文件及插件加载。1.1.5 的商店空缓存刷新、签名校验和下载通过。原始 0.7.3 的商店未列出此 ID，可手动导入。
+- [官网](https://ddmonitor.top/plugins/proxy_control) 和 [GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/proxy_control) 的下载及正式、预览目录已核验。[城通镜像](https://ddmonitor.top/dl/proxy_control-1.1.zip) 已回读，ZIP 和兼容清单的 SHA-256 均与 GitHub 附件一致。
+
 [1.1 发布说明](../releases/RELEASE-proxy-control-v1.1.md)。本次使用测试包 `4ec437f` 的实现，更新清单、入口版本、默认下载标识和插件说明。既有订阅继续使用先前保存的标识。使用者反馈已可正常使用，超时的具体原因未确认。
+
+## v1.1 开发与验证记录
+
+以下各项记录对应开发阶段的行为和验证范围。最终以 1.1 发布说明为准。
 
 ### 2026-12-26｜修复订阅不可用导致启动和测速失败
 
 - 总览启动、自动恢复、切换配置和测速优先使用每份订阅上次通过内核验证的缓存。手动更新仍访问服务商。下载或校验失败、取消更新和写入失败时保留原配置与运行中的代理。
 - 本地订阅服务与真实 Mihomo 自动验证了 HTTP 400、无效内容、取消和写入失败、更新后重启、不同配置隔离、旧缓存匹配、节点选择和流量信息保留。实际用户线路待人工验收。
-- 追踪提交 `c7b6a71`，待合入 develop，未发布。宿主最低版本不变。旧版不能唯一匹配的缓存需要联网重新取得一次。
+- 追踪提交 `c7b6a71`，已随 1.1 发布。宿主最低版本不变。旧版不能唯一匹配的缓存需要联网重新取得一次。
 
 ### 2026-12-26｜修复批量测速请求与节点的对应关系
 
 - 按节点跟踪测速请求。遇到同一回复对象对应多个请求时，保留原节点的结果，其余不匹配的节点提示重试。
 - 9 项专项检查通过，覆盖 50 个在途请求、70 个排队节点、共享返回对象、取消、延迟结果和本地缓存测速。离屏测试按宿主方式提前载入 QtSvg，三项 SVG 图标检查通过。用户现场测速待验收。
-- 追踪本次 `function/proxy-subscription-cache` PR，待合入 develop，未发布。无新增宿主接口。
+- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，已随 1.1 发布。无新增宿主接口。
 
 ### 2026-12-26｜关闭虚拟网卡时可单独选择节点解析方式
 
-- 修复未指定节点 DNS 时主解析服务器覆盖域名策略的问题。新增「内核设置 → 节点域名解析」，默认使用订阅或系统。可选腾讯加密 DNS 和阿里普通 DNS（未加密）。既有订阅启用的 DNS 保持优先，切换不主动更新订阅或中断运行中的代理。
+- 修复未指定节点 DNS 时主解析服务器覆盖域名策略的问题。新增「内核设置 → 节点域名解析」，默认使用订阅或系统。可选腾讯加密 DNS 和阿里普通 DNS（未加密）。默认模式下订阅已启用的 DNS 保持优先，切换不主动更新订阅或中断运行中的代理。
 - 真实 Mihomo 与本地测试服务对照，关闭 TUN 时，原逻辑绕过节点域名规则，测速失败且代理请求返回 502。修复后规则命中、测速成功、代理请求返回 200。另验证了独立节点解析、禁用 DNS 监听、配置持久化和写入失败回退。公共测试域名在本机通过 223.5.5.5 查询成功，两家 DoH 测试未成功，未验证反馈用户的实际线路。
-- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，待合入 develop，未发布。无新增宿主接口。选择第三方解析时会向该服务发送节点域名，未加密选项已明确标注。
+- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，已随 1.1 发布。无新增宿主接口。选择第三方解析时会向该服务发送节点域名，未加密选项已明确标注。
 
 ### 2026-12-26｜保留批量测速期间的关键诊断
 
 - 「连接 → 最近事件与错误」按批次记录测速条件、不同错误和汇总。逐节点进度只更新界面。新事件逐条追加，便于向上翻阅和复制。会话上限仍为 64 条。
 - 区分内核返回 HTTP 504 与等待内核响应超时，展示脱敏的 DNS 失败原因。停止状态整批失败后，单独检查预选节点时清除批量诊断，避免沿用上一阶段的错误。
 - 120 个模拟节点全部超时的对照中，原先仅剩最后 64 条进度，修复后仍可查看之前的 HTTP 400、DNS 错误与最终计数。已检查选中文字、上滚、取消、跨批次错误记录和真实 Mihomo 连接本机拒绝端口的诊断。反馈用户的实际线路仍待复测。
-- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，待合入 develop，未发布。无新增宿主接口，开发包仍为 1.0。
+- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，已随 1.1 发布。无新增宿主接口，开发包仍为 1.0。
 
 ### 2026-12-26｜处理测速和下载响应提前失效
 
 - 首轮完整回归中，测速和内核下载各有一次等待超时，清理时 Qt 报告响应已释放。两项单独复查通过。主动提前释放本机请求的响应后，可复现队列残留、下载文件未关闭的问题。
 - 现在测速会记录「测速响应已失效」，只结束对应节点。下载会报告错误、停止计时并关闭临时文件，允许重试。两项提前释放回归通过，验证其余节点正常完成、下载可重试，取消和正常完成不会重复报告。
-- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，待合入 develop，未发布。尚未证实反馈用户遇到的是同一原因。
+- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，已随 1.1 发布。尚未证实反馈用户遇到的是同一原因。
 
 ### 2026-12-26｜手动节点 DNS 优先，区分连接失败阶段
 
 - 手动选择腾讯加密 DNS 或阿里普通 DNS（未加密）时，覆盖订阅中的节点解析器及节点域名策略。默认模式保留原行为。解析选择仍为全局设置，已保存的手动选择在下次启动内核时生效，所选服务商可见查询的节点域名。
 - 连接事件区分解析、服务器连接、TCP 读写、协议握手、证书校验和鉴权。预选节点探测另记响应和耗时。证据不足时明确标为阶段未确定。保留静态 hosts，不改变订阅里的证书校验选项。
 - 关闭 TUN 的真实 Mihomo 与本机 DNS 对照中，冲突订阅原先导致测速失败，修复后测速和代理请求均成功。手动解析失败时未查询订阅 DNS，切回默认后恢复。另以本机连接拒绝和错误 TLS 服务验证阶段提示。未验证用户实际线路。
-- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，待合入 develop，未发布。测试包保持 1.0，最低本体版本仍为 0.7.3。
+- 追踪 [PR #283](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/283)，已随 1.1 发布。测试包保持 1.0，最低本体版本仍为 0.7.3。
 
 ## 历史开发记录
 
