@@ -52,7 +52,8 @@ def main():
             app = QApplication.instance() or QApplication([])
             tile = Tile({'room_id': 'huya:vctcn', 'live': False})
             tile.set_quality_options(options)
-            assert any('需对应 VIP 权益' in label for label, _qn in tile._quality_choices())
+            assert any(qn == 1020000 for _, qn in tile._quality_choices())
+            assert '需对应 VIP 权益' in tile._quality_name(1020000)
             assert tile._quality_name(1020000, short=True) == '4K'
             tile.close()
             params.reset_mock()

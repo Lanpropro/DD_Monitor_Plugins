@@ -12,6 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_platform_release_notes_cover_the_six_independent_packages(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        by_tag = {entry['tag']: entry for entry in entries}
+        for platform, version, detail in (
+                ('douyin', '1.1.1', '草稿'), ('huya', '1.0.1', '画质'),
+                ('douyu', '1.0.1', '礼物'), ('twitch', '1.0.1', '关注'),
+                ('youtube', '1.1.1', '手动关闭'), ('chzzk', '1.1', '只读')):
+            with self.subTest(platform=platform):
+                tag = f'{platform}-live-v{version}'
+                entry = by_tag[tag]
+                notes = (directory / entry['file']).read_text(encoding='utf-8')
+                self.assertEqual(entry['file'], f'RELEASE-{tag}.md')
+                self.assertIn(f'{platform}_live-{version}.zip', notes)
+                self.assertIn('/commit/' + entry['base_commit'], notes)
+                self.assertIn(detail, notes)
+
     def test_match_sync_22_and_iptv_11_archives_preserve_their_replacements(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']

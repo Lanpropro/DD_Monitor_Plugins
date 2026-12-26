@@ -70,15 +70,25 @@ def main():
                 dialog.setAttribute(Qt.WA_DontShowOnScreen)
                 dialog.show()
                 app.processEvents()
-                checks = [page.findChild(QCheckBox, control.name) for control in controls]
-                display_grid = (page.contributions.card.grid if not legacy and
-                                getattr(page, 'contributions', None) and page.contributions.card else grid)
+                section = None
+                if not legacy:
+                    if hasattr(page, 'following'):
+                        section = page.following.section('preview')
+                    elif getattr(page, 'contributions', None):
+                        section = page.contributions.card
+                container = section or page
+                checks = [container.findChild(QCheckBox, control.name) for control in controls]
+                display_grid = section.grid if section else grid
                 assert all(check is not None and display_grid.indexOf(check) >= 0 for check in checks), \
                     'Plugin checkbox exists outside the grid and covers the page title'
                 if not legacy:
                     assert lazy_access.call_count == 0, 'General must not construct Plugins just to check its manager'
                 rows = [display_grid.getItemPosition(display_grid.indexOf(check))[0] for check in checks]
-                assert rows[1] == rows[0] + 1
+                if not legacy and hasattr(page, 'following'):
+                    # The preview section appends controls in collection order.
+                    assert abs(rows[1] - rows[0]) == 1, rows
+                else:
+                    assert rows[1] == rows[0] + 1
                 widgets = [display_grid.itemAt(i).widget() for i in range(display_grid.count())
                            if display_grid.itemAt(i).widget() and not display_grid.itemAt(i).widget().isHidden()]
                 for index, first in enumerate(widgets):
@@ -88,8 +98,8 @@ def main():
                     if display_grid is grid:
                         assert check.mapTo(page, QPoint()).y() > anchor.mapTo(page, QPoint()).y()
                     else:
-                        assert check.parentWidget() is page.contributions.card
-                    assert len(page.findChildren(QCheckBox, check.objectName())) == 1
+                        assert section.isAncestorOf(check)
+                    assert len(dialog.findChildren(QCheckBox, check.objectName())) == 1
                     check.setChecked(False)
                 if reset:
                     # Resetting the host's controls must leave the plugin grid intact.
@@ -98,7 +108,7 @@ def main():
                 dialog.hide()
                 dialog.show()
                 app.processEvents()
-                assert all(len(page.findChildren(QCheckBox, control.name)) == 1 for control in controls)
+                assert all(len(dialog.findChildren(QCheckBox, control.name)) == 1 for control in controls)
                 for control in controls:
                     control.save = Mock(wraps=control.save)
                 dialog.done(result)

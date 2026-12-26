@@ -119,6 +119,31 @@ class QualityTests(unittest.TestCase):
         self.assertNotEqual(result[1], 10000)
         self.assertEqual(next(item['label'] for item in options if item['qn'] == result[1]), '1080p60')
 
+    def test_4k_and_2k_survive_repeated_hls_fallback(self):
+        room = 'youtube:dklfSqHUu4c'
+        provider = playback.YouTubePlayback(Mock())
+        data = formats()
+        data['formats'].append(dict(data['formats'][0], height=2160, url=media(315)))
+        provider._qualities[room] = playback.quality_formats(data)
+        with patch.object(playback.YouTubePlatform, 'play_url', autospec=True, side_effect=self.legacy_stream):
+            first = provider._hls_play_url(room, playback.AUTO_QUALITY)
+            catalogue = provider._qualities[room]
+            second = provider._hls_play_url(room, playback.AUTO_QUALITY)
+        self.assertIs(provider._qualities[room], catalogue)
+        self.assertEqual(first[1], second[1])
+        self.assertEqual([v['label'] for v in catalogue], ['2160p60', '1440p60', '720p60', '1080p60'])
+        self.assertEqual(len({v['qn'] for v in catalogue}), 4)
+
+    def test_missing_hls_selection_keeps_previous_catalogue(self):
+        room = 'youtube:dklfSqHUu4c'
+        provider = playback.YouTubePlayback(Mock())
+        known = playback.quality_formats(formats())
+        provider._qualities[room] = known
+        with patch.object(playback.YouTubePlatform, 'play_url', return_value=('fixture', 99, 'youtube', {})):
+            with self.assertRaisesRegex(tools.YouTubeMediaError, '实际画质'):
+                provider._hls_play_url(room, playback.AUTO_QUALITY)
+        self.assertIs(provider._qualities[room], known)
+
     def test_hover_preview_never_overwrites_main_quality_catalogue(self):
         provider = playback.YouTubePlayback(Mock())
         known = playback.quality_formats(formats())
@@ -286,9 +311,12 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual((previous / 'yt-dlp.exe').read_bytes(), b'previous runtime')
 
     def test_legacy_and_sibling_plugins_have_no_adaptive_modules(self):
+        quality = importlib.import_module('youtube_fixture.youtube_quality')
+        self.assertIs(playback.quality_formats, quality.quality_formats)
         self.assertNotIn('youtube_playback', (ROOT / 'plugins/global_live/plugin.py').read_text(encoding='utf-8'))
         for plugin_id in ('global_live', 'twitch_live', 'chzzk_live'):
-            self.assertFalse((ROOT / 'plugins' / plugin_id / 'youtube_adaptive.py').exists())
+            for name in ('youtube_adaptive.py', 'youtube_quality.py'):
+                self.assertFalse((ROOT / 'plugins' / plugin_id / name).exists())
 
 
 unittest.main(argv=[sys.argv[0], *remaining])

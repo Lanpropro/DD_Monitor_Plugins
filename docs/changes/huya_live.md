@@ -4,12 +4,28 @@
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包的发布记录见下文。
 
+## 待发布
+
+维护者已确认本版人工验收通过。开发集成见 [#268](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/268)，发布范围见 [v1.0.1 说明](../releases/RELEASE-huya-live-v1.0.1.md)。
+
+### 重构前宿主适配（2026-12-23）
+
+沿用当前宿主画质菜单的短标签，在完整描述校验 4K 权益，在菜单校验档位。Logo 回归同时检查关注页预览区、旧通用网格和扩展区路径。未更改业务行为。
+
+### 国内共享交互拆分（已集成）
+
+三平台共用每格输入、身份检查与请求生命周期，分别装入本平台控件。礼物仅随斗鱼打包，保留旧导入。交互 158 项通过。见[职责与回归](../development/domestic-platforms.md)。
+
+### 虎牙与斗鱼账号、播放拆分（已集成）
+
+账号关注与播放按平台独立打包，保留平台实例的画质、线路缓存与锁。高画质授权、播放恢复、关注、交互及模块专项通过。
+
 ## 已发布 v1.0（2026-11-19）
 
 - 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/huya-live-v1.0/huya_live-1.0.zip)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 52146 字节，SHA-256 `bcd65fd725efb48d5692cc678b6f678b6725b5d235753eb2a6ff441525e99c65`。
 
-## 待发布
+## 开发历史
 
 ### 2026-11-19｜1.0正式发布准备（历史记录）
 
