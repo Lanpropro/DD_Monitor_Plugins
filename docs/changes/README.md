@@ -15,7 +15,7 @@
 | 录制与切片 | [ddcut_replay](ddcut_replay.md) | [0.1 Preview 3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.3) |
 | F1 Play | [f1_play](f1_play.md) | [Preview 1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/f1-play-v1.0) |
 | B站直播互动 | [bili_live](bili_live.md) | [1.1 历史发布](../releases/RELEASE-bili-live-v1.1.md) |
-| 网络代理 | [proxy_control](proxy_control.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
+| 网络代理 | [proxy_control](proxy_control.md) | [proxy-control-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.1) |
 | 实时翻译 | [live_translate](live_translate.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1.1) |
 | 斗鱼直播 | [douyu_live](douyu_live.md) | [douyu-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0.1) |
