@@ -33,6 +33,7 @@ args, remaining = parser.parse_known_args()
 sys.path.insert(0, str(args.host.resolve()))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+from PySide6 import QtSvg  # Load the SVG runtime before QIcon, as the host's sidebar does.
 from PySide6.QtCore import QEvent, QObject, QPoint, QProcess, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget, QToolButton, QVBoxLayout
@@ -706,6 +707,7 @@ class LatencyTests(unittest.TestCase):
         self.assertFalse(any(values[2] == 'ready' for values in self.events))
 
     def test_large_batch_has_explicit_queue_and_fifty_request_limit(self):
+        self.release.clear()  # Snapshot the initial queue before any local reply frees a slot.
         names = [f'Fixture {i}' for i in range(120)]
         self.latency.start(self.server.server_port, 'fixture-key', names)
         self.assertEqual(len(self.latency.active), 50)
@@ -715,6 +717,23 @@ class LatencyTests(unittest.TestCase):
         self.latency.stop()
         self.assertEqual(len(self.latency.managers), 1)
         self.assertEqual(sum(event[2] == 'idle' for event in self.events), 120)
+
+    def test_shared_reply_cannot_overwrite_another_node_or_steal_its_result(self):
+        original = self.latency.manager.get
+        replies = []
+
+        def shared_reply(request):
+            if not replies:
+                replies.append(original(request))
+            return replies[0]
+
+        with patch.object(self.latency.manager, 'get', side_effect=shared_reply):
+            self.latency.start(self.server.server_port, 'fixture-key', ['Good A', 'Good B'])
+            self.assertEqual(len(self.latency.active), 2)
+            wait_for(lambda: not self.latency.testing)
+        self.assertIn(('Good A', 42, 'ready'), self.events)
+        self.assertIn(('Good B', None, 'failed'), self.events)
+        self.assertNotIn(('Good B', 42, 'ready'), self.events)
 
     def test_transport_really_runs_more_than_six_requests(self):
         self.release.clear()
