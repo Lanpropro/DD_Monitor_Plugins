@@ -1,10 +1,18 @@
 # Twitch直播增量记录
 
-插件ID：`twitch_live`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0)。
+插件ID：`twitch_live`。当前公开基线为 [v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
+
+暂无新增条目。
+
+## 已发布 v1.0.1（2026-12-26）
+
+- [开发线 #279](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/279) 与 [发布线 #280](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/280) 均已合入。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0.1) 指向 `3795111f308f721172a376c1297e432ecd8c86a3`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51918152221) 已通过。
+- [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.1/twitch_live-1.0.1.zip) 共 24534 字节，SHA-256 `2024b4115f2aa2925b6497909d4d1a7d80e7ac0b39fa146fa5c4c90410bcc0d3`。从 v1.0 升级后核对 16 个文件、平台注册、测试数据和回滚副本。
+- [官网详情](https://ddmonitor.top/plugins/twitch_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/twitch_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。[城通镜像](https://ddmonitor.top/dl/twitch_live-1.0.1.zip) 已回读校验，旧版镜像及其 GitHub 备用附件保留。
 
 维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)，发布范围见 [v1.0.1 说明](../releases/RELEASE-twitch-live-v1.0.1.md)。
 
@@ -17,7 +25,7 @@
 
 ## 已发布 v1.0（2026-11-19）
 
-- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0/twitch_live-1.0.zip)
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [历史说明](../releases/RELEASE-twitch-live-v1.0.md) · [旧版备用附件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0/twitch_live-1.0.zip)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 22637 字节，SHA-256 `269fcf1ee5b109c417f0b1dbb42b1f7c79c30971f6ded1baf62ac96e0dae5f66`。
 
 ## 开发历史

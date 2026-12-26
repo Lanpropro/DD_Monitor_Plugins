@@ -1,10 +1,18 @@
 # 虎牙直播增量记录
 
-插件ID：`huya_live`。当前公开基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0)。
+插件ID：`huya_live`。当前公开基线为 [v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0.1)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
+
+暂无新增条目。
+
+## 已发布 v1.0.1（2026-12-26）
+
+- [开发线 #279](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/279) 与 [发布线 #280](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/280) 均已合入。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/huya-live-v1.0.1) 指向 `3795111f308f721172a376c1297e432ecd8c86a3`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51918141434) 已通过。
+- [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/huya-live-v1.0.1/huya_live-1.0.1.zip) 共 51795 字节，SHA-256 `48bc772a1816a00e3a8a0bd363a07580e2221b74c75cdb8caa41e23ee1758359`。从 v1.0 升级后核对 26 个文件、平台注册、测试数据和回滚副本。
+- [官网详情](https://ddmonitor.top/plugins/huya_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/huya_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。[城通镜像](https://ddmonitor.top/dl/huya_live-1.0.1.zip) 已回读校验，旧版镜像及其 GitHub 备用附件保留。
 
 维护者已确认本版人工验收通过。开发集成见 [#268](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/268)，发布范围见 [v1.0.1 说明](../releases/RELEASE-huya-live-v1.0.1.md)。
 
@@ -22,7 +30,7 @@
 
 ## 已发布 v1.0（2026-11-19）
 
-- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/huya-live-v1.0/huya_live-1.0.zip)
+- 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [历史说明](../releases/RELEASE-huya-live-v1.0.md) · [旧版备用附件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/huya-live-v1.0/huya_live-1.0.zip)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 52146 字节，SHA-256 `bcd65fd725efb48d5692cc678b6f678b6725b5d235753eb2a6ff441525e99c65`。
 
 ## 开发历史
