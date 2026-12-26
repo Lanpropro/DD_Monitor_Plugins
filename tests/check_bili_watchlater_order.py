@@ -551,6 +551,39 @@ class OrderTests(unittest.TestCase):
             self.assertEqual(view.model().items, [self.items[i] for i in (0, 2, 3)])
             self.assertEqual(self.order.items, self.items)
 
+    def test_sidebar_menu_only_offers_local_removal_for_links_and_resets_on_sync(self):
+        page = self.page()
+        page._has_session = page._has_csrf = True
+        panel = OrderSidebar(page, self.order, Mock())
+        self.addCleanup(lambda: (panel.close(), panel.deleteLater()))
+        self.order.update(self.items[1:], 'account-A')
+        self.order.add_link(self.items[0])
+        view = panel.list
+
+        def open_menu(row):
+            view.setCurrentIndex(view.model().index(row, 0))
+            event = QContextMenuEvent(QContextMenuEvent.Reason.Keyboard, QPoint(), QPoint())
+            APP.sendEvent(view.viewport(), event)
+            self.assertTrue(event.isAccepted())
+            actions = [a for a in view._item_menu.actions() if a.isVisible()]
+            view._item_menu.close()
+            return [a.text() for a in actions if a.isEnabled()]
+
+        with patch.object(page, '_confirm_remove') as delete, patch.object(page, 'refresh_from_wall'):
+            panel.refresh()
+            local = ['从播放列表移除']
+            both = ['从稍后再看删除', *local]
+            self.assertEqual(open_menu(0), local)
+            self.assertFalse(view._remove_from_account.isVisible())
+            self.assertEqual(open_menu(1), both)
+            self.assertEqual(open_menu(0), local)
+            view._item_menu.actions()[1].trigger()
+            self.assertEqual(self.keys(), [item.bvid for item in self.items[1:]])
+            delete.assert_not_called()
+            self.order.update(self.items, 'account-A')
+            panel.refresh()
+            self.assertEqual(open_menu(0), both)
+
     def test_sidebar_context_menu_drops_stale_keyboard_target_after_model_reset(self):
         page = self.page()
         panel = OrderSidebar(page, self.order, Mock())

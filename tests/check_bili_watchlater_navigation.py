@@ -1,12 +1,12 @@
 """Native single-window navigation, keyboard return and settings presentation."""
 from contextlib import contextmanager
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import check_bili_watchlater_page_controls as controls
 from check_bili_watchlater import APP, models
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, Qt
 from PySide6.QtGui import QWindow
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QFrame, QPushButton
 from ddm import theme
 from ddm.ui import SettingsSurface
@@ -23,10 +23,113 @@ class NavigationTests(unittest.TestCase):
         with patch.object(self.page, '_load'), patch.object(self.page, '_cache_fresh', return_value=True), \
                 patch.object(self.page, '_apply_saved_geometry', return_value=True), patch.object(self.page, '_start_entrance'):
             self.page.resize(980, 700)
+            opened = QSignalSpy(self.page._open_timer.timeout)
             self.page.show()
             self.page.activateWindow()
+            self.assertTrue(opened.count() or opened.wait(2000))
             APP.processEvents()
             yield
+
+    def test_first_visible_skeleton_precedes_loading_and_hidden_open_is_cancelled(self):
+        page = self.page
+        frames = []
+        paint = page.loading_view.paintEvent
+        def painted(event):
+            paint(event)
+            frames.append(page.windowOpacity())
+        with patch.object(page, '_load') as load, patch.object(page, '_apply_saved_geometry', return_value=True), \
+                patch.object(page.loading_view, 'paintEvent', painted):
+            page.show()
+            self.assertFalse(load.called)
+            page.hide()
+            APP.processEvents()
+            load.assert_not_called()
+            frames.clear()
+            at_load = []
+            load.side_effect = lambda **kw: at_load.append(list(frames))
+            opened = QSignalSpy(page._open_timer.timeout)
+            page.show()
+            self.assertTrue(opened.count() or opened.wait(2000))
+            load.assert_called_once_with(manual=False)
+            self.assertTrue(at_load[0])
+            self.assertGreater(at_load[0][0], 0)
+            self.assertTrue(page.loading_view.isVisible())
+            self.assertEqual(page.loading_view._anim.state(), QAbstractAnimation.Running)
+            self.assertTrue(page.stack.rect().contains(page.loading_view.caption.geometry()))
+            page.preferences['grid_columns'] = 6
+            page.loading_view.grab()
+            self.assertEqual(page.loading_view._columns, 6)
+            page._on_view_mode_changed('list')
+            self.assertEqual(page.loading_view.mode(), 'list')
+
+    def test_loading_caption_sweeps_with_cards_and_yields_to_footer(self):
+        page = self.page
+        view = page.loading_view
+        original = theme.is_light()
+        self.addCleanup(theme.apply, 'light' if original else 'dark')
+        with self.shown():
+            page._show_loading()
+            view._anim.pause()
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                APP.processEvents()
+                self.assertTrue(view.caption.isVisible())
+                self.assertTrue(view.caption.font().bold())
+                self.assertGreater(view.caption.font().pixelSize(), page.footer_hint.font().pixelSize())
+                self.assertFalse(page.footer_hint.isVisible())
+                view._anim.setCurrentTime(0)
+                start = view.caption.grab().toImage()
+                view._anim.setCurrentTime(view._anim.duration() // 2)
+                self.assertNotEqual(start, view.caption.grab().toImage())
+                view._anim.setCurrentTime(view._anim.duration())
+                self.assertEqual(start, view.caption.grab().toImage())
+            page._on_multi_delete_clicked()
+            self.assertTrue(page.status_label.isVisible())
+            page._clear_status()
+            self.assertTrue(page.multi_cancel_button.isVisible())
+            page._cancel_multiselect()
+            self.assertFalse(page.fab_bar.isVisible())
+            page.stack.setCurrentWidget(page.grid_scroll)
+            self.assertEqual(view._anim.state(), QAbstractAnimation.Stopped)
+            self.assertTrue(page.footer_hint.isVisible())
+
+    def test_hidden_refresh_publishes_to_sidebar_but_keeps_deep_cards_for_reopen(self):
+        from dataclasses import replace
+        page = self.page
+        items = [replace(self.item, bvid=f'BV{i:010d}', aid=i + 1, title=f'标题{i}') for i in range(42)]
+        page._items, page._loaded_once = items, True
+        with self.shown():
+            page._render_limit = len(items)
+            page._render(keep_position=True)
+            APP.processEvents()
+            page._restore_anchor(items[30].key)
+            page.hide()
+            key = page.browse_state.saved['key']
+            card = page._cards_by_key[key]
+            updated = [replace(item, title='刷新' + item.title) for item in items]
+            published = Mock()
+            page.items_changed.connect(published)
+            c = page.list_controller
+            with patch.object(page.renderer, 'rebuild_cards', wraps=page.renderer.rebuild_cards) as build:
+                c.list_completed(c.request_seq, c.generation, models.WatchLaterSnapshot(items=updated))
+                published.assert_called_once_with(updated)
+                build.assert_not_called()
+                opened = QSignalSpy(page._open_timer.timeout)
+                page.show()
+                self.assertTrue(page.loading_view.isVisible())
+                self.assertTrue(opened.count() or opened.wait(2000))
+                APP.processEvents()
+                self.assertIs(page._cards_by_key[key], card)
+                self.assertTrue(card.item.title.startswith('刷新'))
+                self.assertEqual(page._visible_anchor_key(), key)
+                self.assertTrue(page.grid_scroll.isVisible())
+                page.hide()
+                build.reset_mock()
+                opened = QSignalSpy(page._open_timer.timeout)
+                page.show()
+                self.assertTrue(opened.count() or opened.wait(2000))
+                build.assert_not_called()
+                self.assertEqual(page._visible_anchor_key(), key)
 
     def test_main_window_has_custom_chrome_and_keeps_one_native_handle(self):
         with self.shown():

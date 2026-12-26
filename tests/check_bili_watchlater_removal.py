@@ -1,6 +1,7 @@
 """Removal feedback and real re-add semantics, using only offline API substitutes."""
 from concurrent.futures import Future
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 import threading
 import unittest
@@ -50,6 +51,72 @@ class WriteLifecycleTests(unittest.TestCase):
             if not self.controller.busy_operation and not self.controller.remove_queue:
                 return
         self.fail('write queue did not settle')
+
+    def test_missing_aid_resolves_once_then_deletes_and_undo_uses_same_id(self):
+        item = replace(self.item, aid=0)
+        self.controller.items = [item, *self.items]
+        threads = []
+        def lookup(bvid, *, with_view):
+            threads.append(threading.get_ident())
+            return SimpleNamespace(item=replace(item, aid=92, title='详情页标题'))
+        with patch.object(http_api, 'video_stat', side_effect=lookup) as stat:
+            self.page._confirm_remove(item)
+            self.page._confirm_remove(item)
+            self.settle()
+            stat.assert_called_once_with(item.bvid, with_view=True)
+            self.assertNotEqual(threads, [threading.get_ident()])
+            self.api.remove.assert_called_once()
+            self.assertEqual(self.api.remove.call_args.args[1], 92)
+            self.assertEqual(self.controller.items, self.items)
+            self.page.removal_undo.undo(item.key)
+            self.settle()
+            self.api.add.assert_called_once()
+            self.assertEqual(self.api.add.call_args.args[1], 92)
+            self.assertEqual(self.controller.items[0], replace(item, aid=92))
+            self.page._confirm_remove(self.controller.items[0])
+            self.settle()
+            self.assertEqual(stat.call_count, 1)
+
+    def test_missing_aid_rejects_mismatch_missing_or_failed_lookup_before_batch_write(self):
+        item = replace(self.item, aid=0)
+        self.controller.items = [item, *self.items]
+        for result in (None, item, replace(self.item, bvid='BV1m8Saz1EHU'), http_api.BiliAPIError('失败', code=-101)):
+            with self.subTest(result=result), patch.object(http_api, 'video_stat') as stat:
+                if isinstance(result, Exception):
+                    stat.side_effect = result
+                else:
+                    stat.return_value = SimpleNamespace(item=result)
+                self.controller.remove_many([item, self.items[0]])
+                self.settle()
+                stat.assert_called_once()
+                self.api.remove.assert_not_called()
+                self.assertTrue(self.controller.has_session)
+                self.assertIn(item, self.controller.items)
+                self.assertFalse(self.page.removal_undo.entries)
+
+    def test_lookup_result_cannot_delete_after_replacing_item_or_switching_accounts(self):
+        item = replace(self.item, aid=0)
+        with patch.object(http_api, 'video_stat', return_value=SimpleNamespace(item=self.item)):
+            for switch in (False, True):
+                self.controller.items = [item]
+                self.page._confirm_remove(item)
+                self.controller._write_future.result(timeout=3)
+                if switch:
+                    self.controller.on_account_changed()
+                else:
+                    self.controller.items = [replace(item)]
+                self.controller._finish_write()
+                self.settle()
+                self.api.remove.assert_not_called()
+
+    def test_local_or_unknown_item_never_looks_up_or_writes(self):
+        with patch.object(http_api, 'video_stat') as stat:
+            for item in (replace(self.item, link_only=True), replace(self.item, aid=0, bvid='bad')):
+                self.controller.items = [item]
+                self.page._confirm_remove(item)
+                self.settle()
+            stat.assert_not_called()
+            self.api.remove.assert_not_called()
 
     def test_real_card_clicks_and_undo_reuse_one_thread_outside_ui(self):
         threads,publications=[],[]
