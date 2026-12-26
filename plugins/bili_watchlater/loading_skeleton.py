@@ -16,8 +16,10 @@ from PySide6.QtCore import (
     Qt,
     QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPalette
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+from ddm import theme
 
 ROW_COUNT = 6
 COVER_W = 168
@@ -28,21 +30,27 @@ SHIMMER_MS = 1200
 BASE_FILL = QColor(128, 132, 140, 40)
 SHIMMER_PEAK = QColor(255, 255, 255, 70)
 
-# v1.0 需求 3：加载骨架与当前视图形态一致。默认视图是网格（4 列），骨架
-# 也画成一列 GRID_COLUMNS 个占位块（封面块 + 两条文字条），列表模式退回
-# 原来的行占位。列数取 page.GRID_COLUMNS 的默认值 4（此处不 import page，
-# 避免循环依赖；page 通过 set_mode 传入形态）。
-GRID_COLUMNS = 4
+
+class _LoadingCaption(QLabel):
+    """Paint the label's glyphs with the cards' sweep, keeping both ends legible."""
+
+    def paintEvent(self, event) -> None:
+        base, peak = ('#526077', '#101927') if theme.is_light() else ('#bac6d4', '#ffffff')
+        gradient = self.parentWidget()._sweep(QColor(base), QColor(peak))
+        with QPainter(self) as painter:
+            painter.setPen(QPen(QBrush(gradient), 1))
+            painter.drawText(self.rect(), self.alignment(), self.text())
 
 
 class SkeletonLoadingView(QWidget):
     """整页占位加载动画；接口与 StatusView.set_state 兼容（title/loading）。"""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, columns_for_width=None) -> None:
         super().__init__(parent)
         # v1.0 需求 3：默认网格形态（与 page._view_mode == "grid" 一致）。
         self._mode = "grid"
-        self.setMinimumHeight(ROW_COUNT * (COVER_H + ROW_GAP))
+        self._columns_for_width = columns_for_width
+        self._columns = 4
         self._shimmer = 0.0
         self._path: QPainterPath | None = None
         self._path_size: QSize | None = None
@@ -58,11 +66,12 @@ class SkeletonLoadingView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 8)
         layout.addStretch(1)
-        self.caption = QLabel("正在加载稍后再看…", self)
+        self.caption = _LoadingCaption("正在加载稍后再看…", self)
+        self.caption.setObjectName("WatchLaterLoadingCaption")
         self.caption.setTextFormat(Qt.PlainText)
         self.caption.setAlignment(Qt.AlignCenter)
-        self.caption.setForegroundRole(QPalette.PlaceholderText)
-        layout.addWidget(self.caption, 0, Qt.AlignHCenter)
+        # Keep the same horizontal coordinates as the skeleton above.
+        layout.addWidget(self.caption)
 
     # StatusView 兼容：page 仍以 set_state("正在加载稍后再看…", loading=True) 调用。
     def set_state(
@@ -108,22 +117,19 @@ class SkeletonLoadingView(QWidget):
         return path
 
     def _build_grid_path(self, path: QPainterPath) -> None:
-        """v1.0 需求 3：网格骨架 = 一列 GRID_COLUMNS 个占位块（封面 + 文字条）。"""
-        columns = max(1, int(GRID_COLUMNS))
-        gap = ROW_GAP
-        avail = max(80, self.width() - 2 * PAD)
+        """Match the gallery's column count while leaving room for the loading caption."""
+        columns = self._columns
+        gap = 18
+        avail = max(80, self.width() - 4)
         cell_w = max(64, (avail - (columns - 1) * gap) // columns)
         cover_h = max(45, cell_w * 9 // 16)
-        row_stride = cover_h + 2 * gap + 34
-        top = PAD
+        row_stride = cover_h + 140 + gap
         for row in range(ROW_COUNT):
-            y = top + row * row_stride
-            if y + cover_h + 40 > self.height() - 24:
+            y = row * row_stride
+            if y >= self.height() - 32:
                 break
             for col in range(columns):
-                x = PAD + col * (cell_w + gap)
-                if x + cell_w > self.width() - PAD + 1:
-                    break
+                x = col * (cell_w + gap)
                 cover = QRectF(x, y, cell_w, cover_h)
                 path.addRoundedRect(cover, 8, 8)
                 bar1 = QRectF(x, y + cover_h + 8, cell_w * 0.85, 14)
@@ -154,32 +160,36 @@ class SkeletonLoadingView(QWidget):
 
     def _ensure_path(self) -> QPainterPath:
         size = self.size()
-        if self._path is None or self._path_size != size:
+        columns = self._columns_for_width(size.width()) if self._columns_for_width else 4
+        if self._path is None or self._path_size != size or columns != self._columns:
+            self._columns = columns
             self._path = self._build_path()
             self._path_size = size
         return self._path
+
+    def _sweep(self, edge: QColor, peak: QColor) -> QLinearGradient:
+        band_w = max(80.0, self.width() * 0.35)
+        center_x = -band_w + self._shimmer * (self.width() + 2 * band_w)
+        gradient = QLinearGradient(
+            QPointF(center_x - band_w / 2, 0),
+            QPointF(center_x + band_w / 2, 0),
+        )
+        gradient.setColorAt(0.0, edge)
+        gradient.setColorAt(0.5, peak)
+        gradient.setColorAt(1.0, edge)
+        return gradient
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         try:
             path = self._ensure_path()
+            painter.setClipRect(0, 0, self.width(), max(0, self.caption.y() - 8))
             painter.fillPath(path, BASE_FILL)
-            # 半透明白高光：一条竖向渐变带随 _shimmer 从左扫到右。
-            band_w = max(80.0, self.width() * 0.35)
-            span = self.width() + 2 * band_w
-            center_x = -band_w + self._shimmer * span
-            gradient = QLinearGradient(
-                QPointF(center_x - band_w / 2, 0),
-                QPointF(center_x + band_w / 2, 0),
-            )
             edge = QColor(SHIMMER_PEAK)
             edge.setAlpha(0)
-            gradient.setColorAt(0.0, edge)
-            gradient.setColorAt(0.5, SHIMMER_PEAK)
-            gradient.setColorAt(1.0, edge)
-            painter.setClipPath(path)
-            painter.fillRect(self.rect(), gradient)
+            painter.setClipPath(path, Qt.IntersectClip)
+            painter.fillRect(self.rect(), self._sweep(edge, SHIMMER_PEAK))
         finally:
             painter.end()
 

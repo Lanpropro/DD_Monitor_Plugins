@@ -342,7 +342,8 @@ class WatchLaterCell(QWidget):
 
         sub.addSeparator()
         remove = sub.addAction("从稍后再看移除本条")
-        remove.setEnabled(self._item is not None and self._destructive_ready)
+        remove.setEnabled(self.remove_action.isEnabled())
+        remove.setToolTip(self.remove_action.toolTip())
         remove.triggered.connect(self._on_remove)
 
         menu.addSeparator()
