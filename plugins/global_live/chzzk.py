@@ -5,6 +5,7 @@ import requests
 
 from ddm import plugins as api
 from ddm.live_danmaku import USER_AGENT
+from .chzzk_danmaku import ChzzkDanmakuClient
 from .chzzk_playback import LiveChzzk
 from .public_live import PublicLivePlatform
 from .public_http import image_url, official_url, public_request
@@ -64,4 +65,4 @@ class ChzzkPlatform(PublicLivePlatform):
             raise RuntimeError("CHZZK 频道信息获取失败，请检查频道链接或稍后重试") from error
 
     def danmaku_client(self, room_id, parent=None):
-        return None
+        return ChzzkDanmakuClient(room_id, self, parent)

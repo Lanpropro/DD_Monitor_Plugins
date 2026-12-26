@@ -1,17 +1,20 @@
 # CHZZK直播增量记录
 
-插件ID：`chzzk_live`。本插件尚未公开发布，当前为0.1开发候选。
-
-协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包当前没有自己的公开发布基线。
+插件 ID 为 `chzzk_live`，上次发布基线为 [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0)。
 
 ## 待发布
 
+### 2026-12-26｜接入 CHZZK 游客弹幕
+
+- 在 #277 之后从本机既有候选 `467581c` 保留访客接收协议及心跳、重连、消息过滤测试，分支 `function/global-chzzk-1226`。独立包和旧组合包按房间提供普通实时消息，不提供登录、发言或回看。未发布。
+- 3 项离线聊天测试、9 项 CHZZK 专项和 6 项模块检查通过。新增未开播、未开放、受年龄限制时不建立聊天连接的断言。原候选于 2026-11-29 有公开频道接收记录，本次真实画面、声音、消息显示与切房仍待人工验收。
+
 ### 2026-12-26｜海外平台职责重构
 
-- 分支 `function/global-platforms-1226`，待集成，未发布。真实账号与直播另行验收。
+- [PR #277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277) 已合入 develop（`d3a0a5a`）。候选 `80e8e5f` 与合入文件树一致，三包安装和 9 项跨包回归通过。未发布，真实场景另行验收。
 - 独立包验收增加 15 种安装顺序、组合包逐步迁移、禁用重启、卸载和升级回滚。临时目录实装回归 check_global_install.py 通过，未改安装协议。
 - 公共 HTTP 与 HLS 画质逻辑独立，平台继续管理会话与缓存。模块、网页登录、授权错误、高清播放和 CHZZK 离线检查共 57 项通过。
-- CHZZK 的 Streamlink 直播流适配独立，原模块兼容导出 LiveChzzk。9 项专项与 6 项模块检查通过，覆盖公开直播、受限直播、仅低延迟流及不取回看。未新增账号或聊天。
+- CHZZK 的 Streamlink 直播流适配独立，原模块兼容导出 LiveChzzk。9 项专项与 6 项模块检查通过，覆盖公开直播、受限直播、仅低延迟流及不取回看。该重构提交不包含账号或聊天功能。
 
 ### 2026-11-19｜1.0正式发布准备
 

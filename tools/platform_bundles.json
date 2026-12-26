@@ -107,6 +107,7 @@
     "platform_logo.py": "plugins/domestic_live/platform_logo.py",
     "public_http.py": "plugins/global_live/public_http.py",
     "public_hls.py": "plugins/global_live/public_hls.py",
-    "chzzk_playback.py": "plugins/global_live/chzzk_playback.py"
+    "chzzk_playback.py": "plugins/global_live/chzzk_playback.py",
+    "chzzk_danmaku.py": "plugins/global_live/chzzk_danmaku.py"
   }
 }

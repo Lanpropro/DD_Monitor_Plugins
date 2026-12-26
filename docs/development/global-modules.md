@@ -25,7 +25,9 @@
 
 ## CHZZK
 
-`chzzk.py` 只处理频道链接、状态及房间资料。第三方 Streamlink 接口适配位于 `chzzk_playback.py`，仅选择公开直播 HLS，不调用回看接口；`chzzk.LiveChzzk` 继续指向同一解析器类。未开播、受限、接口错误各自保留原语义。无账号和聊天入口。
+`chzzk.py` 负责频道链接、状态、房间资料和只读弹幕客户端入口。第三方 Streamlink 接口适配位于 `chzzk_playback.py`，仅选择公开直播 HLS，不调用回看接口；`chzzk.LiveChzzk` 继续指向同一解析器类。未开播、受限、接口错误各自保留原语义。不提供账号登录或发送功能。
+
+`chzzk_danmaku.py` 以访客身份接收公开直播间的普通实时消息，沿用宿主 `LiveDanmakuClient` 生命周期。每次重连重新查询聊天室，未开播、未开放、需要年龄验证时不连接聊天室。客户端由宿主按房间创建、停止；不缓存访客令牌。运行 `check_chzzk_chat.py` 使用本地 HTTP 和 WebSocket 替身，不连接真实服务。
 
 ## 独立安装与升级
 
