@@ -1,11 +1,34 @@
 # 海外平台模块边界
 
-> 类型：设计 ｜ 状态：维护中 ｜ 适用版本：海外平台开发候选 ｜ 更新：2026-11-15 ｜ 读者：开发者
+> 类型：设计 ｜ 状态：维护中 ｜ 适用版本：海外平台开发候选 ｜ 更新：2026-12-26 ｜ 读者：开发者
 
-`plugin.py` 负责组合、注册和卸载，保留旧类／工具函数的兼容导出。`twitch_platform.py`、`youtube_platform.py`、`chzzk.py`分别拥有平台协议；`public_live.py`提供公共HLS画质与只读HTTP工具。`twitch_accounts.py`与`youtube_accounts.py`分别负责网页登录及关注分页，`account_common.py`只提供无状态会话工具，`web_accounts.py`保留兼容导出。
+## 公共模块
 
-画质缓存由每个平台实例独占；请求会话在原调用线程创建并关闭，没有转移到入口或建立全局可变副本。OAuth与账号加密仍由宿主处理。`platform_logo.py`控制器由插件创建，Qt父对象、事件过滤器及卸载清理保持原流程。
+- `plugin.py` 保留组合包注册与旧类、工具导出。`platform_single.py` 只负责独立包注册和卸载。独立包通过 `tools/platform_bundles.json` 嵌入所需源码，运行时无需安装组合包。
+- `public_http.py` 管理公开请求重试、官方链接和图片域名检查。`public_hls.py` 负责 H.264 过滤、分辨率及帧率排序、画质编号与选档，不保存播放地址。
+- `public_live.py` 持有每实例画质表，协调状态轮询、取流与弹幕入口，兼容导出旧 HTTP 方法。一次取流使用一个 Streamlink 会话，请求在原线程完成并在 finally 中关闭。超时、重试、预览选档和账号验证顺序不变。
+- `account_common.py` 只提供无状态账号辅助函数，`web_accounts.py` 保留旧网页登录导出。宿主负责浏览器、OAuth 授权窗口与账号加密。Logo 控制器由宿主窗口持有，插件卸载时移除事件过滤器。
 
-本批保留取流、请求超时、重试和授权时序，不将结构拆分当作性能改善。平台内部账号／关注／取流仍在各自适配模块中；独立安装包及组合包迁移已提供开发候选，见[平台独立包迁移](platform-packages.md)。国内平台复用[已有模块拆分](domestic-modules.md)。
+见[平台独立包迁移](platform-packages.md)及[国内模块边界](domestic-modules.md)。本次不调整协议参数，也不以结构拆分推断性能改善。
 
 离线验证入口：`python tests/check_global_modules.py --host <宿主目录>`，以及`check_global_web_accounts.py`、`check_chzzk.py`、`check_youtube_account_errors.py`。根宿主`selfcheck_global_live`按实际协议所有者设置替身，避免依赖旧聚合入口的内部导入。
+
+## Twitch
+
+`twitch_platform.py` 保留平台接口、频道 URL 和网页登录入口。`twitch_rooms.py` 解析频道与公开状态，`twitch_oauth.py` 验证客户端、读取授权账号与 Helix 关注分页，`twitch_accounts.py` 继续负责网页登录协议。分页游标和已见频道只存在于单次请求中。离线检查见 `check_global_protocols.py` 与 `check_global_web_accounts.py`。
+
+## YouTube
+
+`youtube_platform.py` 分派网页登录和 OAuth，保留旧组合包的直播校验入口 `LiveYouTube`。`youtube_rooms.py` 解析直播地址、频道、账号标识和公开资料。`youtube_accounts.py` 解析网页登录配置，只有导入时才解析订阅列表。`youtube_oauth.py` 读取 Google 身份和授权订阅，由 `youtube_account_errors.py` 分类错误。登录仍进入 `/signin` 并由用户关闭独立窗口。
+
+独立包的 `youtube_playback.py` 负责播放决策与回退、每实例元数据锁及媒体源的创建和失效。`youtube_quality.py` 只计算自适应格式和 HLS 回退的实际画质编号。预览不写主画质表，已声明的手动高清档位不得静默降级。元数据保留原有 60 秒有效期与代理匹配条件，旧读流器不能清除更新后的目录。`youtube_adaptive.py` 继续处理分段读取及复用，外部工具与运行时版本保持不变。组合包和另外两个独立包不包含高清运行时。
+
+## CHZZK
+
+`chzzk.py` 负责频道链接、状态、房间资料和只读弹幕客户端入口。第三方 Streamlink 接口适配位于 `chzzk_playback.py`，仅选择公开直播 HLS，不调用回看接口；`chzzk.LiveChzzk` 继续指向同一解析器类。未开播、受限、接口错误各自保留原语义。不提供账号登录或发送功能。
+
+`chzzk_danmaku.py` 以访客身份接收公开直播间的普通实时消息，沿用宿主 `LiveDanmakuClient` 生命周期。每次重连重新查询聊天室，未开播、未开放、需要年龄验证时不连接聊天室。客户端由宿主按房间创建、停止；不缓存访客令牌。运行 `check_chzzk_chat.py` 使用本地 HTTP 和 WebSocket 替身，不连接真实服务。
+
+## 独立安装与升级
+
+构建三个独立包和旧组合包后，执行 `python tests/check_global_install.py --host <宿主目录>`。临时目录中按 15 种顺序安装独立包，验证旧版设置继承、部分替换、禁用重启、卸载后注册与 Logo 清理。每次重启使用新管理器，清除测试进程已导入的插件模块，避免复用上轮安装。单包升级检查备份、用户文件及其他包保持原样，并模拟替换失败验证回滚。历史公开包的升级另由 `check_platform_packages.py --previous-youtube-archive` 检查。

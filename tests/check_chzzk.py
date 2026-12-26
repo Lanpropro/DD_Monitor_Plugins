@@ -84,6 +84,20 @@ class ChzzkTests(unittest.TestCase):
         self.addCleanup(session.http.close)
         return chzzk.LiveChzzk(session, self.platform.room_url(ROOM))
 
+    def test_playback_adapter_is_the_legacy_parser_and_never_falls_back_to_rewind(self):
+        playback = importlib.import_module(spec.name + '.chzzk_playback')
+        self.assertIs(self.platform.parser, playback.LiveChzzk)
+        self.assertIs(chzzk.LiveChzzk, playback.LiveChzzk)
+        parser = self.parser()
+        media = [('LLHLS', 'HLS', 'https://cdn.test/ll.m3u8')]
+        parser._api.get_live_detail = Mock(return_value=('success',
+            (media, 'OPEN', 42, 'fixture', 'talk', 'title', False, True)))
+        parser._api.get_live_playback = Mock(side_effect=AssertionError('Unexpected rewind'))
+        with patch.object(HLSStream, 'parse_variant_playlist') as parse:
+            self.assertEqual(dict(parser._get_live(CHANNEL)), {})
+            parse.assert_not_called()
+        parser._api.get_live_playback.assert_not_called()
+
     def test_time_machine_uses_live_hls(self):
         parser = self.parser()
         media = [('LLHLS', 'HLS', 'https://cdn.test/ll.m3u8'),
@@ -130,13 +144,18 @@ class ChzzkTests(unittest.TestCase):
             self.assertEqual(self.platform.play_url(ROOM, -1)[1], low)
         self.assertNotIn('m3u8', json.dumps(self.platform._qualities))
 
-    def test_registration_and_no_unimplemented_chat(self):
+    def test_registration_and_guest_only_chat(self):
         self.assertIsInstance(self.platform, module.PublicLivePlatform)
         context = Mock(window=None)
         module.GlobalLivePlugin().on_load(context)
         platforms = [call.args[0] for call in context.register_platform.call_args_list]
         self.assertEqual({platform.kind for platform in platforms}, {'twitch', 'youtube', 'chzzk'})
-        self.assertIsNone(self.platform.danmaku_client(ROOM))
+        chat = importlib.import_module(spec.name + '.chzzk_danmaku')
+        client = self.platform.danmaku_client(ROOM)
+        self.assertIsInstance(client, chat.ChzzkDanmakuClient)
+        self.assertIs(client.platform, self.platform)
+        self.assertFalse(client.isRunning())
+        client.stop()
         self.assertEqual(self.platform.oauth_provider, '')
 
 

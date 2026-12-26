@@ -17,7 +17,8 @@ import requests
 
 from ddm.live_danmaku import douyu_messages, douyu_packet
 
-from .interaction_models import (ChatReceipt, Gift, GiftPanel, GiftTab, InteractionError, LoginRequired, Wallet, format_yuchi, room_number)
+from .interaction_models import ChatReceipt, InteractionError, LoginRequired
+from .douyu_gift_models import Gift, GiftPanel, GiftTab, Wallet, format_yuchi, room_number
 
 BASE = "https://www.douyu.com"
 GIFTS = "https://gift.douyucdn.cn/api/gift/v5/web/list"

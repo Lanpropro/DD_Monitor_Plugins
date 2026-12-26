@@ -4,12 +4,24 @@
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0)及后续开发源码；独立包的发布记录见下文。
 
+## 待发布
+
+维护者已确认本版人工验收通过。开发集成见 [#268](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/268)，发布范围见 [v1.0.1 说明](../releases/RELEASE-douyu-live-v1.0.1.md)。
+
+### 国内共享交互拆分（已集成）
+
+三平台共用每格输入、身份检查与请求生命周期，分别装入本平台控件。礼物仅随斗鱼打包，保留旧导入。交互 158 项通过。见[职责与回归](../development/domestic-platforms.md)。
+
+### 虎牙与斗鱼账号、播放拆分（已集成）
+
+账号关注与播放按平台独立打包，保留平台实例的画质、线路缓存与锁。高画质授权、播放恢复、关注、交互及模块专项通过。
+
 ## 已发布 v1.0（2026-11-19）
 
 - 与 [本体 0.8 热修复 1](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v0.8) 配套发布。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyu-live-v1.0/douyu_live-1.0.zip)
 - 标签源码 a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0 已进入 `develop` 与 `main`。正式包 54830 字节，SHA-256 `11a499f4424c486c80916a8677e3691b3183cf9799481eca2c7f1f502616f0c6`。
 
-## 待发布
+## 开发历史
 
 ### 2026-11-19｜1.0正式发布准备（历史记录）
 

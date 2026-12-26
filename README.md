@@ -20,12 +20,12 @@
 
 | 平台 | 功能 | 维护 | 下载 |
 | --- | --- | --- | --- |
-| <img src="plugins/huya_live/icon.png" alt="" width="20" height="20"> [虎牙直播](plugins/huya_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
-| <img src="plugins/douyu_live/icon.png" alt="" width="20" height="20"> [斗鱼直播](plugins/douyu_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动、礼物互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
-| <img src="plugins/douyin_live/icon.png" alt="" width="20" height="20"> [抖音直播](plugins/douyin_live/README.md) | 直播播放、画质选择、账号关注、官网弹幕输入 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
-| <img src="plugins/twitch_live/icon.png" alt="" width="20" height="20"> [Twitch直播](plugins/twitch_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
-| <img src="plugins/youtube_live/icon.png" alt="" width="20" height="20"> [YouTube直播](plugins/youtube_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
-| <img src="plugins/chzzk_live/icon.png" alt="" width="20" height="20"> [CHZZK直播](plugins/chzzk_live/README.md) | 公开直播播放、画质选择、弹幕观看 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
+| <img src="plugins/huya_live/icon.png" alt="" width="20" height="20"> [虎牙直播](plugins/huya_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0.1 待发布](docs/releases/RELEASE-huya-live-v1.0.1.md) |
+| <img src="plugins/douyu_live/icon.png" alt="" width="20" height="20"> [斗鱼直播](plugins/douyu_live/README.md) | 直播播放、画质选择、账号关注、弹幕互动、礼物互动 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0.1 待发布](docs/releases/RELEASE-douyu-live-v1.0.1.md) |
+| <img src="plugins/douyin_live/icon.png" alt="" width="20" height="20"> [抖音直播](plugins/douyin_live/README.md) | 直播播放、画质选择、账号关注、官网弹幕输入 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1.1 待发布](docs/releases/RELEASE-douyin-live-v1.1.1.md) |
+| <img src="plugins/twitch_live/icon.png" alt="" width="20" height="20"> [Twitch直播](plugins/twitch_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.0.1 待发布](docs/releases/RELEASE-twitch-live-v1.0.1.md) |
+| <img src="plugins/youtube_live/icon.png" alt="" width="20" height="20"> [YouTube直播](plugins/youtube_live/README.md) | 公开直播播放、画质选择、账号关注 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1.1 待发布](docs/releases/RELEASE-youtube-live-v1.1.1.md) |
+| <img src="plugins/chzzk_live/icon.png" alt="" width="20" height="20"> [CHZZK直播](plugins/chzzk_live/README.md) | 公开直播播放、画质选择、弹幕观看 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1 待发布](docs/releases/RELEASE-chzzk-live-v1.1.md) |
 | <img src="plugins/qie_live/icon.png" alt="" width="20" height="20"> [企鹅体育](plugins/qie_live/README.md) | 公开直播播放、画质选择、只读弹幕 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/qie-live-v1.1) |
 | <img src="plugins/tencent_video_live/icon.png" alt="" width="20" height="20"> [腾讯视频直播](plugins/tencent_video_live/README.md) | 公开直播播放、画质选择、赛前导入 | [@Lanpropro](https://github.com/Lanpropro) | [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 
@@ -97,12 +97,12 @@
 | 插件 | ID | 源码版本 |
 | --- | --- | --- |
 | DD轨迹 | `ddtracker` | 1.0.2 |
-| 虎牙直播 | `huya_live` | 1.0 |
-| 斗鱼直播 | `douyu_live` | 1.0 |
-| 抖音直播 | `douyin_live` | 1.1 |
-| Twitch直播 | `twitch_live` | 1.0 |
-| YouTube直播 | `youtube_live` | 1.1 |
-| CHZZK直播 | `chzzk_live` | 1.0 |
+| 虎牙直播 | `huya_live` | 1.0.1 |
+| 斗鱼直播 | `douyu_live` | 1.0.1 |
+| 抖音直播 | `douyin_live` | 1.1.1 |
+| Twitch直播 | `twitch_live` | 1.0.1 |
+| YouTube直播 | `youtube_live` | 1.1.1 |
+| CHZZK直播 | `chzzk_live` | 1.1 |
 | 比赛二路同步 | `match_sync` | 2.2.2 |
 | 录制与切片 | `ddcut_replay` | 0.1-preview.4 |
 | F1 Play（Preview） | `f1_play` | 1.0 |

@@ -1365,7 +1365,7 @@ class HuyaTests(unittest.TestCase):
             widget.set_room({"platform":"huya","room_id":"huya:lpl"})
             APP.processEvents()
             self.assertFalse(widget.isHidden())
-            self.assertTrue(widget.gifts.isHidden())
+            self.assertFalse(hasattr(widget, "gifts"))
             widget.edit.setText("123")
             with patch.object(widget,"start") as start:
                 QTest.keyClick(widget.edit,Qt.Key_Return)
@@ -2207,7 +2207,7 @@ class DouyinTests(unittest.TestCase):
         try:
             widget.set_room({"platform":"douyin","room_id":"douyin:123"})
             self.assertFalse(widget.isHidden())
-            self.assertTrue(widget.gifts.isHidden())
+            self.assertFalse(hasattr(widget, "gifts"))
             widget.edit.setText("hello")
             request = ui.Request((widget.snapshot(), 'text', 'hello', dict(widget.room)), Mock())
             widget.pending = request

@@ -4,6 +4,60 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "douyin-live-v1.1.1",
+      "file": "RELEASE-douyin-live-v1.1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "96338cb7e2637f69c7ed5f7aa895419d320f474ce94c72b5b255bb52e3ce6a24"
+    },
+    {
+      "tag": "huya-live-v1.0.1",
+      "file": "RELEASE-huya-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "9929c37e28e4befb5e0956f4e28fbb0a91f0ae80f1fb208065ad397e5158c572"
+    },
+    {
+      "tag": "douyu-live-v1.0.1",
+      "file": "RELEASE-douyu-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "daae6beda3c9c61d82a26a2f83a6954adddfc0d474eff9bac04222ce4528ee99"
+    },
+    {
+      "tag": "twitch-live-v1.0.1",
+      "file": "RELEASE-twitch-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "db01d9e72e7455dae0f37fe511bbb925117e75bcd5f2d449c4413924f406e2ea"
+    },
+    {
+      "tag": "youtube-live-v1.1.1",
+      "file": "RELEASE-youtube-live-v1.1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "3399fc6329e92bfaa4a04b61e98b3dd53b48dad13051bf17144045f36c0964f5"
+    },
+    {
+      "tag": "chzzk-live-v1.1",
+      "file": "RELEASE-chzzk-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "e41f1535107b1bb45ac70d12e86009214155a89e3bdd0a571ccd0b741bd2d0c6"
+    },
+    {
       "tag": "ddtracker-v1.0.2",
       "file": "RELEASE-ddtracker-v1.0.2.md",
       "status": "online",

@@ -12,6 +12,13 @@
 
 ## 待发布草稿
 
+- [抖音直播 1.1.1](RELEASE-douyin-live-v1.1.1.md)
+- [虎牙直播 1.0.1](RELEASE-huya-live-v1.0.1.md)
+- [斗鱼直播 1.0.1](RELEASE-douyu-live-v1.0.1.md)
+- [Twitch 直播 1.0.1](RELEASE-twitch-live-v1.0.1.md)
+- [YouTube 直播 1.1.1](RELEASE-youtube-live-v1.1.1.md)
+- [CHZZK 直播 1.1](RELEASE-chzzk-live-v1.1.md)
+
 
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
