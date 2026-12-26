@@ -93,6 +93,8 @@ class GlobalInstallTests(unittest.TestCase):
                 for other in set(KINDS) - {kind}:
                     self.assertFalse(any(f.startswith(other) for f in files))
                 self.assertTrue({'public_hls.py', 'public_http.py', 'public_live.py'} <= files)
+                if kind == 'twitch':
+                    self.assertTrue({'twitch_accounts.py', 'twitch_oauth.py', 'twitch_rooms.py'} <= files)
                 self.assertNotIn('web_accounts.py', files)
                 self.assertEqual('account_common.py' in files, kind != 'chzzk')
                 self.assertEqual('youtube_adaptive.py' in files, kind == 'youtube')

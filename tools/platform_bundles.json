@@ -83,7 +83,9 @@
     "account_common.py": "plugins/global_live/account_common.py",
     "platform_logo.py": "plugins/domestic_live/platform_logo.py",
     "public_http.py": "plugins/global_live/public_http.py",
-    "public_hls.py": "plugins/global_live/public_hls.py"
+    "public_hls.py": "plugins/global_live/public_hls.py",
+    "twitch_rooms.py": "plugins/global_live/twitch_rooms.py",
+    "twitch_oauth.py": "plugins/global_live/twitch_oauth.py"
   },
   "youtube_live": {
     "public_live.py": "plugins/global_live/public_live.py",
