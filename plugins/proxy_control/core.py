@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl,
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply, QTcpSocket
 
 from .configuration import core_config
-from .profile_settings import merge_resolution
+from .profile_settings import configure_node_dns, merge_resolution
 
 
 def free_port(udp=False):
@@ -41,18 +41,30 @@ def error_category(line):
     text = line.casefold()
     if not any(marker in text for marker in ('error', 'failed', 'failure')):
         return ''
+    # Ignore the destination, proxy name and server prefix (e.g. "anytls").
+    if ' --> ' in text:
+        text = text.partition(' error: ')[2] or text
+    text = text.partition(' connect error: ')[2] or text
     for kind, markers in (
-        ('dns', ('dns resolve', 'dns query', 'all dns', 'lookup', "couldn't find ip", 'no such host',
+        ('dns', ('dns resolve', 'dns query', 'all dns', 'lookup ', "couldn't find ip", 'no such host',
                  'ipv6 disabled', 'ip version error')),
-        ('tls', ('tls', 'x509', 'certificate', 'handshake')),
-        ('authentication', ('authentication', 'password', 'unauthorized')),
+        ('certificate', ('x509:', 'x509 certificate', 'certificate verify', 'verify certificate',
+                         'unknown certificate authority', 'certificate has expired')),
+        ('tls', ('tls: ', 'tls handshake', 'tls alert', 'tls record')),
+        ('authentication', ('authentication', 'password', 'unauthorized', 'http need auth')),
+        ('handshake', ('handshake', 'connect method not allowed by proxy')),
         ('dependency', ('dialer-proxy', 'proxy not found', 'proxy not exist')),
         ('refused', ('connection refused', 'actively refused')),
         ('unreachable', ('network is unreachable', 'no route to host')),
-        ('timeout', ('timeout', 'timed out', 'deadline exceeded')),
     ):
         if any(marker in text for marker in markers):
             return kind
+    if any(marker in text for marker in ('timeout', 'timed out', 'deadline exceeded', 'did not properly respond')):
+        if 'read tcp ' in text or 'write tcp ' in text:
+            return 'stream-timeout'
+        if any(marker in text for marker in ('dial tcp', 'dial udp', 'connectex:', 'connect failed:')):
+            return 'dial-timeout'
+        return 'timeout'
     return 'connection'
 
 
@@ -97,6 +109,13 @@ class Core(QObject):
         self._types_loaded = False
         self._global_selected = False
         self.current = ''
+        self.node_dns = 'default'
+        self.resolver = 'system'
+        self.reset_diagnostics()
+
+    def reset_diagnostics(self):
+        self.last_diagnostic = ''
+        self.last_dns_reason = ''
 
     def start(self, options, root, environment, profile=b'', routing=None):
         self.stop()
@@ -111,7 +130,10 @@ class Core(QObject):
         self.secret = secrets.token_urlsafe(32)
         config = core_config(mixed, self.port, self.secret, routing or options.routing)
         dns_fields, hosts = merge_resolution(config, profile)
-        logging.getLogger('ddm.proxy_control').info('proxy resolution profile dns_fields=%d hosts=%d', dns_fields, hosts)
+        self.node_dns = options.node_dns
+        self.resolver = configure_node_dns(config, self.node_dns)
+        logging.getLogger('ddm.proxy_control').info('proxy resolution profile dns_fields=%d hosts=%d resolver=%s',
+                                                   dns_fields, hosts, self.resolver)
         (directory / 'config.json').write_text(json.dumps(config), encoding='utf-8')
         (directory / 'nodes.txt').write_bytes(profile)
         process = self.process = QProcess(self)
@@ -120,8 +142,7 @@ class Core(QObject):
             env.insert(key, value)
         process.setProcessEnvironment(env)
         self._output = b''
-        self.last_diagnostic = ''
-        self.last_dns_reason = ''
+        self.reset_diagnostics()
         process.setProcessChannelMode(QProcess.MergedChannels)
         process.readyReadStandardOutput.connect(lambda: self._read_output(process))
         process.errorOccurred.connect(lambda error: self._failure(process, '代理内核无法启动，请检查程序路径')
@@ -140,12 +161,14 @@ class Core(QObject):
         for line in lines:
             decoded = line.decode('utf-8', errors='replace')
             kind = error_category(decoded)
+            changed = kind != self.last_diagnostic
             if kind == 'dns':
                 reason = dns_reason(decoded)
                 if reason != self.last_dns_reason:
+                    changed = True
                     self.last_dns_reason = reason
                     logging.getLogger('ddm.proxy_control').info('proxy dns diagnostic reason=%s', reason)
-            if kind and kind != self.last_diagnostic:
+            if kind and changed:
                 self.last_diagnostic = kind
                 self.diagnostic.emit(kind)
                 logging.getLogger('ddm.proxy_control').info('proxy core diagnostic kind=%s', kind)
