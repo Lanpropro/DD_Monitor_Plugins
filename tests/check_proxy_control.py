@@ -155,7 +155,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(module.ProxyControl.version, manifest['version'])
         self.assertTrue(DEFAULT_USER_AGENT.endswith('DDM-Proxy/' + manifest['version']))
         with tempfile.TemporaryDirectory() as root:
-            previous_agent = 'clash.meta/1.19.33 DDM-Proxy/0.1'
+            previous_agent = 'clash.meta/1.19.33 DDM-Proxy/1.0'
             save_options(root, Options(user_agent=previous_agent))
             self.assertEqual(load_options(root).user_agent, previous_agent)
 

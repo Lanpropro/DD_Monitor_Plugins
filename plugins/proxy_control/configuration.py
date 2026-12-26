@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_PROFILE = 4 * 1024 * 1024
-DEFAULT_USER_AGENT = 'clash.meta/1.19.33 DDM-Proxy/1.0'
+DEFAULT_USER_AGENT = 'clash.meta/1.19.33 DDM-Proxy/1.1'
 USER_AGENTS = [('Mihomo（默认）', DEFAULT_USER_AGENT), ('Clash Verge', 'clash-verge'),
                ('FlClash', 'FlClash/v0.8.94 clash-verge Platform/windows')]
 NODE_DNS = {'default': ('默认（订阅或系统）', None),

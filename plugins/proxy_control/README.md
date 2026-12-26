@@ -1,6 +1,6 @@
-# 网络代理 v1.0
+# 网络代理 v1.1
 
-正式发布 v1.0，插件 ID：`proxy_control`。通过插件管理内置代理内核，导入订阅和节点。当前仅 Windows x64 提供内核自动准备；其他平台可自行选择兼容的 Mihomo 程序。配套宿主 v0.7.3 已提供所需公共控件并接入插件目录，可从软件内插件商店发现和更新。
+正式发布 v1.1，插件 ID：`proxy_control`。通过插件管理内置代理内核，导入订阅和节点。当前仅 Windows x64 提供内核自动准备；其他平台可自行选择兼容的 Mihomo 程序。配套宿主 v0.7.3 已提供所需公共控件并接入插件目录，可从软件内插件商店发现和更新。
 
 ## 使用方式
 
@@ -15,7 +15,7 @@
 
 ## 安装与入口
 
-正式下载包：[proxy_control-1.0.zip](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/proxy-control-v1.0/proxy_control-1.0.zip)，目录清单同在该 Release。在宿主设置 → 插件中导入并重启，日常统一从宿主根目录 `run.cmd` 启动。清单最低版本为 0.7.3，当前开发版实际需具备左侧功能轨接口、现有代理读取链路及 `ddm.ui` 导出的 `SegmentedControl`、`ToggleSwitch`、`SelectControl` 共享组件；不能仅凭版本号认为旧安装包已含这些组件。
+正式下载包：[proxy_control-1.1.zip](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/proxy-control-v1.1/proxy_control-1.1.zip)，目录清单同在该 Release。在宿主设置 → 插件中导入并重启，日常统一从宿主根目录 `run.cmd` 启动。清单最低版本为 0.7.3，当前开发版实际需具备左侧功能轨接口、现有代理读取链路及 `ddm.ui` 导出的 `SegmentedControl`、`ToggleSwitch`、`SelectControl` 共享组件；不能仅凭版本号认为旧安装包已含这些组件。
 
 从功能中心固定「网络代理」到关注栏左侧。点击图标在旁边展开主窗口内的面板，最大约 660 × 480 个逻辑像素，小窗口内自动限制尺寸和位置；面板暂时覆盖局部内容，不改变直播墙布局边距或尺寸，不创建独立设置窗口。再次点击图标、右上角收起按钮、点击面板外或在面板内按 Esc 收起。收起保留当前页和未确认的输入，不结束代理；卸载或退出宿主会停止插件自有内核并恢复原环境。
 
@@ -57,7 +57,7 @@
 
 在「连接 → 最近事件与错误」确认本轮「节点域名解析」显示所选服务。保持同一节点、同一检测地址，分别检查测速和实际播放。节点使用 IP 地址或命中静态 hosts 时，可能无需向 DNS 发起查询。
 
-每份配置独立保存「订阅格式」的 User-Agent：默认 `clash.meta/1.19.33 DDM-Proxy/1.0`，可选 Clash Verge（`clash-verge`）、FlClash（`FlClash`），或直接输入自定义标识；切换服务商时恢复各自选择，新配置始终使用通用默认值。订阅格式只影响该份配置的下载，不更改其他服务商或直播请求。版本更新保留已有配置明确保存的下载标识；缺少该字段时使用当前默认值。
+每份配置独立保存「订阅格式」的 User-Agent：默认 `clash.meta/1.19.33 DDM-Proxy/1.1`，可选 Clash Verge（`clash-verge`）、FlClash（`FlClash`），或直接输入自定义标识；切换服务商时恢复各自选择，新配置始终使用通用默认值。订阅格式只影响该份配置的下载，不更改其他服务商或直播请求。版本更新保留已有配置明确保存的下载标识；缺少该字段时使用当前默认值。
 
 本次用户提供的 XFLTD 教程要求 `clash-verge` 或 URL 中的 `flag=clash-verge`，应只为这份配置选 Clash Verge。插件不写死供应商域名，不自动改写用户链接中的令牌或查询参数。日志仅记录文档格式、节点数量及服务器地址类型计数，不记录地址、User-Agent 自定义值或凭证。请求格式修正本身不能证明真实线路错误已经解决。
 
