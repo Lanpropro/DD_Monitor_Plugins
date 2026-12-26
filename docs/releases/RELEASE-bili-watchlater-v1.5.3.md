@@ -14,4 +14,4 @@
 
 - 需要 DD监控室CE 0.8 热修复 1 或具备相同接口的更新版本。可在插件商店更新，或下载 `bili_watchlater-1.5.3.zip` 后从「设置 → 插件」导入，重启本体生效。
 - 列表和封面的实际加载时间仍取决于网络响应。加载动画会在等待期间显示。
-- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/a470a750ef7d7b0011839b8b39ca98d79895d052)
+- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/2e5ea33f51a586c5ea03776af6c453e100052b1e)
