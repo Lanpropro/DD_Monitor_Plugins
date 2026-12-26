@@ -12,6 +12,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ContributionGuideTests(unittest.TestCase):
+    def test_platform_release_archives_keep_versioned_mirror_fallbacks(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        by_tag = {entry['tag']: entry for entry in entries}
+        for platform, previous, version in (
+                ('douyin', '1.1', '1.1.1'), ('huya', '1.0', '1.0.1'), ('douyu', '1.0', '1.0.1'),
+                ('twitch', '1.0', '1.0.1'), ('youtube', '1.1', '1.1.1'), ('chzzk', '1.0', '1.1')):
+            with self.subTest(platform=platform):
+                prior = by_tag[f'{platform}-live-v{previous}']
+                current = by_tag[f'{platform}-live-v{version}']
+                self.assertEqual(prior['status'], 'archived_verified')
+                self.assertTrue(prior['release_retained'])
+                self.assertEqual(prior['superseded_by'], current['tag'])
+                self.assertIn(current['status'], ('online', 'archived_verified'))
+                self.assertEqual(current['source_commit'], current['base_commit'])
+                changes = (ROOT / f'docs/changes/{platform}_live.md').read_text(encoding='utf-8')
+                self.assertIn(f'https://ddmonitor.top/dl/{platform}_live-{version}.zip', changes)
+                self.assertIn(current['assets'][0]['url'], changes)
+                for entry, number in ((prior, previous), (current, version)):
+                    asset, = entry['assets']
+                    name = f'{platform}_live-{number}.zip'
+                    self.assertEqual(asset['name'], name)
+                    self.assertTrue(asset['url'].endswith(f"/download/{entry['tag']}/{name}"))
+                    self.assertRegex(asset['sha256'], r'^[0-9a-f]{64}$')
+
     def test_platform_release_notes_cover_the_six_independent_packages(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']

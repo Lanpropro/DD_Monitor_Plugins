@@ -1,10 +1,18 @@
 # YouTube直播增量记录
 
-插件ID：`youtube_live`。当前公开基线为 [v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1)。
+插件ID：`youtube_live`。当前公开基线为 [v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.1)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
+
+暂无新增条目。
+
+## 已发布 v1.1.1（2026-12-26）
+
+- [开发线 #279](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/279) 与 [发布线 #280](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/280) 均已合入。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1.1) 指向 `3795111f308f721172a376c1297e432ecd8c86a3`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51918287058) 已通过。
+- [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.1/youtube_live-1.1.1.zip) 共 12165772 字节，SHA-256 `2d502c4d7add8e9de2036a8043caa4cd2721a30d991740993005d3fb9613f6ca`。从 v1.1 升级后核对 23 个文件、平台注册、测试数据和回滚副本。
+- [官网详情](https://ddmonitor.top/plugins/youtube_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/youtube_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。[城通镜像](https://ddmonitor.top/dl/youtube_live-1.1.1.zip) 已回读校验，旧版镜像及其 GitHub 备用附件保留。
 
 维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)，发布范围见 [v1.1.1 说明](../releases/RELEASE-youtube-live-v1.1.1.md)。
 
@@ -29,7 +37,7 @@
 
 使用反馈中的公开直播，在隔离的比赛二路界面从低画质分别切到 2K 与 4K，确认实际解码为 2560×1440 与 3840×2160，均为 VP9、60 FPS，并收到音频。通过 YouTube 取流回归、独立平台包检查及宿主媒体源检查。多路同时 4K 的流畅度尚未验收。
 
-- 正式标签源码 `7454ef811f0483d4e86843f5f2afb440391e5636`。ZIP 大小 12163157 字节，SHA-256 `577f2c663f17933f17ecbdc1cbf35cdd04488c0f2ca3eee560fc6eeeb442ae06`。 [公开说明](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) · [ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1/youtube_live-1.1.zip)
+- 正式标签源码 `7454ef811f0483d4e86843f5f2afb440391e5636`。ZIP 大小 12163157 字节，SHA-256 `577f2c663f17933f17ecbdc1cbf35cdd04488c0f2ca3eee560fc6eeeb442ae06`。 [历史说明](../releases/RELEASE-youtube-live-v1.1.md) · [旧版备用附件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1/youtube_live-1.1.zip)
 - 使用公开 v1.0 附件验证 0.8 热修复宿主重启升级、插件数据保留和商店识别。GitHub 受检发布工作流已通过。
 
 ## 已发布 v1.0（2026-11-19）
