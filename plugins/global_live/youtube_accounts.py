@@ -4,9 +4,20 @@ import json
 import re
 import time
 from ddm import plugins as api
-from ddm.global_danmaku import page_json, renderers
+from ddm.global_danmaku import renderers
 from ddm.live_danmaku import USER_AGENT
 from .account_common import cookie_value, checked, progress
+
+def page_objects(page, pattern):
+    # Scripts may also call these setters with expressions instead of JSON.
+    decoder = json.JSONDecoder()
+    for match in re.finditer(pattern + r'\s*(?=\{)', page):
+        try:
+            value, _ = decoder.raw_decode(page, match.end())
+        except json.JSONDecodeError:
+            continue
+        yield value
+
 
 def youtube_context(session):
     with session.get('https://www.youtube.com/feed/channels', timeout=(4, 8),
@@ -14,10 +25,10 @@ def youtube_context(session):
         reply.raise_for_status()
         page = reply.text
     config = {}
-    for match in re.finditer(r'ytcfg\.set\s*\(\s*', page):
-        value, _ = json.JSONDecoder().raw_decode(page[match.end():])
-        if isinstance(value, dict):
-            config.update(value)
+    for value in page_objects(page, r'\bytcfg\.set\s*\('):
+        config.update(value)
+    if 'LOGGED_IN' not in config:
+        raise RuntimeError('无法解析 YouTube 登录配置，请重试或使用 OAuth 授权')
     if not config.get('LOGGED_IN'):
         raise api.LoginRequiredError('请先在 YouTube 官方页面完成登录')
     context = config.get('INNERTUBE_CONTEXT')
@@ -33,7 +44,7 @@ def youtube_context(session):
                'X-Goog-AuthUser': str(config.get('SESSION_INDEX', 0))}
     if config.get('DELEGATED_SESSION_ID'):
         headers['X-Goog-PageId'] = str(config['DELEGATED_SESSION_ID'])
-    return config, headers, page_json(page, 'ytInitialData')
+    return config, headers, page
 
 
 def youtube_query(session, path, config, headers, **params):
@@ -66,7 +77,11 @@ def youtube_account(session, cancelled):
 def youtube_follows(session, cancelled):
     if cancelled():
         return []
-    config, headers, data = youtube_context(session)
+    config, headers, page = youtube_context(session)
+    pattern = r"""(?:\bytInitialData|window\[['"]ytInitialData['"]\])\s*="""
+    data = next(page_objects(page, pattern), None)
+    if data is None:
+        raise RuntimeError('无法解析 YouTube 订阅页面，请稍后重试或使用 OAuth 授权')
     rooms, cursors = {}, set()
     while not cancelled():
         contents = data.get('contents', data)
