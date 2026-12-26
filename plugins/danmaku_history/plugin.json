@@ -1,0 +1,19 @@
+{
+  "id": "danmaku_history",
+  "name": "弹幕浮窗历史",
+  "description": "打开弹幕浮窗时，自动补入该直播间最近 3 分钟内的文字弹幕，最多显示 30 条，沿用 DD 的弹幕屏蔽规则。",
+  "version": "1.3.5",
+  "min_app_version": "1.1.5",
+  "author": "Nier4ever",
+  "icon": "icon.png",
+  "permissions": [
+    "network",
+    "settings",
+    "danmaku"
+  ],
+  "host_capabilities": [
+    "workspace",
+    "danmaku"
+  ],
+  "dependencies": []
+}

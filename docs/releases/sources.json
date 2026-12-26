@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "danmaku-history-v1.3.5",
+      "file": "RELEASE-danmaku-history-v1.3.5.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "c6403da1b0c2904ce928e85fec2b919971cc3d74",
+      "last_edit_verified": false,
+      "sha256": "fcd3254254127f5994ae27af0b17f3e9304d9c89969337d23cfb1dd55d0cefbd"
+    },
+    {
       "tag": "proxy-control-v1.1",
       "file": "RELEASE-proxy-control-v1.1.md",
       "status": "online",
