@@ -4,11 +4,30 @@ import re
 import ipaddress
 import logging
 
+from .configuration import NODE_DNS
+
 
 DNS_KEYS = {'enable', 'ipv6', 'ipv6-timeout', 'use-hosts', 'use-system-hosts',
             'default-nameserver', 'nameserver', 'proxy-server-nameserver',
             'nameserver-policy', 'proxy-server-nameserver-policy',
             'direct-nameserver', 'direct-nameserver-follow-policy', 'prefer-h3'}
+
+
+def configure_node_dns(config, mode):
+    """Use a dedicated resolver only for node names when the profile has no active DNS."""
+    dns = config['dns']
+    resolver = NODE_DNS.get(mode, NODE_DNS['default'])[1]
+    if dns['enable']:
+        return 'profile'
+    if not resolver:
+        return 'system'
+    # Do not activate dormant overrides from a disabled subscription DNS section.
+    for key in ('nameserver-policy', 'proxy-server-nameserver-policy',
+                'direct-nameserver', 'direct-nameserver-follow-policy', 'prefer-h3'):
+        dns.pop(key, None)
+    dns.update({'enable': True, 'default-nameserver': ['system'], 'nameserver': ['system'],
+                'proxy-server-nameserver': [resolver]})
+    return mode
 
 
 def _trace_format(kind, document=None):
@@ -72,7 +91,8 @@ def merge_resolution(config, profile):
         config['ipv6'] = document['ipv6']
         if 'ipv6' not in retained:
             config['dns']['ipv6'] = document['ipv6']
-    # An omitted node resolver follows the profile's explicitly supplied main resolver.
-    if 'nameserver' in retained and 'proxy-server-nameserver' not in retained:
+    # A forced node resolver would bypass the subscription's domain-specific policy.
+    if ('nameserver' in retained and 'proxy-server-nameserver' not in retained
+            and (not retained.get('nameserver-policy') or retained.get('proxy-server-nameserver-policy'))):
         config['dns']['proxy-server-nameserver'] = retained['nameserver']
     return len(retained), len(hosts)

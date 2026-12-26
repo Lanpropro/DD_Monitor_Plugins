@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, QUrl,
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply, QTcpSocket
 
 from .configuration import core_config
-from .profile_settings import merge_resolution
+from .profile_settings import configure_node_dns, merge_resolution
 
 
 def free_port(udp=False):
@@ -97,6 +97,8 @@ class Core(QObject):
         self._types_loaded = False
         self._global_selected = False
         self.current = ''
+        self.node_dns = 'default'
+        self.resolver = 'system'
 
     def start(self, options, root, environment, profile=b'', routing=None):
         self.stop()
@@ -111,7 +113,10 @@ class Core(QObject):
         self.secret = secrets.token_urlsafe(32)
         config = core_config(mixed, self.port, self.secret, routing or options.routing)
         dns_fields, hosts = merge_resolution(config, profile)
-        logging.getLogger('ddm.proxy_control').info('proxy resolution profile dns_fields=%d hosts=%d', dns_fields, hosts)
+        self.node_dns = options.node_dns
+        self.resolver = configure_node_dns(config, self.node_dns)
+        logging.getLogger('ddm.proxy_control').info('proxy resolution profile dns_fields=%d hosts=%d resolver=%s',
+                                                   dns_fields, hosts, self.resolver)
         (directory / 'config.json').write_text(json.dumps(config), encoding='utf-8')
         (directory / 'nodes.txt').write_bytes(profile)
         process = self.process = QProcess(self)

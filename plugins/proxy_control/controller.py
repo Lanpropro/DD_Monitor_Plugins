@@ -8,7 +8,7 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .configuration import MAX_PROFILE, TEST_TARGETS, Options, load_options, save_options
+from .configuration import MAX_PROFILE, NODE_DNS, TEST_TARGETS, Options, load_options, save_options
 from .core import Core
 from .environment import Environment
 from .network import ConnectionProbe, Download
@@ -34,6 +34,7 @@ class Controller(QObject):
     routingChanged = Signal(str)
     testingChanged = Signal(bool)
     targetChanged = Signal(str)
+    nodeDnsChanged = Signal(str)
     eventsChanged = Signal(object)
     resultsChanged = Signal(object)
     resultChanged = Signal(str, object, str, str)
@@ -100,7 +101,8 @@ class Controller(QObject):
 
     def _result_key(self):
         return (self.options.profile_id, self.options.source, self.options.profile,
-                self.options.user_agent, self.options.test_target)
+                self.options.user_agent, self.options.test_target,
+                self.core.node_dns if self.endpoint else self.options.node_dns)
 
     def result_snapshot(self):
         return dict(self._results.get(self._result_key(), {}))
@@ -249,6 +251,9 @@ class Controller(QObject):
                 old.deleteLater()
         self.profiles = profiles
         self.options, self.pending = options, None
+        resolver = NODE_DNS[core.resolver][0] if core.resolver in NODE_DNS else (
+            '订阅配置' if core.resolver == 'profile' else '系统')
+        self._event('节点域名解析：' + resolver)
         self.profilesChanged.emit(self.profiles, record.id)
         if self.catalog_only:
             self.catalog_only = False
@@ -308,6 +313,22 @@ class Controller(QObject):
             save_options(self.directory, self.options)
         except OSError:
             self._status('自动连接设置未能保存，请检查数据目录')
+
+    def set_node_dns(self, mode):
+        if mode not in NODE_DNS or self.working or self.latency.testing:
+            self.nodeDnsChanged.emit(self.options.node_dns)
+            return
+        updated = replace(self.options, node_dns=mode)
+        try:
+            save_options(self.directory, updated)
+        except OSError:
+            self.nodeDnsChanged.emit(self.options.node_dns)
+            self._status('节点解析设置未能保存，请检查数据目录')
+            return
+        self.options = updated
+        self.nodeDnsChanged.emit(mode)
+        self.resultsChanged.emit(self.result_snapshot())
+        self._status('已保存，暂停并重启代理后生效' if self.endpoint else '已保存，下次测速或启动代理时生效')
 
     def set_mode(self, mode):
         if mode not in ('rule', 'global', 'direct') or self.working:

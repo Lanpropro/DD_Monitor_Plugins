@@ -343,6 +343,47 @@ external-controller: 0.0.0.0:9090
         self.assertEqual(config['external-controller'], '127.0.0.1:10002')
         self.assertNotIn('yaml', sys.modules)
 
+    def test_subscription_node_dns_respects_domain_policy_and_explicit_resolver(self):
+        from check_proxy_plugin.profile_settings import merge_resolution
+        dns = {'enable': True, 'nameserver': ['127.0.0.1:5353'],
+               'nameserver-policy': {'node.fixture.invalid': '127.0.0.1:5354'}}
+        config = core_config(10001, 10002, 'fixture-key')
+        merge_resolution(config, json.dumps({'dns': dns}).encode())
+        self.assertNotIn('proxy-server-nameserver', config['dns'])
+        self.assertEqual(config['dns']['nameserver-policy'], dns['nameserver-policy'])
+        dns['proxy-server-nameserver'] = ['127.0.0.1:5355']
+        merge_resolution(config, json.dumps({'dns': dns}).encode())
+        self.assertEqual(config['dns']['proxy-server-nameserver'], dns['proxy-server-nameserver'])
+
+    def test_compat_dns_is_opt_in_and_only_resolves_nodes_without_profile_dns(self):
+        from check_proxy_plugin.profile_settings import configure_node_dns, merge_resolution
+        for profile in (b'ss://fixture', b'encoded', b'proxies: []',
+                        b'dns: {enable: false, nameserver: [127.0.0.1:5353]}'):
+            config = core_config(10001, 10002, 'fixture-key')
+            merge_resolution(config, profile)
+            self.assertEqual(configure_node_dns(config, Options().node_dns), 'system')
+            self.assertFalse(config['dns']['enable'])
+            self.assertEqual(configure_node_dns(config, 'tencent'), 'tencent')
+            self.assertTrue(config['dns']['enable'])
+            self.assertEqual(config['dns']['nameserver'], ['system'])
+            self.assertEqual(config['dns']['proxy-server-nameserver'], ['https://doh.pub/dns-query'])
+            self.assertEqual(config['dns']['listen'], '')
+            self.assertEqual(config['dns']['enhanced-mode'], 'redir-host')
+            self.assertFalse(config['tun']['enable'])
+        config = core_config(10001, 10002, 'fixture-key')
+        merge_resolution(config, b'ipv6: true\ndns: {enable: true, nameserver: [127.0.0.1:5353]}')
+        before = dict(config['dns'])
+        self.assertEqual(configure_node_dns(config, 'aliyun'), 'profile')
+        self.assertEqual(config['dns'], before)
+        config = core_config(10001, 10002, 'fixture-key')
+        self.assertEqual(configure_node_dns(config, 'aliyun'), 'aliyun')
+        self.assertEqual(config['dns']['proxy-server-nameserver'], ['223.5.5.5'])
+        self.assertEqual(config['dns']['nameserver'], ['system'])
+        with tempfile.TemporaryDirectory() as root:
+            for data in ({}, {'node_dns': 'unknown'}, {'node_dns': ['tencent']}):
+                (Path(root) / 'preferences.json').write_text(json.dumps(data), encoding='utf-8')
+                self.assertEqual(load_options(root).node_dns, 'default')
+
     def test_uri_subscriptions_and_invalid_dns_keep_credentials_out_of_errors(self):
         from check_proxy_plugin.profile_settings import merge_resolution
         for profile in (b'ss://fixture-secret@host.invalid:443', b'c3M6Ly9maXh0dXJl',
@@ -876,6 +917,8 @@ class InterfaceTests(unittest.TestCase):
                     self.assertFalse(panel.compatibility.isVisible())
                     panel.editor_scroll.ensureWidgetVisible(panel.prepare)
                     APP.processEvents()
+                    self.assertEqual(panel.node_dns.width(), panel.core.width())
+                    self.assertEqual(panel.editor_scroll.horizontalScrollBar().maximum(), 0)
                     self.assertEqual(panel.import_button.mapTo(panel, QPoint()).y(), footer_y)
                     self.assertFalse(panel.editor_scroll.isAncestorOf(panel.import_button))
                     self.assertLessEqual(panel.editor_card.width(), panel.editor_scroll.viewport().width())
@@ -1388,6 +1431,47 @@ class InterfaceTests(unittest.TestCase):
         finally:
             panel.hide()
             panel.deleteLater()
+
+    def test_node_dns_selection_persists_without_refresh_and_rolls_back_on_failure(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(module.config, 'data_root', return_value=root):
+            state = Path(root) / 'utils/proxy_control'
+            save_options(state, Options(core=__file__))
+            window = QWidget()
+            window.resize(1040, 760)
+            plugin = module.ProxyControl()
+            try:
+                plugin.on_load(SimpleNamespace(window=window, register_workspace_control=Mock()))
+                plugin.entry.click()
+                panel, controller = plugin.panel, plugin.controller
+                panel.navigation.setCurrentRow(2)
+                panel.advanced.setChecked(True)
+                panel.location.setText('https://draft.invalid')
+                selector = panel.node_dns
+                self.assertEqual(selector.currentData(), 'default')
+                self.assertEqual(selector.count(), 3)
+                self.assertIn('未加密', selector.itemText(selector.findData('aliyun')))
+                with patch.object(controller.download, 'start') as download:
+                    for mode in ('tencent', 'aliyun'):
+                        selector.setCurrentIndex(selector.findData(mode))
+                        selector.activated.emit(selector.currentIndex())
+                        self.assertEqual(panel.options().node_dns, mode)
+                        self.assertEqual(panel._saved_options.node_dns, mode)
+                        self.assertEqual(load_options(state).node_dns, mode)
+                        self.assertEqual(load_options(state).profile, '')
+                    download.assert_not_called()
+                panel.set_testing(True)
+                self.assertFalse(selector.isEnabled())
+                panel.set_testing(False)
+                with patch('check_proxy_plugin.controller.save_options', side_effect=OSError):
+                    selector.setCurrentIndex(0)
+                    selector.activated.emit(0)
+                self.assertEqual(selector.currentData(), 'aliyun')
+                self.assertEqual(controller.options.node_dns, 'aliyun')
+                self.assertIn('未能保存', panel.status.text())
+            finally:
+                plugin.on_unload()
+                window.deleteLater()
+                APP.processEvents()
 
     def test_changing_target_clears_old_results_and_persists_selection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2300,7 +2384,7 @@ class RealCoreTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_named_proxy_server_resolves_through_internal_dns_without_dns_listener(self):
+    def local_dns(self, *, answer=True):
         queries = []
         class DnsHandler(socketserver.BaseRequestHandler):
             def handle(self):
@@ -2312,15 +2396,65 @@ class RealCoreTests(unittest.TestCase):
                     offset += length + 1
                 qtype = struct.unpack('!H', data[offset + 1:offset + 3])[0]
                 queries.append('.'.join(labels))
-                answer = (b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 30, 4) + b'\x7f\x00\x00\x01') if (
-                    qtype == 1 and labels[0] == 'node') else b''
-                if qtype == 28 and labels[0] == 'node6':
-                    answer = b'\xc0\x0c' + struct.pack('!HHIH', 28, 1, 30, 16) + socket.inet_pton(socket.AF_INET6, '::1')
-                header = data[:2] + struct.pack('!HHHHH', 0x8180, 1, int(bool(answer)), 0, 0)
-                server_socket.sendto(header + data[12:offset + 5] + answer, self.client_address)
+                result = (b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 30, 4) + b'\x7f\x00\x00\x01') if (
+                    answer and qtype == 1 and labels[0] == 'node') else b''
+                if answer and qtype == 28 and labels[0] == 'node6':
+                    result = b'\xc0\x0c' + struct.pack('!HHIH', 28, 1, 30, 16) + socket.inet_pton(socket.AF_INET6, '::1')
+                header = data[:2] + struct.pack('!HHHHH', 0x8180, 1, int(bool(result)), 0, 0)
+                server_socket.sendto(header + data[12:offset + 5] + result, self.client_address)
         server = socketserver.UDPServer(('127.0.0.1', 0), DnsHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        return server, thread, queries
+
+    def test_non_tun_profile_policy_and_compatible_dns_use_nodes_for_latency_and_traffic(self):
+        def resolver(answer):
+            server, thread, queries = self.local_dns(answer=answer)
+            self.addCleanup(thread.join, timeout=2)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            return f'udp://127.0.0.1:{server.server_address[1]}', queries
+
+        main, main_queries = resolver(False)
+        node, node_queries = resolver(True)
+        profile = {'proxies': [dict(name='Node', type='http', server='node.fixture.invalid',
+                                    port=self.first.server.server_port)]}
+        policy = {'enable': True, 'nameserver': [main], 'nameserver-policy': {'node.fixture.invalid': node}}
+        c = self.controller
+        with patch.dict(TEST_TARGETS, google='http://fixture.invalid/probe'), \
+                patch.dict('check_proxy_plugin.configuration.NODE_DNS', aliyun=('测试解析', node)):
+            for mode, dns, effective in (('default', policy, 'profile'), ('aliyun', {}, 'aliyun')):
+                with self.subTest(mode=mode):
+                    node_queries.clear()
+                    options = Options(core=str(args.core.resolve()), source='nodes', node_dns=mode,
+                                      profile=json.dumps(dict(profile, dns=dns)))
+                    c.apply(options, connect=False)
+                    wait_for(lambda: not c.working)
+                    c.test_nodes(['Node'])
+                    wait_for(lambda: not c.working and not c.latency.testing, timeout=20)
+                    self.assertEqual(c.result_snapshot()['Node'][1], 'ready')
+                    self.assertFalse(c.endpoint)
+                    self.assertIn('node.fixture.invalid', node_queries)
+                    node_queries.clear()
+                    c.apply(c.options)
+                    wait_for(lambda: not c.working)
+                    self.assertTrue(c.endpoint, c.message)
+                    self.assertEqual(c.core.resolver, effective)
+                    config = json.loads((Path(c.core.directory.name) / 'config.json').read_text())
+                    self.assertFalse(config['tun']['enable'])
+                    self.assertEqual(config['dns']['listen'], '')
+                    self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+                    self.assertIn('node.fixture.invalid', node_queries)
+                    self.assertNotIn('node.fixture.invalid', main_queries)
+                    pid = c.core.process.processId()
+                    c.set_node_dns('tencent')
+                    self.assertEqual(c.core.process.processId(), pid)
+                    self.assertEqual(c.core.node_dns, mode)
+                    c.stop()
+                    self.assertEqual(c.result_snapshot(), {})
+
+    def test_named_proxy_server_resolves_through_internal_dns_without_dns_listener(self):
+        server, thread, queries = self.local_dns()
         dns = {'enable': True, 'nameserver': [f'udp://127.0.0.1:{server.server_address[1]}']}
         profile = json.dumps({'proxies': [{'name': 'NamedNode', 'type': 'http', 'server': 'node.fixture.invalid',
                              'port': self.first.server.server_port}], 'dns': dns})

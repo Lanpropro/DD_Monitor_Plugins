@@ -37,6 +37,7 @@ class Panel(QWidget):
     catalogRequested = Signal()
     routingRequested = Signal(str)
     targetRequested = Signal(str)
+    nodeDnsRequested = Signal(str)
     overviewReady = Signal(bool)
 
     def __init__(self, options, parent=None):
@@ -240,7 +241,7 @@ class Panel(QWidget):
                 self._overview_timer.stop()
                 self._overview_presented = False
                 self.overviewReady.emit(False)
-        if event.type() == QEvent.Wheel and watched in (self.source, self.agent):
+        if event.type() == QEvent.Wheel and watched in (self.source, self.agent, self.node_dns):
             event.ignore()
             return True
         if watched is self.pages and event.type() == QEvent.Resize and hasattr(self, 'dashboard_cards'):
@@ -456,6 +457,7 @@ class Panel(QWidget):
                        node=(self.model.active if self._edit_id == self._saved_options.profile_id else
                              next((profile.node for profile in self._profiles if profile.id == self._edit_id), '')),
                        profile_id=self._edit_id, profile_name=self.profile_name.text().strip() or '我的配置',
+                       node_dns=self.node_dns.currentData(),
                        auto_start=self.auto_start.isChecked(), routing=self.routing.value(),
                        test_target=self.test_target.currentData(), user_agent=self._user_agent())
 
@@ -598,9 +600,14 @@ class Panel(QWidget):
 
     def set_testing(self, running):
         self._testing = running
+        self.node_dns.setEnabled(not running)
         self.test.setText('停止测试' if running else '测延迟')
         self.test.setEnabled(running or bool(self.model.visible))
         self.test_target.setEnabled(not running and not self._busy)
+
+    def set_node_dns(self, mode):
+        self._saved_options.node_dns = mode
+        self.node_dns.setCurrentIndex(self.node_dns.findData(mode))
 
     def set_test_target(self, target):
         self._saved_options.test_target = target
