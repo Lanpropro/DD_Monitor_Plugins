@@ -1,6 +1,6 @@
-# 抖音直播独立插件 v1.1
+# 抖音直播独立插件 v1.1.1
 
-插件ID：`douyin_live`，版本1.1。只注册`douyin`，可以独立启用、更新与回滚。最低支持 DD Monitor CE 0.8。请先升级本体，再安装插件。
+插件ID：`douyin_live`，版本1.1.1。只注册`douyin`，可以独立启用、更新与回滚。最低支持 DD Monitor CE 0.8。请先升级本体，再安装插件。
 
 登录抖音后，主动点击输入框或编辑草稿时，插件会在后台准备官网聊天区。只有按 Enter 或点击「发送」才会提交。官网受理后即可继续输入，后台另行核对直播间广播。官网受理或本人回显均不能保证其他人可见。遇到登录、验证、403 或未确认提示时，请先到官网核对，插件不会自动重发。
 
@@ -12,4 +12,4 @@
 
 旧组合包仍保留兼容。新插件首次启动继承旧启用状态和声明的设置，房间ID、账号身份、关注、分组及画质不改名；安装新插件后，对应平台由它接管，禁用后不会由组合包重新启用。
 
-详情与验证见[平台独立包迁移](../../docs/development/platform-packages.md)。构建：`python tools/build_plugins.py`，验证：`python tests/check_platform_packages.py --host <宿主目录>`。安装包：`douyin_live-1.1.zip`。
+详情与验证见[平台独立包迁移](../../docs/development/platform-packages.md)。构建：`python tools/build_plugins.py`，验证：`python tests/check_platform_packages.py --host <宿主目录>`。安装包：`douyin_live-1.1.1.zip`。

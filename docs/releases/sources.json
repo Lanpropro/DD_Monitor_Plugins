@@ -4,6 +4,60 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "douyin-live-v1.1.1",
+      "file": "RELEASE-douyin-live-v1.1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "96338cb7e2637f69c7ed5f7aa895419d320f474ce94c72b5b255bb52e3ce6a24"
+    },
+    {
+      "tag": "huya-live-v1.0.1",
+      "file": "RELEASE-huya-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "9929c37e28e4befb5e0956f4e28fbb0a91f0ae80f1fb208065ad397e5158c572"
+    },
+    {
+      "tag": "douyu-live-v1.0.1",
+      "file": "RELEASE-douyu-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "daae6beda3c9c61d82a26a2f83a6954adddfc0d474eff9bac04222ce4528ee99"
+    },
+    {
+      "tag": "twitch-live-v1.0.1",
+      "file": "RELEASE-twitch-live-v1.0.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "db01d9e72e7455dae0f37fe511bbb925117e75bcd5f2d449c4413924f406e2ea"
+    },
+    {
+      "tag": "youtube-live-v1.1.1",
+      "file": "RELEASE-youtube-live-v1.1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "3399fc6329e92bfaa4a04b61e98b3dd53b48dad13051bf17144045f36c0964f5"
+    },
+    {
+      "tag": "chzzk-live-v1.1",
+      "file": "RELEASE-chzzk-live-v1.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
+      "last_edit_verified": false,
+      "sha256": "e41f1535107b1bb45ac70d12e86009214155a89e3bdd0a571ccd0b741bd2d0c6"
+    },
+    {
       "tag": "ddtracker-v1.0.2",
       "file": "RELEASE-ddtracker-v1.0.2.md",
       "status": "online",
@@ -1141,20 +1195,48 @@
     {
       "tag": "huya-live-v1.0",
       "file": "RELEASE-huya-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "ae3d1c64763284a7f82930491aee684210dd719f",
-      "last_edit_verified": false,
-      "sha256": "cb7b43c26d557125b5f44173ac93aaee676d87498b02fe66b3a9314e22a772a4"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "cb7b43c26d557125b5f44173ac93aaee676d87498b02fe66b3a9314e22a772a4",
+      "release_id": 451099748,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0",
+      "release_updated_at": "2026-11-19T09:17:50Z",
+      "release_published_at": "2026-11-19T09:17:50Z",
+      "raw_body_sha256": "cb7b43c26d557125b5f44173ac93aaee676d87498b02fe66b3a9314e22a772a4",
+      "source_commit": "a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0",
+      "assets": [
+        {
+          "id": 766982978,
+          "name": "huya_live-1.0.zip",
+          "size": 52146,
+          "sha256": "bcd65fd725efb48d5692cc678b6f678b6725b5d235753eb2a6ff441525e99c65",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/huya-live-v1.0/huya_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "douyu-live-v1.0",
       "file": "RELEASE-douyu-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "ae3d1c64763284a7f82930491aee684210dd719f",
-      "last_edit_verified": false,
-      "sha256": "0c828f7587166f6f4d7be8374283650e85f0c71f87cbc8a4c868ffa0589c3397"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "0c828f7587166f6f4d7be8374283650e85f0c71f87cbc8a4c868ffa0589c3397",
+      "release_id": 451099596,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0",
+      "release_updated_at": "2026-11-19T09:17:38Z",
+      "release_published_at": "2026-11-19T09:17:38Z",
+      "raw_body_sha256": "0c828f7587166f6f4d7be8374283650e85f0c71f87cbc8a4c868ffa0589c3397",
+      "source_commit": "a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0",
+      "assets": [
+        {
+          "id": 766982538,
+          "name": "douyu_live-1.0.zip",
+          "size": 54830,
+          "sha256": "11a499f4424c486c80916a8677e3691b3183cf9799481eca2c7f1f502616f0c6",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/douyu-live-v1.0/douyu_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "douyin-live-v1.0",
@@ -1188,11 +1270,25 @@
     {
       "tag": "twitch-live-v1.0",
       "file": "RELEASE-twitch-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "ae3d1c64763284a7f82930491aee684210dd719f",
-      "last_edit_verified": false,
-      "sha256": "3a994aa2639da8c6cd8eb23702bdaf1066aa7a88f7052d806527d18e3efe0b54"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "3a994aa2639da8c6cd8eb23702bdaf1066aa7a88f7052d806527d18e3efe0b54",
+      "release_id": 451100156,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0",
+      "release_updated_at": "2026-11-19T09:18:08Z",
+      "release_published_at": "2026-11-19T09:18:08Z",
+      "raw_body_sha256": "3a994aa2639da8c6cd8eb23702bdaf1066aa7a88f7052d806527d18e3efe0b54",
+      "source_commit": "a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0",
+      "assets": [
+        {
+          "id": 766984140,
+          "name": "twitch_live-1.0.zip",
+          "size": 22637,
+          "sha256": "269fcf1ee5b109c417f0b1dbb42b1f7c79c30971f6ded1baf62ac96e0dae5f66",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0/twitch_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "youtube-live-v1.0",
@@ -1255,11 +1351,25 @@
     {
       "tag": "chzzk-live-v1.0",
       "file": "RELEASE-chzzk-live-v1.0.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
-      "base_commit": "ae3d1c64763284a7f82930491aee684210dd719f",
-      "last_edit_verified": false,
-      "sha256": "7c0cd06ae70aae3e47a0475d65ceed22289bc90dd1b064b425b2b95c96496cf8"
+      "status": "online",
+      "source_kind": "github_release",
+      "last_edit_verified": true,
+      "sha256": "7c0cd06ae70aae3e47a0475d65ceed22289bc90dd1b064b425b2b95c96496cf8",
+      "release_id": 451100289,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0",
+      "release_updated_at": "2026-11-19T09:18:16Z",
+      "release_published_at": "2026-11-19T09:18:16Z",
+      "raw_body_sha256": "7c0cd06ae70aae3e47a0475d65ceed22289bc90dd1b064b425b2b95c96496cf8",
+      "source_commit": "a7c9316134a0e85f36bcbcdf2d05d0ced4b48cc0",
+      "assets": [
+        {
+          "id": 766984709,
+          "name": "chzzk_live-1.0.zip",
+          "size": 22594,
+          "sha256": "75fa71ef15613b6ce5e7abb019a38dfacd3a50878521e3be954a1ae3dd4aa943",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/chzzk-live-v1.0/chzzk_live-1.0.zip"
+        }
+      ]
     },
     {
       "tag": "m3u-live-v1.0",
