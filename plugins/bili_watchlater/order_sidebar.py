@@ -223,8 +223,9 @@ class OrderList(QListView):
             event.ignore()
             return
         self._menu_index = QPersistentModelIndex(index)
+        self._remove_from_account.setVisible(not item.link_only)
         reason = self.page._remove_reason(item)
-        self._remove_from_account.setEnabled(not reason)
+        self._remove_from_account.setEnabled(not item.link_only and not reason)
         self._remove_from_account.setToolTip(reason or '从 B 站账号的稍后再看删除')
         point = self.viewport().mapToGlobal(self.visualRect(index).center()) if keyboard else event.globalPos()
         self._item_menu.popup(point)
