@@ -168,11 +168,11 @@ class ResizeHandle(QWidget):
 
 
 class BrowserWindow(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, parent=None, *, popup=False):
+        standalone = popup or parent is None
+        super().__init__(parent, Qt.Window | Qt.FramelessWindowHint if standalone else Qt.Widget)
         self.setFocusPolicy(Qt.StrongFocus)
-        if parent is None:
-            self.setWindowFlag(Qt.FramelessWindowHint)
+        if standalone:
             self.setAttribute(Qt.WA_TranslucentBackground)
         self.setProperty('settingsGlassContent', True)
         self.setProperty('appearanceLight', theme.is_light())

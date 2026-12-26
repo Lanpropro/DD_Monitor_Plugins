@@ -229,6 +229,10 @@ class GalleryRenderer(QObject):
         scroll.verticalScrollBar().setValue(max(0, top))
         return True
 
+    def columns_for_width(self, width):
+        return self.page.preferences['grid_columns'] or grid_columns_for_width(
+            width, target=CARD_WIDTHS[self.page.preferences['card_size']])
+
     @measure('grid_layout')
     def fit_grid(self) -> None:
         """v1.0 需求 4：按 viewport 宽度重算列数 + 单元格尺寸（去抖后调用）。
@@ -241,8 +245,7 @@ class GalleryRenderer(QObject):
             return
         viewport = self.page.grid_scroll.viewport()
         gap = self.page.grid_layout.spacing()
-        columns = self.page.preferences['grid_columns'] or grid_columns_for_width(
-            viewport.width(), target=CARD_WIDTHS[self.page.preferences['card_size']])
+        columns = self.columns_for_width(viewport.width())
         columns_changed = columns != self._grid_columns
         # 先记锚点再重排：重排会改所有卡片的行列，滚动值就没意义了。
         anchor = self.visible_anchor_key() if columns_changed else ""
@@ -282,6 +285,20 @@ class GalleryRenderer(QObject):
             if slot is not None and slot.widget() is card:
                 continue
             self.page.grid_layout.addWidget(card, row, col)
+
+    def reopen(self):
+        page = self.page
+        page.browse_state.validate_account()
+        if (page.browse_state.pending and page.stack.currentWidget() is self.active_scroll()
+                and self._filter_cache and self._filter_cache[0] == self._filter_signature()):
+            # No changes to the results or view since hide. Keep the existing widgets
+            # and paging depth instead of laying out every preceding row again.
+            if page._view_mode == "grid":
+                self.fit_grid()
+            page.browse_state.restore()
+            self.schedule_visible_covers()
+            return
+        self.render(reset_scroll=True)
 
     @measure('render')
     def render(self, reset_scroll: bool = False, *,

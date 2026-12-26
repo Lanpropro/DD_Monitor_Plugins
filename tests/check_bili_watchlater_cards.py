@@ -11,6 +11,7 @@ from ddm_plugin_bili_watchlater.card_presentation import (avatar_thumbnail, cove
     cover_footer_layout, cover_statistics, finished_icon_rect, publication_text)
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QPixmap
+from PySide6.QtTest import QSignalSpy
 
 
 class CardStyleTests(unittest.TestCase):
@@ -37,7 +38,9 @@ class CardStyleTests(unittest.TestCase):
                 patch.object(self.page, '_apply_saved_geometry', return_value=True), patch.object(self.page, '_start_entrance'), \
                 patch.object(self.page.covers, '_pump'), patch.object(self.page.renderer, 'danmaku_provider', return_value=None):
             self.page.resize(980, 700)
+            opened = QSignalSpy(self.page._open_timer.timeout)
             self.page.show()
+            self.assertTrue(opened.count() or opened.wait(2000))
             APP.processEvents()
             yield
 

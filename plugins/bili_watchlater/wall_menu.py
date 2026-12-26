@@ -17,7 +17,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QGuiApplication
 
-from .models import WatchLaterItem, video_url
+from .models import WatchLaterItem, remove_identity_reason, video_url
 
 MENU_LABEL = "稍后再看…"
 
@@ -153,11 +153,7 @@ class WallController(QObject):
             return "请先登录 B 站"
         if self._busy:
             return "正在执行其他操作，请稍候"
-        if getattr(item, 'link_only', False):
-            return "仅在本机播放列表中"
-        if item.aid <= 0:
-            return "该条目缺少 aid，请到网页版处理"
-        return ""
+        return remove_identity_reason(item)
 
     def bound_item(self, cell) -> WatchLaterItem | None:
         return self._bindings.get(id(cell))

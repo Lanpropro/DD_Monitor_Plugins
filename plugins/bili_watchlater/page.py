@@ -387,8 +387,10 @@ class WatchLaterPage(BrowserWindow):
         context: Any,
         parent: QWidget | None = None,
         wall: Any = None,
+        *,
+        popup: bool = False,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, popup=popup)
         self.context = context
         self.list_controller = ListController(self,context)
         self.preferences = read_preferences(context)
@@ -398,6 +400,10 @@ class WatchLaterPage(BrowserWindow):
         self._layout_provider = None
         self.wall = wall
         self._visible = False
+        self._opening = False
+        self._open_timer = QTimer(self)
+        self._open_timer.setSingleShot(True)
+        self._open_timer.timeout.connect(self._finish_open)
         self._selected_key = None
         self._placement_handler = None
         # v1.0 需求 5：打开稍后再看窗口优先以网格模式排列视频。
@@ -433,7 +439,7 @@ class WatchLaterPage(BrowserWindow):
         self._entrance_anim = QVariantAnimation(self)
         self._entrance_anim.setDuration(ENTRANCE_MS)
         self._entrance_anim.setEasingCurve(_entrance_easing())
-        self._entrance_anim.setStartValue(0.0)
+        self._entrance_anim.setStartValue(0.9)
         self._entrance_anim.setEndValue(1.0)
         self._entrance_anim.valueChanged.connect(self._entrance_frame)
         self._entrance_anim.finished.connect(self._entrance_finished)
@@ -762,7 +768,7 @@ class WatchLaterPage(BrowserWindow):
             loading_more=self._grow_settle_timer.isActive)
                                       for scroll in (self.list_scroll, self.grid_scroll))
 
-        self.loading_view = SkeletonLoadingView(self)
+        self.loading_view = SkeletonLoadingView(self, columns_for_width=self.renderer.columns_for_width)
         self.loading_view.set_state(
             "正在加载稍后再看…", loading=True
         )
@@ -870,6 +876,7 @@ class WatchLaterPage(BrowserWindow):
                 padding: 6px 10px; min-height: 22px;
             }}
             QLineEdit#WatchLaterSearch:focus {{border-color: {theme.ACCENT};}}
+            QLabel#WatchLaterLoadingCaption {{font-size: {theme.FONT_BODY + 2}px; font-weight: 700;}}
             QWidget#WatchLaterFooter {{
                 background: transparent;
                 border-top: 1px solid {theme.BORDER_STRONG};
@@ -1128,6 +1135,7 @@ class WatchLaterPage(BrowserWindow):
         self._cancel_autoscroll()
         self._view_mode = "grid" if mode == "grid" else "list"
         self.view_switch.set_mode(self._view_mode)
+        self.loading_view.set_mode(self._view_mode)
         self._release_covers()
         # 未登录/加载失败等状态不因切换视图而被覆盖。
         if self.list_controller.loaded_once:
@@ -1191,7 +1199,11 @@ class WatchLaterPage(BrowserWindow):
         has_view = self.stack.currentWidget() is scroll
         self.fab_top.setVisible(True)
         self.fab_top.setEnabled(has_view and scroll.verticalScrollBar().value() > 0)
-        self.fab_bar.setVisible(self._visible and not self.list_controller.closing)
+        loading = self.stack.currentWidget() is self.loading_view
+        has_status = not self.status_label.isHidden()
+        self.footer_hint.setVisible(not loading and not has_status)
+        has_footer = not loading or has_status or not self.multi_cancel_button.isHidden()
+        self.fab_bar.setVisible(self._visible and not self.list_controller.closing and has_footer)
 
     def eventFilter(self, watched, event) -> bool:
         if (event.type() == QEvent.Resize
@@ -1227,14 +1239,14 @@ class WatchLaterPage(BrowserWindow):
 
     def _flash_status(self, text: str) -> None:
         self.status_label.set_full_text(text)
-        self.footer_hint.hide()
         self.status_label.show()
+        self._update_fabs()
         self._status_timer.start(3000)
 
     def _clear_status(self) -> None:
         self.status_label.set_full_text('')
         self.status_label.hide()
-        self.footer_hint.show()
+        self._update_fabs()
 
     def _update_header(
         self, shown: int, total: int, filtered: bool = False
@@ -1785,6 +1797,7 @@ class WatchLaterPage(BrowserWindow):
         if changed:
             return
         self._visible = True
+        self._opening = True
         self._sync_grid_background()
         self.browse_state.prepare()
         self.placement.refresh()
@@ -1803,13 +1816,31 @@ class WatchLaterPage(BrowserWindow):
             return
         self._connect_scroll_refetch()
         self._schedule_visible_covers()
+        if not self.list_controller.loaded_once:
+            self._show_loading()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # A zero timer in showEvent can run before the first window paint.
+        if self._opening and not self._open_timer.isActive():
+            self._open_timer.start(0)
+
+    def _finish_open(self):
+        if not self._opening or not self._visible or self.list_controller.closing:
+            return
+        self._opening = False
         if self._cache_fresh():
-            # v1.0：重开窗口回到首屏分页，不沿用上次展开的行数。
-            # v1.0 需求 1：show() 与卡片构建分离 —— 先让窗口带骨架画出来，
-            # 首屏卡片构建延到事件循环（异步填内容），不等 16 张卡同步建完。
-            QTimer.singleShot(0, lambda: self._render(reset_scroll=True))
+            self.renderer.reopen()
             return
         self._load(manual=False)
+
+    def present_snapshot(self):
+        if self._visible and not self._opening:
+            self._render()
+        else:
+            # The sidebar needs the data now. Reconcile cards only with the saved
+            # scroll anchor available, instead of pruning them to the first page.
+            self._show_loading()
 
     # ------------------------------------ v1.0 需求：/ v1.0：居中与位置记忆
     def _centered_geometry(self, available: QRect) -> QRect:
@@ -1956,7 +1987,7 @@ class WatchLaterPage(BrowserWindow):
         self._entrance_target = self.geometry()
         self._entrance_anim.stop()
         self._entrance_anim.setCurrentTime(0)
-        self._entrance_frame(0.0)
+        self._entrance_frame(self._entrance_anim.startValue())
         self._entrance_anim.start()
 
     def _entrance_frame(self, progress) -> None:
@@ -2013,6 +2044,8 @@ class WatchLaterPage(BrowserWindow):
             # 不动封面、不落盘几何、不停计时器，紧接着的 show() 会继续用。
             super().hideEvent(event)
             return
+        self._opening = False
+        self._open_timer.stop()
         self._visible = False
         self._back_to_browser()
         self._grow_pending = False
@@ -2071,6 +2104,8 @@ class WatchLaterPage(BrowserWindow):
     def shutdown(self) -> None:
         if self.list_controller.closing:
             return
+        self._open_timer.stop()
+        self._opening = False
         self.list_controller.closing = True
         self.removal_undo.clear()
         self.card_preview.stop()
