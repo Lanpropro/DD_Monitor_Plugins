@@ -26,10 +26,15 @@ class SinglePlatformPlugin(api.Plugin):
         self._diagnostics = PlaybackDiagnostics(self)
         self._diagnostics._enable_diagnostics(context, self.platform)
         if callable(getattr(context, 'register_tile_control', None)) and hasattr(api, 'TileControl'):
-            from .douyu_composer import DouyuInteraction, DouyuComposer, HuyaComposer, DouyinComposer
-            composer = {'huya': HuyaComposer, 'douyu': DouyuComposer, 'douyin': DouyinComposer}[self.platform.kind]
-            self._interaction = DouyuInteraction(context, self.platform, composer_class=composer,
-                                                  control_id=self.platform.kind + '_interaction')
+            from .interaction_control import PlatformInteraction
+            if self.platform.kind == 'douyu':
+                from .douyu_input import DouyuComposer as composer
+            elif self.platform.kind == 'huya':
+                from .huya_composer import HuyaComposer as composer
+            else:
+                from .douyin_composer import DouyinComposer as composer
+            self._interaction = PlatformInteraction(context, self.platform, composer_class=composer,
+                                                     control_id=self.platform.kind + '_interaction')
         if QApplication.instance() is not None and context.window is not None:
             self._logo_control = PlatformLogoControl(context, self._owned_kinds, '显示' + self.platform.label + ' Logo')
 
