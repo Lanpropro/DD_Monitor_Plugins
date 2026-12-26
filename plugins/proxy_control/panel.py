@@ -14,7 +14,7 @@ from ddm import theme
 from ddm.ui import (ActionButton, DisclosureButton, HintLabel, SettingsSurface,
                     SegmentedControl, SelectControl, TitleLabel, ToggleSwitch)
 
-from .configuration import Options, DEFAULT_USER_AGENT, USER_AGENTS
+from .configuration import Options, DEFAULT_USER_AGENT, TEST_LABELS, USER_AGENTS
 from .node_list import NodeChoiceDelegate, NodeDelegate, NodeModel, NodeSelect, NodeView
 from .visuals import NavigationDelegate, ProfileDelegate, ProfileList, icon, surface, translucent
 from .regions import display_node_name, flag_icon, region_code
@@ -26,6 +26,7 @@ from .profile_editor import build_profile_editor
 
 class Panel(QWidget):
     applyRequested = Signal(object)
+    importRequested = Signal(object)
     stopRequested = Signal()
     prepareRequested = Signal()
     nodeRequested = Signal(str)
@@ -36,6 +37,7 @@ class Panel(QWidget):
     catalogRequested = Signal()
     routingRequested = Signal(str)
     targetRequested = Signal(str)
+    nodeDnsRequested = Signal(str)
     overviewReady = Signal(bool)
 
     def __init__(self, options, parent=None):
@@ -239,7 +241,7 @@ class Panel(QWidget):
                 self._overview_timer.stop()
                 self._overview_presented = False
                 self.overviewReady.emit(False)
-        if event.type() == QEvent.Wheel and watched in (self.source, self.agent):
+        if event.type() == QEvent.Wheel and watched in (self.source, self.agent, self.node_dns):
             event.ignore()
             return True
         if watched is self.pages and event.type() == QEvent.Resize and hasattr(self, 'dashboard_cards'):
@@ -287,9 +289,8 @@ class Panel(QWidget):
         test_options.addWidget(QLabel('检测地址'))
         self.test_target = SelectControl()
         self.test_target.setMaximumWidth(180)
-        self.test_target.addItem('Google 204', 'google')
-        self.test_target.addItem('YouTube 204', 'youtube')
-        self.test_target.addItem('Cloudflare HTTP', 'cloudflare')
+        for target, label in TEST_LABELS.items():
+            self.test_target.addItem(label, target)
         self.test_target.setCurrentIndex(self.test_target.findData(self._saved_options.test_target))
         self.test_target.setToolTip('比较时请选择相同检测地址。FlClash 可优先使用订阅分组地址，未必是 Google。Google／YouTube 使用 HTTPS，Cloudflare 使用 HTTP；统一延迟，单节点共用 8 秒期限。')
         self.test_target.activated.connect(lambda index: self.targetRequested.emit(self.test_target.itemData(index)))
@@ -446,7 +447,7 @@ class Panel(QWidget):
             self.import_status.setText(str(error))
             return
         self._importing = True
-        self.applyRequested.emit(options)
+        self.importRequested.emit(options)
 
     def options(self):
         return Options(enabled=True, core=self.core.text().strip(), source=self.source.currentData(),
@@ -455,6 +456,7 @@ class Panel(QWidget):
                        node=(self.model.active if self._edit_id == self._saved_options.profile_id else
                              next((profile.node for profile in self._profiles if profile.id == self._edit_id), '')),
                        profile_id=self._edit_id, profile_name=self.profile_name.text().strip() or '我的配置',
+                       node_dns=self.node_dns.currentData(),
                        auto_start=self.auto_start.isChecked(), routing=self.routing.value(),
                        test_target=self.test_target.currentData(), user_agent=self._user_agent())
 
@@ -597,9 +599,14 @@ class Panel(QWidget):
 
     def set_testing(self, running):
         self._testing = running
+        self.node_dns.setEnabled(not running)
         self.test.setText('停止测试' if running else '测延迟')
         self.test.setEnabled(running or bool(self.model.visible))
         self.test_target.setEnabled(not running and not self._busy)
+
+    def set_node_dns(self, mode):
+        self._saved_options.node_dns = mode
+        self.node_dns.setCurrentIndex(self.node_dns.findData(mode))
 
     def set_test_target(self, target):
         self._saved_options.test_target = target
