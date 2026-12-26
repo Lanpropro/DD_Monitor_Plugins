@@ -97,7 +97,8 @@ class GlobalInstallTests(unittest.TestCase):
                     self.assertTrue({kind + suffix for suffix in ('_accounts.py', '_oauth.py', '_rooms.py')} <= files)
                 self.assertNotIn('web_accounts.py', files)
                 self.assertEqual('account_common.py' in files, kind != 'chzzk')
-                self.assertEqual('youtube_adaptive.py' in files, kind == 'youtube')
+                for module in ('youtube_adaptive.py', 'youtube_quality.py', 'youtube_playback.py'):
+                    self.assertEqual(module in files, kind == 'youtube')
                 self.assertEqual('youtube-provider.zip' in files, kind == 'youtube')
 
     def test_unload_detaches_logo_and_removal_survives_restart(self):
