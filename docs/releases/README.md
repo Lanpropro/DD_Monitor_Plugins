@@ -8,14 +8,6 @@
 
 ## 待发布草稿
 
-- [抖音直播 1.1.1](RELEASE-douyin-live-v1.1.1.md)
-- [虎牙直播 1.0.1](RELEASE-huya-live-v1.0.1.md)
-- [斗鱼直播 1.0.1](RELEASE-douyu-live-v1.0.1.md)
-- [Twitch 直播 1.0.1](RELEASE-twitch-live-v1.0.1.md)
-- [YouTube 直播 1.1.1](RELEASE-youtube-live-v1.1.1.md)
-- [CHZZK 直播 1.1](RELEASE-chzzk-live-v1.1.md)
-
-
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
 - [DDCut 录制与切片 0.1 Preview 2](RELEASE-ddcut-replay-v0.1-preview.2.md) 已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.2)，注意 HLS 归档删除风险。
@@ -32,18 +24,18 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
-| CHZZK 直播 | [1.0](RELEASE-chzzk-live-v1.0.md) | [chzzk-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.0) |
-| Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0) |
-| 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0) |
-| 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0) |
+| CHZZK 直播 | [1.1](RELEASE-chzzk-live-v1.1.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
+| Twitch 直播 | [1.0.1](RELEASE-twitch-live-v1.0.1.md) | [twitch-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1) |
+| 斗鱼直播 | [1.0.1](RELEASE-douyu-live-v1.0.1.md) | [douyu-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0.1) |
+| 虎牙直播 | [1.0.1](RELEASE-huya-live-v1.0.1.md) | [huya-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0.1) |
 | DD轨迹 | [1.0.2](RELEASE-ddtracker-v1.0.2.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
-| 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1) |
+| 抖音直播 | [1.1.1](RELEASE-douyin-live-v1.1.1.md) | [douyin-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1.1) |
 | 腾讯视频直播 | [1.1](RELEASE-tencent-video-live-v1.1.md) | [tencent-video-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/tencent-video-live-v1.1) |
 | 实时翻译 | [1.1](RELEASE-live-translate-v1.1.md) | [live-translate-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/live-translate-v1.1) |
 | IPTV Play | [1.2](RELEASE-m3u-live-v1.2.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
 | B站稍后再看 | [1.5.2](RELEASE-bili-watchlater-v1.5.2.md) | [bili-watchlater-v1.5.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.2) |
 | 比赛二路同步 | [2.2.2](RELEASE-match-sync-v2.2.2.md) | [match-sync-v2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
-| YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1) |
+| YouTube 直播 | [1.1.1](RELEASE-youtube-live-v1.1.1.md) | [youtube-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.1) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 网络代理 | [1.0](RELEASE-proxy-control-v1.0.md) | [proxy-control-v1.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.0) |
@@ -56,12 +48,20 @@
 
 ## 替代版本的核验归档
 
+2026-12-26 发布的六个独立平台插件已更新官网和商店入口。六个被替代的版本均已核验归档。维护者确认保留这些旧版的 GitHub Release、附件及标签，供原版本的城通镜像备用下载。
+
 - [实时翻译 0.1 开发预览](RELEASE-live-translate-v0.1.md) · 贡献者曾在 fork 中提供的试用版。
 
 每次发布按[发布收尾](../../CONTRIBUTING.md#发布收尾)执行。新版在官网和商店的下载均通过验证后，归档同一插件被替代的旧版最终正文、来源和全部上传附件，再删除旧 Release。Git 标签和源码提交保留。
 
 | 插件 | 历史说明 | 保留源码 | 替代版本 |
 | --- | --- | --- | --- |
+| 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.1) | [1.1.1](RELEASE-douyin-live-v1.1.1.md) |
+| 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/huya-live-v1.0) | [1.0.1](RELEASE-huya-live-v1.0.1.md) |
+| 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyu-live-v1.0) | [1.0.1](RELEASE-douyu-live-v1.0.1.md) |
+| Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0) | [1.0.1](RELEASE-twitch-live-v1.0.1.md) |
+| YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1) | [1.1.1](RELEASE-youtube-live-v1.1.1.md) |
+| CHZZK 直播 | [1.0](RELEASE-chzzk-live-v1.0.md) | [chzzk-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/chzzk-live-v1.0) | [1.1](RELEASE-chzzk-live-v1.1.md) |
 | 抖音直播 | [1.0](RELEASE-douyin-live-v1.0.md) | [douyin-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.0) | [1.1](RELEASE-douyin-live-v1.1.md) |
 | 比赛二路同步 | [2.2.1](RELEASE-match-sync-v2.2.1.md) | [match-sync-v2.2.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.2.1) | [2.2.2](RELEASE-match-sync-v2.2.2.md) |
 | 比赛二路同步 | [2.2](RELEASE-match-sync-v2.2.md) | [match-sync-v2.2 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/match-sync-v2.2) | [2.2.1](RELEASE-match-sync-v2.2.1.md) |
