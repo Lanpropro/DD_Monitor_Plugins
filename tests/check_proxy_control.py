@@ -52,6 +52,7 @@ from check_proxy_plugin.node_list import NodeModel, NODE_ROLE, ACTIVE_ROLE
 from check_proxy_plugin.panel import Panel
 from check_proxy_plugin.latency import Latency, MAX_CONCURRENT
 from check_proxy_plugin.profiles import Profile, load_profiles, save_profiles
+from check_proxy_plugin.subscription_cache import cache_path, legacy_cache, read_cache, save_cache
 from check_proxy_plugin.metadata import display_name
 from check_proxy_plugin.traffic import parse_userinfo, quota, expiry_text
 from check_proxy_plugin.regions import region_code, display_node_name, flag_icon
@@ -72,6 +73,7 @@ def wait_for(predicate, timeout=10):
 
 class Service:
     def __init__(self, name=b'proxy', body=None, code=200, headers=None, ipv6=False):
+        self.code = code
         self.requests = []
         self.authorizations = []
         self.user_agents = []
@@ -94,7 +96,7 @@ class Service:
                 owner.user_agents.append(self.headers.get('User-Agent', ''))
                 owner.requests.append((self.path, self.headers.get('Proxy-Authorization')))
                 payload = body(self.headers) if callable(body) else (body if body is not None else name)
-                self.send_response(code)
+                self.send_response(owner.code)
                 self.send_header('Content-Type', 'text/plain')
                 self.send_header('Content-Length', str(len(payload)))
                 for key, value in (headers or {}).items():
@@ -121,6 +123,29 @@ class Service:
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_cache_checks_identity_integrity_limit_and_ambiguous_legacy_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            url = 'https://fixture.invalid/sub?token=fixture-secret'
+            options = Options(profile_id='../untrusted', profile=url)
+            profile = Profile(options.profile_id, 'One', 'url', url, nodes={'One': 'Http'})
+            (root / 'subscription.txt').write_bytes(b'legacy')
+            self.assertIsNone(legacy_cache(root, options, [profile, replace(profile, id='two')]))
+            save_cache(root, options, b'first')
+            path = cache_path(root, options)
+            self.assertEqual(path.parent, root / 'subscriptions')
+            self.assertNotIn('fixture-secret', path.name)
+            self.assertEqual(read_cache(root, options), b'first')
+            for changed in (replace(options, profile=url + '2'), replace(options, user_agent='Other'),
+                            replace(options, profile_id='other')):
+                self.assertIsNone(read_cache(root, changed))
+            path.write_bytes(path.read_bytes()[:-1] + b'X')
+            self.assertIsNone(read_cache(root, options))
+            self.assertIsNone(legacy_cache(root, options, [profile]))
+            with patch('check_proxy_plugin.subscription_cache.MAX_PROFILE', 3):
+                save_cache(root, options, b'four')
+                self.assertIsNone(read_cache(root, options))
+
     def test_release_version_and_default_user_agent_agree_without_rewriting_saved_identity(self):
         from check_proxy_plugin.configuration import DEFAULT_USER_AGENT
         manifest = json.loads((ROOT / 'plugins/proxy_control/plugin.json').read_text(encoding='utf-8'))
@@ -899,7 +924,7 @@ class InterfaceTests(unittest.TestCase):
         panel._new_profile()
         panel.location.setText('https://example.invalid/unconfirmed')
         imports = []
-        panel.applyRequested.connect(imports.append)
+        panel.importRequested.connect(imports.append)
         scroll = panel.editor_scroll
         try:
             self.assertFalse(panel.advanced.isChecked())
@@ -1734,6 +1759,7 @@ class InterfaceTests(unittest.TestCase):
     def test_import_confirmation_is_local_and_empty_start_only_guides_to_settings(self):
         panel = Panel(Options(core=__file__))
         requests = []
+        panel.importRequested.connect(requests.append)
         panel.applyRequested.connect(requests.append)
         panel.show()
         try:
@@ -1759,10 +1785,9 @@ class InterfaceTests(unittest.TestCase):
         panel.navigation.setCurrentRow(2)
         panel.location.setText('https://example.invalid/sub')
         requests = []
-        panel.applyRequested.connect(requests.append)
+        panel.importRequested.connect(requests.append)
         try:
             panel.import_button.click()
-            # apply() first stops the old core before starting the new download.
             panel.set_nodes([], '')
             panel.set_busy(False)
             panel.set_busy(True)
@@ -1799,7 +1824,7 @@ class InterfaceTests(unittest.TestCase):
     def test_file_and_node_import_keep_the_correct_input_and_validation(self):
         panel = Panel(Options(core=__file__))
         requests = []
-        panel.applyRequested.connect(requests.append)
+        panel.importRequested.connect(requests.append)
         try:
             panel.source.setCurrentIndex(panel.source.findData('file'))
             panel.location.setText(__file__)
@@ -2106,7 +2131,7 @@ class RealCoreTests(unittest.TestCase):
         response = requests.get('http://fixture.invalid/live', timeout=7)
         self.assertEqual(response.content, b'first')
 
-    def test_switching_service_profiles_restores_each_download_identity(self):
+    def test_switching_service_profiles_reuses_each_verified_subscription(self):
         subscription = Service(body=self.profile.encode())
         try:
             self.start(source='url', profile=subscription.url + '/one', profile_name='One', user_agent='clash-verge')
@@ -2116,10 +2141,124 @@ class RealCoreTests(unittest.TestCase):
             self.controller.activate_profile(first_id)
             wait_for(lambda: not self.controller.working, timeout=32)
             self.assertTrue(self.controller.endpoint, (self.controller.message, self.core_failure))
-            self.assertEqual(subscription.user_agents, ['clash-verge', 'Custom/2.0', 'clash-verge'])
+            self.assertEqual(subscription.user_agents, ['clash-verge', 'Custom/2.0'])
             self.assertEqual(self.controller.options.user_agent, 'clash-verge')
         finally:
             subscription.close()
+
+    def test_cached_restart_and_offline_auto_and_manual_tests_do_not_refresh(self):
+        subscription = Service(body=self.profile.encode(), headers={'subscription-userinfo': 'total=123'})
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url + '/profile')
+        self.controller.select('Second')
+        wait_for(lambda: self.controller.options.node == 'Second')
+        self.controller.stop()
+        subscription.code = 400
+        restored = Controller(self.temp.name)
+        try:
+            restored.apply(restored.options)
+            wait_for(lambda: not restored.working)
+            self.assertTrue(restored.endpoint, restored.message)
+            self.assertEqual(restored.core.current, 'Second')
+            restored.stop()
+            with patch.dict(TEST_TARGETS, google='http://fixture.invalid/probe'):
+                restored.menu_visible(True)
+                restored.overview_ready(True)
+                wait_for(lambda: not restored.working and not restored.latency.testing)
+                self.assertEqual(restored.result_snapshot()['Second'][1], 'ready')
+                restored.test_nodes(['First'])
+                wait_for(lambda: not restored.working and not restored.latency.testing)
+                self.assertEqual(restored.result_snapshot()['First'][1], 'ready')
+            self.assertEqual(len(subscription.requests), 1)
+            self.assertEqual(restored.profiles[0].usage, {'total': 123})
+            self.assertFalse(restored.endpoint)
+        finally:
+            restored.stop(announce=False)
+            restored.deleteLater()
+
+    def test_failed_refresh_keeps_live_proxy_and_last_working_subscription(self):
+        body = self.profile.encode()
+        subscription = Service(body=lambda _: body)
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url + '/profile')
+        c = self.controller
+        saved, pid, endpoint = replace(c.options), c.core.process.processId(), c.endpoint
+        for code, body in ((400, b''), (200, b'dns: [invalid]\nproxies: []')):
+            subscription.code = code
+            c.import_profile(replace(saved, profile_name='Rejected'))
+            wait_for(lambda: not c.working)
+            self.assertEqual(c.endpoint, endpoint)
+            self.assertEqual(c.core.process.processId(), pid)
+            self.assertEqual(load_options(self.temp.name), saved)
+            self.assertEqual(c.options, saved)
+            self.assertIn('原代理', c.message)
+            self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+        self.assertEqual(len(subscription.requests), 3)
+        c.stop()
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertTrue(c.endpoint, c.message)
+        self.assertEqual(len(subscription.requests), 3)
+
+    def test_legacy_single_subscription_is_verified_before_offline_reuse(self):
+        subscription = Service(code=400)
+        self.addCleanup(subscription.close)
+        c = self.controller
+        c.options = Options(core=str(args.core.resolve()), profile_id='legacy', profile=subscription.url)
+        c.profiles = [Profile('legacy', 'One', 'url', subscription.url, nodes={'First': 'Http', 'Second': 'Http'})]
+        legacy = Path(self.temp.name) / 'subscription.txt'
+        legacy.write_text(self.profile.replace('First', 'Wrong'), encoding='utf-8')
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertFalse(c.endpoint)
+        self.assertIsNone(read_cache(c.directory, c.options))
+        self.assertEqual(len(subscription.requests), 1)
+        legacy.write_text(self.profile, encoding='utf-8')
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertTrue(c.endpoint, (c.message, c.events))
+        self.assertEqual(read_cache(c.directory, c.options), self.profile.encode())
+        self.assertEqual(len(subscription.requests), 1)
+
+    def test_refresh_commits_only_after_validation_and_save_and_can_be_cancelled(self):
+        body = self.profile.encode()
+        subscription = Service(body=lambda _: body)
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url)
+        c = self.controller
+        old, saved = c.core, replace(c.options)
+        body = self.profile.replace('First', 'Updated').encode()
+        c.import_profile(saved)
+        wait_for(lambda: c._candidate is not None)
+        c.cancel_or_stop()
+        self.assertIs(c.core, old)
+        self.assertTrue(c.endpoint)
+        self.assertIsNone(c._candidate)
+        self.assertEqual(read_cache(c.directory, saved), self.profile.encode())
+        with patch('check_proxy_plugin.controller.save_cache', side_effect=OSError):
+            c.import_profile(replace(saved, profile_name='Rejected'))
+            wait_for(lambda: not c.working)
+        self.assertIs(c.core, old)
+        self.assertEqual(load_options(self.temp.name), saved)
+        self.assertEqual(load_profiles(self.temp.name, saved), c.profiles)
+        self.assertEqual(read_cache(c.directory, saved), self.profile.encode())
+        c.import_profile(saved)
+        wait_for(lambda: not c.working)
+        self.assertIsNot(c.core, old)
+        self.assertIs(c.connections.core, c.core)
+        self.assertIn('Updated', c.core.nodes)
+        self.assertEqual(read_cache(c.directory, saved), body)
+        self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+        c.stop()
+        subscription.code = 400
+        c.import_profile(c.options)
+        wait_for(lambda: not c.working)
+        self.assertFalse(c.endpoint)
+        self.assertIn('400', c.message)
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertIn('Updated', c.core.nodes)
+        self.assertEqual(len(subscription.requests), 5)
 
     def test_connections_snapshot_shows_actual_core_route_and_stops_with_service(self):
         self.start()
@@ -2360,7 +2499,7 @@ class RealCoreTests(unittest.TestCase):
     def start(self, **changes):
         options = Options(enabled=True, core=str(args.core.resolve()), source='nodes', profile=self.profile)
         self.controller.apply(replace(options, **changes))
-        wait_for(lambda: bool(self.controller.endpoint) or not self.controller.working, timeout=32)
+        wait_for(lambda: not self.controller.working, timeout=32)
         self.assertTrue(self.controller.endpoint, (self.controller.message, self.core_failure, self.core_trace))
 
     def test_managed_profile_select_authentication_and_real_traffic(self):
@@ -2482,7 +2621,8 @@ class RealCoreTests(unittest.TestCase):
         subscription = Service(body=self.profile.encode())
         panel = Panel(Options(core=str(args.core.resolve())))
         panel.applyRequested.connect(self.controller.apply)
-        panel.stopRequested.connect(self.controller.stop)
+        panel.importRequested.connect(self.controller.import_profile)
+        panel.stopRequested.connect(self.controller.cancel_or_stop)
         self.controller.status.connect(panel.set_status)
         self.controller.busy.connect(panel.set_busy)
         self.controller.nodes.connect(panel.set_nodes)
@@ -2499,6 +2639,14 @@ class RealCoreTests(unittest.TestCase):
             self.assertIn('已导入 2 个节点', panel.status.text())
             self.assertEqual(panel.status.text(), panel.import_status.text())
             self.assertTrue(panel.location.isEnabled())
+            subscription.code = 400
+            panel.navigation.setCurrentRow(2)
+            panel._edit_profile(0)
+            panel.import_button.click()
+            wait_for(lambda: not self.controller.working)
+            self.assertIn('400', panel.import_status.text())
+            self.assertEqual(panel.navigation.currentRow(), 2)
+            self.assertEqual(len(subscription.requests), 2)
             self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
         finally:
             self.controller.stop()

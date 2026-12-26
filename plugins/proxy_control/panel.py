@@ -26,6 +26,7 @@ from .profile_editor import build_profile_editor
 
 class Panel(QWidget):
     applyRequested = Signal(object)
+    importRequested = Signal(object)
     stopRequested = Signal()
     prepareRequested = Signal()
     nodeRequested = Signal(str)
@@ -446,7 +447,7 @@ class Panel(QWidget):
             self.import_status.setText(str(error))
             return
         self._importing = True
-        self.applyRequested.emit(options)
+        self.importRequested.emit(options)
 
     def options(self):
         return Options(enabled=True, core=self.core.text().strip(), source=self.source.currentData(),

@@ -16,6 +16,7 @@ from .latency import Latency, MAX_CONCURRENT
 from .prepare_core import URL, ASSET
 from .core_install import CoreInstall
 from .profiles import Profile, load_profiles, save_profiles
+from .subscription_cache import legacy_cache, read_cache, save_cache
 from .metadata import display_name
 from .connections import ConnectionMonitor, ERRORS, DNS_REASONS
 from .traffic import parse_userinfo
@@ -54,15 +55,12 @@ class Controller(QObject):
             self.options.user_agent = current.user_agent
         save_profiles(self.directory, self.profiles)
         save_options(self.directory, self.options)
-        self.core = Core(self)
+        self.core = self._new_core()
+        self._candidate = None
+        self._cache_data = self._legacy_nodes = None
         self.events = deque(maxlen=64)
         self.connections = ConnectionMonitor(self.core, self)
         self.runningChanged.connect(self.connections.set_running)
-        self.core.diagnostic.connect(lambda kind: self._event('连接错误：' + ERRORS[kind]))
-        self.core.ready.connect(self._ready)
-        self.core.failed.connect(self._failed)
-        self.core.selected.connect(self._selected)
-        self.core.modeChanged.connect(self._mode_changed)
         self.download = Download(self)
         self.download.finished.connect(self._downloaded)
         self.latency = Latency(self)
@@ -90,6 +88,15 @@ class Controller(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self._resources)
+
+    def _new_core(self):
+        core = Core(self)
+        core.diagnostic.connect(lambda kind: self._event('连接错误：' + ERRORS[kind]))
+        core.ready.connect(self._ready)
+        core.failed.connect(self._failed)
+        core.selected.connect(self._selected)
+        core.modeChanged.connect(self._mode_changed)
+        return core
 
     def _result_key(self):
         return (self.options.profile_id, self.options.source, self.options.profile,
@@ -125,14 +132,23 @@ class Controller(QObject):
             delay, state, _ = records.get(name, (None, 'idle', ''))
             records[name] = (delay, state, detail)
 
-    def apply(self, options, connect=True):
+    def import_profile(self, options):
+        self.apply(options, refresh=True)
+
+    def apply(self, options, connect=True, *, refresh=False):
         try:
             options.validate()
         except ValueError as error:
             self._status(str(error))
             return
         try:
-            self.stop(announce=False)
+            if self.endpoint and connect and options.source == 'url':
+                # Keep the live route until the new subscription is verified and saved.
+                if self.working:
+                    return
+                self.latency.stop()
+            else:
+                self.stop(announce=False)
             self.catalog_only = not connect
             self.pending = replace(options, enabled=connect)
             self._pending_usage = None
@@ -143,10 +159,8 @@ class Controller(QObject):
             self._busy(True)
             self._trace('connect' if connect else 'catalog')
             if options.source == 'url':
-                self.task = 'profile'
-                self._status('正在更新订阅…')
-                self.download.start(options.profile.strip(), self.directory / 'subscription.txt', MAX_PROFILE,
-                                    user_agent=options.user_agent)
+                if refresh or not self._start_cached():
+                    self._download_profile()
             else:
                 profile = Path(options.profile).read_bytes() if options.source == 'file' else options.profile.encode('utf-8')
                 if len(profile) > MAX_PROFILE:
@@ -156,11 +170,37 @@ class Controller(QObject):
             # Only validation messages are displayed; never raw file/network errors.
             self._failed(str(error) if isinstance(error, ValueError) else '无法读取或保存代理资料，请检查数据目录')
 
+    def _start_cached(self):
+        data = read_cache(self.directory, self.pending)
+        if data is not None:
+            self._status('已读取本地订阅缓存')
+        else:
+            legacy = legacy_cache(self.directory, self.pending, self.profiles)
+            if not legacy:
+                return False
+            data, self._legacy_nodes = legacy
+            self._cache_data = data
+            self._status('正在核对旧版订阅缓存…')
+        self._start_core(data)
+        return True
+
+    def _download_profile(self):
+        self.task = 'profile'
+        self._status('正在更新订阅…')
+        try:
+            self.download.start(self.pending.profile.strip(), self.directory / 'subscription.pending',
+                                MAX_PROFILE, user_agent=self.pending.user_agent)
+        except OSError:
+            self._failed('无法创建订阅下载文件')
+
     def _start_core(self, profile=b''):
         self._status('正在加载代理内核和节点…')
+        if self.endpoint:
+            self._candidate = self._new_core()
+        core = self._candidate or self.core
         try:
-            self.core.start(self.pending or self.options, self.directory, self.environment.child_environment(), profile,
-                            routing='global' if self.catalog_only else None)
+            core.start(self.pending or self.options, self.directory, self.environment.child_environment(), profile,
+                       routing='global' if self.catalog_only else None)
         except (ValueError, OSError) as error:
             self._failed(str(error) if isinstance(error, ValueError) else '无法准备代理内核的会话资料')
             return
@@ -168,9 +208,11 @@ class Controller(QObject):
 
     def _ready(self, endpoint, nodes, selected):
         options = self.pending or self.options
-        if not self.catalog_only:
-            self.environment.apply(endpoint)
-            self.endpoint = endpoint
+        core = self._candidate or self.core
+        if self._legacy_nodes is not None and core.types != self._legacy_nodes:
+            self._failed('旧版缓存与已保存节点不一致')
+            return
+        self._legacy_nodes = None
         preferred = options.node if options.node in nodes else selected
         options.node = preferred
         try:
@@ -178,15 +220,33 @@ class Controller(QObject):
                              and profile.source == options.source and profile.profile == options.profile), None)
             usage = self._pending_usage if self._pending_usage is not None else (previous.usage if previous else {})
             record = Profile(options.profile_id, options.profile_name.strip() or '我的配置',
-                             options.source, options.profile, preferred, dict(self.core.types), options.user_agent, usage)
+                             options.source, options.profile, preferred, dict(core.types), options.user_agent, usage)
             profiles = [record if profile.id == record.id else profile for profile in self.profiles]
             if not any(profile.id == record.id for profile in self.profiles):
                 profiles.append(record)
             save_profiles(self.directory, profiles)
-            save_options(self.directory, options)
+            try:
+                save_options(self.directory, options)
+                if self._cache_data is not None:
+                    save_cache(self.directory, options, self._cache_data)
+            except OSError:
+                save_profiles(self.directory, self.profiles)
+                save_options(self.directory, self.options)
+                raise
         except OSError:
-            self._failed('无法保存代理设置，请检查数据目录')
+            self._failed('无法保存代理设置或订阅缓存，请检查数据目录')
             return
+        self._cache_data = None
+        if not self.catalog_only:
+            self.environment.apply(endpoint)
+            self.endpoint = endpoint
+            if self._candidate is not None:
+                old = self.core
+                self.core, self._candidate = self._candidate, None
+                self.connections.set_running(False)
+                self.connections.core = self.core
+                old.stop()
+                old.deleteLater()
         self.profiles = profiles
         self.options, self.pending = options, None
         self.profilesChanged.emit(self.profiles, record.id)
@@ -277,6 +337,8 @@ class Controller(QObject):
         self._auto_test_pending = False
         if self.latency.testing or self._test_names is not None or self.probe.reply is not None:
             self.cancel_tests()
+            return
+        if self.working:
             return
         names = list(dict.fromkeys(name for name in names if name in self.node_snapshot()[0]))
         if not names:
@@ -421,7 +483,7 @@ class Controller(QObject):
     def _downloaded(self, path, error):
         task, self.task = self.task, ''
         if error:
-            self._failed(error)
+            self._failed(('订阅更新失败：' if task == 'profile' else '内核下载失败：') + error)
             return
         if task == 'profile':
             try:
@@ -429,7 +491,13 @@ class Controller(QObject):
                 if self.pending.profile_name in ('', '我的配置', display_name(self.pending.source, self.pending.profile)):
                     self.pending.profile_name = display_name(self.pending.source, self.pending.profile,
                                                              self.download.profile_title, self.download.content_disposition)
-                self._start_core(path.read_bytes())
+                with path.open('rb') as stream:
+                    self._cache_data = stream.read(MAX_PROFILE + 1)
+                path.unlink()
+                if not self._cache_data or len(self._cache_data) > MAX_PROFILE:
+                    self._failed('订阅内容为空或超过大小上限')
+                    return
+                self._start_core(self._cache_data)
             except OSError:
                 self._failed('无法读取订阅缓存')
         elif task == 'core':
@@ -455,11 +523,46 @@ class Controller(QObject):
         else:
             self._status('内核准备失败：下载校验或解压失败，可稍后重试')
 
+    def _discard_candidate(self):
+        self._cache_data = self._legacy_nodes = None
+        if self._candidate is not None:
+            self._candidate.stop()
+            self._candidate.deleteLater()
+            self._candidate = None
+
+    def _cancel_update(self):
+        self.download.cancel()
+        self._discard_candidate()
+        self.task = ''
+        self.pending = None
+        self._busy(False)
+
+    def cancel_or_stop(self):
+        if self.working and self.endpoint:
+            self._cancel_update()
+            self._status('已取消订阅更新，继续使用原代理')
+        else:
+            self.stop()
+
     def _failed(self, message):
-        self.stop(announce=False)
+        if self._legacy_nodes is not None and (not self.endpoint or self.core.process is not None):
+            self._discard_candidate()
+            if not self.endpoint:
+                self.core.stop()
+                self.timer.stop()
+            self._status('旧版订阅缓存未通过核对，尝试重新下载')
+            self._download_profile()
+            return
+        if self.endpoint and self.pending is not None and self.core.process is not None:
+            self._cancel_update()
+            suffix = '；继续使用原代理，已保存的配置未更改'
+        else:
+            subscription = self.pending is not None and self.pending.source == 'url'
+            self.stop(announce=False)
+            suffix = '；已保留原配置' if subscription and self.options.profile else '；当前使用原有系统／环境代理'
         self._trace('failed')
         logging.getLogger('ddm.proxy_control').warning('proxy failure=%s', message)
-        self._status(message + '；当前使用原有系统／环境代理')
+        self._status(message + suffix)
 
     def _status(self, message):
         self.message = message
@@ -496,6 +599,7 @@ class Controller(QObject):
             self.resources.emit('内核进程已退出')
 
     def stop(self, announce=True):
+        self._discard_candidate()
         self.connections.set_running(False)
         self.timer.stop()
         self.probe.cancel()
