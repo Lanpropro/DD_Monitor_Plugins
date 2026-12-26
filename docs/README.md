@@ -43,6 +43,7 @@
 
 | 插件 | 源码版本 | 文档 |
 | --- | --- | --- |
+| 声音预录 | 1.6.4 | [README](../plugins/local_audio_replay/README.md) |
 | DD轨迹 | 1.0.2 | [README](../plugins/ddtracker/README.md) |
 | 国内直播平台（虎牙 / 斗鱼 / 抖音） | 2.0 | [README](../plugins/domestic_live/README.md) |
 | 海外直播平台（Twitch / YouTube） | 1.2 | [README](../plugins/global_live/README.md) |

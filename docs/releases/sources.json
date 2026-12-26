@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "local-audio-replay-v1.6.4",
+      "file": "RELEASE-local-audio-replay-v1.6.4.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "c6403da1b0c2904ce928e85fec2b919971cc3d74",
+      "last_edit_verified": false,
+      "sha256": "7419ceb342d914d5dc179b0866dda7b24fc497393e8a592a2f24f0e69354c961"
+    },
+    {
       "tag": "proxy-control-v1.1",
       "file": "RELEASE-proxy-control-v1.1.md",
       "status": "online",
