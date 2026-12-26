@@ -81,7 +81,9 @@
     "twitch_platform.py": "plugins/global_live/twitch_platform.py",
     "twitch_accounts.py": "plugins/global_live/twitch_accounts.py",
     "account_common.py": "plugins/global_live/account_common.py",
-    "platform_logo.py": "plugins/domestic_live/platform_logo.py"
+    "platform_logo.py": "plugins/domestic_live/platform_logo.py",
+    "public_http.py": "plugins/global_live/public_http.py",
+    "public_hls.py": "plugins/global_live/public_hls.py"
   },
   "youtube_live": {
     "public_live.py": "plugins/global_live/public_live.py",
@@ -90,12 +92,16 @@
     "youtube_accounts.py": "plugins/global_live/youtube_accounts.py",
     "account_common.py": "plugins/global_live/account_common.py",
     "youtube_account_errors.py": "plugins/global_live/youtube_account_errors.py",
-    "platform_logo.py": "plugins/domestic_live/platform_logo.py"
+    "platform_logo.py": "plugins/domestic_live/platform_logo.py",
+    "public_http.py": "plugins/global_live/public_http.py",
+    "public_hls.py": "plugins/global_live/public_hls.py"
   },
   "chzzk_live": {
     "public_live.py": "plugins/global_live/public_live.py",
     "platform_single.py": "plugins/global_live/platform_single.py",
     "chzzk.py": "plugins/global_live/chzzk.py",
-    "platform_logo.py": "plugins/domestic_live/platform_logo.py"
+    "platform_logo.py": "plugins/domestic_live/platform_logo.py",
+    "public_http.py": "plugins/global_live/public_http.py",
+    "public_hls.py": "plugins/global_live/public_hls.py"
   }
 }

@@ -92,6 +92,7 @@ class GlobalInstallTests(unittest.TestCase):
                 files = {Path(item).name for item in archive.namelist()}
                 for other in set(KINDS) - {kind}:
                     self.assertFalse(any(f.startswith(other) for f in files))
+                self.assertTrue({'public_hls.py', 'public_http.py', 'public_live.py'} <= files)
                 self.assertNotIn('web_accounts.py', files)
                 self.assertEqual('account_common.py' in files, kind != 'chzzk')
                 self.assertEqual('youtube_adaptive.py' in files, kind == 'youtube')

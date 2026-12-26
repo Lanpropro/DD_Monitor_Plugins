@@ -2,11 +2,14 @@
 
 > 类型：设计 ｜ 状态：维护中 ｜ 适用版本：海外平台开发候选 ｜ 更新：2026-12-26 ｜ 读者：开发者
 
-`plugin.py` 负责组合、注册和卸载，保留旧类／工具函数的兼容导出。`twitch_platform.py`、`youtube_platform.py`、`chzzk.py`分别拥有平台协议；`public_live.py`提供公共HLS画质与只读HTTP工具。`twitch_accounts.py`与`youtube_accounts.py`分别负责网页登录及关注分页，`account_common.py`只提供无状态会话工具，`web_accounts.py`保留兼容导出。
+## 公共模块
 
-画质缓存由每个平台实例独占；请求会话在原调用线程创建并关闭，没有转移到入口或建立全局可变副本。OAuth与账号加密仍由宿主处理。`platform_logo.py`控制器由插件创建，Qt父对象、事件过滤器及卸载清理保持原流程。
+- `plugin.py` 保留组合包注册与旧类、工具导出。`platform_single.py` 只负责独立包注册和卸载。独立包通过 `tools/platform_bundles.json` 嵌入所需源码，运行时无需安装组合包。
+- `public_http.py` 管理公开请求重试、官方链接和图片域名检查。`public_hls.py` 负责 H.264 过滤、分辨率及帧率排序、画质编号与选档，不保存播放地址。
+- `public_live.py` 持有每实例画质表，协调状态轮询、取流与弹幕入口，兼容导出旧 HTTP 方法。一次取流使用一个 Streamlink 会话，请求在原线程完成并在 finally 中关闭。超时、重试、预览选档和账号验证顺序不变。
+- `account_common.py` 只提供无状态账号辅助函数，`web_accounts.py` 保留旧网页登录导出。宿主负责浏览器、OAuth 授权窗口与账号加密。Logo 控制器由宿主窗口持有，插件卸载时移除事件过滤器。
 
-本批保留取流、请求超时、重试和授权时序，不将结构拆分当作性能改善。平台内部账号／关注／取流仍在各自适配模块中；独立安装包及组合包迁移已提供开发候选，见[平台独立包迁移](platform-packages.md)。国内平台复用[已有模块拆分](domestic-modules.md)。
+见[平台独立包迁移](platform-packages.md)及[国内模块边界](domestic-modules.md)。本次不调整协议参数，也不以结构拆分推断性能改善。
 
 离线验证入口：`python tests/check_global_modules.py --host <宿主目录>`，以及`check_global_web_accounts.py`、`check_chzzk.py`、`check_youtube_account_errors.py`。根宿主`selfcheck_global_live`按实际协议所有者设置替身，避免依赖旧聚合入口的内部导入。
 
