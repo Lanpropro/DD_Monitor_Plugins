@@ -41,18 +41,30 @@ def error_category(line):
     text = line.casefold()
     if not any(marker in text for marker in ('error', 'failed', 'failure')):
         return ''
+    # Ignore the destination, proxy name and server prefix (e.g. "anytls").
+    if ' --> ' in text:
+        text = text.partition(' error: ')[2] or text
+    text = text.partition(' connect error: ')[2] or text
     for kind, markers in (
-        ('dns', ('dns resolve', 'dns query', 'all dns', 'lookup', "couldn't find ip", 'no such host',
+        ('dns', ('dns resolve', 'dns query', 'all dns', 'lookup ', "couldn't find ip", 'no such host',
                  'ipv6 disabled', 'ip version error')),
-        ('tls', ('tls', 'x509', 'certificate', 'handshake')),
-        ('authentication', ('authentication', 'password', 'unauthorized')),
+        ('certificate', ('x509:', 'x509 certificate', 'certificate verify', 'verify certificate',
+                         'unknown certificate authority', 'certificate has expired')),
+        ('tls', ('tls: ', 'tls handshake', 'tls alert', 'tls record')),
+        ('authentication', ('authentication', 'password', 'unauthorized', 'http need auth')),
+        ('handshake', ('handshake', 'connect method not allowed by proxy')),
         ('dependency', ('dialer-proxy', 'proxy not found', 'proxy not exist')),
         ('refused', ('connection refused', 'actively refused')),
         ('unreachable', ('network is unreachable', 'no route to host')),
-        ('timeout', ('timeout', 'timed out', 'deadline exceeded')),
     ):
         if any(marker in text for marker in markers):
             return kind
+    if any(marker in text for marker in ('timeout', 'timed out', 'deadline exceeded', 'did not properly respond')):
+        if 'read tcp ' in text or 'write tcp ' in text:
+            return 'stream-timeout'
+        if any(marker in text for marker in ('dial tcp', 'dial udp', 'connectex:', 'connect failed:')):
+            return 'dial-timeout'
+        return 'timeout'
     return 'connection'
 
 

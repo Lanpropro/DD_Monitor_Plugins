@@ -125,7 +125,7 @@ def build_profile_editor(panel, options):
     panel.set_node_dns(options.node_dns)
     panel.node_dns.activated.connect(lambda index: panel.nodeDnsRequested.emit(panel.node_dns.itemData(index)))
     runtime.addWidget(panel.node_dns)
-    runtime.addWidget(HintLabel('仅在订阅未启用 DNS 时生效。第三方可见节点域名。全局自动保存，无需更新订阅。'))
+    runtime.addWidget(HintLabel('手动选择优先于订阅 DNS，所选服务商可见节点域名。所有配置共用，下次启动内核时生效。'))
     runtime.addWidget(HintLabel('首次启用会自动准备内核，也可选择本机已有的 Mihomo。'))
     panel.core = QLineEdit(options.core)
     panel.core.setMinimumWidth(0)

@@ -465,9 +465,10 @@ class Controller(QObject):
         self._busy(False)
         self._resources()
 
-    def _probe_finished(self, reachable, code):
+    def _probe_finished(self, reachable, code, detail):
         kind = self.core.last_diagnostic or 'unknown'
         explanation = diagnostic_text(kind, self.core.last_dns_reason)
+        self._event('预选节点探测：' + detail)
         logging.getLogger('ddm.proxy_control').info('proxy connection diagnostic reachable=%s http=%d kind=%s',
                                                    reachable, code, kind)
         self._release_test_core()

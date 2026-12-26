@@ -14,19 +14,19 @@ DNS_KEYS = {'enable', 'ipv6', 'ipv6-timeout', 'use-hosts', 'use-system-hosts',
 
 
 def configure_node_dns(config, mode):
-    """Use a dedicated resolver only for node names when the profile has no active DNS."""
+    """Apply an explicit choice to node queries without replacing ordinary DNS."""
     dns = config['dns']
     resolver = NODE_DNS.get(mode, NODE_DNS['default'])[1]
-    if dns['enable']:
-        return 'profile'
     if not resolver:
-        return 'system'
-    # Do not activate dormant overrides from a disabled subscription DNS section.
-    for key in ('nameserver-policy', 'proxy-server-nameserver-policy',
-                'direct-nameserver', 'direct-nameserver-follow-policy', 'prefer-h3'):
-        dns.pop(key, None)
-    dns.update({'enable': True, 'default-nameserver': ['system'], 'nameserver': ['system'],
-                'proxy-server-nameserver': [resolver]})
+        return 'profile' if dns['enable'] else 'system'
+    if not dns['enable']:
+        # Do not activate dormant overrides from a disabled subscription DNS section.
+        for key in ('nameserver-policy', 'direct-nameserver', 'direct-nameserver-follow-policy', 'prefer-h3'):
+            dns.pop(key, None)
+        dns.update({'enable': True, 'default-nameserver': ['system'], 'nameserver': ['system']})
+    # A matching node policy would otherwise take precedence over the manual server.
+    dns.pop('proxy-server-nameserver-policy', None)
+    dns['proxy-server-nameserver'] = [resolver]
     return mode
 
 

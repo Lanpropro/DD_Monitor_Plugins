@@ -6,10 +6,13 @@ from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkReply, QNetworkRequest
 
 
-ERRORS = {'dns': '节点域名解析失败', 'tls': 'TLS 握手或证书失败',
-          'authentication': '节点鉴权失败', 'dependency': '节点引用的代理不存在',
-          'refused': '连接被拒绝', 'unreachable': '网络不可达', 'timeout': '连接超时',
-          'connection': '节点连接失败', 'unknown': '内核未提供具体原因'}
+ERRORS = {'dns': '节点域名解析失败', 'tls': 'TLS 握手失败', 'certificate': 'TLS 证书校验失败',
+          'handshake': '节点协议握手失败', 'authentication': '节点鉴权失败',
+          'dependency': '节点引用的代理不存在',
+          'refused': '连接被拒绝（服务器连接阶段）', 'unreachable': '网络不可达（服务器连接阶段）',
+          'dial-timeout': '节点服务器连接超时', 'stream-timeout': '已建立 TCP 连接，读写超时',
+          'timeout': '连接超时（阶段未确定）', 'connection': '节点连接失败（阶段未确定）',
+          'unknown': '内核未提供具体原因'}
 MAX_SNAPSHOT = 512 * 1024
 MAX_EVENTS = 64
 DNS_REASONS = {'ipv6-disabled': '内核禁用了 IPv6 解析', 'ip-version': '节点地址与指定的 IP 版本不匹配',

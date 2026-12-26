@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote
 from urllib.request import getproxies, proxy_bypass
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QElapsedTimer, QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply
 from shiboken6 import isValid
 from .configuration import DEFAULT_USER_AGENT
@@ -28,18 +28,20 @@ def qt_proxy(address):
 
 class ConnectionProbe(QObject):
     """One bounded HEAD request through the temporary core, without global routing."""
-    finished = Signal(bool, int)
+    finished = Signal(bool, int, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.manager = QNetworkAccessManager(self)
         self.reply = None
+        self.elapsed = QElapsedTimer()
 
     def start(self, endpoint, target):
         self.cancel()
         self.manager.setProxy(qt_proxy(endpoint))
         request = QNetworkRequest(QUrl(target))
         request.setTransferTimeout(10000)
+        self.elapsed.start()
         reply = self.reply = self.manager.head(request)
         reply.setReadBufferSize(2048)
         reply.finished.connect(lambda: self._finished(reply))
@@ -48,16 +50,25 @@ class ConnectionProbe(QObject):
         if self.reply is not reply:
             return
         code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) or 0
-        reachable = reply.error() == QNetworkReply.NoError and 200 <= code < 400
+        error = reply.error()
+        reachable = error == QNetworkReply.NoError and 200 <= code < 400
+        # This is the client's view through the local proxy, not the core's node handshake.
+        outcome = f'收到 HTTP {code}' if code else {
+            QNetworkReply.SslHandshakeFailedError: '检测地址 TLS 握手失败',
+            QNetworkReply.ProxyConnectionRefusedError: '本机代理连接被拒绝',
+            QNetworkReply.ProxyTimeoutError: '等待本机代理响应超时',
+            QNetworkReply.TimeoutError: '等待检测响应超时',
+        }.get(error, '未收到 HTTP 响应')
+        detail = f'{outcome}，用时 {self.elapsed.elapsed()} ms'
         # Let the core's pipe deliver its sanitized connection error first.
-        QTimer.singleShot(40, lambda: self._complete(reply, reachable, code))
+        QTimer.singleShot(40, lambda: self._complete(reply, reachable, code, detail))
 
-    def _complete(self, reply, reachable, code):
+    def _complete(self, reply, reachable, code, detail):
         if self.reply is not reply:
             return
         self.reply = None
         reply.deleteLater()
-        self.finished.emit(reachable, code)
+        self.finished.emit(reachable, code, detail)
 
     def cancel(self):
         reply, self.reply = self.reply, None

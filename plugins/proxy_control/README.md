@@ -41,7 +41,7 @@
 
 内核警告输出仅在内存中提取 DNS、TLS、鉴权、连接拒绝、不可达、超时等固定分类后丢弃，未完整写入宿主日志；日志记录分类、阶段、数量、测试目标代号和 HTTP／传输错误码，不记录节点名、订阅 URL、令牌或密码。结果表示这个测试地址的连接延迟，不等于直播播放延迟或带宽。检测默认值参考 [FlClash 常量定义](https://github.com/chen08209/FlClash/blob/main/lib/common/constant.dart)，API 503 的行为参考 [Mihomo 检测接口源码](https://github.com/MetaCubeX/mihomo/blob/v1.19.33/hub/route/proxies.go)。
 
-预选节点 DNS 诊断继续区分域名不存在、没有可用地址、超时、请求被拒绝、上游错误、IPv6 禁用及 IP 版本不匹配，详细原因显示在连接页最近事件中；无法区分时明确显示未知，不记录私有域名。公共 DNS 查询成功并不等于节点域名及线路可用，当前真实用户节点的失败仍在排查。
+在「连接 → 最近事件与错误」查看失败阶段。内核提供明确信息时，会区分域名解析、服务器连接超时或拒绝、已建立 TCP 连接后的读写超时、协议握手、TLS 握手、证书校验和鉴权。只有笼统的超时时会显示「阶段未确定」。预选节点的额外探测单独记录 HTTP 响应或客户端错误和耗时。检测地址的 TLS 问题与内核连接节点时的 TLS 问题分开显示。排障时无需提供订阅链接、节点地址或凭证。
 
 完整 YAML／JSON 配置会保留 `hosts` 及 DNS 的主解析、节点解析、解析策略、地址族和 hosts 开关。未单独指定节点 DNS 时，优先保留订阅的域名解析策略，避免强制使用主 DNS 而跳过策略。入站端口、控制口、TUN、完整路由、DNS 监听、fake IP 和缓存大小继续由插件隔离管理。日志只记录解析方式和字段数量。参考 [FlClash 配置构建](https://github.com/chen08209/FlClash/blob/v0.8.94/lib/common/task.dart#L188-L219) 和 [Mihomo DNS 配置](https://wiki.metacubex.one/config/dns/)。
 
@@ -53,9 +53,9 @@
 - **腾讯 DNS（加密）** 通过 `https://doh.pub/dns-query` 查询节点域名。
 - **阿里普通 DNS（未加密）** 通过 `223.5.5.5` 查询节点域名，网络路径中的第三方可能看到查询内容。
 
-订阅自身已启用 DNS 时，始终优先采用订阅配置。其他情况下，选择第三方解析会将节点域名发送给所选服务商，不会自动从加密切换为未加密。普通直连域名保持系统解析。内核不更改 Windows DNS，不创建虚拟网卡。
+手动选择优先于订阅的节点 DNS 和节点域名策略。普通域名的解析策略、静态 hosts 和直连设置保持原样。切回默认即可恢复原有节点解析设置。所选服务商可见发给它的节点域名，失败时不会自动改用其他解析服务。内核不更改 Windows DNS，不创建虚拟网卡，也不改动节点的证书校验设置。
 
-在「连接 → 最近事件与错误」确认本次使用的解析方式。保持同一节点、同一检测地址，分别检查测速和实际播放。节点直接使用 IP、线路不可达或服务商鉴权失败时，切换 DNS 不一定有效。
+在「连接 → 最近事件与错误」确认本轮「节点域名解析」显示所选服务。保持同一节点、同一检测地址，分别检查测速和实际播放。节点使用 IP 地址或命中静态 hosts 时，可能无需向 DNS 发起查询。
 
 每份配置独立保存「订阅格式」的 User-Agent：默认 `clash.meta/1.19.33 DDM-Proxy/1.0`，可选 Clash Verge（`clash-verge`）、FlClash（`FlClash`），或直接输入自定义标识；切换服务商时恢复各自选择，新配置始终使用通用默认值。订阅格式只影响该份配置的下载，不更改其他服务商或直播请求。版本更新保留已有配置明确保存的下载标识；缺少该字段时使用当前默认值。
 
@@ -165,8 +165,8 @@ git diff --check
 | `vendor/yaml/` | 固定版本私有 PyYAML 纯 Python 源码，仅使用 SafeLoader |
 | `profiles.py` | 命名服务商配置的本机存储及旧单份配置迁移 |
 | `metadata.py` | 解析服务商标题／文件名与不含令牌的名称回退 |
-| `network.py` | 有界异步下载，取消后忽略迟到回调，响应提前失效时结束等待并清理临时文件 |
-| `core.py` | 一个 QProcess、临时目录、鉴权 API、节点列表及停止回收 |
+| `network.py` | 有界异步下载及回收，通过本机代理探测预选节点，记录客户端响应类别和耗时 |
+| `core.py` | 一个 QProcess、临时目录、鉴权 API、节点列表、内核连接阶段分类及停止回收 |
 | `prepare_core.py` | 固定官方程序来源、摘要校验与异步准备子进程入口 |
 
 优先使用现有实现：[Mihomo](https://github.com/MetaCubeX/mihomo) 提供内核、节点解析与转换；[官方代理集合文档](https://wiki.metacubex.one/en/config/proxy-providers/)、[控制 API](https://wiki.metacubex.one/api/) 和 [端口文档](https://wiki.metacubex.one/en/config/inbound/port/) 提供配置依据。[Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 用于参考界面与内核分离的产品方式；没有复制其完整客户端或源码。
