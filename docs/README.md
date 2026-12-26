@@ -43,6 +43,7 @@
 
 | 插件 | 源码版本 | 文档 |
 | --- | --- | --- |
+| 高能雷达 · 弹幕爆点 | 1.3.9 | [README](../plugins/high_energy_radar/README.md) |
 | DD轨迹 | 1.0.2 | [README](../plugins/ddtracker/README.md) |
 | 国内直播平台（虎牙 / 斗鱼 / 抖音） | 2.0 | [README](../plugins/domestic_live/README.md) |
 | 海外直播平台（Twitch / YouTube） | 1.2 | [README](../plugins/global_live/README.md) |

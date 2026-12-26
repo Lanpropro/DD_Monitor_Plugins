@@ -8,6 +8,7 @@
 
 | 插件 | 增量记录 | 上次公开发布基线 |
 | --- | --- | --- |
+| 高能雷达 · 弹幕爆点 | [high_energy_radar](high_energy_radar.md) | 待首次发布 |
 | DD轨迹 | [ddtracker](ddtracker.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1.1) |
 | CHZZK 直播 | [chzzk_live](chzzk_live.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
