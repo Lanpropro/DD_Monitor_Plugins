@@ -1,34 +1,13 @@
-"""CHZZK public channel metadata and live HLS; no account or rewind session."""
+"""CHZZK channel links and public live status."""
 import re
 
 import requests
-from streamlink.plugins.chzzk import Chzzk
-from streamlink.stream.hls import HLSStream
 
 from ddm import plugins as api
 from ddm.live_danmaku import USER_AGENT
+from .chzzk_playback import LiveChzzk
 from .public_live import PublicLivePlatform
 from .public_http import image_url, official_url, public_request
-
-
-class LiveChzzk(Chzzk):
-    def _get_live(self, channel_id):
-        result, data = self._api.get_live_detail(channel_id)
-        if result != "success":
-            raise RuntimeError("CHZZK 直播信息获取失败")
-        if data is None or data[1] != "OPEN":
-            raise RuntimeError("CHZZK 频道尚未开播")
-        media, _, self.id, self.author, self.category, self.title, adult, _ = data
-        if media is None:
-            if adult:
-                raise api.LoginRequiredError("CHZZK 此直播需要登录及年龄验证，请在官网观看")
-            raise RuntimeError("CHZZK 未提供公开直播流")
-        # The host consumes URLs, not Streamlink readers. Rewind streams require
-        # reader-specific segment signing; use the live HLS even with time machine enabled.
-        for media_id, protocol, path in media:
-            if media_id == "HLS" and protocol == "HLS":
-                yield from HLSStream.parse_variant_playlist(self.session, path).items()
-                return
 
 
 class ChzzkPlatform(PublicLivePlatform):

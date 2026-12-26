@@ -84,6 +84,20 @@ class ChzzkTests(unittest.TestCase):
         self.addCleanup(session.http.close)
         return chzzk.LiveChzzk(session, self.platform.room_url(ROOM))
 
+    def test_playback_adapter_is_the_legacy_parser_and_never_falls_back_to_rewind(self):
+        playback = importlib.import_module(spec.name + '.chzzk_playback')
+        self.assertIs(self.platform.parser, playback.LiveChzzk)
+        self.assertIs(chzzk.LiveChzzk, playback.LiveChzzk)
+        parser = self.parser()
+        media = [('LLHLS', 'HLS', 'https://cdn.test/ll.m3u8')]
+        parser._api.get_live_detail = Mock(return_value=('success',
+            (media, 'OPEN', 42, 'fixture', 'talk', 'title', False, True)))
+        parser._api.get_live_playback = Mock(side_effect=AssertionError('Unexpected rewind'))
+        with patch.object(HLSStream, 'parse_variant_playlist') as parse:
+            self.assertEqual(dict(parser._get_live(CHANNEL)), {})
+            parse.assert_not_called()
+        parser._api.get_live_playback.assert_not_called()
+
     def test_time_machine_uses_live_hls(self):
         parser = self.parser()
         media = [('LLHLS', 'HLS', 'https://cdn.test/ll.m3u8'),

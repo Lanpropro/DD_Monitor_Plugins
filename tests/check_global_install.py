@@ -95,6 +95,8 @@ class GlobalInstallTests(unittest.TestCase):
                 self.assertTrue({'public_hls.py', 'public_http.py', 'public_live.py'} <= files)
                 if kind in ('twitch', 'youtube'):
                     self.assertTrue({kind + suffix for suffix in ('_accounts.py', '_oauth.py', '_rooms.py')} <= files)
+                else:
+                    self.assertTrue({'chzzk.py', 'chzzk_playback.py'} <= files)
                 self.assertNotIn('web_accounts.py', files)
                 self.assertEqual('account_common.py' in files, kind != 'chzzk')
                 for module in ('youtube_adaptive.py', 'youtube_quality.py', 'youtube_playback.py'):
