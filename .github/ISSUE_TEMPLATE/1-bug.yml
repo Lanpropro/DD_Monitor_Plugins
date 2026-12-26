@@ -32,6 +32,7 @@ body:
         - 网络代理
         - 实时翻译
         - DD轨迹
+        - 声音预录
         - 多个插件或暂不确定
     validations:
       required: true
