@@ -50,7 +50,7 @@
 | 录制与切片 | 0.1-preview.4 | [README](../plugins/DDCut_Replay/README.md) |
 | F1 Play Preview | 1.0 | [README](../plugins/f1_play/README.md) |
 | B站直播互动 | 1.1 | [README](../plugins/bili_live/README.md) |
-| 网络代理 | 1.0 | [README](../plugins/proxy_control/README.md) |
+| 网络代理 | 1.1 | [README](../plugins/proxy_control/README.md) |
 | 实时翻译 | 1.1 | [README](../plugins/live_translate/README.md) |
 | IPTV Play | 1.2 | [README](../plugins/m3u_live/README.md) |
 | 企鹅体育 | 1.1 | [README](../plugins/qie_live/README.md) |
