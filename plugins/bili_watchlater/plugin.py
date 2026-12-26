@@ -1326,7 +1326,12 @@ class BiliWatchLaterPlugin(api.Plugin):
         try:
             from .page import WatchLaterPage
 
-            self.page = WatchLaterPage(self.context, wall=self.wall)
+            # Attach the owner before building the UI to avoid restyling every child on first show.
+            window = self._host_window()
+            self.page = WatchLaterPage(self.context, parent=window if isinstance(window, QWidget) else None,
+                                       wall=self.wall, popup=True)
+            self.page.setWindowTitle("B站稍后再看")
+            self.page.resize(980, 660)
             self.page.removal_undo.snapshot_order = lambda: list(self.watch_order.keys)
             self.page.removal_undo.restore_order = self._restore_removed_order
             self.page.closed.connect(self._page_closed)
@@ -1384,18 +1389,6 @@ class BiliWatchLaterPlugin(api.Plugin):
             pass
         try:
             if not page.isVisible():
-                # v1.0 性能：setWindowFlags 会销毁并重建原生窗口（连同全部
-                # 子控件句柄），每次重开都做一次等于把整页重排一遍。改为
-                # 只在首次（parentWidget 为空）初始化窗口标志与几何；之后
-                # 直接 show，保留用户手动调整过的位置和尺寸。
-                if page.parentWidget() is None:
-                    window = self._host_window()
-                    if window is not None:
-                        page.setParent(window, Qt.Window | Qt.FramelessWindowHint)
-                    else:
-                        page.setWindowFlags(page.windowFlags() | Qt.Window)
-                    page.setWindowTitle("B站稍后再看")
-                    page.resize(980, 660)
                 page.show()
             page.raise_()
             page.activateWindow()

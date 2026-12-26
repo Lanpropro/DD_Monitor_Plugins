@@ -10,6 +10,7 @@ from typing import Any, Mapping
 
 from PySide6.QtCore import QThread, Signal
 
+from . import bili_api
 from .bili_api import BiliCancelled, BiliWatchLaterAPI
 
 
@@ -82,6 +83,16 @@ class _WriteRequest:
                 api.close()
         finally:
             self.cookies.clear()
+
+
+class RemoveLookupRequest(_WriteRequest):
+    """Read public metadata without credentials before scheduling a separate write."""
+    def __init__(self, generation, request_id, bvid):
+        super().__init__({}, generation, request_id)
+        self.bvid = bvid
+
+    def _run_api(self, api):
+        return bili_api.video_stat(self.bvid, with_view=True).item
 
 
 class RemoveRequest(_WriteRequest):

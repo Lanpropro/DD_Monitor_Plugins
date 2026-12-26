@@ -1,13 +1,13 @@
 """Canonical list/account/operations and QThread ownership; the page renders results."""
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import time
 from typing import Any
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from .bili_api import BiliAPIError, describe_error
-from .models import WatchLaterItem, WatchLaterSnapshot, safe_int
-from .workers import AddRequest, ClearRequest, ListRequest, RemoveRequest
+from .models import WatchLaterItem, WatchLaterSnapshot, remove_identity_reason, safe_int
+from .workers import AddRequest, ClearRequest, ListRequest, RemoveLookupRequest, RemoveRequest
 from .request_retirement import dispose_finished_request, retire_page_request
 
 CACHE_TTL_SECONDS = 300.0
@@ -244,7 +244,7 @@ class ListController(QObject):
                 snapshot.total,
             )
         )
-        self.view._render()
+        self.view.present_snapshot()
         self.view._publish_to_wall()
 
     def list_failed(
@@ -278,10 +278,8 @@ class ListController(QObject):
             return "插件正在关闭"
         if not self.has_session:
             return "请先登录 B 站"
-        if getattr(item, 'link_only', False):
-            return "仅在本机播放列表中"
-        if item.aid <= 0:
-            return "该条目缺少 aid，请到网页版处理"
+        if reason := remove_identity_reason(item):
+            return reason
         if not self.has_csrf:
             return "登录信息不完整，请重新登录后再试"
         if self.busy_operation:
@@ -338,12 +336,36 @@ class ListController(QObject):
         self.view.error_bar.clear_error()
         self.view._set_refreshing(False)
         self.view._update_destructive_controls()
-        worker = RemoveRequest(
-            self.cookies,
-            self.generation,
-            request_id,
-            item.aid,
-        )
+        if item.aid <= 0:
+            lookup = RemoveLookupRequest(self.generation, request_id, item.bvid)
+            self._start_write(lookup, self._lookup_completed, self._lookup_failed)
+            return
+        self._submit_remove(request_id, self.generation, item)
+
+    def _lookup_completed(self, request_id, generation, details):
+        if not self.current_operation(request_id, generation, "remove"):
+            return
+        item = self.pending_remove
+        if (item is None or item.link_only or not self.has_session or not self.has_csrf
+                or not any(current is item for current in self.items)
+                or details is None or details.bvid != item.bvid or details.aid <= 0):
+            self._lookup_failed(request_id, generation, None)
+            return
+        # Keep the original list metadata for undo, including its order and progress.
+        self._submit_remove(request_id, generation, replace(item, aid=details.aid))
+
+    def _lookup_failed(self, request_id, generation, _error):
+        if not self.current_operation(request_id, generation, "remove"):
+            return
+        # An anonymous lookup error cannot invalidate the signed-in session.
+        message = "未能核实视频编号，未删除该视频。请刷新稍后再看后重试。"
+        self.operation_failed(request_id, generation, BiliAPIError(message))
+        if not self.view.isVisible() and callable(getattr(self.context, "notify", None)):
+            self.context.notify(message, kind="warning")
+
+    def _submit_remove(self, request_id, generation, item):
+        self.pending_remove = item
+        worker = RemoveRequest(self.cookies, generation, request_id, item.aid)
         self._start_write(worker, self.remove_completed, self.operation_failed)
 
     def remove_completed(
@@ -466,6 +488,11 @@ class ListController(QObject):
         item = next((it for it in self.items if it.key == key), None)
         if item is None:
             QTimer.singleShot(0, self, self.pump_multi_remove)
+            return
+        if reason := self.remove_reason(item):
+            self.remove_queue.clear()
+            self.view.error_bar.show_error(reason)
+            self.operation_finished.emit()
             return
         self.begin_remove(item)
 
