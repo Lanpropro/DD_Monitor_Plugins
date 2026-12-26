@@ -55,6 +55,11 @@ class GlobalInstallTests(unittest.TestCase):
                 package = 'ddm_plugin_' + owner
                 self.assertTrue(type(platform).__module__.startswith(package + '.'))
                 self.assertEqual(platform.kind, kind)
+                if kind == 'chzzk':
+                    client = platform.danmaku_client('chzzk:' + 'a' * 32)
+                    self.assertEqual(type(client).__module__, package + '.chzzk_danmaku')
+                    self.assertFalse(client.isRunning())
+                    client.stop()
                 if kind == 'youtube':
                     self.assertEqual(platform.browser_login_url, 'https://www.youtube.com/signin')
                     self.assertEqual(hasattr(platform, '_metadata_lock'), owner == 'youtube_live')
@@ -96,7 +101,7 @@ class GlobalInstallTests(unittest.TestCase):
                 if kind in ('twitch', 'youtube'):
                     self.assertTrue({kind + suffix for suffix in ('_accounts.py', '_oauth.py', '_rooms.py')} <= files)
                 else:
-                    self.assertTrue({'chzzk.py', 'chzzk_playback.py'} <= files)
+                    self.assertTrue({'chzzk.py', 'chzzk_playback.py', 'chzzk_danmaku.py'} <= files)
                 self.assertNotIn('web_accounts.py', files)
                 self.assertEqual('account_common.py' in files, kind != 'chzzk')
                 for module in ('youtube_adaptive.py', 'youtube_quality.py', 'youtube_playback.py'):

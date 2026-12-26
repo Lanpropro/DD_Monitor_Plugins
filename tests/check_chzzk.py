@@ -144,13 +144,18 @@ class ChzzkTests(unittest.TestCase):
             self.assertEqual(self.platform.play_url(ROOM, -1)[1], low)
         self.assertNotIn('m3u8', json.dumps(self.platform._qualities))
 
-    def test_registration_and_no_unimplemented_chat(self):
+    def test_registration_and_guest_only_chat(self):
         self.assertIsInstance(self.platform, module.PublicLivePlatform)
         context = Mock(window=None)
         module.GlobalLivePlugin().on_load(context)
         platforms = [call.args[0] for call in context.register_platform.call_args_list]
         self.assertEqual({platform.kind for platform in platforms}, {'twitch', 'youtube', 'chzzk'})
-        self.assertIsNone(self.platform.danmaku_client(ROOM))
+        chat = importlib.import_module(spec.name + '.chzzk_danmaku')
+        client = self.platform.danmaku_client(ROOM)
+        self.assertIsInstance(client, chat.ChzzkDanmakuClient)
+        self.assertIs(client.platform, self.platform)
+        self.assertFalse(client.isRunning())
+        client.stop()
         self.assertEqual(self.platform.oauth_provider, '')
 
 
