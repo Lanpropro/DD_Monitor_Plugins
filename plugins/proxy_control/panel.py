@@ -14,7 +14,7 @@ from ddm import theme
 from ddm.ui import (ActionButton, DisclosureButton, HintLabel, SettingsSurface,
                     SegmentedControl, SelectControl, TitleLabel, ToggleSwitch)
 
-from .configuration import Options, DEFAULT_USER_AGENT, USER_AGENTS
+from .configuration import Options, DEFAULT_USER_AGENT, TEST_LABELS, USER_AGENTS
 from .node_list import NodeChoiceDelegate, NodeDelegate, NodeModel, NodeSelect, NodeView
 from .visuals import NavigationDelegate, ProfileDelegate, ProfileList, icon, surface, translucent
 from .regions import display_node_name, flag_icon, region_code
@@ -289,9 +289,8 @@ class Panel(QWidget):
         test_options.addWidget(QLabel('检测地址'))
         self.test_target = SelectControl()
         self.test_target.setMaximumWidth(180)
-        self.test_target.addItem('Google 204', 'google')
-        self.test_target.addItem('YouTube 204', 'youtube')
-        self.test_target.addItem('Cloudflare HTTP', 'cloudflare')
+        for target, label in TEST_LABELS.items():
+            self.test_target.addItem(label, target)
         self.test_target.setCurrentIndex(self.test_target.findData(self._saved_options.test_target))
         self.test_target.setToolTip('比较时请选择相同检测地址。FlClash 可优先使用订阅分组地址，未必是 Google。Google／YouTube 使用 HTTPS，Cloudflare 使用 HTTP；统一延迟，单节点共用 8 秒期限。')
         self.test_target.activated.connect(lambda index: self.targetRequested.emit(self.test_target.itemData(index)))

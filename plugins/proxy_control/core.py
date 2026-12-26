@@ -99,6 +99,11 @@ class Core(QObject):
         self.current = ''
         self.node_dns = 'default'
         self.resolver = 'system'
+        self.reset_diagnostics()
+
+    def reset_diagnostics(self):
+        self.last_diagnostic = ''
+        self.last_dns_reason = ''
 
     def start(self, options, root, environment, profile=b'', routing=None):
         self.stop()
@@ -125,8 +130,7 @@ class Core(QObject):
             env.insert(key, value)
         process.setProcessEnvironment(env)
         self._output = b''
-        self.last_diagnostic = ''
-        self.last_dns_reason = ''
+        self.reset_diagnostics()
         process.setProcessChannelMode(QProcess.MergedChannels)
         process.readyReadStandardOutput.connect(lambda: self._read_output(process))
         process.errorOccurred.connect(lambda error: self._failure(process, '代理内核无法启动，请检查程序路径')
@@ -145,12 +149,14 @@ class Core(QObject):
         for line in lines:
             decoded = line.decode('utf-8', errors='replace')
             kind = error_category(decoded)
+            changed = kind != self.last_diagnostic
             if kind == 'dns':
                 reason = dns_reason(decoded)
                 if reason != self.last_dns_reason:
+                    changed = True
                     self.last_dns_reason = reason
                     logging.getLogger('ddm.proxy_control').info('proxy dns diagnostic reason=%s', reason)
-            if kind and kind != self.last_diagnostic:
+            if kind and changed:
                 self.last_diagnostic = kind
                 self.diagnostic.emit(kind)
                 logging.getLogger('ddm.proxy_control').info('proxy core diagnostic kind=%s', kind)

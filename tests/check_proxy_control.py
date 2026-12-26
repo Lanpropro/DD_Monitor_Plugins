@@ -35,6 +35,8 @@ os.environ['DDM_NO_SAVE'] = '1'
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from PySide6 import QtSvg  # Load the SVG runtime before QIcon, as the host's sidebar does.
 from PySide6.QtCore import QEvent, QObject, QPoint, QProcess, QSize, Qt
+from PySide6.QtGui import QTextCursor
+from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget, QToolButton, QVBoxLayout
 import requests
@@ -787,6 +789,93 @@ class LatencyTests(unittest.TestCase):
 
 
 class ConnectionTests(unittest.TestCase):
+    def test_batch_progress_does_not_displace_diagnostics(self):
+        with tempfile.TemporaryDirectory() as root:
+            controller = Controller(root)
+            core = controller.core
+            core.port, core.secret = 1, 'fixture-key'
+            core.nodes = [f'private-node-{index}' for index in range(120)]
+            controller.options.test_target = 'cloudflare'
+            controller._status('订阅更新失败（HTTP 400）')
+            progress = []
+            controller.status.connect(progress.append)
+            latency = controller.latency
+            reply = Mock()
+            reply.attribute.return_value = 504
+            reply.error.return_value = QNetworkReply.UnknownServerError
+            with patch.object(latency, '_next'):
+                controller._begin_tests(core.nodes)
+                while latency.pending:
+                    node = latency.pending.popleft()
+                    core.last_dns_reason = 'timeout'
+                    core.diagnostic.emit('dns' if len(latency.pending) % 2 else 'tls')
+                    latency.active[node] = (latency.manager, reply)
+                    latency._finished(node, reply, True)
+            latency._next()
+            self.assertEqual(len(controller.result_snapshot()), 120)
+            self.assertEqual(len([line for line in progress if line.startswith('已测试')]), 120)
+            self.assertIn('已测试 57/120', progress[57])
+            events = '\n'.join(controller.events)
+            self.assertIn('HTTP 400', events)
+            self.assertIn('节点域名解析：系统', events)
+            self.assertIn('Cloudflare HTTP', events)
+            self.assertIn('8 秒', events)
+            self.assertEqual(events.count('DNS 查询超时'), 1)
+            self.assertEqual(events.count('TLS 握手或证书失败'), 1)
+            self.assertEqual(events.count('HTTP 504'), 1)
+            self.assertEqual(events.count('已测试'), 1)
+            self.assertIn('已测试 120/120：成功 0，超时 120，失败 0', events)
+            self.assertNotIn('private-node', events)
+            self.assertNotIn('fixture-key', events)
+            self.assertNotIn('http://', events)
+            with patch.object(latency, '_next'):
+                controller._begin_tests(core.nodes)
+                core.last_dns_reason = 'timeout'
+                core.diagnostic.emit('dns')
+                node = latency.pending.popleft()
+                reply.attribute.return_value = None
+                reply.error.return_value = QNetworkReply.TimeoutError
+                latency.active[node] = (latency.manager, reply)
+                latency._finished(node, reply, True)
+                controller.cancel_tests()
+            events = '\n'.join(controller.events)
+            self.assertEqual(events.count('DNS 查询超时'), 2)
+            self.assertIn('等待内核测速响应超时', events)
+            self.assertIn('延迟测试已取消', events)
+            self.assertEqual(events.count('已测试'), 1)
+            controller.stop(announce=False)
+
+    def test_distinct_dns_reasons_and_probe_do_not_reuse_batch_errors(self):
+        with tempfile.TemporaryDirectory() as root:
+            controller = Controller(root)
+            core = controller.core
+            core.port, core.secret, core.endpoint = 1, 'fixture-key', 'http://127.0.0.1:1'
+            core.nodes = ['private-node']
+            with patch.object(controller.latency, 'start'):
+                controller._begin_tests(core.nodes)
+            output = (b'error lookup private.invalid: no such host\n'
+                      b'error lookup private.invalid: timeout\n')
+            with patch.object(core, 'process', Mock()), patch.object(core, '_output', b'', create=True):
+                core.process.readAllStandardOutput.return_value = output
+                core._read_output(core.process)
+            controller.latency.detail.emit('private-node', '检测失败（503）')
+            controller.latency.result.emit('private-node', None, 'failed')
+            controller._testing_offline = True
+            with patch.object(controller.probe, 'start') as start:
+                controller.latency.target = 'http://fixture.invalid'
+                controller._testing_changed(False)
+                start.assert_called_once()
+                controller._probe_finished(False, 502)
+            events = '\n'.join(controller.events)
+            self.assertIn('解析器报告域名不存在', events)
+            self.assertIn('DNS 查询超时', events)
+            self.assertIn('检测失败（503）', events)
+            self.assertIn('内核未提供具体原因', controller.message)
+            self.assertNotIn('DNS 查询超时', controller.message)
+            self.assertNotIn('private', events)
+            self.assertNotIn('fixture', events)
+            controller.stop(announce=False)
+
     def test_snapshots_are_authenticated_bounded_and_only_requested_while_visible(self):
         from check_proxy_plugin.connections import ConnectionMonitor
         record = {'metadata': {'host': 'fixture.invalid', 'destinationPort': '443', 'network': 'tcp'},
@@ -1556,6 +1645,20 @@ class InterfaceTests(unittest.TestCase):
                 plugin.controller.core.diagnostic.emit('dns')
                 self.assertEqual(len(plugin.controller.events), 64)
                 self.assertIn('节点域名解析失败', plugin.panel.connections.events.toPlainText())
+                view = plugin.panel.connections.events
+                scroll = view.verticalScrollBar()
+                self.assertGreater(scroll.maximum(), 0)
+                self.assertEqual(scroll.value(), scroll.maximum())
+                view.moveCursor(QTextCursor.Start)
+                self.assertTrue(view.find('Fixture event 30'))
+                scroll.setValue(10)
+                plugin.controller._status('New event while reading')
+                self.assertEqual(view.textCursor().selectedText(), 'Fixture event 30')
+                self.assertLess(scroll.value(), scroll.maximum())
+                self.assertEqual(view.toPlainText().splitlines(), list(plugin.controller.events))
+                scroll.setValue(scroll.maximum())
+                plugin.controller._status('Following latest')
+                self.assertEqual(scroll.value(), scroll.maximum())
                 plugin.popover.hide()
                 self.assertFalse(monitor.active)
                 self.assertIsNone(monitor.reply)
@@ -2507,6 +2610,11 @@ class RealCoreTests(unittest.TestCase):
                      '当前预选节点诊断' in self.controller.message, timeout=15)
         self.assertIn('连接被拒绝', self.controller.message)
         self.assertIn('不据此判定全部节点不可用', self.controller.message)
+        events = '\n'.join(self.controller.events)
+        self.assertIn('已测试 1/1', events)
+        self.assertIn('当前预选节点诊断：连接被拒绝', events)
+        self.assertNotIn('fixture.invalid', events)
+        self.assertNotIn('First', events)
         self.assertFalse(self.controller.endpoint)
         self.assertEqual({key: os.environ.get(key) for key in KEYS}, original)
         self.assertTrue(any('kind=refused' in line for line in logs.output))

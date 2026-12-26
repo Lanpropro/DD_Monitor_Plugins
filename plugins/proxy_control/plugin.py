@@ -101,7 +101,7 @@ class ProxyControl(Plugin):
             page.refreshRequested.connect(monitor.refresh)
             monitor.snapshot.connect(page.set_snapshot)
             monitor.status.connect(page.state.setText)
-            self.controller.eventsChanged.connect(page.set_events)
+            self.controller.eventAdded.connect(page.events.appendPlainText)
             page.set_events(list(self.controller.events))
             self.panel.set_profiles(self.controller.profiles, self.controller.options.profile_id)
             self.panel.set_nodes(*self.controller.node_snapshot())

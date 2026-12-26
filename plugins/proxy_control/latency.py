@@ -9,6 +9,7 @@ from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequ
 from .configuration import TEST_TARGETS
 
 MAX_CONCURRENT = 50
+TIMEOUT_MS = 8000
 
 
 class Latency(QObject):
@@ -25,7 +26,7 @@ class Latency(QObject):
         self.pending = deque()
         self.testing = False
 
-    def start(self, port, secret, names, target=TEST_TARGETS['google'], timeout_ms=8000):
+    def start(self, port, secret, names, target=TEST_TARGETS['google'], timeout_ms=TIMEOUT_MS):
         self.stop()
         self.port, self.secret, self.target = port, secret, target
         self.timeout_ms = timeout_ms
@@ -92,7 +93,8 @@ class Latency(QObject):
             except (ValueError, AttributeError):
                 pass
         if state != 'ready':
-            detail = ('测试超时' if state == 'timeout' else
+            detail = ('内核测速超时（HTTP 504）' if code == 504 else
+                      '等待内核测速响应超时' if state == 'timeout' else
                       {401: '内核鉴权失败', 404: '节点接口未找到', 503: '检测失败（503）'}.get(code, '测试失败'))
             self.detail.emit(name, detail)
             logging.getLogger('ddm.proxy_control').info('proxy latency error http=%s transport=%s',

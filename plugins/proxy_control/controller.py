@@ -8,17 +8,17 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .configuration import MAX_PROFILE, NODE_DNS, TEST_TARGETS, Options, load_options, save_options
+from .configuration import MAX_PROFILE, NODE_DNS, TEST_LABELS, TEST_TARGETS, Options, load_options, save_options
 from .core import Core
 from .environment import Environment
 from .network import ConnectionProbe, Download
-from .latency import Latency, MAX_CONCURRENT
+from .latency import Latency, MAX_CONCURRENT, TIMEOUT_MS
 from .prepare_core import URL, ASSET
 from .core_install import CoreInstall
 from .profiles import Profile, load_profiles, save_profiles
 from .subscription_cache import legacy_cache, read_cache, save_cache
 from .metadata import display_name
-from .connections import ConnectionMonitor, ERRORS, DNS_REASONS
+from .connections import ConnectionMonitor, MAX_EVENTS, diagnostic_text
 from .traffic import parse_userinfo
 
 
@@ -35,7 +35,7 @@ class Controller(QObject):
     testingChanged = Signal(bool)
     targetChanged = Signal(str)
     nodeDnsChanged = Signal(str)
-    eventsChanged = Signal(object)
+    eventAdded = Signal(str)
     resultsChanged = Signal(object)
     resultChanged = Signal(str, object, str, str)
 
@@ -59,7 +59,7 @@ class Controller(QObject):
         self.core = self._new_core()
         self._candidate = None
         self._cache_data = self._legacy_nodes = None
-        self.events = deque(maxlen=64)
+        self.events = deque(maxlen=MAX_EVENTS)
         self.connections = ConnectionMonitor(self.core, self)
         self.runningChanged.connect(self.connections.set_running)
         self.download = Download(self)
@@ -68,6 +68,7 @@ class Controller(QObject):
         self._test_names = None
         self._testing_offline = False
         self._test_stats = {}
+        self._batch_errors = set()
         self._results = {}
         self._test_key = None
         self._menu_visible = False
@@ -92,12 +93,27 @@ class Controller(QObject):
 
     def _new_core(self):
         core = Core(self)
-        core.diagnostic.connect(lambda kind: self._event('连接错误：' + ERRORS[kind]))
+        core.diagnostic.connect(self._core_error)
         core.ready.connect(self._ready)
         core.failed.connect(self._failed)
         core.selected.connect(self._selected)
         core.modeChanged.connect(self._mode_changed)
         return core
+
+    def _core_error(self, kind):
+        self._record_error('连接错误：' + diagnostic_text(kind, self.sender().last_dns_reason))
+
+    def _record_resolver(self, core):
+        resolver = NODE_DNS[core.resolver][0] if core.resolver in NODE_DNS else (
+            '订阅配置' if core.resolver == 'profile' else '系统')
+        self._event('节点域名解析：' + resolver)
+
+    def _record_error(self, message):
+        if self.latency.testing:
+            if message in self._batch_errors:
+                return
+            self._batch_errors.add(message)
+        self._event(message)
 
     def _result_key(self):
         return (self.options.profile_id, self.options.source, self.options.profile,
@@ -133,6 +149,7 @@ class Controller(QObject):
             records = self._results.setdefault(self._test_key, {})
             delay, state, _ = records.get(name, (None, 'idle', ''))
             records[name] = (delay, state, detail)
+            self._record_error('测速错误：' + detail)
 
     def import_profile(self, options):
         self.apply(options, refresh=True)
@@ -251,9 +268,8 @@ class Controller(QObject):
                 old.deleteLater()
         self.profiles = profiles
         self.options, self.pending = options, None
-        resolver = NODE_DNS[core.resolver][0] if core.resolver in NODE_DNS else (
-            '订阅配置' if core.resolver == 'profile' else '系统')
-        self._event('节点域名解析：' + resolver)
+        if self._test_names is None:
+            self._record_resolver(core)
         self.profilesChanged.emit(self.profiles, record.id)
         if self.catalog_only:
             self.catalog_only = False
@@ -384,10 +400,16 @@ class Controller(QObject):
         self._results[self._test_key] = {}
         self.resultsChanged.emit(self.result_snapshot())
         self._test_stats = {'total': len(names), 'done': 0, 'ready': 0, 'timeout': 0, 'failed': 0}
-        self._status(f'正在测试 0/{len(names)} 个节点，最多同时测试 {MAX_CONCURRENT} 个…')
+        self._batch_errors.clear()
+        self.core.reset_diagnostics()
+        self._record_resolver(self.core)
+        label = TEST_LABELS[self.options.test_target]
+        self._status(f'正在测试 0/{len(names)} 个节点，{label}，单节点 {TIMEOUT_MS // 1000} 秒，'
+                     f'最多并发 {MAX_CONCURRENT} 个')
         self._trace('latency-start')
         target = TEST_TARGETS[self.options.test_target]
-        logging.getLogger('ddm.proxy_control').info('proxy latency target=%s timeout_ms=8000', self.options.test_target)
+        logging.getLogger('ddm.proxy_control').info('proxy latency target=%s timeout_ms=%d',
+                                                   self.options.test_target, TIMEOUT_MS)
         self.latency.start(self.core.port, self.core.secret, names, target=target)
 
     def set_test_target(self, target):
@@ -419,7 +441,7 @@ class Controller(QObject):
         self._test_stats[state] += 1
         stats = self._test_stats
         self._status(f'已测试 {stats["done"]}/{stats["total"]}：成功 {stats["ready"]}，'
-                     f'超时 {stats["timeout"]}，失败 {stats["failed"]}')
+                     f'超时 {stats["timeout"]}，失败 {stats["failed"]}', record=stats['done'] == stats['total'])
 
     def _testing_changed(self, testing):
         if not testing and self._testing_offline:
@@ -427,6 +449,7 @@ class Controller(QObject):
             if stats['total'] and stats['done'] == stats['total'] and stats['ready'] == 0:
                 self._busy(True)
                 self._status('延迟检测均未成功，正在检查当前预选节点的连接错误…')
+                self.core.reset_diagnostics()
                 self.probe.start(self.core.endpoint, self.latency.target)
                 self.testingChanged.emit(True)
                 return
@@ -444,14 +467,11 @@ class Controller(QObject):
 
     def _probe_finished(self, reachable, code):
         kind = self.core.last_diagnostic or 'unknown'
-        reason = self.core.last_dns_reason or 'unknown'
+        explanation = diagnostic_text(kind, self.core.last_dns_reason)
         logging.getLogger('ddm.proxy_control').info('proxy connection diagnostic reachable=%s http=%d kind=%s',
                                                    reachable, code, kind)
         self._release_test_core()
         self.testingChanged.emit(False)
-        explanation = ERRORS[kind]
-        if kind == 'dns':
-            explanation += '（' + DNS_REASONS[reason] + '）'
         self._status('目标地址可连接，但内核未返回有效延迟' if reachable else
                      f'延迟测试失败；当前预选节点诊断：{explanation}。不据此判定全部节点不可用')
 
@@ -585,14 +605,15 @@ class Controller(QObject):
         logging.getLogger('ddm.proxy_control').warning('proxy failure=%s', message)
         self._status(message + suffix)
 
-    def _status(self, message):
+    def _status(self, message, *, record=True):
         self.message = message
-        self._event(message)
+        if record:
+            self._event(message)
         self.status.emit(message)
 
     def _event(self, message):
         self.events.append(datetime.now().strftime('%H:%M:%S') + '  ' + message)
-        self.eventsChanged.emit(list(self.events))
+        self.eventAdded.emit(self.events[-1])
 
     def _trace(self, event):
         logging.getLogger('ddm.proxy_control').info('proxy event=%s mode=%s running=%s profiles=%d nodes=%d',

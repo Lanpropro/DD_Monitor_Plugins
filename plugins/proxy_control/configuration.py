@@ -15,6 +15,7 @@ NODE_DNS = {'default': ('默认（订阅或系统）', None),
 TEST_TARGETS = {'google': 'https://www.gstatic.com/generate_204',
                 'youtube': 'https://www.youtube.com/generate_204',
                 'cloudflare': 'http://cp.cloudflare.com/generate_204'}
+TEST_LABELS = {'google': 'Google 204', 'youtube': 'YouTube 204', 'cloudflare': 'Cloudflare HTTP'}
 DOMESTIC_DOMAINS = ('bilibili.com', 'biliapi.net', 'biliapi.com', 'bilivideo.com', 'bilivideo.cn',
                     'hdslb.com', 'acgvideo.com', 'huya.com', 'huyacdn.com', 'msstatic.com',
                     'douyu.com', 'douyucdn.cn', 'douyuscdn.com', 'douyin.com', 'douyincdn.com',
