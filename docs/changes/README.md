@@ -8,6 +8,7 @@
 
 | 插件 | 增量记录 | 上次公开发布基线 |
 | --- | --- | --- |
+| VUP 雷达 · 虚拟主播开播监控 | [vup_radar](vup_radar.md) | 待首次发布 |
 | DD轨迹 | [ddtracker](ddtracker.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1.1) |
 | CHZZK 直播 | [chzzk_live](chzzk_live.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |

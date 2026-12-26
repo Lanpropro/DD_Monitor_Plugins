@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "vup-radar-v1.5.8",
+      "file": "RELEASE-vup-radar-v1.5.8.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "c6403da1b0c2904ce928e85fec2b919971cc3d74",
+      "last_edit_verified": false,
+      "sha256": "1068bf851629efe8764f0a115290a5c77b73bd6bafd29e75de54c24343707750"
+    },
+    {
       "tag": "proxy-control-v1.1",
       "file": "RELEASE-proxy-control-v1.1.md",
       "status": "online",
