@@ -96,7 +96,9 @@
     "youtube_account_errors.py": "plugins/global_live/youtube_account_errors.py",
     "platform_logo.py": "plugins/domestic_live/platform_logo.py",
     "public_http.py": "plugins/global_live/public_http.py",
-    "public_hls.py": "plugins/global_live/public_hls.py"
+    "public_hls.py": "plugins/global_live/public_hls.py",
+    "youtube_rooms.py": "plugins/global_live/youtube_rooms.py",
+    "youtube_oauth.py": "plugins/global_live/youtube_oauth.py"
   },
   "chzzk_live": {
     "public_live.py": "plugins/global_live/public_live.py",

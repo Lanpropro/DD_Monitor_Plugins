@@ -1,5 +1,6 @@
 """Offline room metadata and OAuth behavior through the public platform entry points."""
 import importlib
+import json
 import sys
 import unittest
 from types import SimpleNamespace
@@ -62,6 +63,62 @@ class TwitchTests(unittest.TestCase):
             self.session.get.side_effect = [page(['Test'], 'next'), page(['Second'], 'next')]
             with self.assertRaisesRegex(RuntimeError, '分页没有前进'):
                 self.provider.follow_rooms(self.session, lambda: False)
+
+
+class YouTubeTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = importlib.import_module(package.__name__ + '.youtube_platform').YouTubePlatform()
+        self.channel = 'UC' + 'a' * 22
+
+    def test_youtube_video_channel_and_handle_links(self):
+        video = 'AbCd_123-45'
+        for link, expected in [('youtu.be/' + video, video), ('www.youtube.com/watch?v=' + video, video),
+                               ('www.youtube.com/live/' + video, video),
+                               ('www.youtube.com/channel/' + self.channel + '/streams', self.channel),
+                               ('youtube.com/@测试频道/live', '@测试频道')]:
+            room = 'youtube:' + expected
+            self.assertEqual(self.provider.normalize('https://' + link), room)
+            self.assertEqual(self.provider.normalize(self.provider.room_url(room)), room)
+        for invalid in ('https://youtu.be.evil.test/' + video, 'youtube:@bad/name',
+                        'https://youtube.com/watch?v=' + video + '&v=' + video):
+            with self.assertRaises(ValueError):
+                self.provider.normalize(invalid)
+
+    def test_youtube_channel_offline_and_vod_are_distinct(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        channel = {'channelMetadataRenderer': {'title': 'Fixture'}}
+        details = {'author': 'Owner', 'title': 'Fixture', 'isLiveContent': False}
+        with patch.object(http.requests, 'get') as request:
+            request.return_value.__enter__.return_value.text = 'ytInitialData = ' + json.dumps(channel)
+            self.assertFalse(self.provider.room_info('youtube:@fixture').live)
+            request.return_value.__enter__.return_value.text = 'ytInitialPlayerResponse = ' + json.dumps(
+                {'videoDetails': details})
+            with self.assertRaisesRegex(RuntimeError, '直播信息获取失败'):
+                self.provider.room_info('youtube:AbCd_123-45')
+            details.update(isLive=True, isLiveContent=True)
+            request.return_value.__enter__.return_value.text = 'ytInitialPlayerResponse = ' + json.dumps(
+                {'videoDetails': details})
+            self.assertTrue(self.provider.room_info('youtube:AbCd_123-45').live)
+
+    def test_youtube_oauth_cancel_expiry_and_subscription_pages(self):
+        session = Mock()
+        self.assertEqual(self.provider.account_info(session, lambda: True), {})
+        self.assertEqual(self.provider.follow_rooms(session, lambda: True), [])
+        session.get.assert_not_called()
+        session.get.return_value = response({}, 401)
+        with self.assertRaisesRegex(RuntimeError, '已过期'):
+            self.provider.account_info(session, lambda: False)
+        session.get.return_value = response({'sub': 'fixture', 'name': 'Fixture'})
+        self.assertEqual(self.provider.account_info(session, lambda: False)['uid'], 'fixture')
+        item = {'snippet': {'resourceId': {'channelId': self.channel}}}
+        page = {'items': [item], 'nextPageToken': 'next'}
+        session.get.side_effect = [response(page), response({'items': [item]})]
+        rooms = self.provider.follow_rooms(session, lambda: False)
+        self.assertEqual([r['room_id'] for r in rooms], ['youtube:' + self.channel])
+        self.assertEqual(session.get.call_args.kwargs['params']['pageToken'], 'next')
+        session.get.side_effect = [response(page), response(page)]
+        with self.assertRaisesRegex(RuntimeError, '分页没有前进'):
+            self.provider.follow_rooms(session, lambda: False)
 
 
 if __name__ == '__main__':

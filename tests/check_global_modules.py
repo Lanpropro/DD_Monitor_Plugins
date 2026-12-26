@@ -69,7 +69,8 @@ class ModuleTests(unittest.TestCase):
             self.assertFalse(platform._qualities)
 
     def test_account_protocols_import_without_other_platform(self):
-        for module in ('twitch_accounts', 'twitch_oauth', 'twitch_rooms', 'youtube_accounts'):
+        for module in ('twitch_accounts', 'twitch_oauth', 'twitch_rooms',
+                       'youtube_accounts', 'youtube_oauth', 'youtube_rooms'):
             tree = ast.parse((ROOT / 'plugins/global_live' / (module + '.py')).read_text(encoding='utf-8'))
             other = 'youtube' if module.startswith('twitch') else 'twitch'
             self.assertFalse(any(isinstance(node, ast.ImportFrom) and other in (node.module or '')

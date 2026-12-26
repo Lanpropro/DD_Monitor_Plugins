@@ -17,6 +17,10 @@
 
 `twitch_platform.py` 保留平台接口、频道 URL 和网页登录入口。`twitch_rooms.py` 解析频道与公开状态，`twitch_oauth.py` 验证客户端、读取授权账号与 Helix 关注分页，`twitch_accounts.py` 继续负责网页登录协议。分页游标和已见频道只存在于单次请求中。离线检查见 `check_global_protocols.py` 与 `check_global_web_accounts.py`。
 
+## YouTube
+
+`youtube_platform.py` 分派网页登录和 OAuth，保留旧组合包的直播校验入口 `LiveYouTube`。`youtube_rooms.py` 解析直播地址、频道、账号标识和公开资料。`youtube_accounts.py` 解析网页登录配置，只有导入时才解析订阅列表。`youtube_oauth.py` 读取 Google 身份和授权订阅，由 `youtube_account_errors.py` 分类错误。登录仍进入 `/signin` 并由用户关闭独立窗口。
+
 ## 独立安装与升级
 
 构建三个独立包和旧组合包后，执行 `python tests/check_global_install.py --host <宿主目录>`。临时目录中按 15 种顺序安装独立包，验证旧版设置继承、部分替换、禁用重启、卸载后注册与 Logo 清理。每次重启使用新管理器，清除测试进程已导入的插件模块，避免复用上轮安装。单包升级检查备份、用户文件及其他包保持原样，并模拟替换失败验证回滚。历史公开包的升级另由 `check_platform_packages.py --previous-youtube-archive` 检查。
