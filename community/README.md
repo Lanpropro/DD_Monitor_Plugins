@@ -4,6 +4,7 @@
 
 | 插件 | 源码版本 | 作者仓库 | 反馈 |
 | --- | --- | --- | --- |
+| 高能雷达 · 弹幕爆点 | 1.3.9 | [Nier4ever](https://github.com/NieR4ever/DDM-High-Energy-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-High-Energy-Radar/issues) |
 | DD轨迹 | 1.0.2 | [laplace-dragon](https://github.com/laplace-dragon/DDTracker-CE) | [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) |
 
 表中列出本分支已收录的独立项目。可安装版本见[官方 Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases)。原有直接投稿插件继续使用官方反馈入口。

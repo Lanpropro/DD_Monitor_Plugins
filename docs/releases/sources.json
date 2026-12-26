@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "high-energy-radar-v1.3.9",
+      "file": "RELEASE-high-energy-radar-v1.3.9.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "c6403da1b0c2904ce928e85fec2b919971cc3d74",
+      "last_edit_verified": false,
+      "sha256": "5c1b548a48f8f9628bb580246d0b1583f22aaec7cda40f227b8974f6b6786322"
+    },
+    {
       "tag": "proxy-control-v1.1",
       "file": "RELEASE-proxy-control-v1.1.md",
       "status": "online",
