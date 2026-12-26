@@ -665,6 +665,27 @@ class RoutingTests(unittest.TestCase):
         done.assert_not_called()
         download.deleteLater()
 
+    def test_lost_download_reply_reports_error_and_releases_partial_file(self):
+        download = self.controller.download
+        with patch('check_proxy_plugin.controller.URL', self.service.url + '/?token=fixture-secret'):
+            self.controller.prepare()
+        reply = download.reply
+        partial = download.partial
+        reply.deleteLater()
+        APP.sendPostedEvents(reply, QEvent.DeferredDelete)
+        self.assertIsNone(download.reply)
+        self.assertFalse(self.controller.working)
+        self.assertFalse(download.timer.isActive())
+        self.assertFalse(partial.exists())
+        self.assertIn('下载响应已失效', self.controller.events[-1])
+        self.assertNotIn('fixture-secret', str(self.controller.events))
+        done = Mock()
+        download.finished.connect(done)
+        destination = Path(self.temporary.name) / 'retry'
+        download.start(self.service.url, destination, 1024)
+        wait_for(lambda: done.called)
+        done.assert_called_once_with(destination, '')
+
 
 class LatencyTests(unittest.TestCase):
     def test_cloudflare_target_preserves_http_scheme_and_total_timeout(self):
@@ -777,6 +798,19 @@ class LatencyTests(unittest.TestCase):
         self.assertIn(('Good A', 42, 'ready'), self.events)
         self.assertIn(('Good B', None, 'failed'), self.events)
         self.assertNotIn(('Good B', 42, 'ready'), self.events)
+
+    def test_lost_latency_reply_finishes_once_without_hanging_other_nodes(self):
+        self.release.clear()
+        self.latency.start(self.server.server_port, 'fixture-key', ['Lost', 'Good'])
+        reply = self.latency.active['Lost'][1]
+        reply.deleteLater()
+        APP.sendPostedEvents(reply, QEvent.DeferredDelete)
+        self.assertNotIn('Lost', self.latency.active)
+        self.release.set()
+        wait_for(lambda: not self.latency.testing)
+        self.assertEqual(self.details, [('Lost', '测速响应已失效，请重试')])
+        self.assertEqual(self.events.count(('Lost', None, 'failed')), 1)
+        self.assertIn(('Good', 42, 'ready'), self.events)
 
     def test_transport_really_runs_more_than_six_requests(self):
         self.release.clear()

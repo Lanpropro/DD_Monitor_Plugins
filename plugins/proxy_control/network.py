@@ -5,6 +5,7 @@ from urllib.request import getproxies, proxy_bypass
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply
+from shiboken6 import isValid
 from .configuration import DEFAULT_USER_AGENT
 
 
@@ -98,10 +99,19 @@ class Download(QObject):
         reply.setReadBufferSize(65536)
         reply.readyRead.connect(lambda: self._read(reply))
         reply.finished.connect(lambda: self._finished(reply))
+        reply.destroyed.connect(lambda: self._lost_reply(reply))
         self.timer.start(60000)
+
+    def _lost_reply(self, reply):
+        if self.reply is reply and isValid(self):
+            self.reply = None
+            self._fail('下载响应已失效，请重试')
 
     def _read(self, reply):
         if self.reply is not reply:
+            return
+        if not isValid(reply):
+            self._lost_reply(reply)
             return
         data = bytes(reply.readAll())
         self.received += len(data)
@@ -149,7 +159,7 @@ class Download(QObject):
     def cancel(self):
         self.timer.stop()
         reply, self.reply = self.reply, None
-        if reply is not None:
+        if reply is not None and isValid(reply):
             reply.abort()
             reply.deleteLater()
         if self.stream is not None:

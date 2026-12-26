@@ -6,6 +6,7 @@ from urllib.parse import quote, urlencode
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply
+from shiboken6 import isValid
 from .configuration import TEST_TARGETS
 
 MAX_CONCURRENT = 50
@@ -62,6 +63,7 @@ class Latency(QObject):
             matched = reply.request().url() == request.url()
             self.result.emit(name, None, 'testing')
             reply.finished.connect(lambda name=name, reply=reply, matched=matched: self._finished(name, reply, matched))
+            reply.destroyed.connect(lambda *, name=name, reply=reply: self._finished(name, reply, False, lost=True))
         if self.testing and not self.pending and not self.active:
             self.testing = False
             self._release_managers()
@@ -72,13 +74,14 @@ class Latency(QObject):
             manager.deleteLater()
         self.managers = [self.manager]
 
-    def _finished(self, name, reply, matched):
+    def _finished(self, name, reply, matched, *, lost=False):
         current = self.active.get(name)
-        if current is None or current[1] is not reply:
+        if current is None or current[1] is not reply or not isValid(self):
             return
         del self.active[name]
-        if not matched:
-            self.detail.emit(name, '检测响应与节点不匹配，请重试')
+        lost = lost or not isValid(reply)
+        if lost or not matched:
+            self.detail.emit(name, '测速响应已失效，请重试' if lost else '检测响应与节点不匹配，请重试')
             self.result.emit(name, None, 'failed')
             self._next()
             return
@@ -107,7 +110,8 @@ class Latency(QObject):
         active, self.active = self.active, {}
         pending, self.pending = self.pending, deque()
         for name, (_, reply) in active.items():
-            reply.abort()
+            if isValid(reply):
+                reply.abort()
             self.result.emit(name, None, 'idle')
         for name in pending:
             self.result.emit(name, None, 'idle')
