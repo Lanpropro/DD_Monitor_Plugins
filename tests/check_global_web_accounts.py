@@ -79,6 +79,29 @@ class WebAccountsTests(unittest.TestCase):
     def continuation(self, token):
         return {'continuationItemRenderer': {'continuationEndpoint': {'continuationCommand': {'token': token}}}}
 
+    def test_youtube_login_ignores_scripts_and_subscription_payload(self):
+        session = self.youtube_session({})
+        page = session.get.return_value
+        page._content = (b'ytcfg.set(dynamic);ytcfg.set({key: value});' +
+                         page._content.replace(b'ytInitialData = {}', b'ytInitialData = load()'))
+        session.post = Mock(return_value=response({'activeAccountHeaderRenderer': {
+            'accountName': {'simpleText': 'Fixture'}}}))
+        self.assertEqual(web.youtube_account(session, lambda: False)['uname'], 'Fixture')
+        with self.assertRaisesRegex(RuntimeError, '订阅页面'):
+            web.youtube_follows(session, lambda: False)
+        page._content += b'window["ytInitialData"] = {"contents":{"messageRenderer":{}}};'
+        self.assertEqual(web.youtube_follows(session, lambda: False), [])
+
+    def test_youtube_invalid_config_is_not_a_network_error(self):
+        session = self.youtube_session({})
+        session.get.return_value._content = b'ytcfg.set({broken});'
+        with self.assertRaisesRegex(RuntimeError, '登录配置'):
+            web.youtube_account(session, lambda: False)
+
+    def test_youtube_starts_at_signin(self):
+        platform = importlib.import_module(spec.name + '.youtube_platform').YouTubePlatform
+        self.assertEqual(platform.browser_login_url, 'https://www.youtube.com/signin')
+
     def test_youtube_account_requires_verified_header(self):
         session = self.youtube_session({})
         session.post = Mock(return_value=response({'activeAccountHeaderRenderer': {

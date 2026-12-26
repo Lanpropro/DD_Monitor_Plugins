@@ -8,7 +8,8 @@ __package__ = __name__
 if __spec__ is not None:
     __spec__.submodule_search_locations = __path__
 
-from .public_live import PublicLivePlatform, public_request, official_url, image_url, thumbnail
+from .public_live import PublicLivePlatform
+from .public_http import public_request, official_url, image_url, thumbnail
 from .twitch_platform import TwitchPlatform
 from .youtube_platform import LiveYouTube, YouTubePlatform
 from .platform_logo import PlatformLogoControl
