@@ -55,7 +55,7 @@
 | IPTV Play | 1.2 | [README](../plugins/m3u_live/README.md) |
 | 企鹅体育 | 1.1 | [README](../plugins/qie_live/README.md) |
 | 腾讯视频直播 | 1.1 | [README](../plugins/tencent_video_live/README.md) |
-| B站稍后再看 | 1.5.2 | [README](../plugins/bili_watchlater/README.md) |
+| B站稍后再看 | 1.5.3 | [README](../plugins/bili_watchlater/README.md) |
 | 虎牙直播（独立平台） | 1.0.1 | [README](../plugins/huya_live/README.md) |
 | 斗鱼直播（独立平台） | 1.0.1 | [README](../plugins/douyu_live/README.md) |
 | 抖音直播（独立平台） | 1.1.1 | [README](../plugins/douyin_live/README.md) |

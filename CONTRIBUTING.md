@@ -188,7 +188,8 @@ python -m compileall -q plugins tests tools
 1. **验收新版下载**。回下载 GitHub 公开 ZIP，与标签清单、附件大小和 SHA-256 核对。同步官网后，从官网实际下载并核对同一个包。用正式本体刷新插件商店，确认该 ID 显示新版并可通过商店下载校验。记录验证的本体版本、公开下载链接和 SHA-256，更新发布说明及增量记录。任何入口未通过时，保留旧 Release 并记录待完成项。
 2. **同步本机正式产物**。将核验过的公开 ZIP 放入宿主工作区的 `results/plugins/`，核对目录中的文件名、包内版本和 SHA-256。每个插件 ID 在此目录只留最新正式 ZIP。旧 ZIP 在同内容归档已确认后移出交付目录，归档放在 `work/release-backups/`。[本机工作区维护](https://github.com/Lanpropro/DD_Monitor_CE/blob/develop/docs/development/workspace-maintenance.md#results-写入与发布收尾)
 3. **归档被替代的旧版**。只处理同一个插件 ID 下已被本次新版替代的 Release。读取 GitHub 上最后一版正文，保留原文至 `docs/releases/RELEASE-<标签>.md`，更新[发布记录](docs/releases/README.md#替代版本的核验归档)和 `sources.json`。登记 Release ID、标题及更新时间、源码标签与提交、替代版本，以及各附件的原名、大小和 SHA-256。原始 Release JSON 和全部上传附件备份到宿主的 `work/release-backups/<批次>/<旧标签>/` 并校验。归档提交通过检查并同步到 `develop`、`main`。
-4. **删除旧 Release 并核验**。确认旧正文和附件与备份一致、官网和商店已使用新版、旧附件没有其他仍在使用的下载入口后，仅删除旧 Release 及上传附件，保留 Git 标签和源码提交。复核旧发布页和附件已下架、标签仍可查看、新版仍可下载。首发没有旧版时，完成前两项即收尾。
+4. **切换下载入口与镜像回退**。官网列表、详情页和商店应指向新版，文件名、版本、大小和 SHA-256 必须对应。检查官网仓库的 `docs/data/ctfile-mirrors.json` 和 `docs/public/ctfile-manifest.json`。城通新版尚未回读核验时，先使用新版 GitHub 附件。镜像就绪后，核对新版文件映射及其 GitHub 备用地址。撤下旧映射前后都要检查线上清单和实际下载，避免让旧版文件名返回新版内容。仍依赖旧版附件的入口未切换时，保留旧版并记录待办。
+5. **删除旧 Release 并核验**。确认旧正文和附件与备份一致、官网和商店已使用新版、旧附件没有其他仍在使用的下载入口后，仅删除旧 Release 及上传附件，保留 Git 标签和源码提交。复核旧发布页和附件已下架、标签仍可查看、新版仍可下载。首发没有旧版时，完成前两项即收尾。
 
 ### 版本与发布记录
 

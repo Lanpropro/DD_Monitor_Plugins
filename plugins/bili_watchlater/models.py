@@ -376,6 +376,14 @@ class WatchLaterSnapshot:
     http_status: int = 0
 
 
+def remove_identity_reason(item: WatchLaterItem) -> str:
+    if item.link_only:
+        return "仅在本机播放列表中"
+    if item.aid <= 0 and not valid_bvid(item.bvid):
+        return "缺少视频编号，请到网页版处理"
+    return ""
+
+
 def video_url(item: WatchLaterItem) -> str:
     """Build a safe public video URL; add ?t= only for a single unfinished P."""
     if item.bvid:
