@@ -8,16 +8,17 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .configuration import MAX_PROFILE, TEST_TARGETS, Options, load_options, save_options
+from .configuration import MAX_PROFILE, NODE_DNS, TEST_LABELS, TEST_TARGETS, Options, load_options, save_options
 from .core import Core
 from .environment import Environment
 from .network import ConnectionProbe, Download
-from .latency import Latency, MAX_CONCURRENT
+from .latency import Latency, MAX_CONCURRENT, TIMEOUT_MS
 from .prepare_core import URL, ASSET
 from .core_install import CoreInstall
 from .profiles import Profile, load_profiles, save_profiles
+from .subscription_cache import legacy_cache, read_cache, save_cache
 from .metadata import display_name
-from .connections import ConnectionMonitor, ERRORS, DNS_REASONS
+from .connections import ConnectionMonitor, MAX_EVENTS, diagnostic_text
 from .traffic import parse_userinfo
 
 
@@ -33,7 +34,8 @@ class Controller(QObject):
     routingChanged = Signal(str)
     testingChanged = Signal(bool)
     targetChanged = Signal(str)
-    eventsChanged = Signal(object)
+    nodeDnsChanged = Signal(str)
+    eventAdded = Signal(str)
     resultsChanged = Signal(object)
     resultChanged = Signal(str, object, str, str)
 
@@ -54,21 +56,19 @@ class Controller(QObject):
             self.options.user_agent = current.user_agent
         save_profiles(self.directory, self.profiles)
         save_options(self.directory, self.options)
-        self.core = Core(self)
-        self.events = deque(maxlen=64)
+        self.core = self._new_core()
+        self._candidate = None
+        self._cache_data = self._legacy_nodes = None
+        self.events = deque(maxlen=MAX_EVENTS)
         self.connections = ConnectionMonitor(self.core, self)
         self.runningChanged.connect(self.connections.set_running)
-        self.core.diagnostic.connect(lambda kind: self._event('连接错误：' + ERRORS[kind]))
-        self.core.ready.connect(self._ready)
-        self.core.failed.connect(self._failed)
-        self.core.selected.connect(self._selected)
-        self.core.modeChanged.connect(self._mode_changed)
         self.download = Download(self)
         self.download.finished.connect(self._downloaded)
         self.latency = Latency(self)
         self._test_names = None
         self._testing_offline = False
         self._test_stats = {}
+        self._batch_errors = set()
         self._results = {}
         self._test_key = None
         self._menu_visible = False
@@ -91,9 +91,34 @@ class Controller(QObject):
         self.timer.setInterval(2000)
         self.timer.timeout.connect(self._resources)
 
+    def _new_core(self):
+        core = Core(self)
+        core.diagnostic.connect(self._core_error)
+        core.ready.connect(self._ready)
+        core.failed.connect(self._failed)
+        core.selected.connect(self._selected)
+        core.modeChanged.connect(self._mode_changed)
+        return core
+
+    def _core_error(self, kind):
+        self._record_error('连接错误：' + diagnostic_text(kind, self.sender().last_dns_reason))
+
+    def _record_resolver(self, core):
+        resolver = NODE_DNS[core.resolver][0] if core.resolver in NODE_DNS else (
+            '订阅配置' if core.resolver == 'profile' else '系统')
+        self._event('节点域名解析：' + resolver)
+
+    def _record_error(self, message):
+        if self.latency.testing:
+            if message in self._batch_errors:
+                return
+            self._batch_errors.add(message)
+        self._event(message)
+
     def _result_key(self):
         return (self.options.profile_id, self.options.source, self.options.profile,
-                self.options.user_agent, self.options.test_target)
+                self.options.user_agent, self.options.test_target,
+                self.core.node_dns if self.endpoint else self.options.node_dns)
 
     def result_snapshot(self):
         return dict(self._results.get(self._result_key(), {}))
@@ -124,15 +149,25 @@ class Controller(QObject):
             records = self._results.setdefault(self._test_key, {})
             delay, state, _ = records.get(name, (None, 'idle', ''))
             records[name] = (delay, state, detail)
+            self._record_error('测速错误：' + detail)
 
-    def apply(self, options, connect=True):
+    def import_profile(self, options):
+        self.apply(options, refresh=True)
+
+    def apply(self, options, connect=True, *, refresh=False):
         try:
             options.validate()
         except ValueError as error:
             self._status(str(error))
             return
         try:
-            self.stop(announce=False)
+            if self.endpoint and connect and options.source == 'url':
+                # Keep the live route until the new subscription is verified and saved.
+                if self.working:
+                    return
+                self.latency.stop()
+            else:
+                self.stop(announce=False)
             self.catalog_only = not connect
             self.pending = replace(options, enabled=connect)
             self._pending_usage = None
@@ -143,10 +178,8 @@ class Controller(QObject):
             self._busy(True)
             self._trace('connect' if connect else 'catalog')
             if options.source == 'url':
-                self.task = 'profile'
-                self._status('正在更新订阅…')
-                self.download.start(options.profile.strip(), self.directory / 'subscription.txt', MAX_PROFILE,
-                                    user_agent=options.user_agent)
+                if refresh or not self._start_cached():
+                    self._download_profile()
             else:
                 profile = Path(options.profile).read_bytes() if options.source == 'file' else options.profile.encode('utf-8')
                 if len(profile) > MAX_PROFILE:
@@ -156,11 +189,37 @@ class Controller(QObject):
             # Only validation messages are displayed; never raw file/network errors.
             self._failed(str(error) if isinstance(error, ValueError) else '无法读取或保存代理资料，请检查数据目录')
 
+    def _start_cached(self):
+        data = read_cache(self.directory, self.pending)
+        if data is not None:
+            self._status('已读取本地订阅缓存')
+        else:
+            legacy = legacy_cache(self.directory, self.pending, self.profiles)
+            if not legacy:
+                return False
+            data, self._legacy_nodes = legacy
+            self._cache_data = data
+            self._status('正在核对旧版订阅缓存…')
+        self._start_core(data)
+        return True
+
+    def _download_profile(self):
+        self.task = 'profile'
+        self._status('正在更新订阅…')
+        try:
+            self.download.start(self.pending.profile.strip(), self.directory / 'subscription.pending',
+                                MAX_PROFILE, user_agent=self.pending.user_agent)
+        except OSError:
+            self._failed('无法创建订阅下载文件')
+
     def _start_core(self, profile=b''):
         self._status('正在加载代理内核和节点…')
+        if self.endpoint:
+            self._candidate = self._new_core()
+        core = self._candidate or self.core
         try:
-            self.core.start(self.pending or self.options, self.directory, self.environment.child_environment(), profile,
-                            routing='global' if self.catalog_only else None)
+            core.start(self.pending or self.options, self.directory, self.environment.child_environment(), profile,
+                       routing='global' if self.catalog_only else None)
         except (ValueError, OSError) as error:
             self._failed(str(error) if isinstance(error, ValueError) else '无法准备代理内核的会话资料')
             return
@@ -168,9 +227,11 @@ class Controller(QObject):
 
     def _ready(self, endpoint, nodes, selected):
         options = self.pending or self.options
-        if not self.catalog_only:
-            self.environment.apply(endpoint)
-            self.endpoint = endpoint
+        core = self._candidate or self.core
+        if self._legacy_nodes is not None and core.types != self._legacy_nodes:
+            self._failed('旧版缓存与已保存节点不一致')
+            return
+        self._legacy_nodes = None
         preferred = options.node if options.node in nodes else selected
         options.node = preferred
         try:
@@ -178,17 +239,37 @@ class Controller(QObject):
                              and profile.source == options.source and profile.profile == options.profile), None)
             usage = self._pending_usage if self._pending_usage is not None else (previous.usage if previous else {})
             record = Profile(options.profile_id, options.profile_name.strip() or '我的配置',
-                             options.source, options.profile, preferred, dict(self.core.types), options.user_agent, usage)
+                             options.source, options.profile, preferred, dict(core.types), options.user_agent, usage)
             profiles = [record if profile.id == record.id else profile for profile in self.profiles]
             if not any(profile.id == record.id for profile in self.profiles):
                 profiles.append(record)
             save_profiles(self.directory, profiles)
-            save_options(self.directory, options)
+            try:
+                save_options(self.directory, options)
+                if self._cache_data is not None:
+                    save_cache(self.directory, options, self._cache_data)
+            except OSError:
+                save_profiles(self.directory, self.profiles)
+                save_options(self.directory, self.options)
+                raise
         except OSError:
-            self._failed('无法保存代理设置，请检查数据目录')
+            self._failed('无法保存代理设置或订阅缓存，请检查数据目录')
             return
+        self._cache_data = None
+        if not self.catalog_only:
+            self.environment.apply(endpoint)
+            self.endpoint = endpoint
+            if self._candidate is not None:
+                old = self.core
+                self.core, self._candidate = self._candidate, None
+                self.connections.set_running(False)
+                self.connections.core = self.core
+                old.stop()
+                old.deleteLater()
         self.profiles = profiles
         self.options, self.pending = options, None
+        if self._test_names is None:
+            self._record_resolver(core)
         self.profilesChanged.emit(self.profiles, record.id)
         if self.catalog_only:
             self.catalog_only = False
@@ -249,6 +330,22 @@ class Controller(QObject):
         except OSError:
             self._status('自动连接设置未能保存，请检查数据目录')
 
+    def set_node_dns(self, mode):
+        if mode not in NODE_DNS or self.working or self.latency.testing:
+            self.nodeDnsChanged.emit(self.options.node_dns)
+            return
+        updated = replace(self.options, node_dns=mode)
+        try:
+            save_options(self.directory, updated)
+        except OSError:
+            self.nodeDnsChanged.emit(self.options.node_dns)
+            self._status('节点解析设置未能保存，请检查数据目录')
+            return
+        self.options = updated
+        self.nodeDnsChanged.emit(mode)
+        self.resultsChanged.emit(self.result_snapshot())
+        self._status('已保存，暂停并重启代理后生效' if self.endpoint else '已保存，下次测速或启动代理时生效')
+
     def set_mode(self, mode):
         if mode not in ('rule', 'global', 'direct') or self.working:
             self.routingChanged.emit(self.options.routing)
@@ -278,6 +375,8 @@ class Controller(QObject):
         if self.latency.testing or self._test_names is not None or self.probe.reply is not None:
             self.cancel_tests()
             return
+        if self.working:
+            return
         names = list(dict.fromkeys(name for name in names if name in self.node_snapshot()[0]))
         if not names:
             self._status('当前没有可测试的节点，请先载入配置')
@@ -301,10 +400,16 @@ class Controller(QObject):
         self._results[self._test_key] = {}
         self.resultsChanged.emit(self.result_snapshot())
         self._test_stats = {'total': len(names), 'done': 0, 'ready': 0, 'timeout': 0, 'failed': 0}
-        self._status(f'正在测试 0/{len(names)} 个节点，最多同时测试 {MAX_CONCURRENT} 个…')
+        self._batch_errors.clear()
+        self.core.reset_diagnostics()
+        self._record_resolver(self.core)
+        label = TEST_LABELS[self.options.test_target]
+        self._status(f'正在测试 0/{len(names)} 个节点，{label}，单节点 {TIMEOUT_MS // 1000} 秒，'
+                     f'最多并发 {MAX_CONCURRENT} 个')
         self._trace('latency-start')
         target = TEST_TARGETS[self.options.test_target]
-        logging.getLogger('ddm.proxy_control').info('proxy latency target=%s timeout_ms=8000', self.options.test_target)
+        logging.getLogger('ddm.proxy_control').info('proxy latency target=%s timeout_ms=%d',
+                                                   self.options.test_target, TIMEOUT_MS)
         self.latency.start(self.core.port, self.core.secret, names, target=target)
 
     def set_test_target(self, target):
@@ -336,7 +441,7 @@ class Controller(QObject):
         self._test_stats[state] += 1
         stats = self._test_stats
         self._status(f'已测试 {stats["done"]}/{stats["total"]}：成功 {stats["ready"]}，'
-                     f'超时 {stats["timeout"]}，失败 {stats["failed"]}')
+                     f'超时 {stats["timeout"]}，失败 {stats["failed"]}', record=stats['done'] == stats['total'])
 
     def _testing_changed(self, testing):
         if not testing and self._testing_offline:
@@ -344,6 +449,7 @@ class Controller(QObject):
             if stats['total'] and stats['done'] == stats['total'] and stats['ready'] == 0:
                 self._busy(True)
                 self._status('延迟检测均未成功，正在检查当前预选节点的连接错误…')
+                self.core.reset_diagnostics()
                 self.probe.start(self.core.endpoint, self.latency.target)
                 self.testingChanged.emit(True)
                 return
@@ -359,16 +465,14 @@ class Controller(QObject):
         self._busy(False)
         self._resources()
 
-    def _probe_finished(self, reachable, code):
+    def _probe_finished(self, reachable, code, detail):
         kind = self.core.last_diagnostic or 'unknown'
-        reason = self.core.last_dns_reason or 'unknown'
+        explanation = diagnostic_text(kind, self.core.last_dns_reason)
+        self._event('预选节点探测：' + detail)
         logging.getLogger('ddm.proxy_control').info('proxy connection diagnostic reachable=%s http=%d kind=%s',
                                                    reachable, code, kind)
         self._release_test_core()
         self.testingChanged.emit(False)
-        explanation = ERRORS[kind]
-        if kind == 'dns':
-            explanation += '（' + DNS_REASONS[reason] + '）'
         self._status('目标地址可连接，但内核未返回有效延迟' if reachable else
                      f'延迟测试失败；当前预选节点诊断：{explanation}。不据此判定全部节点不可用')
 
@@ -421,7 +525,7 @@ class Controller(QObject):
     def _downloaded(self, path, error):
         task, self.task = self.task, ''
         if error:
-            self._failed(error)
+            self._failed(('订阅更新失败：' if task == 'profile' else '内核下载失败：') + error)
             return
         if task == 'profile':
             try:
@@ -429,7 +533,13 @@ class Controller(QObject):
                 if self.pending.profile_name in ('', '我的配置', display_name(self.pending.source, self.pending.profile)):
                     self.pending.profile_name = display_name(self.pending.source, self.pending.profile,
                                                              self.download.profile_title, self.download.content_disposition)
-                self._start_core(path.read_bytes())
+                with path.open('rb') as stream:
+                    self._cache_data = stream.read(MAX_PROFILE + 1)
+                path.unlink()
+                if not self._cache_data or len(self._cache_data) > MAX_PROFILE:
+                    self._failed('订阅内容为空或超过大小上限')
+                    return
+                self._start_core(self._cache_data)
             except OSError:
                 self._failed('无法读取订阅缓存')
         elif task == 'core':
@@ -455,20 +565,56 @@ class Controller(QObject):
         else:
             self._status('内核准备失败：下载校验或解压失败，可稍后重试')
 
+    def _discard_candidate(self):
+        self._cache_data = self._legacy_nodes = None
+        if self._candidate is not None:
+            self._candidate.stop()
+            self._candidate.deleteLater()
+            self._candidate = None
+
+    def _cancel_update(self):
+        self.download.cancel()
+        self._discard_candidate()
+        self.task = ''
+        self.pending = None
+        self._busy(False)
+
+    def cancel_or_stop(self):
+        if self.working and self.endpoint:
+            self._cancel_update()
+            self._status('已取消订阅更新，继续使用原代理')
+        else:
+            self.stop()
+
     def _failed(self, message):
-        self.stop(announce=False)
+        if self._legacy_nodes is not None and (not self.endpoint or self.core.process is not None):
+            self._discard_candidate()
+            if not self.endpoint:
+                self.core.stop()
+                self.timer.stop()
+            self._status('旧版订阅缓存未通过核对，尝试重新下载')
+            self._download_profile()
+            return
+        if self.endpoint and self.pending is not None and self.core.process is not None:
+            self._cancel_update()
+            suffix = '；继续使用原代理，已保存的配置未更改'
+        else:
+            subscription = self.pending is not None and self.pending.source == 'url'
+            self.stop(announce=False)
+            suffix = '；已保留原配置' if subscription and self.options.profile else '；当前使用原有系统／环境代理'
         self._trace('failed')
         logging.getLogger('ddm.proxy_control').warning('proxy failure=%s', message)
-        self._status(message + '；当前使用原有系统／环境代理')
+        self._status(message + suffix)
 
-    def _status(self, message):
+    def _status(self, message, *, record=True):
         self.message = message
-        self._event(message)
+        if record:
+            self._event(message)
         self.status.emit(message)
 
     def _event(self, message):
         self.events.append(datetime.now().strftime('%H:%M:%S') + '  ' + message)
-        self.eventsChanged.emit(list(self.events))
+        self.eventAdded.emit(self.events[-1])
 
     def _trace(self, event):
         logging.getLogger('ddm.proxy_control').info('proxy event=%s mode=%s running=%s profiles=%d nodes=%d',
@@ -496,6 +642,7 @@ class Controller(QObject):
             self.resources.emit('内核进程已退出')
 
     def stop(self, announce=True):
+        self._discard_candidate()
         self.connections.set_running(False)
         self.timer.stop()
         self.probe.cancel()

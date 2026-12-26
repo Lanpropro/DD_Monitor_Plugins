@@ -6,9 +6,11 @@ from urllib.parse import quote, urlencode
 
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest, QNetworkReply
+from shiboken6 import isValid
 from .configuration import TEST_TARGETS
 
 MAX_CONCURRENT = 50
+TIMEOUT_MS = 8000
 
 
 class Latency(QObject):
@@ -25,7 +27,7 @@ class Latency(QObject):
         self.pending = deque()
         self.testing = False
 
-    def start(self, port, secret, names, target=TEST_TARGETS['google'], timeout_ms=8000):
+    def start(self, port, secret, names, target=TEST_TARGETS['google'], timeout_ms=TIMEOUT_MS):
         self.stop()
         self.port, self.secret, self.target = port, secret, target
         self.timeout_ms = timeout_ms
@@ -41,7 +43,7 @@ class Latency(QObject):
             # Qt permits six HTTP/1 requests per host per manager. Keep that
             # transport queue separate from our explicit, cancellable queue.
             manager = next((item for item in self.managers if
-                            sum(reply.manager() is item for reply in self.active) < 6), None)
+                            sum(owner is item for owner, _ in self.active.values()) < 6), None)
             if manager is None:
                 manager = QNetworkAccessManager(self)
                 manager.setProxy(QNetworkProxy(QNetworkProxy.NoProxy))
@@ -52,11 +54,16 @@ class Latency(QObject):
                                           f'{quote(name, safe="")}/healthcheck?{query}'))
             request.setRawHeader(b'Authorization', ('Bearer ' + self.secret).encode())
             request.setTransferTimeout(self.timeout_ms + 2000)
+            request.setAttribute(QNetworkRequest.AutoDeleteReplyOnFinishAttribute, True)
             reply = manager.get(request)
             reply.setReadBufferSize(2048)
-            self.active[reply] = name
+            # A reply wrapper can be shared on Windows. Keep one slot per requested
+            # node and never assign another node's response to it.
+            self.active[name] = (manager, reply)
+            matched = reply.request().url() == request.url()
             self.result.emit(name, None, 'testing')
-            reply.finished.connect(lambda reply=reply: self._finished(reply))
+            reply.finished.connect(lambda name=name, reply=reply, matched=matched: self._finished(name, reply, matched))
+            reply.destroyed.connect(lambda *, name=name, reply=reply: self._finished(name, reply, False, lost=True))
         if self.testing and not self.pending and not self.active:
             self.testing = False
             self._release_managers()
@@ -67,9 +74,16 @@ class Latency(QObject):
             manager.deleteLater()
         self.managers = [self.manager]
 
-    def _finished(self, reply):
-        name = self.active.pop(reply, None)
-        if name is None:
+    def _finished(self, name, reply, matched, *, lost=False):
+        current = self.active.get(name)
+        if current is None or current[1] is not reply or not isValid(self):
+            return
+        del self.active[name]
+        lost = lost or not isValid(reply)
+        if lost or not matched:
+            self.detail.emit(name, '测速响应已失效，请重试' if lost else '检测响应与节点不匹配，请重试')
+            self.result.emit(name, None, 'failed')
+            self._next()
             return
         delay = None
         code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) or 0
@@ -82,12 +96,12 @@ class Latency(QObject):
             except (ValueError, AttributeError):
                 pass
         if state != 'ready':
-            detail = ('测试超时' if state == 'timeout' else
+            detail = ('内核测速超时（HTTP 504）' if code == 504 else
+                      '等待内核测速响应超时' if state == 'timeout' else
                       {401: '内核鉴权失败', 404: '节点接口未找到', 503: '检测失败（503）'}.get(code, '测试失败'))
             self.detail.emit(name, detail)
             logging.getLogger('ddm.proxy_control').info('proxy latency error http=%s transport=%s',
                 code, reply.error().value)
-        reply.deleteLater()
         self.result.emit(name, delay, state)
         self._next()
 
@@ -95,9 +109,9 @@ class Latency(QObject):
         was_testing = self.testing
         active, self.active = self.active, {}
         pending, self.pending = self.pending, deque()
-        for reply, name in active.items():
-            reply.abort()
-            reply.deleteLater()
+        for name, (_, reply) in active.items():
+            if isValid(reply):
+                reply.abort()
             self.result.emit(name, None, 'idle')
         for name in pending:
             self.result.emit(name, None, 'idle')

@@ -19,7 +19,7 @@ from .entry_icon import EntryIcon
 
 class ProxyControl(Plugin):
     name = '网络代理'
-    version = '1.0'
+    version = '1.1'
     description = '使用内置代理内核导入订阅和节点'
 
     def __init__(self):
@@ -71,7 +71,8 @@ class ProxyControl(Plugin):
             self.popover.hidden.connect(self.controller.cancel_tests)
             self.popover.hidden.connect(lambda: self.action.setChecked(False))
             self.panel.applyRequested.connect(self.controller.apply)
-            self.panel.stopRequested.connect(self.controller.stop)
+            self.panel.importRequested.connect(self.controller.import_profile)
+            self.panel.stopRequested.connect(self.controller.cancel_or_stop)
             self.panel.prepareRequested.connect(self.controller.prepare)
             self.panel.nodeRequested.connect(self.controller.select)
             self.panel.testRequested.connect(self.controller.test_nodes)
@@ -80,12 +81,14 @@ class ProxyControl(Plugin):
             self.panel.catalogRequested.connect(self.controller.load_nodes)
             self.panel.routingRequested.connect(self.controller.set_mode)
             self.panel.targetRequested.connect(self.controller.set_test_target)
+            self.panel.nodeDnsRequested.connect(self.controller.set_node_dns)
             self.controller.status.connect(self.panel.set_status)
             self.controller.resources.connect(self.panel.resources.setText)
             self.controller.busy.connect(self.panel.set_busy)
             self.controller.runningChanged.connect(self.panel.set_running)
             self.controller.routingChanged.connect(self.panel.set_routing)
             self.controller.targetChanged.connect(self.panel.set_test_target)
+            self.controller.nodeDnsChanged.connect(self.panel.set_node_dns)
             self.controller.nodes.connect(self._nodes_changed)
             self.controller.selectionChanged.connect(self.panel.select_node)
             self.controller.profilesChanged.connect(self.panel.set_profiles)
@@ -98,7 +101,7 @@ class ProxyControl(Plugin):
             page.refreshRequested.connect(monitor.refresh)
             monitor.snapshot.connect(page.set_snapshot)
             monitor.status.connect(page.state.setText)
-            self.controller.eventsChanged.connect(page.set_events)
+            self.controller.eventAdded.connect(page.events.appendPlainText)
             page.set_events(list(self.controller.events))
             self.panel.set_profiles(self.controller.profiles, self.controller.options.profile_id)
             self.panel.set_nodes(*self.controller.node_snapshot())

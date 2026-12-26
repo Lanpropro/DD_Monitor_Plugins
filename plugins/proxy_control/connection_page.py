@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QLab
                                QVBoxLayout, QWidget)
 
 from ddm.ui import ActionButton, HintLabel
+from .connections import MAX_EVENTS
 
 
 class ConnectionPage(QWidget):
@@ -40,7 +41,7 @@ class ConnectionPage(QWidget):
         layout.addWidget(label)
         self.events = QPlainTextEdit()
         self.events.setReadOnly(True)
-        self.events.setMaximumBlockCount(64)
+        self.events.setMaximumBlockCount(MAX_EVENTS)
         self.events.setPlaceholderText('启动、测速和连接错误将显示在这里')
         self.events.setMinimumHeight(60)
         layout.addWidget(self.events, 2)

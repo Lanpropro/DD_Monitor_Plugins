@@ -33,7 +33,10 @@ args, remaining = parser.parse_known_args()
 sys.path.insert(0, str(args.host.resolve()))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+from PySide6 import QtSvg  # Load the SVG runtime before QIcon, as the host's sidebar does.
 from PySide6.QtCore import QEvent, QObject, QPoint, QProcess, QSize, Qt
+from PySide6.QtGui import QTextCursor
+from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget, QToolButton, QVBoxLayout
 import requests
@@ -52,6 +55,7 @@ from check_proxy_plugin.node_list import NodeModel, NODE_ROLE, ACTIVE_ROLE
 from check_proxy_plugin.panel import Panel
 from check_proxy_plugin.latency import Latency, MAX_CONCURRENT
 from check_proxy_plugin.profiles import Profile, load_profiles, save_profiles
+from check_proxy_plugin.subscription_cache import cache_path, legacy_cache, read_cache, save_cache
 from check_proxy_plugin.metadata import display_name
 from check_proxy_plugin.traffic import parse_userinfo, quota, expiry_text
 from check_proxy_plugin.regions import region_code, display_node_name, flag_icon
@@ -72,6 +76,7 @@ def wait_for(predicate, timeout=10):
 
 class Service:
     def __init__(self, name=b'proxy', body=None, code=200, headers=None, ipv6=False):
+        self.code = code
         self.requests = []
         self.authorizations = []
         self.user_agents = []
@@ -94,7 +99,7 @@ class Service:
                 owner.user_agents.append(self.headers.get('User-Agent', ''))
                 owner.requests.append((self.path, self.headers.get('Proxy-Authorization')))
                 payload = body(self.headers) if callable(body) else (body if body is not None else name)
-                self.send_response(code)
+                self.send_response(owner.code)
                 self.send_header('Content-Type', 'text/plain')
                 self.send_header('Content-Length', str(len(payload)))
                 for key, value in (headers or {}).items():
@@ -121,13 +126,36 @@ class Service:
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_cache_checks_identity_integrity_limit_and_ambiguous_legacy_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            url = 'https://fixture.invalid/sub?token=fixture-secret'
+            options = Options(profile_id='../untrusted', profile=url)
+            profile = Profile(options.profile_id, 'One', 'url', url, nodes={'One': 'Http'})
+            (root / 'subscription.txt').write_bytes(b'legacy')
+            self.assertIsNone(legacy_cache(root, options, [profile, replace(profile, id='two')]))
+            save_cache(root, options, b'first')
+            path = cache_path(root, options)
+            self.assertEqual(path.parent, root / 'subscriptions')
+            self.assertNotIn('fixture-secret', path.name)
+            self.assertEqual(read_cache(root, options), b'first')
+            for changed in (replace(options, profile=url + '2'), replace(options, user_agent='Other'),
+                            replace(options, profile_id='other')):
+                self.assertIsNone(read_cache(root, changed))
+            path.write_bytes(path.read_bytes()[:-1] + b'X')
+            self.assertIsNone(read_cache(root, options))
+            self.assertIsNone(legacy_cache(root, options, [profile]))
+            with patch('check_proxy_plugin.subscription_cache.MAX_PROFILE', 3):
+                save_cache(root, options, b'four')
+                self.assertIsNone(read_cache(root, options))
+
     def test_release_version_and_default_user_agent_agree_without_rewriting_saved_identity(self):
         from check_proxy_plugin.configuration import DEFAULT_USER_AGENT
         manifest = json.loads((ROOT / 'plugins/proxy_control/plugin.json').read_text(encoding='utf-8'))
         self.assertEqual(module.ProxyControl.version, manifest['version'])
         self.assertTrue(DEFAULT_USER_AGENT.endswith('DDM-Proxy/' + manifest['version']))
         with tempfile.TemporaryDirectory() as root:
-            previous_agent = 'clash.meta/1.19.33 DDM-Proxy/0.1'
+            previous_agent = 'clash.meta/1.19.33 DDM-Proxy/1.0'
             save_options(root, Options(user_agent=previous_agent))
             self.assertEqual(load_options(root).user_agent, previous_agent)
 
@@ -317,6 +345,59 @@ external-controller: 0.0.0.0:9090
         self.assertEqual(config['external-controller'], '127.0.0.1:10002')
         self.assertNotIn('yaml', sys.modules)
 
+    def test_subscription_node_dns_respects_domain_policy_and_explicit_resolver(self):
+        from check_proxy_plugin.profile_settings import merge_resolution
+        dns = {'enable': True, 'nameserver': ['127.0.0.1:5353'],
+               'nameserver-policy': {'node.fixture.invalid': '127.0.0.1:5354'}}
+        config = core_config(10001, 10002, 'fixture-key')
+        merge_resolution(config, json.dumps({'dns': dns}).encode())
+        self.assertNotIn('proxy-server-nameserver', config['dns'])
+        self.assertEqual(config['dns']['nameserver-policy'], dns['nameserver-policy'])
+        dns['proxy-server-nameserver'] = ['127.0.0.1:5355']
+        merge_resolution(config, json.dumps({'dns': dns}).encode())
+        self.assertEqual(config['dns']['proxy-server-nameserver'], dns['proxy-server-nameserver'])
+
+    def test_compat_dns_is_opt_in_and_only_overrides_node_resolution(self):
+        from check_proxy_plugin.profile_settings import configure_node_dns, merge_resolution
+        for profile in (b'ss://fixture', b'encoded', b'proxies: []',
+                        b'dns: {enable: false, nameserver: [127.0.0.1:5353]}'):
+            config = core_config(10001, 10002, 'fixture-key')
+            merge_resolution(config, profile)
+            self.assertEqual(configure_node_dns(config, Options().node_dns), 'system')
+            self.assertFalse(config['dns']['enable'])
+            self.assertEqual(configure_node_dns(config, 'tencent'), 'tencent')
+            self.assertTrue(config['dns']['enable'])
+            self.assertEqual(config['dns']['nameserver'], ['system'])
+            self.assertEqual(config['dns']['proxy-server-nameserver'], ['https://doh.pub/dns-query'])
+            self.assertEqual(config['dns']['listen'], '')
+            self.assertEqual(config['dns']['enhanced-mode'], 'redir-host')
+            self.assertFalse(config['tun']['enable'])
+        config = core_config(10001, 10002, 'fixture-key')
+        policy = {'enable': True, 'nameserver': ['127.0.0.1:5353'],
+                  'nameserver-policy': {'example.invalid': '127.0.0.1:5354'},
+                  'direct-nameserver': ['127.0.0.1:5355'],
+                  'proxy-server-nameserver': ['127.0.0.1:5356'],
+                  'proxy-server-nameserver-policy': {'node.fixture.invalid': '127.0.0.1:5357'}}
+        merge_resolution(config, json.dumps({'ipv6': True, 'dns': policy}).encode())
+        before = dict(config['dns'])
+        self.assertEqual(configure_node_dns(config, 'default'), 'profile')
+        self.assertEqual(config['dns'], before)
+        for mode, resolver in (('tencent', 'https://doh.pub/dns-query'), ('aliyun', '223.5.5.5')):
+            config['dns'] = dict(before)
+            self.assertEqual(configure_node_dns(config, mode), mode)
+            expected = dict(before)
+            expected.pop('proxy-server-nameserver-policy')
+            expected['proxy-server-nameserver'] = [resolver]
+            self.assertEqual(config['dns'], expected)
+        config = core_config(10001, 10002, 'fixture-key')
+        self.assertEqual(configure_node_dns(config, 'aliyun'), 'aliyun')
+        self.assertEqual(config['dns']['proxy-server-nameserver'], ['223.5.5.5'])
+        self.assertEqual(config['dns']['nameserver'], ['system'])
+        with tempfile.TemporaryDirectory() as root:
+            for data in ({}, {'node_dns': 'unknown'}, {'node_dns': ['tencent']}):
+                (Path(root) / 'preferences.json').write_text(json.dumps(data), encoding='utf-8')
+                self.assertEqual(load_options(root).node_dns, 'default')
+
     def test_uri_subscriptions_and_invalid_dns_keep_credentials_out_of_errors(self):
         from check_proxy_plugin.profile_settings import merge_resolution
         for profile in (b'ss://fixture-secret@host.invalid:443', b'c3M6Ly9maXh0dXJl',
@@ -361,16 +442,41 @@ external-controller: 0.0.0.0:9090
             self.assertEqual(dns_reason(line), reason)
             self.assertNotIn('secret', dns_reason(line))
         self.assertEqual(error_category('dial dnshost.private.invalid error: TLS handshake failed'), 'tls')
+        self.assertEqual(error_category('TLS handshake error: EOF'), 'tls')
 
     def test_core_error_categories_never_return_raw_sensitive_details(self):
         for line, expected in (
             ('level=warning msg="dial error: lookup private.example: no such host secret=fixture-secret"', 'dns'),
-            ('level=warning msg="error: x509 certificate failed for fixture-secret"', 'tls'),
+            ('level=warning msg="error: x509 certificate failed for fixture-secret"', 'certificate'),
             ('level=warning msg="error: target machine actively refused it"', 'refused'),
             ('level=info msg="configuration loaded"', ''),
         ):
             self.assertEqual(error_category(line), expected)
             self.assertNotIn('fixture-secret', error_category(line))
+
+    def test_connection_stages_distinguish_dial_protocol_and_unknown_timeouts(self):
+        from check_proxy_plugin.connections import diagnostic_text
+        cases = (
+            ('dns resolve failed: lookup private.invalid: i/o timeout', '域名解析'),
+            ('dial tcp 192.0.2.1:443: i/o timeout', '服务器连接超时'),
+            ('connect failed: context deadline exceeded', '服务器连接超时'),
+            ('dial tcp 192.0.2.1:443: connectex: actively refused', '连接被拒绝'),
+            ('read tcp 127.0.0.1:1234->192.0.2.1:443: i/o timeout', '已建立 TCP 连接'),
+            ('tls: failed to verify certificate: x509: unknown authority', '证书校验'),
+            ('remote error: tls: handshake failure', 'TLS 握手'),
+            ('websocket: bad handshake', '协议握手'),
+            ('HTTP need auth', '鉴权'),
+            ('context deadline exceeded', '阶段未确定'),
+        )
+        for reason, expected in cases:
+            with self.subTest(reason=reason):
+                line = ('level=warning msg="[TCP] dial GLOBAL --> private.invalid:443 error: '
+                        f'anytls.private.invalid:443 connect error: {reason}"')
+                text = diagnostic_text(error_category(line), 'timeout')
+                self.assertIn(expected, text)
+                self.assertNotIn('private', text)
+                self.assertNotIn('192.0.2', text)
+
     def test_region_flags_follow_names_and_taiwan_always_uses_china(self):
         for name in ('台湾 01', '台灣 02', '台北 03', 'TW04', 'Taiwan 05', '🇹🇼 06', '🇺🇸台湾 07'):
             with self.subTest(name=name):
@@ -596,6 +702,27 @@ class RoutingTests(unittest.TestCase):
         done.assert_not_called()
         download.deleteLater()
 
+    def test_lost_download_reply_reports_error_and_releases_partial_file(self):
+        download = self.controller.download
+        with patch('check_proxy_plugin.controller.URL', self.service.url + '/?token=fixture-secret'):
+            self.controller.prepare()
+        reply = download.reply
+        partial = download.partial
+        reply.deleteLater()
+        APP.sendPostedEvents(reply, QEvent.DeferredDelete)
+        self.assertIsNone(download.reply)
+        self.assertFalse(self.controller.working)
+        self.assertFalse(download.timer.isActive())
+        self.assertFalse(partial.exists())
+        self.assertIn('下载响应已失效', self.controller.events[-1])
+        self.assertNotIn('fixture-secret', str(self.controller.events))
+        done = Mock()
+        download.finished.connect(done)
+        destination = Path(self.temporary.name) / 'retry'
+        download.start(self.service.url, destination, 1024)
+        wait_for(lambda: done.called)
+        done.assert_called_once_with(destination, '')
+
 
 class LatencyTests(unittest.TestCase):
     def test_cloudflare_target_preserves_http_scheme_and_total_timeout(self):
@@ -681,6 +808,7 @@ class LatencyTests(unittest.TestCase):
         self.assertFalse(any(values[2] == 'ready' for values in self.events))
 
     def test_large_batch_has_explicit_queue_and_fifty_request_limit(self):
+        self.release.clear()  # Snapshot the initial queue before any local reply frees a slot.
         names = [f'Fixture {i}' for i in range(120)]
         self.latency.start(self.server.server_port, 'fixture-key', names)
         self.assertEqual(len(self.latency.active), 50)
@@ -690,6 +818,36 @@ class LatencyTests(unittest.TestCase):
         self.latency.stop()
         self.assertEqual(len(self.latency.managers), 1)
         self.assertEqual(sum(event[2] == 'idle' for event in self.events), 120)
+
+    def test_shared_reply_cannot_overwrite_another_node_or_steal_its_result(self):
+        original = self.latency.manager.get
+        replies = []
+
+        def shared_reply(request):
+            if not replies:
+                replies.append(original(request))
+            return replies[0]
+
+        with patch.object(self.latency.manager, 'get', side_effect=shared_reply):
+            self.latency.start(self.server.server_port, 'fixture-key', ['Good A', 'Good B'])
+            self.assertEqual(len(self.latency.active), 2)
+            wait_for(lambda: not self.latency.testing)
+        self.assertIn(('Good A', 42, 'ready'), self.events)
+        self.assertIn(('Good B', None, 'failed'), self.events)
+        self.assertNotIn(('Good B', 42, 'ready'), self.events)
+
+    def test_lost_latency_reply_finishes_once_without_hanging_other_nodes(self):
+        self.release.clear()
+        self.latency.start(self.server.server_port, 'fixture-key', ['Lost', 'Good'])
+        reply = self.latency.active['Lost'][1]
+        reply.deleteLater()
+        APP.sendPostedEvents(reply, QEvent.DeferredDelete)
+        self.assertNotIn('Lost', self.latency.active)
+        self.release.set()
+        wait_for(lambda: not self.latency.testing)
+        self.assertEqual(self.details, [('Lost', '测速响应已失效，请重试')])
+        self.assertEqual(self.events.count(('Lost', None, 'failed')), 1)
+        self.assertIn(('Good', 42, 'ready'), self.events)
 
     def test_transport_really_runs_more_than_six_requests(self):
         self.release.clear()
@@ -702,6 +860,111 @@ class LatencyTests(unittest.TestCase):
 
 
 class ConnectionTests(unittest.TestCase):
+    def test_probe_reports_target_tls_separately_from_node_diagnosis(self):
+        with tempfile.TemporaryDirectory() as root:
+            controller = Controller(root)
+            probe = controller.probe
+            reply = probe.reply = Mock()
+            reply.attribute.return_value = None
+            reply.error.return_value = QNetworkReply.SslHandshakeFailedError
+            reply.errorString.return_value = 'private.invalid'
+            probe.elapsed.start()
+            probe._finished(reply)
+            wait_for(lambda: probe.reply is None)
+            events = '\n'.join(controller.events)
+            self.assertIn('检测地址 TLS 握手失败', events)
+            self.assertIn('内核未提供具体原因', controller.message)
+            self.assertNotIn('private', events)
+            controller.stop(announce=False)
+
+    def test_batch_progress_does_not_displace_diagnostics(self):
+        with tempfile.TemporaryDirectory() as root:
+            controller = Controller(root)
+            core = controller.core
+            core.port, core.secret = 1, 'fixture-key'
+            core.nodes = [f'private-node-{index}' for index in range(120)]
+            controller.options.test_target = 'cloudflare'
+            controller._status('订阅更新失败（HTTP 400）')
+            progress = []
+            controller.status.connect(progress.append)
+            latency = controller.latency
+            reply = Mock()
+            reply.attribute.return_value = 504
+            reply.error.return_value = QNetworkReply.UnknownServerError
+            with patch.object(latency, '_next'):
+                controller._begin_tests(core.nodes)
+                while latency.pending:
+                    node = latency.pending.popleft()
+                    core.last_dns_reason = 'timeout'
+                    core.diagnostic.emit('dns' if len(latency.pending) % 2 else 'tls')
+                    latency.active[node] = (latency.manager, reply)
+                    latency._finished(node, reply, True)
+            latency._next()
+            self.assertEqual(len(controller.result_snapshot()), 120)
+            self.assertEqual(len([line for line in progress if line.startswith('已测试')]), 120)
+            self.assertIn('已测试 57/120', progress[57])
+            events = '\n'.join(controller.events)
+            self.assertIn('HTTP 400', events)
+            self.assertIn('节点域名解析：系统', events)
+            self.assertIn('Cloudflare HTTP', events)
+            self.assertIn('8 秒', events)
+            self.assertEqual(events.count('DNS 查询超时'), 1)
+            self.assertEqual(events.count('TLS 握手失败'), 1)
+            self.assertEqual(events.count('HTTP 504'), 1)
+            self.assertEqual(events.count('已测试'), 1)
+            self.assertIn('已测试 120/120：成功 0，超时 120，失败 0', events)
+            self.assertNotIn('private-node', events)
+            self.assertNotIn('fixture-key', events)
+            self.assertNotIn('http://', events)
+            with patch.object(latency, '_next'):
+                controller._begin_tests(core.nodes)
+                core.last_dns_reason = 'timeout'
+                core.diagnostic.emit('dns')
+                node = latency.pending.popleft()
+                reply.attribute.return_value = None
+                reply.error.return_value = QNetworkReply.TimeoutError
+                latency.active[node] = (latency.manager, reply)
+                latency._finished(node, reply, True)
+                controller.cancel_tests()
+            events = '\n'.join(controller.events)
+            self.assertEqual(events.count('DNS 查询超时'), 2)
+            self.assertIn('等待内核测速响应超时', events)
+            self.assertIn('延迟测试已取消', events)
+            self.assertEqual(events.count('已测试'), 1)
+            controller.stop(announce=False)
+
+    def test_distinct_dns_reasons_and_probe_do_not_reuse_batch_errors(self):
+        with tempfile.TemporaryDirectory() as root:
+            controller = Controller(root)
+            core = controller.core
+            core.port, core.secret, core.endpoint = 1, 'fixture-key', 'http://127.0.0.1:1'
+            core.nodes = ['private-node']
+            with patch.object(controller.latency, 'start'):
+                controller._begin_tests(core.nodes)
+            output = (b'error lookup private.invalid: no such host\n'
+                      b'error lookup private.invalid: timeout\n')
+            with patch.object(core, 'process', Mock()), patch.object(core, '_output', b'', create=True):
+                core.process.readAllStandardOutput.return_value = output
+                core._read_output(core.process)
+            controller.latency.detail.emit('private-node', '检测失败（503）')
+            controller.latency.result.emit('private-node', None, 'failed')
+            controller._testing_offline = True
+            with patch.object(controller.probe, 'start') as start:
+                controller.latency.target = 'http://fixture.invalid'
+                controller._testing_changed(False)
+                start.assert_called_once()
+                controller._probe_finished(False, 502, '收到 HTTP 502，用时 15 ms')
+            events = '\n'.join(controller.events)
+            self.assertIn('解析器报告域名不存在', events)
+            self.assertIn('DNS 查询超时', events)
+            self.assertIn('检测失败（503）', events)
+            self.assertIn('预选节点探测：收到 HTTP 502，用时 15 ms', events)
+            self.assertIn('内核未提供具体原因', controller.message)
+            self.assertNotIn('DNS 查询超时', controller.message)
+            self.assertNotIn('private', events)
+            self.assertNotIn('fixture', events)
+            controller.stop(announce=False)
+
     def test_snapshots_are_authenticated_bounded_and_only_requested_while_visible(self):
         from check_proxy_plugin.connections import ConnectionMonitor
         record = {'metadata': {'host': 'fixture.invalid', 'destinationPort': '443', 'network': 'tcp'},
@@ -832,6 +1095,8 @@ class InterfaceTests(unittest.TestCase):
                     self.assertFalse(panel.compatibility.isVisible())
                     panel.editor_scroll.ensureWidgetVisible(panel.prepare)
                     APP.processEvents()
+                    self.assertEqual(panel.node_dns.width(), panel.core.width())
+                    self.assertEqual(panel.editor_scroll.horizontalScrollBar().maximum(), 0)
                     self.assertEqual(panel.import_button.mapTo(panel, QPoint()).y(), footer_y)
                     self.assertFalse(panel.editor_scroll.isAncestorOf(panel.import_button))
                     self.assertLessEqual(panel.editor_card.width(), panel.editor_scroll.viewport().width())
@@ -899,7 +1164,7 @@ class InterfaceTests(unittest.TestCase):
         panel._new_profile()
         panel.location.setText('https://example.invalid/unconfirmed')
         imports = []
-        panel.applyRequested.connect(imports.append)
+        panel.importRequested.connect(imports.append)
         scroll = panel.editor_scroll
         try:
             self.assertFalse(panel.advanced.isChecked())
@@ -1345,6 +1610,48 @@ class InterfaceTests(unittest.TestCase):
             panel.hide()
             panel.deleteLater()
 
+    def test_node_dns_selection_persists_without_refresh_and_rolls_back_on_failure(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(module.config, 'data_root', return_value=root):
+            state = Path(root) / 'utils/proxy_control'
+            save_options(state, Options(core=__file__))
+            window = QWidget()
+            window.resize(1040, 760)
+            plugin = module.ProxyControl()
+            try:
+                plugin.on_load(SimpleNamespace(window=window, register_workspace_control=Mock()))
+                plugin.entry.click()
+                panel, controller = plugin.panel, plugin.controller
+                panel.navigation.setCurrentRow(2)
+                panel.advanced.setChecked(True)
+                panel.location.setText('https://draft.invalid')
+                selector = panel.node_dns
+                self.assertEqual(selector.currentData(), 'default')
+                self.assertEqual(selector.count(), 3)
+                self.assertTrue(any('手动选择优先' in label.text() for label in panel.runtime.findChildren(QLabel)))
+                self.assertIn('未加密', selector.itemText(selector.findData('aliyun')))
+                with patch.object(controller.download, 'start') as download:
+                    for mode in ('tencent', 'aliyun'):
+                        selector.setCurrentIndex(selector.findData(mode))
+                        selector.activated.emit(selector.currentIndex())
+                        self.assertEqual(panel.options().node_dns, mode)
+                        self.assertEqual(panel._saved_options.node_dns, mode)
+                        self.assertEqual(load_options(state).node_dns, mode)
+                        self.assertEqual(load_options(state).profile, '')
+                    download.assert_not_called()
+                panel.set_testing(True)
+                self.assertFalse(selector.isEnabled())
+                panel.set_testing(False)
+                with patch('check_proxy_plugin.controller.save_options', side_effect=OSError):
+                    selector.setCurrentIndex(0)
+                    selector.activated.emit(0)
+                self.assertEqual(selector.currentData(), 'aliyun')
+                self.assertEqual(controller.options.node_dns, 'aliyun')
+                self.assertIn('未能保存', panel.status.text())
+            finally:
+                plugin.on_unload()
+                window.deleteLater()
+                APP.processEvents()
+
     def test_changing_target_clears_old_results_and_persists_selection(self):
         with tempfile.TemporaryDirectory() as directory:
             controller = Controller(directory)
@@ -1428,6 +1735,20 @@ class InterfaceTests(unittest.TestCase):
                 plugin.controller.core.diagnostic.emit('dns')
                 self.assertEqual(len(plugin.controller.events), 64)
                 self.assertIn('节点域名解析失败', plugin.panel.connections.events.toPlainText())
+                view = plugin.panel.connections.events
+                scroll = view.verticalScrollBar()
+                self.assertGreater(scroll.maximum(), 0)
+                self.assertEqual(scroll.value(), scroll.maximum())
+                view.moveCursor(QTextCursor.Start)
+                self.assertTrue(view.find('Fixture event 30'))
+                scroll.setValue(10)
+                plugin.controller._status('New event while reading')
+                self.assertEqual(view.textCursor().selectedText(), 'Fixture event 30')
+                self.assertLess(scroll.value(), scroll.maximum())
+                self.assertEqual(view.toPlainText().splitlines(), list(plugin.controller.events))
+                scroll.setValue(scroll.maximum())
+                plugin.controller._status('Following latest')
+                self.assertEqual(scroll.value(), scroll.maximum())
                 plugin.popover.hide()
                 self.assertFalse(monitor.active)
                 self.assertIsNone(monitor.reply)
@@ -1734,6 +2055,7 @@ class InterfaceTests(unittest.TestCase):
     def test_import_confirmation_is_local_and_empty_start_only_guides_to_settings(self):
         panel = Panel(Options(core=__file__))
         requests = []
+        panel.importRequested.connect(requests.append)
         panel.applyRequested.connect(requests.append)
         panel.show()
         try:
@@ -1759,10 +2081,9 @@ class InterfaceTests(unittest.TestCase):
         panel.navigation.setCurrentRow(2)
         panel.location.setText('https://example.invalid/sub')
         requests = []
-        panel.applyRequested.connect(requests.append)
+        panel.importRequested.connect(requests.append)
         try:
             panel.import_button.click()
-            # apply() first stops the old core before starting the new download.
             panel.set_nodes([], '')
             panel.set_busy(False)
             panel.set_busy(True)
@@ -1799,7 +2120,7 @@ class InterfaceTests(unittest.TestCase):
     def test_file_and_node_import_keep_the_correct_input_and_validation(self):
         panel = Panel(Options(core=__file__))
         requests = []
-        panel.applyRequested.connect(requests.append)
+        panel.importRequested.connect(requests.append)
         try:
             panel.source.setCurrentIndex(panel.source.findData('file'))
             panel.location.setText(__file__)
@@ -2106,7 +2427,7 @@ class RealCoreTests(unittest.TestCase):
         response = requests.get('http://fixture.invalid/live', timeout=7)
         self.assertEqual(response.content, b'first')
 
-    def test_switching_service_profiles_restores_each_download_identity(self):
+    def test_switching_service_profiles_reuses_each_verified_subscription(self):
         subscription = Service(body=self.profile.encode())
         try:
             self.start(source='url', profile=subscription.url + '/one', profile_name='One', user_agent='clash-verge')
@@ -2116,10 +2437,124 @@ class RealCoreTests(unittest.TestCase):
             self.controller.activate_profile(first_id)
             wait_for(lambda: not self.controller.working, timeout=32)
             self.assertTrue(self.controller.endpoint, (self.controller.message, self.core_failure))
-            self.assertEqual(subscription.user_agents, ['clash-verge', 'Custom/2.0', 'clash-verge'])
+            self.assertEqual(subscription.user_agents, ['clash-verge', 'Custom/2.0'])
             self.assertEqual(self.controller.options.user_agent, 'clash-verge')
         finally:
             subscription.close()
+
+    def test_cached_restart_and_offline_auto_and_manual_tests_do_not_refresh(self):
+        subscription = Service(body=self.profile.encode(), headers={'subscription-userinfo': 'total=123'})
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url + '/profile')
+        self.controller.select('Second')
+        wait_for(lambda: self.controller.options.node == 'Second')
+        self.controller.stop()
+        subscription.code = 400
+        restored = Controller(self.temp.name)
+        try:
+            restored.apply(restored.options)
+            wait_for(lambda: not restored.working)
+            self.assertTrue(restored.endpoint, restored.message)
+            self.assertEqual(restored.core.current, 'Second')
+            restored.stop()
+            with patch.dict(TEST_TARGETS, google='http://fixture.invalid/probe'):
+                restored.menu_visible(True)
+                restored.overview_ready(True)
+                wait_for(lambda: not restored.working and not restored.latency.testing)
+                self.assertEqual(restored.result_snapshot()['Second'][1], 'ready')
+                restored.test_nodes(['First'])
+                wait_for(lambda: not restored.working and not restored.latency.testing)
+                self.assertEqual(restored.result_snapshot()['First'][1], 'ready')
+            self.assertEqual(len(subscription.requests), 1)
+            self.assertEqual(restored.profiles[0].usage, {'total': 123})
+            self.assertFalse(restored.endpoint)
+        finally:
+            restored.stop(announce=False)
+            restored.deleteLater()
+
+    def test_failed_refresh_keeps_live_proxy_and_last_working_subscription(self):
+        body = self.profile.encode()
+        subscription = Service(body=lambda _: body)
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url + '/profile')
+        c = self.controller
+        saved, pid, endpoint = replace(c.options), c.core.process.processId(), c.endpoint
+        for code, body in ((400, b''), (200, b'dns: [invalid]\nproxies: []')):
+            subscription.code = code
+            c.import_profile(replace(saved, profile_name='Rejected'))
+            wait_for(lambda: not c.working)
+            self.assertEqual(c.endpoint, endpoint)
+            self.assertEqual(c.core.process.processId(), pid)
+            self.assertEqual(load_options(self.temp.name), saved)
+            self.assertEqual(c.options, saved)
+            self.assertIn('原代理', c.message)
+            self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+        self.assertEqual(len(subscription.requests), 3)
+        c.stop()
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertTrue(c.endpoint, c.message)
+        self.assertEqual(len(subscription.requests), 3)
+
+    def test_legacy_single_subscription_is_verified_before_offline_reuse(self):
+        subscription = Service(code=400)
+        self.addCleanup(subscription.close)
+        c = self.controller
+        c.options = Options(core=str(args.core.resolve()), profile_id='legacy', profile=subscription.url)
+        c.profiles = [Profile('legacy', 'One', 'url', subscription.url, nodes={'First': 'Http', 'Second': 'Http'})]
+        legacy = Path(self.temp.name) / 'subscription.txt'
+        legacy.write_text(self.profile.replace('First', 'Wrong'), encoding='utf-8')
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertFalse(c.endpoint)
+        self.assertIsNone(read_cache(c.directory, c.options))
+        self.assertEqual(len(subscription.requests), 1)
+        legacy.write_text(self.profile, encoding='utf-8')
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertTrue(c.endpoint, (c.message, c.events))
+        self.assertEqual(read_cache(c.directory, c.options), self.profile.encode())
+        self.assertEqual(len(subscription.requests), 1)
+
+    def test_refresh_commits_only_after_validation_and_save_and_can_be_cancelled(self):
+        body = self.profile.encode()
+        subscription = Service(body=lambda _: body)
+        self.addCleanup(subscription.close)
+        self.start(source='url', profile=subscription.url)
+        c = self.controller
+        old, saved = c.core, replace(c.options)
+        body = self.profile.replace('First', 'Updated').encode()
+        c.import_profile(saved)
+        wait_for(lambda: c._candidate is not None)
+        c.cancel_or_stop()
+        self.assertIs(c.core, old)
+        self.assertTrue(c.endpoint)
+        self.assertIsNone(c._candidate)
+        self.assertEqual(read_cache(c.directory, saved), self.profile.encode())
+        with patch('check_proxy_plugin.controller.save_cache', side_effect=OSError):
+            c.import_profile(replace(saved, profile_name='Rejected'))
+            wait_for(lambda: not c.working)
+        self.assertIs(c.core, old)
+        self.assertEqual(load_options(self.temp.name), saved)
+        self.assertEqual(load_profiles(self.temp.name, saved), c.profiles)
+        self.assertEqual(read_cache(c.directory, saved), self.profile.encode())
+        c.import_profile(saved)
+        wait_for(lambda: not c.working)
+        self.assertIsNot(c.core, old)
+        self.assertIs(c.connections.core, c.core)
+        self.assertIn('Updated', c.core.nodes)
+        self.assertEqual(read_cache(c.directory, saved), body)
+        self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+        c.stop()
+        subscription.code = 400
+        c.import_profile(c.options)
+        wait_for(lambda: not c.working)
+        self.assertFalse(c.endpoint)
+        self.assertIn('400', c.message)
+        c.apply(c.options)
+        wait_for(lambda: not c.working)
+        self.assertIn('Updated', c.core.nodes)
+        self.assertEqual(len(subscription.requests), 5)
 
     def test_connections_snapshot_shows_actual_core_route_and_stops_with_service(self):
         self.start()
@@ -2142,7 +2577,7 @@ class RealCoreTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_named_proxy_server_resolves_through_internal_dns_without_dns_listener(self):
+    def local_dns(self, *, answer=True):
         queries = []
         class DnsHandler(socketserver.BaseRequestHandler):
             def handle(self):
@@ -2154,15 +2589,72 @@ class RealCoreTests(unittest.TestCase):
                     offset += length + 1
                 qtype = struct.unpack('!H', data[offset + 1:offset + 3])[0]
                 queries.append('.'.join(labels))
-                answer = (b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 30, 4) + b'\x7f\x00\x00\x01') if (
-                    qtype == 1 and labels[0] == 'node') else b''
-                if qtype == 28 and labels[0] == 'node6':
-                    answer = b'\xc0\x0c' + struct.pack('!HHIH', 28, 1, 30, 16) + socket.inet_pton(socket.AF_INET6, '::1')
-                header = data[:2] + struct.pack('!HHHHH', 0x8180, 1, int(bool(answer)), 0, 0)
-                server_socket.sendto(header + data[12:offset + 5] + answer, self.client_address)
+                result = (b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 30, 4) + b'\x7f\x00\x00\x01') if (
+                    answer and qtype == 1 and labels[0] == 'node') else b''
+                if answer and qtype == 28 and labels[0] == 'node6':
+                    result = b'\xc0\x0c' + struct.pack('!HHIH', 28, 1, 30, 16) + socket.inet_pton(socket.AF_INET6, '::1')
+                header = data[:2] + struct.pack('!HHHHH', 0x8180, 1, int(bool(result)), 0, 0)
+                server_socket.sendto(header + data[12:offset + 5] + result, self.client_address)
         server = socketserver.UDPServer(('127.0.0.1', 0), DnsHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        return server, thread, queries
+
+    def test_non_tun_profile_policy_and_compatible_dns_use_nodes_for_latency_and_traffic(self):
+        def resolver(answer):
+            server, thread, queries = self.local_dns(answer=answer)
+            self.addCleanup(thread.join, timeout=2)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            return f'udp://127.0.0.1:{server.server_address[1]}', queries
+
+        main, main_queries = resolver(False)
+        node, node_queries = resolver(True)
+        profile = {'proxies': [dict(name='Node', type='http', server='node.fixture.invalid',
+                                    port=self.first.server.server_port)]}
+        policy = {'enable': True, 'nameserver': [main], 'nameserver-policy': {'node.fixture.invalid': node}}
+        conflicting = {'enable': True, 'nameserver': [main], 'proxy-server-nameserver': [main],
+                       'nameserver-policy': {'node.fixture.invalid': main},
+                       'proxy-server-nameserver-policy': {'node.fixture.invalid': main}}
+        c = self.controller
+        with patch.dict(TEST_TARGETS, google='http://fixture.invalid/probe'), \
+                patch.dict('check_proxy_plugin.configuration.NODE_DNS', aliyun=('测试解析', node)):
+            for mode, dns, effective in (('default', policy, 'profile'), ('aliyun', {}, 'aliyun'),
+                                         ('aliyun', conflicting, 'aliyun')):
+                with self.subTest(mode=mode, subscription=bool(dns)):
+                    main_queries.clear()
+                    node_queries.clear()
+                    options = Options(core=str(args.core.resolve()), source='nodes', node_dns=mode,
+                                      profile=json.dumps(dict(profile, dns=dns)))
+                    c.apply(options, connect=False)
+                    wait_for(lambda: not c.working)
+                    c.test_nodes(['Node'])
+                    wait_for(lambda: not c.working and not c.latency.testing, timeout=20)
+                    self.assertEqual(c.result_snapshot()['Node'][1], 'ready')
+                    self.assertFalse(c.endpoint)
+                    self.assertIn('node.fixture.invalid', node_queries)
+                    node_queries.clear()
+                    c.apply(c.options)
+                    wait_for(lambda: not c.working)
+                    self.assertTrue(c.endpoint, c.message)
+                    self.assertEqual(c.core.resolver, effective)
+                    self.assertIn('节点域名解析：' + ('订阅配置' if mode == 'default' else '测试解析'),
+                                  '\n'.join(list(c.events)[-3:]))
+                    config = json.loads((Path(c.core.directory.name) / 'config.json').read_text())
+                    self.assertFalse(config['tun']['enable'])
+                    self.assertEqual(config['dns']['listen'], '')
+                    self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
+                    self.assertIn('node.fixture.invalid', node_queries)
+                    self.assertNotIn('node.fixture.invalid', main_queries)
+                    pid = c.core.process.processId()
+                    c.set_node_dns('tencent')
+                    self.assertEqual(c.core.process.processId(), pid)
+                    self.assertEqual(c.core.node_dns, mode)
+                    c.stop()
+                    self.assertEqual(c.result_snapshot(), {})
+
+    def test_named_proxy_server_resolves_through_internal_dns_without_dns_listener(self):
+        server, thread, queries = self.local_dns()
         dns = {'enable': True, 'nameserver': [f'udp://127.0.0.1:{server.server_address[1]}']}
         profile = json.dumps({'proxies': [{'name': 'NamedNode', 'type': 'http', 'server': 'node.fixture.invalid',
                              'port': self.first.server.server_port}], 'dns': dns})
@@ -2182,6 +2674,7 @@ class RealCoreTests(unittest.TestCase):
             response = requests.get('http://fixture.invalid/live', timeout=5)
             self.assertEqual(response.status_code, 502)
             wait_for(lambda: self.controller.core.last_dns_reason == 'no-address')
+            self.assertTrue(any('节点域名解析失败' in event for event in self.controller.events))
             self.controller.stop()
             ipv6_service = Service(b'ipv6-only', ipv6=True)
             try:
@@ -2199,6 +2692,58 @@ class RealCoreTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_manual_node_dns_failure_does_not_fall_back_to_profile(self):
+        manual, thread, seen = self.local_dns(answer=False)
+        subscription, other_thread, bypass = self.local_dns()
+        for server, worker in ((manual, thread), (subscription, other_thread)):
+            self.addCleanup(worker.join, timeout=2)
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        original = f'udp://127.0.0.1:{subscription.server_address[1]}'
+        selected = f'udp://127.0.0.1:{manual.server_address[1]}'
+        dns = {'enable': True, 'nameserver': [original], 'proxy-server-nameserver': [original],
+               'proxy-server-nameserver-policy': {'node.fixture.invalid': original}}
+        profile = json.dumps({'proxies': [dict(name='Private', type='http', server='node.fixture.invalid',
+                                               port=self.first.server.server_port)], 'dns': dns})
+        with patch.dict('check_proxy_plugin.configuration.NODE_DNS', tencent=('测试手动 DNS', selected)):
+            self.start(node_dns='tencent', profile=profile)
+            self.assertEqual(requests.get('http://fixture.invalid/live', timeout=6).status_code, 502)
+            wait_for(lambda: self.controller.core.last_dns_reason == 'no-address')
+            self.assertIn('node.fixture.invalid', seen)
+            self.assertNotIn('node.fixture.invalid', bypass)
+            self.assertTrue(any('测试手动 DNS' in message for message in self.controller.events))
+            self.controller.stop()
+            self.start(node_dns='default', profile=profile)
+            self.assertEqual(requests.get('http://fixture.invalid/live', timeout=6).content, b'first')
+            self.assertIn('node.fixture.invalid', bypass)
+
+    def test_preselected_node_reports_tls_handshake_failure_without_exposing_endpoint(self):
+        class PlainServer(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.request.settimeout(2)
+                if self.request.recv(4096):
+                    self.request.sendall(b'HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
+
+        server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), PlainServer)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, timeout=2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        profile = json.dumps({'proxies': [dict(name='Private', type='http', server='127.0.0.1',
+                                               port=server.server_address[1], tls=True)]})
+        self.start(profile=profile)
+        c = self.controller
+        c.stop()
+        with patch.dict(TEST_TARGETS, google='http://fixture.invalid/probe'):
+            c.test_nodes(['Private'])
+            wait_for(lambda: c.core.process is None and '预选节点诊断' in c.message, timeout=20)
+        self.assertIn('TLS 握手失败', c.message)
+        self.assertFalse(c.endpoint)
+        for private in ('Private', '127.0.0.1', 'fixture.invalid'):
+            self.assertNotIn(private, str(c.events))
+
     def test_all_failed_latency_classifies_core_connection_error_without_enabling_proxy(self):
         profile = json.dumps({'proxies': [{'name': 'First', 'type': 'http',
                              'server': '127.0.0.1', 'port': free_port()}]})
@@ -2215,6 +2760,13 @@ class RealCoreTests(unittest.TestCase):
                      '当前预选节点诊断' in self.controller.message, timeout=15)
         self.assertIn('连接被拒绝', self.controller.message)
         self.assertIn('不据此判定全部节点不可用', self.controller.message)
+        events = '\n'.join(self.controller.events)
+        self.assertIn('已测试 1/1', events)
+        self.assertIn('当前预选节点诊断：连接被拒绝', events)
+        self.assertRegex(events, r'预选节点探测：收到 HTTP 502，用时 \d+ ms')
+        self.assertIn('服务器连接阶段', events)
+        self.assertNotIn('fixture.invalid', events)
+        self.assertNotIn('First', events)
         self.assertFalse(self.controller.endpoint)
         self.assertEqual({key: os.environ.get(key) for key in KEYS}, original)
         self.assertTrue(any('kind=refused' in line for line in logs.output))
@@ -2360,7 +2912,7 @@ class RealCoreTests(unittest.TestCase):
     def start(self, **changes):
         options = Options(enabled=True, core=str(args.core.resolve()), source='nodes', profile=self.profile)
         self.controller.apply(replace(options, **changes))
-        wait_for(lambda: bool(self.controller.endpoint) or not self.controller.working, timeout=32)
+        wait_for(lambda: not self.controller.working, timeout=32)
         self.assertTrue(self.controller.endpoint, (self.controller.message, self.core_failure, self.core_trace))
 
     def test_managed_profile_select_authentication_and_real_traffic(self):
@@ -2482,7 +3034,8 @@ class RealCoreTests(unittest.TestCase):
         subscription = Service(body=self.profile.encode())
         panel = Panel(Options(core=str(args.core.resolve())))
         panel.applyRequested.connect(self.controller.apply)
-        panel.stopRequested.connect(self.controller.stop)
+        panel.importRequested.connect(self.controller.import_profile)
+        panel.stopRequested.connect(self.controller.cancel_or_stop)
         self.controller.status.connect(panel.set_status)
         self.controller.busy.connect(panel.set_busy)
         self.controller.nodes.connect(panel.set_nodes)
@@ -2499,6 +3052,14 @@ class RealCoreTests(unittest.TestCase):
             self.assertIn('已导入 2 个节点', panel.status.text())
             self.assertEqual(panel.status.text(), panel.import_status.text())
             self.assertTrue(panel.location.isEnabled())
+            subscription.code = 400
+            panel.navigation.setCurrentRow(2)
+            panel._edit_profile(0)
+            panel.import_button.click()
+            wait_for(lambda: not self.controller.working)
+            self.assertIn('400', panel.import_status.text())
+            self.assertEqual(panel.navigation.currentRow(), 2)
+            self.assertEqual(len(subscription.requests), 2)
             self.assertEqual(requests.get('http://fixture.invalid/live', timeout=5).content, b'first')
         finally:
             self.controller.stop()

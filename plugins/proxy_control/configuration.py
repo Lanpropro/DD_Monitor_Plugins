@@ -6,12 +6,16 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_PROFILE = 4 * 1024 * 1024
-DEFAULT_USER_AGENT = 'clash.meta/1.19.33 DDM-Proxy/1.0'
+DEFAULT_USER_AGENT = 'clash.meta/1.19.33 DDM-Proxy/1.1'
 USER_AGENTS = [('Mihomo（默认）', DEFAULT_USER_AGENT), ('Clash Verge', 'clash-verge'),
                ('FlClash', 'FlClash/v0.8.94 clash-verge Platform/windows')]
+NODE_DNS = {'default': ('默认（订阅或系统）', None),
+            'tencent': ('腾讯 DNS（加密）', 'https://doh.pub/dns-query'),
+            'aliyun': ('阿里普通 DNS（未加密）', '223.5.5.5')}
 TEST_TARGETS = {'google': 'https://www.gstatic.com/generate_204',
                 'youtube': 'https://www.youtube.com/generate_204',
                 'cloudflare': 'http://cp.cloudflare.com/generate_204'}
+TEST_LABELS = {'google': 'Google 204', 'youtube': 'YouTube 204', 'cloudflare': 'Cloudflare HTTP'}
 DOMESTIC_DOMAINS = ('bilibili.com', 'biliapi.net', 'biliapi.com', 'bilivideo.com', 'bilivideo.cn',
                     'hdslb.com', 'acgvideo.com', 'huya.com', 'huyacdn.com', 'msstatic.com',
                     'douyu.com', 'douyucdn.cn', 'douyuscdn.com', 'douyin.com', 'douyincdn.com',
@@ -46,6 +50,7 @@ class Options:
     routing: str = 'rule'
     test_target: str = 'google'
     user_agent: str = DEFAULT_USER_AGENT
+    node_dns: str = 'default'
 
     def validate(self):
         if self.source == 'url' and (
@@ -111,6 +116,8 @@ def load_options(root):
             return Options()
         mode = data.pop('mode', None)
         data.pop('address', None)
+        if not isinstance(data.get('node_dns'), str) or data['node_dns'] not in NODE_DNS:
+            data['node_dns'] = 'default'
         if mode is not None:
             data['enabled'] = mode == 'managed'
         return Options(**data)
