@@ -8,7 +8,6 @@
 
 ## 待发布草稿
 
-- [VUP 雷达 · 虚拟主播开播监控 1.5.8](RELEASE-vup-radar-v1.5.8.md) · 社区插件待审核
 
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
 - [DDCut 录制与切片 0.1 Preview 3](RELEASE-ddcut-replay-v0.1-preview.3.md)，修复 HLS 归档删除路径及正式版工程打开问题。
@@ -26,6 +25,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| VUP 雷达 · 虚拟主播开播监控 | [1.5.8](RELEASE-vup-radar-v1.5.8.md) | [vup-radar-v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | CHZZK 直播 | [1.1](RELEASE-chzzk-live-v1.1.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
 | Twitch 直播 | [1.0.1](RELEASE-twitch-live-v1.0.1.md) | [twitch-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1) |
 | 斗鱼直播 | [1.0.1](RELEASE-douyu-live-v1.0.1.md) | [douyu-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0.1) |
