@@ -6,11 +6,31 @@
     {
       "tag": "vup-radar-v1.5.8",
       "file": "RELEASE-vup-radar-v1.5.8.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "c6403da1b0c2904ce928e85fec2b919971cc3d74",
-      "last_edit_verified": false,
-      "sha256": "1068bf851629efe8764f0a115290a5c77b73bd6bafd29e75de54c24343707750"
+      "last_edit_verified": true,
+      "sha256": "1068bf851629efe8764f0a115290a5c77b73bd6bafd29e75de54c24343707750",
+      "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/296",
+      "review_commit": "4bd2f0de78d5c29ea3d0701d7194f0c11389c37d",
+      "author_commit": "ee01e21631f204436ef79d3f95214ce71e021b0e",
+      "author_sha256": "50f695326fa22a4730774610d07245ad0b36f849cc0c14ee2e21275cb7f383a5",
+      "release_id": 499445268,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8",
+      "release_updated_at": "2026-12-27T10:50:37Z",
+      "release_published_at": "2026-12-27T10:50:37Z",
+      "source_commit": "f55715719a96b322b5194e8caa15e5eb8cbf77f2",
+      "release_author": "github-actions[bot]",
+      "plugin_author": "Nier4ever",
+      "assets": [
+        {
+          "name": "vup_radar-1.5.8.zip",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/vup-radar-v1.5.8/vup_radar-1.5.8.zip",
+          "sha256": "d96629e40a4704c94da91e9e3d5b19ffff6835c8d88c56a8430a8d00804201aa",
+          "size": 45511,
+          "id": 951732567
+        }
+      ]
     },
     {
       "tag": "proxy-control-v1.1",
