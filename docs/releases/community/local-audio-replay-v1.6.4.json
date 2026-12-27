@@ -1,0 +1,29 @@
+{
+  "tag": "local-audio-replay-v1.6.4",
+  "file": "RELEASE-local-audio-replay-v1.6.4.md",
+  "status": "online",
+  "source_kind": "github_release",
+  "base_commit": "3cdb78fc78869eb56abc0aa94debd93aba8ad4b9",
+  "last_edit_verified": true,
+  "sha256": "7419ceb342d914d5dc179b0866dda7b24fc497393e8a592a2f24f0e69354c961",
+  "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/298",
+  "review_commit": "fca34dff30ac206e3fa485a8baf691c7a2cb0083",
+  "author_commit": "7824462900a3b5d35ae5f65ff4a8b62b605278b2",
+  "author_sha256": "618faba6860baea0218beb9ffaa56db2574d479b5a746280248d87035d99aa57",
+  "release_id": 499454318,
+  "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.6.4",
+  "release_updated_at": "2026-12-27T11:01:35Z",
+  "release_published_at": "2026-12-27T11:01:35Z",
+  "source_commit": "dada4f58003fcb0e41d77194a8f0eb4c72139738",
+  "release_author": "github-actions[bot]",
+  "plugin_author": "Nier4ever",
+  "assets": [
+    {
+      "name": "local_audio_replay-1.6.4.zip",
+      "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/local-audio-replay-v1.6.4/local_audio_replay-1.6.4.zip",
+      "sha256": "f4d4e52ee01020e16609dad77eb7bb8f3a723b0b2e2e39c964ad5d6b49a842f3",
+      "size": 30512,
+      "id": 951776537
+    }
+  ]
+}
