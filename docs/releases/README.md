@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [声音预录 1.6.4](RELEASE-local-audio-replay-v1.6.4.md) · 社区插件待审核
+
 
 
 - [DDCut 录制与切片 0.1 Preview 4](RELEASE-ddcut-replay-v0.1-preview.4.md)，已[公开预发布](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddcut-replay-v0.1-preview.4)，更新工程预览、素材库和字幕 API。
