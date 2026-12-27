@@ -1,0 +1,21 @@
+{
+  "id": "vup_radar",
+  "name": "VUP 雷达 · 虚拟主播开播监控",
+  "description": "追踪虚拟主播的开播状态，按人气、粉丝数或同时观看人数排序。选中多个直播间批量上墙，也可让雷达自动填补画面墙空位。",
+  "version": "1.5.8",
+  "min_app_version": "1.1.5",
+  "author": "Nier4ever",
+  "icon": "icon.png",
+  "permissions": [
+    "network",
+    "filesystem",
+    "settings",
+    "wall"
+  ],
+  "host_capabilities": [
+    "workspace",
+    "room_status",
+    "wall"
+  ],
+  "dependencies": []
+}
