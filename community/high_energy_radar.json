@@ -1,0 +1,13 @@
+{
+  "id": "high_energy_radar",
+  "name": "高能雷达 · 弹幕爆点",
+  "author": "Nier4ever",
+  "repository": "NieR4ever/DDM-High-Energy-Radar",
+  "repository_id": 1512754171,
+  "issues": "https://github.com/NieR4ever/DDM-High-Energy-Radar/issues",
+  "version": "1.3.9",
+  "commit": "b1617eb4946509059a6a9cc454bb6f4b172de6ce",
+  "sha256": "0717afc6a0a44c4d97ec4bdd2824e8bcc2af14d1734a6f63f0364a3455d746af",
+  "size": 40926,
+  "update_check": true
+}

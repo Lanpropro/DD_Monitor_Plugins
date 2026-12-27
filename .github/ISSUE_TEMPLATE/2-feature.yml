@@ -34,6 +34,7 @@ body:
         - 弹幕浮窗历史
         - 声音预录
         - 画面墙空间音频
+        - 高能雷达 · 弹幕爆点
         - 多个插件或暂不确定
     validations:
       required: true
