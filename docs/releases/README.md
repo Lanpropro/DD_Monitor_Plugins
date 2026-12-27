@@ -8,7 +8,6 @@
 
 ## 待发布草稿
 
-- [声音预录 1.6.4](RELEASE-local-audio-replay-v1.6.4.md) · 社区插件待审核
 
 
 
@@ -28,6 +27,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| 声音预录 | [1.6.4](RELEASE-local-audio-replay-v1.6.4.md) | [local-audio-replay-v1.6.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.6.4) |
 | 弹幕浮窗历史 | [1.3.5](RELEASE-danmaku-history-v1.3.5.md) | [danmaku-history-v1.3.5](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.5) |
 | VUP 雷达 · 虚拟主播开播监控 | [1.5.8](RELEASE-vup-radar-v1.5.8.md) | [vup-radar-v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | CHZZK 直播 | [1.1](RELEASE-chzzk-live-v1.1.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
