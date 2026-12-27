@@ -35,6 +35,7 @@ body:
         - VUP 雷达 · 虚拟主播开播监控
         - 弹幕浮窗历史
         - 声音预录
+        - 画面墙空间音频
         - 多个插件或暂不确定
     validations:
       required: true
