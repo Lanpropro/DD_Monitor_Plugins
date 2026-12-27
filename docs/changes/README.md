@@ -8,6 +8,7 @@
 
 | 插件 | 增量记录 | 上次公开发布基线 |
 | --- | --- | --- |
+| 弹幕浮窗历史 | [danmaku_history](danmaku_history.md) | 待首次发布 |
 | VUP 雷达 · 虚拟主播开播监控 | [vup_radar](vup_radar.md) | [vup-radar-v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | DD轨迹 | [ddtracker](ddtracker.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
 | 抖音直播 | [douyin_live](douyin_live.md) | [douyin-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyin-live-v1.1.1) |

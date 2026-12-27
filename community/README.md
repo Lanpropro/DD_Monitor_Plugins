@@ -4,6 +4,7 @@
 
 | 插件 | 源码版本 | 作者仓库 | 反馈 |
 | --- | --- | --- | --- |
+| 弹幕浮窗历史 | 1.3.5 | [Nier4ever](https://github.com/NieR4ever/DDM-Danmaku-History) | [反馈问题](https://github.com/NieR4ever/DDM-Danmaku-History/issues) |
 | VUP 雷达 · 虚拟主播开播监控 | 1.5.8 | [Nier4ever](https://github.com/NieR4ever/DDM-VUP-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-VUP-Radar/issues) |
 | DD轨迹 | 1.0.2 | [laplace-dragon](https://github.com/laplace-dragon/DDTracker-CE) | [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) |
 
