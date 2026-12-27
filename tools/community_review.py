@@ -5,15 +5,16 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import urllib.error
+import zipfile
 
 from community_host import stable_host, HOST
-from community_source import ID, VERSION, api, application, candidate, version_key
+from community_source import ID, VERSION, SubmissionError, api, application, candidate, version_key
 from community_snapshot import git, snapshot, commit_snapshot, source_commit, package_at
 from community_risk import assess, policy
+from community_notice import API, OFFICIAL, NOTICE, OWNER, notify_failure, notify_review, reply
 
 MARKER = '<!-- ddm-community-release-v1 -->'
-OFFICIAL = 'Lanpropro/DD_Monitor_Plugins'
-API = 'repos/' + OFFICIAL
 
 
 def review_body(root, result, previous, issue, decision, sha):
@@ -124,6 +125,7 @@ def supersede(root, old, new, entry, issue):
     if json.loads(git(root, 'show', f"{sha}:community/{entry['id']}.json")) != entry:
         raise ValueError('新版审核快照不符，保留旧 PR')
     body = previous['body'] + f"\n\n已由新版审核 #{current['number']} 接续，旧版不合并。"
+    notify_review(current, issue, replacement=True)
     api(f"{API}/pulls/{old['number']}", dict(body=body, state='closed'), method='PATCH')
     return f"已由 #{current['number']} 接续 #{old['number']}"
 
@@ -147,12 +149,25 @@ def propose(root, result, previous=None, issue=None, dry_run=False, *, replaces=
     if existing:
         if replaces and existing[0]['state'] == 'open':
             return supersede(root, replaces, existing[0], entry, issue)
-        return '该版本已有审核记录 ' + existing[0]['html_url']
+        pr = existing[0]
+        # Retry incomplete delivery only for drafts created with the new notification format.
+        if (pr.get('state') == 'open' and NOTICE in (pr.get('body') or '')
+                and pr['user']['login'] == 'github-actions[bot]'
+                and (pr['head'].get('repo') or {}).get('full_name') == OFFICIAL
+                and pr['head']['ref'] == branch
+                and (not issue or first_review(pr) == (pid, version, issue))):
+            notify_review(pr, issue, replacement='接续审核 #' in pr['body'], manual=decision.risk == 'orange')
+        elif issue and pr.get('state') == 'open' and first_review(pr) != (pid, version, issue):
+            reply(issue, '该版本已有审核记录 ' + pr['html_url'])
+        return '该版本已有审核记录 ' + pr['html_url']
     for pr in open_reviews():
         if replaces and pr['number'] == replaces['number']:
             continue
         if pr['head']['ref'].startswith(prefix) and pr['head']['repo'] and pr['head']['repo']['full_name'] == OFFICIAL:
-            return '请先处理正在审核的候选 ' + pr['html_url']
+            message = '请先处理正在审核的候选 ' + pr['html_url']
+            if issue:
+                reply(issue, message)
+            return message
     stable_host(result[1]['min_app_version'])
     common = git(root, 'merge-base', base, 'origin/main')
     shared = source_commit(root, common, pid, changes)
@@ -167,27 +182,54 @@ def propose(root, result, previous=None, issue=None, dry_run=False, *, replaces=
     else:
         git(root, 'push', 'origin', f'{commit}:{ref}')
     body = review_body(root, result, previous, issue, decision, commit)
+    body += '\n\n' + NOTICE
+    if previous or replaces:
+        body += f'\n@{OWNER} 社区插件有新版，请核对上面的分级审核要求。'
     if replaces:
         body += f"\n\n接续审核 #{replaces['number']}。请按本次提交重新验收。"
     pr = api(f'{API}/pulls', dict(base='develop', head=branch, title=title, body=body, draft=True))
     if replaces:
         return supersede(root, replaces, pr, entry, issue)
+    notify_review(pr, issue, manual=decision.risk == 'orange')
     return '待维护者验收 ' + pr['html_url']
 
 
-def reply(number, text):
-    marker = '<!-- ddm-community-review -->'
-    path = f'{API}/issues/{number}/comments'
-    comments = api(path + '?per_page=100')
-    body = marker + '\n' + text
-    for comment in comments:
-        if comment['user']['login'] == 'github-actions[bot]' and comment['body'].startswith(marker):
-            if comment['body'] != body:
-                subprocess.run(['gh', 'api', '--method', 'PATCH', f"{API}/issues/comments/{comment['id']}",
-                                '--input', '-'], input=json.dumps(dict(body=body)).encode(), check=True,
-                               stdout=subprocess.DEVNULL)
-            return
-    api(path, dict(body=body))
+def author_fix(error):
+    """Only return public guidance for known submission errors, never raw API or runner output."""
+    if isinstance(error, (zipfile.BadZipFile, UnicodeError, json.JSONDecodeError, KeyError, TypeError)):
+        return '请检查候选 ZIP 和 plugin.json 的格式及必填字段。'
+    if type(error) is ValueError:
+        return str(error).replace('@', '＠')[:300]
+    if isinstance(error, urllib.error.HTTPError) and error.code == 404:
+        return '请检查候选 ZIP 的公开下载地址。'
+    if isinstance(error, subprocess.CalledProcessError):
+        try:
+            response = json.loads(error.stdout or '{}')
+        except ValueError:
+            return None
+        if isinstance(response, dict) and str(response.get('status')) == '404':
+            return '请核对作者仓库地址、公开稳定版标签和附件是否可访问。'
+    return None
+
+
+def intake(root, number, issue, dry_run):
+    try:
+        repo, version = application(issue)
+        result = candidate(repo, version)
+    except Exception as error:
+        if not dry_run:
+            notify_failure(number, author_fix(error))
+        raise
+    try:
+        message = propose(root, result, issue=number, dry_run=dry_run)
+    except Exception as error:
+        if not dry_run:
+            reason = str(error) if isinstance(error, SubmissionError) else None
+            if isinstance(error.__cause__, subprocess.CalledProcessError) and author_fix(error.__cause__):
+                reason = '请核对清单声明的最低本体版本是否已正式发布。'
+            notify_failure(number, reason)
+        raise
+    return message
 
 
 def main():
@@ -208,18 +250,7 @@ def main():
         issue = api(f'{API}/issues/{args.issue}')
         if 'pull_request' in issue or issue['state'] != 'open' or not issue['title'].startswith('[社区插件]'):
             raise ValueError('请指定开放的社区插件收录申请')
-        try:
-            repo, version = application(issue)
-            result = candidate(repo, version)
-            message = propose(root, result, issue=args.issue, dry_run=args.dry_run)
-        except Exception as error:
-            if not args.dry_run:
-                message = str(error) if type(error) is ValueError else '请检查公开版本、清单和附件，或请维护者查看工作流日志'
-                reply(args.issue, '暂未生成审核 PR。' + message + '。修正后请编辑本申请。')
-            raise
-        if not args.dry_run:
-            reply(args.issue, message)
-        print(message)
+        print(intake(root, args.issue, issue, args.dry_run))
         return
 
     failures = []
