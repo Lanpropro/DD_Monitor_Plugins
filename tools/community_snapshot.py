@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 
-from community_source import ID
+from community_source import SubmissionError, ID
 
 RESERVED = {'example_plugin', 'danmaku_log', 'bili_live', 'huya_watch', 'ddcut_replay'}
 
@@ -26,7 +26,7 @@ def snapshot(root, result, previous, base):
     entry, manifest, contents = result
     pid, version, name = entry['id'], entry['version'], entry['name']
     if not re.fullmatch(ID, pid) or pid in RESERVED:
-        raise ValueError('插件 ID 已保留，请使用独立的新 ID')
+        raise SubmissionError('插件 ID 已保留，请使用独立的新 ID')
     folder = root / 'plugins' / pid
     record = f'community/{pid}.json'
     if previous:
@@ -41,10 +41,10 @@ def snapshot(root, result, previous, base):
             raise ValueError('插件 ID 已存在，请联系维护者申请迁移')
         for existing in (root / 'plugins').glob('*/plugin.json'):
             if json.loads(existing.read_bytes())['name'].casefold() == name.casefold():
-                raise ValueError('插件名称已存在，请换用容易区分的名称')
+                raise SubmissionError('插件名称已存在，请换用容易区分的名称')
         for saved in (root / 'community').glob('*.json'):
             if json.loads(saved.read_bytes())['repository_id'] == entry['repository_id']:
-                raise ValueError('已有插件使用该作者仓库')
+                raise SubmissionError('已有插件使用该作者仓库')
 
     changes = {f'plugins/{pid}/{path}': data for path, data in contents.items()}
     changes[record] = json_bytes(entry)
