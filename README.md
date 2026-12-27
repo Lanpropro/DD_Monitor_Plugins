@@ -49,6 +49,7 @@
 
 | 插件 | 功能 | 作者与维护 | 下载 |
 | --- | --- | --- | --- |
+| <img src="plugins/local_audio_replay/icon.png" width="24" alt=""> [声音预录](plugins/local_audio_replay/README.md) | [社区插件](https://github.com/NieR4ever/DDM-Audio-Replay) · [反馈问题](https://github.com/NieR4ever/DDM-Audio-Replay/issues) | [@Nier4ever](https://github.com/Nier4ever) | [待发布](docs/releases/RELEASE-local-audio-replay-v1.6.4.md) |
 | <img src="plugins/danmaku_history/icon.png" width="24" alt=""> [弹幕浮窗历史](plugins/danmaku_history/README.md) | [社区插件](https://github.com/NieR4ever/DDM-Danmaku-History) · [反馈问题](https://github.com/NieR4ever/DDM-Danmaku-History/issues) | [@Nier4ever](https://github.com/Nier4ever) | [v1.3.5](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.5) |
 | <img src="plugins/vup_radar/icon.png" width="24" alt=""> [VUP 雷达 · 虚拟主播开播监控](plugins/vup_radar/README.md) | [社区插件](https://github.com/NieR4ever/DDM-VUP-Radar) · [反馈问题](https://github.com/NieR4ever/DDM-VUP-Radar/issues) | [@Nier4ever](https://github.com/Nier4ever) | [v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | <img src="plugins/ddtracker/icon.png" width="24" alt=""> [DD轨迹](plugins/ddtracker/README.md) | [社区插件](https://github.com/laplace-dragon/DDTracker-CE) · [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) | [@laplace-dragon](https://github.com/laplace-dragon) | [v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
@@ -98,6 +99,7 @@
 
 | 插件 | ID | 源码版本 |
 | --- | --- | --- |
+| 声音预录 | `local_audio_replay` | 1.6.4 |
 | 弹幕浮窗历史 | `danmaku_history` | 1.3.5 |
 | VUP 雷达 · 虚拟主播开播监控 | `vup_radar` | 1.5.8 |
 | DD轨迹 | `ddtracker` | 1.0.2 |

@@ -43,6 +43,7 @@
 
 | 插件 | 源码版本 | 文档 |
 | --- | --- | --- |
+| 声音预录 | 1.6.4 | [README](../plugins/local_audio_replay/README.md) |
 | 弹幕浮窗历史 | 1.3.5 | [README](../plugins/danmaku_history/README.md) |
 | VUP 雷达 · 虚拟主播开播监控 | 1.5.8 | [README](../plugins/vup_radar/README.md) |
 | DD轨迹 | 1.0.2 | [README](../plugins/ddtracker/README.md) |

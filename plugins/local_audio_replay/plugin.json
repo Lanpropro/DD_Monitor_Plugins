@@ -1,0 +1,23 @@
+{
+  "id": "local_audio_replay",
+  "name": "声音预录",
+  "description": "需搭配 VUP 雷达 1.5.0 或更高版本。自动预录最多 32 个墙外直播间的声音。上墙后，拖动即时回放进度条就能回听上墙前的内容。",
+  "version": "1.6.4",
+  "min_app_version": "1.1.5",
+  "author": "Nier4ever",
+  "icon": "icon.png",
+  "permissions": [
+    "network",
+    "filesystem",
+    "settings",
+    "subprocess",
+    "wall"
+  ],
+  "host_capabilities": [
+    "wall",
+    "playback"
+  ],
+  "dependencies": [
+    "vup_radar"
+  ]
+}
