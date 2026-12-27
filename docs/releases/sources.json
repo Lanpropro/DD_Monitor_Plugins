@@ -6,11 +6,31 @@
     {
       "tag": "wall-spatial-audio-v1.0.11",
       "file": "RELEASE-wall-spatial-audio-v1.0.11.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "353b32bc16334158c2e7bededd2c56c8f22456ee",
-      "last_edit_verified": false,
-      "sha256": "3e9a4bd658b2172394ef05d567c34436a1e3951078028777c40e408c885039c8"
+      "last_edit_verified": true,
+      "sha256": "3e9a4bd658b2172394ef05d567c34436a1e3951078028777c40e408c885039c8",
+      "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/299",
+      "review_commit": "f02579cd250d869ed0803289f920c22ce0dc6a54",
+      "author_commit": "72da8a870084d33ede627890cbce15b78c3823d9",
+      "author_sha256": "608b3dfc8e3ed9beb9cd401c8e1d2d56a94a04acc7809b81dc9dc1d000c4aeca",
+      "release_id": 499459198,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/wall-spatial-audio-v1.0.11",
+      "release_updated_at": "2026-12-27T11:07:17Z",
+      "release_published_at": "2026-12-27T11:07:17Z",
+      "source_commit": "7670d2b7db871cc011735c6049bb2eee98d2f19a",
+      "release_author": "github-actions[bot]",
+      "plugin_author": "Nier4ever",
+      "assets": [
+        {
+          "name": "wall_spatial_audio-1.0.11.zip",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/wall-spatial-audio-v1.0.11/wall_spatial_audio-1.0.11.zip",
+          "sha256": "a883ac6065e91a3ba5219df4fead5c3ffedabc5115abbc85f535100f409a8695",
+          "size": 1138772,
+          "id": 951799105
+        }
+      ]
     },
     {
       "tag": "local-audio-replay-v1.6.4",
