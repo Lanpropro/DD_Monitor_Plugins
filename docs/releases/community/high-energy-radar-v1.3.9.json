@@ -1,0 +1,29 @@
+{
+  "tag": "high-energy-radar-v1.3.9",
+  "file": "RELEASE-high-energy-radar-v1.3.9.md",
+  "status": "online",
+  "source_kind": "github_release",
+  "base_commit": "2edaaa63170432a85a0025ab1b71355732edc346",
+  "last_edit_verified": true,
+  "sha256": "5c1b548a48f8f9628bb580246d0b1583f22aaec7cda40f227b8974f6b6786322",
+  "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/300",
+  "review_commit": "a1d2751e2956972a5fad0c001de242f5a466bef4",
+  "author_commit": "b1617eb4946509059a6a9cc454bb6f4b172de6ce",
+  "author_sha256": "0717afc6a0a44c4d97ec4bdd2824e8bcc2af14d1734a6f63f0364a3455d746af",
+  "release_id": 499463163,
+  "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.3.9",
+  "release_updated_at": "2026-12-27T11:12:17Z",
+  "release_published_at": "2026-12-27T11:12:17Z",
+  "source_commit": "dafc185a210a5fdb1d30c8fdf492d548d929c9aa",
+  "release_author": "github-actions[bot]",
+  "plugin_author": "Nier4ever",
+  "assets": [
+    {
+      "name": "high_energy_radar-1.3.9.zip",
+      "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/high-energy-radar-v1.3.9/high_energy_radar-1.3.9.zip",
+      "sha256": "380affd908243d2803278c88e4967a26b31445030b6187356da8640bc9227a38",
+      "size": 40926,
+      "id": 951820224
+    }
+  ]
+}
