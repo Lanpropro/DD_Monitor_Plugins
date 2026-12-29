@@ -64,7 +64,7 @@
 | 虎牙直播（独立平台） | 1.0.1 | [README](../plugins/huya_live/README.md) |
 | 斗鱼直播（独立平台） | 1.0.1 | [README](../plugins/douyu_live/README.md) |
 | 抖音直播（独立平台） | 1.1.1 | [README](../plugins/douyin_live/README.md) |
-| Twitch直播（独立平台） | 1.0.1 | [README](../plugins/twitch_live/README.md) |
+| Twitch直播（独立平台） | 1.0.2 | [README](../plugins/twitch_live/README.md) |
 | YouTube直播（独立平台） | 1.1.2 | [README](../plugins/youtube_live/README.md) |
 | CHZZK直播（独立平台） | 1.1 | [README](../plugins/chzzk_live/README.md) |
 

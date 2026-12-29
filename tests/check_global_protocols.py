@@ -1,10 +1,15 @@
 """Offline room metadata and OAuth behavior through the public platform entry points."""
 import importlib
+import io
 import json
+import os
+import ssl
 import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+
+import requests
 
 from check_global_modules import package, remaining
 from check_global_web_accounts import response
@@ -14,22 +19,191 @@ class TwitchTests(unittest.TestCase):
     def setUp(self):
         module = importlib.import_module(package.__name__ + '.twitch_platform')
         self.provider = module.TwitchPlatform()
+        self.http = importlib.import_module(package.__name__ + '.public_http')
         self.session = Mock()
         self.identity = {'user_id': '42', 'client_id': 'fixture', 'login': 'test', 'scopes': ['user:read:follows']}
+
+    def test_windows_trust_for_twitch_channel_direct_and_proxied(self):
+        url = 'https://gql.twitch.tv/gql'
+        def answer(session, request, **kwargs):
+            self.assertEqual(request.url, url)
+            self.assertIs(kwargs['verify'], True)
+            adapter = session.get_adapter(url)
+            context = adapter.poolmanager.connection_pool_kw['ssl_context']
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+            for proxy in ('http://proxy.invalid:8080', 'https://proxy.invalid:8443'):
+                manager = adapter.proxy_manager_for(proxy)
+                self.assertIs(manager.connection_pool_kw['ssl_context'], context)
+                if proxy.startswith('https:'):
+                    self.assertTrue(manager.proxy_config.ssl_context.check_hostname)
+            return response({'data': {'user': {'displayName': 'xQc', 'stream': None}}})
+
+        with patch.object(self.http, 'sys', SimpleNamespace(platform='win32')), patch.dict(os.environ, {}, clear=True), \
+                patch.object(requests.Session, 'send', answer):
+            room = self.provider.room_info('https://www.twitch.tv/xqc')
+            self.assertEqual(room.room_id, 'twitch:xqc')
+
+    def test_windows_tls_keeps_other_sessions_and_custom_ca_unchanged(self):
+        for system, env, verify in (
+                ('linux', {}, True), ('win32', {}, '/fixture.pem'),
+                ('win32', {'REQUESTS_CA_BUNDLE': '/fixture.pem'}, True),
+                ('win32', {'CURL_CA_BUNDLE': '/fixture.pem'}, True)):
+            with self.subTest(system=system, env=env, verify=verify), patch.object(self.http, 'sys', SimpleNamespace(platform=system)), \
+                    patch.dict(os.environ, env, clear=True), requests.Session() as session:
+                session.verify = verify
+                adapter = session.adapters['https://']
+                self.http.configure_twitch_tls(session)
+                self.assertIs(session.adapters['https://'], adapter)
+                self.assertEqual(session.verify, verify)
+
+        with patch.object(self.http, 'sys', SimpleNamespace(platform='win32')), \
+                patch.dict(os.environ, {}, clear=True), requests.Session() as session:
+            custom = Mock(spec=requests.adapters.HTTPAdapter)
+            session.mount('https://', custom)
+            self.http.configure_twitch_tls(session)
+            self.assertIs(session.adapters['https://'], custom)
+
+    def test_streamlink_windows_trust_is_limited_to_twitch(self):
+        public = importlib.import_module(package.__name__ + '.public_live')
+        for kind in ('twitch', 'chzzk', 'youtube'):
+            streamlink = public.Streamlink({'http-timeout': 8, 'webbrowser': False})
+            previous = streamlink.http.adapters['https://']
+            with self.subTest(kind=kind), patch.object(self.http, 'sys', SimpleNamespace(platform='win32')), patch.dict(os.environ, {}, clear=True), \
+                    patch.object(public, 'Streamlink', return_value=streamlink), \
+                    patch.object(self.provider, 'kind', kind), patch.object(self.provider, 'parser') as parser:
+                parser.return_value.streams.return_value = {}
+                with self.assertRaisesRegex(RuntimeError, '取流失败'):
+                    self.provider.play_url('twitch:fixture')
+                parser.assert_called_once()
+                adapter = streamlink.http.adapters['https://']
+                if kind == 'twitch':
+                    context = adapter.poolmanager.connection_pool_kw['ssl_context']
+                    self.assertTrue(context.check_hostname)
+                    self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+                else:
+                    self.assertIs(adapter, previous)
 
     def test_twitch_rooms_and_live_status(self):
         self.assertEqual(self.provider.normalize('https://player.twitch.tv/?channel=Example'), 'twitch:example')
         for link in ('https://player.twitch.tv/?channel=a&channel=b', 'https://twitch.tv/videos', 'twitch:../b'):
             with self.assertRaises(ValueError):
                 self.provider.normalize(link)
-        http = importlib.import_module(package.__name__ + '.public_http')
         for stream in (None, {'type': 'live'}):
             user = {'displayName': 'Fixture', 'stream': stream, 'lastBroadcast': {'title': 'Demo'}}
-            with patch.object(http.requests, 'post', return_value=response({'data': {'user': user}})) as request:
+            with patch.object(requests.Session, 'post', return_value=response({'data': {'user': user}})) as request:
                 room = self.provider.room_info('twitch:Example')
                 self.assertEqual(room.room_id, 'twitch:example')
                 self.assertEqual(room.live, bool(stream))
                 self.assertEqual(request.call_args.kwargs['json']['variables'], {'login': 'example'})
+
+    def test_channel_link_with_partial_metadata_while_offline(self):
+        payload = {
+            'data': {'user': {'displayName': 'xQc', 'stream': None, 'lastBroadcast': None, 'profileImageURL': None}},
+            'errors': [{'path': ['user', 'lastBroadcast']}, {'path': ['user', 'profileImageURL']}],
+        }
+        with patch.object(requests.Session, 'post', return_value=response(payload)) as request:
+            room = self.provider.room_info('https://www.twitch.tv/xqc')
+        self.assertEqual((room.room_id, room.uname, room.live), ('twitch:xqc', 'xQc', False))
+        self.assertTrue(room.extra['live_known'])
+        request.assert_called_once()
+
+    def test_room_error_reaches_add_dialog_without_private_data(self):
+        from ddm.bili_workers import InfoResolver
+        secret = 'fixture-private'
+        for failure, code, attempts in [
+                (requests.exceptions.ProxyError(secret), 'PROXY', 1),
+                (requests.exceptions.InvalidProxyURL(secret), 'PROXY', 1),
+                (requests.exceptions.SSLError(secret), 'TLS', 1),
+                (requests.ConnectTimeout(secret), 'TIME', 2),
+                (requests.ReadTimeout(secret), 'TIME', 2),
+                (requests.ConnectionError(secret), 'NET', 2),
+                (requests.RequestException(secret), 'REQ', 1),
+                (requests.HTTPError(secret), 'HTTP', 1),
+                (response({}, 403), '403', 1), (response({}, 407), '407', 1),
+                (response({}, 429), '429', 1),
+                (response({}, 502), '502', 2), (response({}, 503), '503', 2),
+                (response({}, 504), '504', 2),
+                (response({'errors': [{'message': secret}]}), 'GQL', 1),
+                (response({'data': {'user': None}, 'errors': [{'path': ['user', 'lastBroadcast']}]}), 'GQL', 1),
+                (response({'data': {'user': None}}), 'USER', 1),
+                (response({'data': {}}), 'DATA', 1)]:
+            proxies = {'https': 'http://name:' + secret + '@proxy.invalid:88'}
+            with self.subTest(code=code), patch.object(requests.utils, 'get_environ_proxies',
+                    return_value=proxies) as settings, patch.object(requests.Session, 'post',
+                    side_effect=[failure, failure]) as post, patch('sys.stderr', new_callable=io.StringIO) as log:
+                resolver = InfoResolver('twitch:xqc', platform=self.provider)
+                resolver.run()
+                self.assertTrue(resolver.error_message.startswith('[T1-P-' + code + ']'), resolver.error_message)
+                self.assertEqual(post.call_count, attempts)
+                settings.assert_called_with('https://gql.twitch.tv/gql')
+                self.assertNotIn(secret, resolver.error_message + log.getvalue())
+                self.assertNotIn('proxy.invalid', resolver.error_message + log.getvalue())
+
+    def test_proxy_bypass_and_non_json_response(self):
+        def answer(session, request, **kwargs):
+            self.assertFalse(requests.utils.select_proxy(request.url, kwargs['proxies']))
+            reply = response({})
+            reply._content = b'<html>fixture-private</html>'
+            return reply
+
+        env = {'https_proxy': 'http://proxy.invalid:88', 'no_proxy': 'gql.twitch.tv'}
+        with patch.dict(os.environ, env, clear=True), patch.object(requests.Session, 'send', answer):
+            with self.assertRaisesRegex(RuntimeError, r'^\[T1-N-JSON\]') as error:
+                self.provider.room_info('https://www.twitch.tv/xqc')
+            self.assertNotIn('fixture-private', str(error.exception))
+
+    def test_diagnostic_keeps_proxy_selection_from_request(self):
+        def answer(session, request, **kwargs):
+            self.assertTrue(requests.utils.select_proxy(request.url, kwargs['proxies']))
+            os.environ['no_proxy'] = 'gql.twitch.tv'
+            return response({}, 403)
+
+        with patch.dict(os.environ, {'https_proxy': 'http://proxy.invalid:88'}, clear=True), \
+                patch.object(requests.Session, 'send', answer):
+            with self.assertRaisesRegex(RuntimeError, r'^\[T1-P-403\]'):
+                self.provider.room_info('twitch:xqc')
+
+    def test_live_type_normalization_and_unknown_status(self):
+        for kind, expected in [(' LIVE ', True), ('rerun', False), ('unknown', None)]:
+            user = {'displayName': 'X', 'stream': {'type': kind}}
+            with self.subTest(kind=kind), patch.object(requests.Session, 'post', return_value=response({'data': {'user': user}})):
+                if expected is None:
+                    with self.assertRaisesRegex(RuntimeError, 'DATA'):
+                        self.provider.room_info('twitch:xqc')
+                else:
+                    self.assertEqual(self.provider.room_info('twitch:xqc').live, expected)
+
+    def test_retry_transient_failure_once_and_close_response(self):
+        bad = response({}, 502)
+        good = response({'data': {'user': {'displayName': 'xQc', 'stream': {'type': 'live'}}}})
+        with patch.object(bad, 'close', wraps=bad.close) as close, patch.object(
+                requests.Session, 'post', side_effect=[bad, good]) as post:
+            room = self.provider.room_info('https://www.twitch.tv/xqc')
+            self.assertEqual((room.room_id, room.uname, room.live), ('twitch:xqc', 'xQc', True))
+            self.assertEqual(post.call_count, 2)
+            close.assert_called_once()
+
+    def test_invalid_stream_or_profile_is_not_offline(self):
+        for user in ({}, {'displayName': 'X'}, {'stream': None}, {'displayName': ' ', 'stream': None},
+                     *({'displayName': 'X', 'stream': s} for s in ([], {}, False, {'type': None}))):
+            with self.subTest(user=user), patch.object(requests.Session, 'post', return_value=response({'data': {'user': user}})):
+                with self.assertRaisesRegex(RuntimeError, 'DATA'):
+                    self.provider.room_info('twitch:xqc')
+
+    def test_optional_preview_failure_does_not_hide_live_channel(self):
+        user = {'displayName': 'X', 'lastBroadcast': None, 'profileImageURL': 'https://[bad',
+                'stream': {'type': 'live', 'previewImageURL': None}}
+        payload = {'data': {'user': user}, 'errors': [{'path': ['user', 'stream', 'previewImageURL']}]}
+        with patch.object(requests.Session, 'post', return_value=response(payload)):
+            room = self.provider.room_info('twitch:xqc')
+            self.assertTrue(room.live)
+            self.assertFalse(room.face)
+        for path in (['user', 'stream'], ['user', 'stream', 'type'], ['user', 'displayName'], []):
+            payload['errors'].append({'path': path})
+            with patch.object(requests.Session, 'post', return_value=response(payload)):
+                with self.assertRaisesRegex(RuntimeError, 'GQL'):
+                    self.provider.room_info('twitch:xqc')
 
     def test_twitch_oauth_client_mismatch_stops_before_profile(self):
         self.session.cookies = [SimpleNamespace(name='auth-token', value='fixture', domain='.twitch.tv')]
