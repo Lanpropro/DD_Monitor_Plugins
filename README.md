@@ -10,7 +10,7 @@
 
 **[下载插件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases) · [安装与更新](#安装与更新) · [下载本体](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)**
 
-[直播平台](#直播平台) · [功能插件](#功能插件) · [反馈问题](#反馈问题) · [投稿插件](CONTRIBUTING.md#独立仓库投稿) · [开发与贡献](#开发与贡献)
+[直播平台](#直播平台) · [功能插件](#功能插件) · [反馈问题](#反馈问题) · [投稿插件](CONTRIBUTING.md#独立仓库投稿) · [界面设计](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/features/interface-design.md) · [开发与贡献](#开发与贡献)
 
 </div>
 
@@ -87,6 +87,8 @@
 请附上插件和本体版本、复现步骤、预期与实际结果。分享日志或截图前，请遮住账号、Cookie 和密钥。
 
 ## 开发与贡献
+
+**设计插件界面**时，先看[主播头像、图标与整页对照](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/features/interface-design.md#整页示例)，再从 [Qt 控件截图与动效图鉴](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/development/ui-gallery.md) 选择控件。需要接入宿主或提交 PR 时，参考[界面贡献指南](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/development/ui-contribution.md)。
 
 **在自己的仓库维护插件**。用[插件模板](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate)创建公开仓库，发布带插件 ZIP 的稳定版，再[申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)。作者在自己的 Issues 接收反馈。收录后发布新版无需重复申请，官方每天北京时间 12:00 和 00:00 检查更新，人工验收通过后再由官方发布。
 
