@@ -1,7 +1,34 @@
 """Read-only public requests and official URL checks. No login session is shared."""
+import os
+import ssl
+import sys
 from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+
+
+class _WindowsTrustAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs['ssl_context'] = ssl.create_default_context()
+        return super().init_poolmanager(*args, **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        context = self.poolmanager.connection_pool_kw['ssl_context']
+        kwargs['ssl_context'] = context
+        if urlsplit(proxy).scheme == 'https':
+            kwargs['proxy_ssl_context'] = context
+        return super().proxy_manager_for(proxy, **kwargs)
+
+
+def configure_twitch_tls(session):
+    # Only equip fresh public Twitch sessions. Respect explicit CA bundles and custom adapters.
+    if sys.platform != 'win32' or session.verify is not True:
+        return
+    if session.trust_env and (os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE')):
+        return
+    if type(session.adapters.get('https://')) is HTTPAdapter:
+        session.mount('https://', _WindowsTrustAdapter())
 
 
 def public_request(method, url, **kwargs):
