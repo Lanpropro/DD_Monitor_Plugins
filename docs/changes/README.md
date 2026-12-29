@@ -26,7 +26,7 @@
 | 斗鱼直播 | [douyu_live](douyu_live.md) | [douyu-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0.1) |
 | 虎牙直播 | [huya_live](huya_live.md) | [huya-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0.1) |
 | YouTube 直播 | [youtube_live](youtube_live.md) | [youtube-live-v1.1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.2) |
-| Twitch 直播 | [twitch_live](twitch_live.md) | [twitch-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1) |
+| Twitch 直播 | [twitch_live](twitch_live.md) | [twitch-live-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.2) |
 | CHZZK 直播 | [chzzk_live](chzzk_live.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
 | B站稍后再看 | [bili_watchlater](bili_watchlater.md) | [bili-watchlater-v1.5.3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.3) |
 | IPTV Play | [m3u_live](m3u_live.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
