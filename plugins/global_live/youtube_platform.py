@@ -30,6 +30,10 @@ class YouTubePlatform(PublicLivePlatform):
     browser_login_url = "https://www.youtube.com/signin"
     browser_cookie_domains = ("youtube.com", "google.com")
 
+    def __init__(self):
+        super().__init__()
+        self._premieres = {}
+
     def browser_account_info(self, session, cancelled):
         from . import youtube_accounts as web_accounts
         return web_accounts.youtube_account(session, cancelled)
@@ -48,7 +52,8 @@ class YouTubePlatform(PublicLivePlatform):
         return youtube_rooms.normalize(room_id, self.hosts)
 
     def room_url(self, room_id):
-        return youtube_rooms.room_url(self, room_id)
+        canonical = self.normalize(room_id)
+        return youtube_rooms.room_url(self, self._premieres.get(canonical, canonical))
 
     def room_info(self, room_id):
         return youtube_rooms.room_info(self, room_id)
