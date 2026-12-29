@@ -4,6 +4,35 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "youtube-live-v1.1.2",
+      "file": "RELEASE-youtube-live-v1.1.2.md",
+      "status": "online",
+      "source_kind": "github_release",
+      "base_commit": "fb2980ec292c70b0d95b2244daa3b40a46e94a4f",
+      "last_edit_verified": true,
+      "sha256": "5ff35e4aa3cbe4d5a4534f0ac83ed0f451a0cc4eba67660973b720c906d173d0",
+      "release_id": 502346305,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.2",
+      "raw_body_sha256": "0e813ba058f27f80cb49d494efcc3a14d6a597910282baf0a58b910ff0953992",
+      "release_name": "YouTube 直播 v1.1.2",
+      "release_author": "Lanpropro",
+      "plugin_author": "Lanpropro",
+      "release_created_at": "2026-12-29T12:13:12Z",
+      "release_published_at": "2026-12-29T12:20:24Z",
+      "release_updated_at": "2026-12-29T12:20:24Z",
+      "source_commit": "fb2980ec292c70b0d95b2244daa3b40a46e94a4f",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 964930487,
+          "name": "youtube_live-1.1.2.zip",
+          "size": 12172790,
+          "sha256": "b0a68e4a4130b36d358eb0445442e3f58ef2be988848aaea06faaa9d8ad28b41",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.2/youtube_live-1.1.2.zip"
+        }
+      ]
+    },
+    {
       "tag": "high-energy-radar-v1.3.9",
       "file": "RELEASE-high-energy-radar-v1.3.9.md",
       "status": "online",
@@ -303,7 +332,7 @@
     {
       "tag": "youtube-live-v1.1.1",
       "file": "RELEASE-youtube-live-v1.1.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
       "last_edit_verified": true,
@@ -327,7 +356,9 @@
           "sha256": "2d502c4d7add8e9de2036a8043caa4cd2721a30d991740993005d3fb9613f6ca",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.1/youtube_live-1.1.1.zip"
         }
-      ]
+      ],
+      "superseded_by": "youtube-live-v1.1.2",
+      "archived_at": "2026-12-29T12:30:03Z"
     },
     {
       "tag": "chzzk-live-v1.1",

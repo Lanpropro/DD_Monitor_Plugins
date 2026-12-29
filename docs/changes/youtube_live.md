@@ -1,54 +1,61 @@
 # YouTube直播增量记录
 
-插件ID：`youtube_live`。当前公开基线为 [v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.1)。
+插件ID：`youtube_live`。当前公开基线为 [v1.1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.2)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
+
+## 已发布 v1.1.2（2026-12-29）
+
+- [发布说明](../releases/RELEASE-youtube-live-v1.1.2.md) · [开发线 #319](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/319) · [发布线 #320](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/320) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/52519211231)。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1.2) 指向 `fb2980ec292c70b0d95b2244daa3b40a46e94a4f`。
+- [官网下载](https://ddmonitor.top/plugins/youtube_live) · [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.2/youtube_live-1.1.2.zip)。`youtube_live-1.1.2.zip` 共 12172790 字节，SHA-256 `b0a68e4a4130b36d358eb0445442e3f58ef2be988848aaea06faaa9d8ad28b41`。
+- 从 GitHub、官网和 GitHub Pages 下载并核对正式包。城通镜像已回读，旧下载入口随本次发布切换至 1.1.2。正式本体 1.1.7 空缓存商店验签和下载通过。在隔离环境中从 1.1.1 升级，核对 23 个文件、重载注册和测试数据保留。
+- 本次只发布插件。反馈者反复刷新和跨天登录仍待现场复测。浏览器恢复登录提速留待本体更新。
 
 ### 2026-12-29｜减少读取订阅时的重复请求
 
 - 确认网页账号后，本次导入直接使用同一请求取得的频道页。再次刷新会重新读取，只有确认过身份的页面才能复用。
 - 遇到短暂超时、断线或部分服务端错误，只重试失败的一步。整次导入最多补试两次。要求本人验证、限流、代理或证书错误仍直接提示，取消后不提交部分列表。
 - 在 v1.1.7 下用替身请求验证刷新、翻页、失败、取消和重试上限。原候选的本机实测确认每次读取重复请求频道页，未复现反馈者需要手动重试的现象。反馈者环境待验收。
-- 追踪 `function/yt-subscription-read` 本次提交，基于 `6f18a78e`，待集成、未发布。沿用 1.1.2 测试版本号，以包校验值区分，不需要新增本体接口。
+- 订阅读取修复来自 `function/yt-subscription-read` 的 `554ce69c`。正式包与同版本转测包按 SHA-256 区分，不需要新增本体接口。
 
-### 2026-12-27｜自动选择账号与后台重连（本机测试，未发布）
+### 2026-12-27｜自动选择账号与后台重连（本机测试）
 
 - 替代此前 `932cd57` 的逐格授权菜单。配套本体下主播放自动使用有效网页登录，未登录、登录过期、仅 OAuth、旧本体或悬停预览使用匿名。保留 MPV 和原画质选择。
 - 身份变化隔离旧缓存，收到验证或限制后阻止同房间复用本次登录。MCP 可读取上次取流的模式和阶段，指定格重连只清除对应房间的临时媒体地址缓存，不解除限制。
-- 离线覆盖身份变化、过期、同账号重新登录、预览隔离、强制重连和验证阻断。保留 1.1.2 测试版本号。功能分支 `function/yt-account-mpv` 待集成，真实账号和远端实播另验。
+- 离线覆盖身份变化、过期、同账号重新登录、预览隔离、强制重连和验证阻断。功能分支为 `function/yt-account-mpv`，真实账号和远端实播另验。
 
 ### 2026-12-26｜频道首映识别和直播标识
 
 - 优先使用频道当前直播。频道直播入口只返回预约或未开播时，再核对同一频道视频页的在播首映徽标和跳转视频编号。保持订阅频道 ID，打开频道、预览和播放时使用首映视频地址。下次刷新重新查频道，首映结束后取消跳转。
 - 当前首映和普通直播都返回开播状态。配套本体通过 `is_premiere` 分别显示「首映中」和「直播中」。旧本体沿用统一的开播标识。预约等待人数不代表开播。
-- 第三轮测试用包，保留第二轮订阅修复和诊断。使用匿名公开页面复核了同一频道的首映和另一场预约，另以 NASA 直播作对照。未做真实账号或取流验收，未合入、未发布。
+- 第三轮测试用包，保留第二轮订阅修复和诊断。使用匿名公开页面复核了同一频道的首映和另一场预约，另以 NASA 直播作对照。该轮未做真实账号或取流验收。
 
 ### 2026-12-26｜粘贴 YouTube 直播间链接时读取公开资料
 
 - 播放器缺少资料时，校验当前视频与频道标识，只从网页主视频区域读取明确标为直播的标题和频道。不读取推荐视频，不改变播放权限、登录状态或代理。网页的备用变量写法和缺少头像也纳入处理。
 - 本体可区分连接失败、超时、HTTP 错误和网页资料不足。在 1.1.5 上，原测试包遇到匿名播放器要求登录时未能解析，修复源码通过反馈链接和两个公开频道的房间资料检查。仅核对资料，没有播放。`check_global_protocols.py` 离线通过 11 项。
-- 追踪 `function/youtube-subscription-pagination` 的本次代码和回归。仅供第二轮测试，未合入、未发布。
+- 追踪 `function/youtube-subscription-pagination` 的本次代码和回归。该轮仅验收房间资料。
 
 ### 2026-12-26｜YouTube 订阅分页第二轮测试
 
 - 续页按当前列表标识处理追加与刷新，忽略明确属于其他列表的指令。支持加载更多按钮和旧式下一页标记。遇到冲突、无效标记、重复或循环时停止，不交付残缺列表。
 - 分页失败提示带有 `YT2` 原因、出错页数和已读频道数，方便截图定位。提示不包含频道名称、账号、网页内容或翻页标记值，不新增日志上传。
-- 在 `function/youtube-subscription-pagination` 上延续 `b84d1e8`，本次提交含代码和回归。`check_global_web_accounts.py` 在 1.1.5 本体离线通过 29 项，反馈者实际订阅列表待复测。未合入、未发布。
+- 在 `function/youtube-subscription-pagination` 上延续 `b84d1e8`，本次提交含代码和回归。`check_global_web_accounts.py` 在 1.1.5 本体离线通过 29 项，反馈者实际订阅列表待复测。
 
 ### 2026-12-26｜修复网页导入订阅时的分页误判
 
 - 读取当前订阅列表和后续追加的频道，忽略其他标签、侧栏和菜单的翻页指令，避免误报「YouTube 订阅分页没有前进」或导入无关频道。
 - 2026-12-26 离线运行 `tests/check_global_web_accounts.py`，21 项通过。覆盖跨页去重、进度、取消、空列表、无关指令、冲突标记、无效标记、重复与循环，后续页异常时不交付部分列表。反馈用户的真实页面结构尚未确认，实际订阅导入待人工验收。
-- 追踪 `function/youtube-subscription-pagination` 的同提交修复和回归测试。目标为 `develop`，尚未创建 PR 或合入，未发布。
+- 追踪 `function/youtube-subscription-pagination` 的同提交修复和回归测试。该轮以 `develop` 为集成目标。
 - 无新增权限、宿主接口或最低版本要求。网页登录、OAuth 授权与账号保存方式不变。
 
 ## 已发布 v1.1.1（2026-12-26）
 
 - [开发线 #279](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/279) 与 [发布线 #280](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/280) 均已合入。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1.1) 指向 `3795111f308f721172a376c1297e432ecd8c86a3`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51918287058) 已通过。
-- [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.1/youtube_live-1.1.1.zip) 共 12165772 字节，SHA-256 `2d502c4d7add8e9de2036a8043caa4cd2721a30d991740993005d3fb9613f6ca`。从 v1.1 升级后核对 23 个文件、平台注册、测试数据和回滚副本。
-- [官网详情](https://ddmonitor.top/plugins/youtube_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/youtube_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。[城通镜像](https://ddmonitor.top/dl/youtube_live-1.1.1.zip) 已回读校验，旧版镜像及其 GitHub 备用附件保留。
+- 历史附件 `https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/youtube-live-v1.1.1/youtube_live-1.1.1.zip` 共 12165772 字节，SHA-256 `2d502c4d7add8e9de2036a8043caa4cd2721a30d991740993005d3fb9613f6ca`。从 v1.1 升级后核对 23 个文件、平台注册、测试数据和回滚副本。
+- [官网详情](https://ddmonitor.top/plugins/youtube_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/youtube_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。当时核验的镜像地址为 `https://ddmonitor.top/dl/youtube_live-1.1.1.zip`。1.1.1 已归档，当前版本请从[官网详情](https://ddmonitor.top/plugins/youtube_live)下载。
 
 维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)，发布范围见 [v1.1.1 说明](../releases/RELEASE-youtube-live-v1.1.1.md)。
 
