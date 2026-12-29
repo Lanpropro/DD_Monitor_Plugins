@@ -41,7 +41,7 @@
 | IPTV Play | [1.2](RELEASE-m3u-live-v1.2.md) | [m3u-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/m3u-live-v1.2) |
 | B站稍后再看 | [1.5.3](RELEASE-bili-watchlater-v1.5.3.md) | [bili-watchlater-v1.5.3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.3) |
 | 比赛二路同步 | [2.2.2](RELEASE-match-sync-v2.2.2.md) | [match-sync-v2.2.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/match-sync-v2.2.2) |
-| YouTube 直播 | [1.1.1](RELEASE-youtube-live-v1.1.1.md) | [youtube-live-v1.1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.1) |
+| YouTube 直播 | [1.1.2](RELEASE-youtube-live-v1.1.2.md) | [youtube-live-v1.1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/youtube-live-v1.1.2) |
 | 国内直播平台（旧版兼容 · 已停止维护） | [2.0](RELEASE-domestic-live-v2.0.md) | [domestic-live-v2.0](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/domestic-live-v2.0) |
 | 海外直播平台（旧版兼容 · 已停止维护） | [1.2](RELEASE-global-live-v1.2.md) | [global-live-v1.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2) |
 | 网络代理 | [1.1](RELEASE-proxy-control-v1.1.md) | [proxy-control-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/proxy-control-v1.1) |
@@ -73,6 +73,7 @@
 | 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/huya-live-v1.0) | [1.0.1](RELEASE-huya-live-v1.0.1.md) |
 | 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyu-live-v1.0) | [1.0.1](RELEASE-douyu-live-v1.0.1.md) |
 | Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0) | [1.0.1](RELEASE-twitch-live-v1.0.1.md) |
+| YouTube 直播 | [1.1.1](RELEASE-youtube-live-v1.1.1.md) | [youtube-live-v1.1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1.1) | [1.1.2](RELEASE-youtube-live-v1.1.2.md) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1) | [1.1.1](RELEASE-youtube-live-v1.1.1.md) |
 | 网络代理 | [1.0](RELEASE-proxy-control-v1.0.md) | [proxy-control-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/proxy-control-v1.0) | [1.1](RELEASE-proxy-control-v1.1.md) |
 | CHZZK 直播 | [1.0](RELEASE-chzzk-live-v1.0.md) | [chzzk-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/chzzk-live-v1.0) | [1.1](RELEASE-chzzk-live-v1.1.md) |

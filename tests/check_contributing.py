@@ -37,6 +37,23 @@ class ContributionGuideTests(unittest.TestCase):
                     self.assertTrue(asset['url'].endswith(f"/download/{entry['tag']}/{name}"))
                     self.assertRegex(asset['sha256'], r'^[0-9a-f]{64}$')
 
+    def test_youtube_112_replaces_the_111_download(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        by_tag = {entry['tag']: entry for entry in entries}
+        old = by_tag['youtube-live-v1.1.1']
+        new = by_tag['youtube-live-v1.1.2']
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], new['tag'])
+        self.assertIn(new['status'], ('online', 'archived_verified'))
+        for entry in (old, new):
+            notes = (directory / entry['file']).read_bytes().replace(b'\r\n', b'\n')
+            self.assertEqual(hashlib.sha256(notes).hexdigest(), entry['sha256'])
+        changes = (ROOT / 'docs/changes/youtube_live.md').read_text(encoding='utf-8')
+        self.assertIn(new['assets'][0]['sha256'], changes)
+        self.assertNotIn('](' + old['assets'][0]['url'] + ')', changes)
+        self.assertNotIn('](https://ddmonitor.top/dl/youtube_live-1.1.1.zip)', changes)
+
     def test_platform_release_notes_cover_the_six_independent_packages(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
