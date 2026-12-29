@@ -35,7 +35,7 @@
 | 弹幕浮窗历史 | [1.3.5](RELEASE-danmaku-history-v1.3.5.md) | [danmaku-history-v1.3.5](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.5) |
 | VUP 雷达 · 虚拟主播开播监控 | [1.5.8](RELEASE-vup-radar-v1.5.8.md) | [vup-radar-v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | CHZZK 直播 | [1.1](RELEASE-chzzk-live-v1.1.md) | [chzzk-live-v1.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/chzzk-live-v1.1) |
-| Twitch 直播 | [1.0.1](RELEASE-twitch-live-v1.0.1.md) | [twitch-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1) |
+| Twitch 直播 | [1.0.2](RELEASE-twitch-live-v1.0.2.md) | [twitch-live-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.2) |
 | 斗鱼直播 | [1.0.1](RELEASE-douyu-live-v1.0.1.md) | [douyu-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/douyu-live-v1.0.1) |
 | 虎牙直播 | [1.0.1](RELEASE-huya-live-v1.0.1.md) | [huya-live-v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/huya-live-v1.0.1) |
 | DD轨迹 | [1.0.2](RELEASE-ddtracker-v1.0.2.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |
@@ -71,6 +71,7 @@
 | 抖音直播 | [1.1](RELEASE-douyin-live-v1.1.md) | [douyin-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyin-live-v1.1) | [1.1.1](RELEASE-douyin-live-v1.1.1.md) |
 | 虎牙直播 | [1.0](RELEASE-huya-live-v1.0.md) | [huya-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/huya-live-v1.0) | [1.0.1](RELEASE-huya-live-v1.0.1.md) |
 | 斗鱼直播 | [1.0](RELEASE-douyu-live-v1.0.md) | [douyu-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/douyu-live-v1.0) | [1.0.1](RELEASE-douyu-live-v1.0.1.md) |
+| Twitch 直播 | [1.0.1](RELEASE-twitch-live-v1.0.1.md) | [twitch-live-v1.0.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0.1) | [1.0.2](RELEASE-twitch-live-v1.0.2.md) |
 | Twitch 直播 | [1.0](RELEASE-twitch-live-v1.0.md) | [twitch-live-v1.0 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0) | [1.0.1](RELEASE-twitch-live-v1.0.1.md) |
 | YouTube 直播 | [1.1.1](RELEASE-youtube-live-v1.1.1.md) | [youtube-live-v1.1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1.1) | [1.1.2](RELEASE-youtube-live-v1.1.2.md) |
 | YouTube 直播 | [1.1](RELEASE-youtube-live-v1.1.md) | [youtube-live-v1.1 标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/youtube-live-v1.1) | [1.1.1](RELEASE-youtube-live-v1.1.1.md) |

@@ -4,6 +4,35 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "twitch-live-v1.0.2",
+      "file": "RELEASE-twitch-live-v1.0.2.md",
+      "status": "online",
+      "source_kind": "github_release",
+      "base_commit": "b94665d1d66529adcd8c610ab9e7079456c2fdd9",
+      "last_edit_verified": true,
+      "sha256": "15403154c3b4e24ba54e19fbbc7adc022a928191094e66ff4f7ade4afb3cba17",
+      "release_id": 502590974,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.2",
+      "raw_body_sha256": "15403154c3b4e24ba54e19fbbc7adc022a928191094e66ff4f7ade4afb3cba17",
+      "release_name": "Twitch 直播 v1.0.2",
+      "release_author": "Lanpropro",
+      "plugin_author": "Lanpropro",
+      "release_created_at": "2026-12-29T15:19:22Z",
+      "release_published_at": "2026-12-29T15:24:09Z",
+      "release_updated_at": "2026-12-29T15:24:09Z",
+      "source_commit": "b94665d1d66529adcd8c610ab9e7079456c2fdd9",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 965847129,
+          "name": "twitch_live-1.0.2.zip",
+          "size": 27175,
+          "sha256": "7626f4ae4a282dd4c5e4ab286915d18b7d254235a9aa79a11310235a0e4603ce",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.2/twitch_live-1.0.2.zip"
+        }
+      ]
+    },
+    {
       "tag": "youtube-live-v1.1.2",
       "file": "RELEASE-youtube-live-v1.1.2.md",
       "status": "online",
@@ -303,7 +332,7 @@
     {
       "tag": "twitch-live-v1.0.1",
       "file": "RELEASE-twitch-live-v1.0.1.md",
-      "status": "online",
+      "status": "archived_verified",
       "source_kind": "github_release",
       "base_commit": "3795111f308f721172a376c1297e432ecd8c86a3",
       "last_edit_verified": true,
@@ -327,7 +356,9 @@
           "sha256": "2024b4115f2aa2925b6497909d4d1a7d80e7ac0b39fa146fa5c4c90410bcc0d3",
           "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.1/twitch_live-1.0.1.zip"
         }
-      ]
+      ],
+      "superseded_by": "twitch-live-v1.0.2",
+      "archived_at": "2026-12-29T15:25:58Z"
     },
     {
       "tag": "youtube-live-v1.1.1",
