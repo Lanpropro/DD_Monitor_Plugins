@@ -3,10 +3,39 @@ import hashlib
 import json
 import re
 import time
+
+import requests
+
 from ddm import plugins as api
 from ddm.global_danmaku import renderers
 from ddm.live_danmaku import USER_AGENT
 from .account_common import cookie_value, checked, progress
+
+
+def _temporary_failure(error):
+    if isinstance(error, requests.HTTPError):
+        reply = error.response
+        return (reply is not None and reply.status_code in (408, 500, 502, 503, 504)
+                and 'Retry-After' not in reply.headers)
+    if isinstance(error, (requests.exceptions.SSLError, requests.exceptions.ProxyError)):
+        return False
+    return isinstance(error, (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError))
+
+
+def _read(session, cancelled, operation, *args, **params):
+    # One host session spans account confirmation and all pages of one import.
+    while not cancelled():
+        try:
+            return operation(session, *args, **params)
+        except requests.RequestException as error:
+            retries = getattr(session, '_ddm_youtube_retries', 0)
+            if retries >= 2 or not _temporary_failure(error):
+                raise
+            if cancelled():
+                return
+            session._ddm_youtube_retries = retries + 1
+            time.sleep(0.25 * (retries + 1))
+
 
 def page_objects(page, pattern):
     # Scripts may also call these setters with expressions instead of JSON.
@@ -54,12 +83,14 @@ def youtube_query(session, path, config, headers, **params):
 
 
 def youtube_account(session, cancelled):
+    vars(session).pop('_ddm_youtube_first_page', None)
+    context = _read(session, cancelled, youtube_context)
+    if context is None:
+        return {}
+    config, headers, _ = context
+    data = _read(session, cancelled, youtube_query, 'account/account_menu', config, headers)
     if cancelled():
         return {}
-    config, headers, _ = youtube_context(session)
-    if cancelled():
-        return {}
-    data = youtube_query(session, 'account/account_menu', config, headers)
     account = next(renderers(data, 'activeAccountHeaderRenderer'), None)
     if account is None:
         raise api.LoginRequiredError('未确认 YouTube 登录身份，请在官方页面完成登录')
@@ -71,26 +102,177 @@ def youtube_account(session, cancelled):
     photos = account.get('accountPhoto', {}).get('thumbnails', [])
     # An opaque local ID avoids exposing YouTube's internal session identifiers in the UI.
     uid = 'web-' + hashlib.sha256(identity.encode()).hexdigest()[:24]
+    # Only the immediately following subscription read can consume this verified page.
+    session._ddm_youtube_first_page = context
     return {'uid': uid, 'uname': name, 'face': photos[-1].get('url', '') if photos else ''}
 
 
+def _subscription_rows(node, target=None):
+    """Visit list containers only. Channel menus and page sidebars have independent commands."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _subscription_rows(item, target)
+    elif isinstance(node, dict):
+        target = _list_target(node) or target
+        for key, value in node.items():
+            if key in ('channelRenderer', 'continuationItemRenderer', 'messageRenderer'):
+                if not isinstance(value, dict):
+                    raise _PaginationError('结构异常')
+                yield key, value, target
+            elif key == 'continuations':
+                if not isinstance(value, list):
+                    raise _PaginationError('结构异常')
+                for entry in value:
+                    command = entry.get('nextContinuationData') if isinstance(entry, dict) else None
+                    if not isinstance(command, dict):
+                        raise _PaginationError('结构异常')
+                    yield 'nextContinuationData', command, target
+            elif key in ('twoColumnBrowseResultsRenderer', 'singleColumnBrowseResultsRenderer'):
+                if not isinstance(value, dict) or not isinstance(value.get('tabs'), list):
+                    continue
+                tabs = [entry['tabRenderer'] for entry in value['tabs']
+                        if isinstance(entry, dict) and isinstance(entry.get('tabRenderer'), dict)]
+                active = [tab for tab in tabs if tab.get('selected') is True]
+                if not active:
+                    active = [tab for tab in tabs if 'selected' not in tab and 'content' in tab]
+                if len(active) == 1:
+                    yield from _subscription_rows(active[0].get('content'))
+            elif key in ('contents', 'items', 'content', 'sectionListRenderer', 'itemSectionRenderer',
+                         'shelfRenderer', 'expandedShelfContentsRenderer', 'verticalListRenderer',
+                         'gridRenderer', 'richGridRenderer', 'richItemRenderer', 'continuationContents',
+                         'sectionListContinuation', 'itemSectionContinuation', 'gridContinuation'):
+                yield from _subscription_rows(value, target)
+
+
+def _page_commands(endpoint):
+    """Read executable commands, not menus or tracking data nested in the endpoint."""
+    if not isinstance(endpoint, dict):
+        return []
+    if 'continuationCommand' in endpoint:
+        command = endpoint['continuationCommand']
+        return [command.get('token') if isinstance(command, dict) else None]
+    executor = endpoint.get('commandExecutorCommand')
+    if isinstance(executor, dict) and isinstance(executor.get('commands'), list):
+        return [token for command in executor['commands'] for token in _page_commands(command)]
+    return []
+
+
+def _page_tokens(item):
+    tokens = _page_commands(item.get('continuationEndpoint'))
+    if tokens:
+        return tokens
+    button = item.get('button')
+    if not isinstance(button, dict):
+        return []
+    renderer = button.get('buttonRenderer')
+    if isinstance(renderer, dict):
+        return [token for key in ('command', 'navigationEndpoint', 'serviceEndpoint')
+                for token in _page_commands(renderer.get(key))]
+    view = button.get('buttonViewModel')
+    tap = view.get('onTap') if isinstance(view, dict) else None
+    return _page_commands(tap.get('innertubeCommand')) if isinstance(tap, dict) else []
+
+
+def _list_target(node):
+    target = node.get('targetId')
+    return target if isinstance(target, str) and target.strip() else None
+
+
+def _subscription_page(data, continued, target):
+    if not isinstance(data, dict):
+        raise _PaginationError('结构异常')
+    content = data.get('contents', data)
+    if continued:
+        batches = []
+        for key in ('onResponseReceivedActions', 'onResponseReceivedEndpoints', 'onResponseReceivedCommands'):
+            actions = data.get(key)
+            if not isinstance(actions, list):
+                continue
+            for action in actions:
+                if not isinstance(action, dict):
+                    continue
+                update = action.get('appendContinuationItemsAction') or action.get('reloadContinuationItemsCommand')
+                if isinstance(update, dict) and 'continuationItems' in update:
+                    batches.append((_list_target(update), update['continuationItems']))
+        if batches:
+            targets = {key for key, _ in batches}
+            if targets != {None}:
+                if target is None and len(targets) == 1:
+                    target = next(iter(targets))
+                if not target or target not in targets or None in targets:
+                    raise _PaginationError('列表来源不明')
+                batches = [(key, items) for key, items in batches if key == target]
+            content = [items for _, items in batches]
+            if not all(isinstance(items, list) for items in content):
+                raise _PaginationError('结构异常')
+            if not any(content):  # The server explicitly appended an empty final page.
+                return [], target
+    rows = list(_subscription_rows(content))
+    if not rows:
+        raise _PaginationError('未识别列表')
+
+    # Only discard other sections' buttons if the channel list has its own marker.
+    channels = {key for kind, _, key in rows if kind == 'channelRenderer' and key}
+    markers = {key for kind, _, key in rows if kind in ('continuationItemRenderer', 'nextContinuationData') and key}
+    if len(channels) > 1 or (target and channels and target not in channels):
+        raise _PaginationError('列表来源不明')
+    target = target or next(iter(channels), None)
+    if markers:
+        if not target and len(markers) == 1:
+            target = next(iter(markers))
+        if target not in markers:
+            raise _PaginationError('列表来源不明')
+        rows = [row for row in rows if row[2] in (None, target)]
+    return rows, target
+
+
+class _PaginationError(Exception):
+    """Only fixed reason labels cross the UI boundary."""
+
+
 def youtube_follows(session, cancelled):
+    context = vars(session).pop('_ddm_youtube_first_page', None)
     if cancelled():
         return []
-    config, headers, page = youtube_context(session)
+    if context is None:
+        context = _read(session, cancelled, youtube_context)
+        if context is None:
+            return []
+    config, headers, page = context
     pattern = r"""(?:\bytInitialData|window\[['"]ytInitialData['"]\])\s*="""
+    rooms, cursors = {}, set()
+    target = last_token = None
+
+    def page_error(reason):
+        return RuntimeError(f'YouTube 订阅分页没有前进（YT2-{reason}）第{len(cursors) + 1}页，已读{len(rooms)}个频道')
+
     data = next(page_objects(page, pattern), None)
     if data is None:
-        raise RuntimeError('无法解析 YouTube 订阅页面，请稍后重试或使用 OAuth 授权')
-    rooms, cursors = {}, set()
+        raise page_error('未识别订阅页面')
     while not cancelled():
-        contents = data.get('contents', data)
-        for channel in renderers(contents, 'channelRenderer'):
+        try:
+            rows, target = _subscription_page(data, bool(cursors), target)
+        except _PaginationError as error:
+            raise page_error(str(error)) from None
+        tokens = []
+        for kind, item, _ in rows:
             if cancelled():
                 return []
+            if kind == 'messageRenderer':
+                continue
+            if kind == 'nextContinuationData':
+                tokens.append(item.get('continuation'))
+                continue
+            if kind == 'continuationItemRenderer':
+                commands = _page_tokens(item)
+                if not commands:
+                    raise page_error('缺失翻页指令')
+                tokens.extend(commands)
+                continue
+            channel = item
             cid = channel.get('channelId', '')
             if not isinstance(cid, str) or not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', cid):
-                raise RuntimeError('YouTube 订阅列表缺少有效频道 ID')
+                raise page_error('频道编号无效')
             title = channel.get('title', {})
             name = title.get('simpleText') or ''.join(part.get('text', '') for part in title.get('runs', []))
             photos = channel.get('thumbnail', {}).get('thumbnails', [])
@@ -101,14 +283,15 @@ def youtube_follows(session, cancelled):
         progress(session, len(rooms))
         if cancelled():
             return []
-        tokens = [item.get('token') for item in renderers(contents, 'continuationCommand') if item.get('token')]
         if not tokens:
-            # The subscriptions-management page also has an explicit empty state.
-            if not rooms and not list(renderers(contents, 'messageRenderer')):
-                raise RuntimeError('未识别到 YouTube 订阅列表，可重试或使用 OAuth 授权')
             return list(rooms.values())
-        if len(set(tokens)) != 1 or not isinstance(tokens[0], str) or tokens[0] in cursors:
-            raise RuntimeError('YouTube 订阅分页没有前进，请稍后重试')
-        cursors.add(tokens[0])
-        data = youtube_query(session, 'browse', config, headers, continuation=tokens[0])
+        if any(not isinstance(token, str) or not token.strip() for token in tokens):
+            raise page_error('无效翻页标记')
+        if len(set(tokens)) != 1:
+            raise page_error('冲突标记')
+        if tokens[0] in cursors:
+            raise page_error('重复标记' if last_token == tokens[0] else '循环标记')
+        last_token = tokens[0]
+        cursors.add(last_token)
+        data = _read(session, cancelled, youtube_query, 'browse', config, headers, continuation=last_token)
     return []

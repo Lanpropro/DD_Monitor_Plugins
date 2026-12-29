@@ -65,6 +65,12 @@ class TwitchTests(unittest.TestCase):
                 self.provider.follow_rooms(self.session, lambda: False)
 
 
+def response_page(name, data):
+    page = response({})
+    page._content = (name + ' = ' + json.dumps(data)).encode()
+    return page
+
+
 class YouTubeTests(unittest.TestCase):
     def setUp(self):
         self.provider = importlib.import_module(package.__name__ + '.youtube_platform').YouTubePlatform()
@@ -99,6 +105,207 @@ class YouTubeTests(unittest.TestCase):
             request.return_value.__enter__.return_value.text = 'ytInitialPlayerResponse = ' + json.dumps(
                 {'videoDetails': details})
             self.assertTrue(self.provider.room_info('youtube:AbCd_123-45').live)
+
+    def test_youtube_public_watch_info_when_player_has_no_details(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        video = 'AbCd_123-45'
+        primary = {'title': {'runs': [{'text': 'Public '}, {'text': 'live'}]},
+                   'viewCount': {'videoViewCountRenderer': {'isLive': True}}}
+        owner = {'title': {'simpleText': 'Owner'}, 'navigationEndpoint': {'browseEndpoint': {'browseId': self.channel}},
+                 'thumbnail': {'thumbnails': [{'url': 'https://yt3.ggpht.com/f'}]}}
+        rows = [{'videoPrimaryInfoRenderer': primary},
+                {'videoSecondaryInfoRenderer': {'owner': {'videoOwnerRenderer': owner}}}]
+        watch = {'results': {'results': {'contents': rows}},
+                 'secondaryResults': {'videoOwnerRenderer': {'title': {'simpleText': 'Wrong'}}}}
+        data = {'currentVideoEndpoint': {'watchEndpoint': {'videoId': video}},
+                'contents': {'twoColumnWatchNextResults': watch}}
+        status = 'ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED"}};'
+        with patch.object(http.requests, 'get') as request:
+            page = request.return_value.__enter__.return_value
+            page.text = status + 'var ytInitialData = ' + json.dumps(data)
+            for key in (video, self.channel, '@fixture'):
+                info = self.provider.room_info('youtube:' + key)
+                self.assertEqual((info.room_id, info.uname, info.title, info.live),
+                                 ('youtube:' + key, 'Owner', 'Public live', True))
+                self.assertEqual(info.face, 'https://yt3.ggpht.com/f')
+            for key in ('Other123456', 'UC' + 'z' * 22):
+                with self.assertRaises(RuntimeError):
+                    self.provider.room_info('youtube:' + key)
+            primary['viewCount']['videoViewCountRenderer']['isLive'] = False
+            page.text = status + 'var ytInitialData = ' + json.dumps(data)
+            with self.assertRaises(RuntimeError):
+                self.provider.room_info('youtube:' + video)
+            watch['results']['results']['contents'] = []
+            watch['secondaryResults'] = {'contents': rows}
+            primary['viewCount']['videoViewCountRenderer']['isLive'] = True
+            page.text = status + 'var ytInitialData = ' + json.dumps(data)
+            with self.assertRaises(RuntimeError):
+                self.provider.room_info('youtube:' + video)
+
+    def test_youtube_public_player_assignments_and_optional_artwork(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        details = {'videoId': 'AbCd_123-45', 'author': 'Owner', 'title': 'Live', 'isLive': True,
+                   'channelId': self.channel, 'thumbnail': None}
+        player = json.dumps({'videoDetails': details})
+        for page in (
+            'window["ytInitialPlayerResponse"] = ' + player,
+            "window['ytInitialPlayerResponse'] = " + player,
+            'ytInitialPlayerResponse = load(); var ytInitialPlayerResponse = ' + player,
+            'ytInitialPlayerResponse = {}; ytInitialPlayerResponse = ' + player + ';ytInitialData = dynamic()',
+            'ytInitialPlayerResponse = ' + player + '; ytInitialData = {"videoOwnerRenderer":{"navigationEndpoint":null}}',
+        ):
+            with self.subTest(page=page), patch.object(http.requests, 'get') as request:
+                request.return_value.__enter__.return_value.text = page
+                info = self.provider.room_info('https://www.youtube.com/live/AbCd_123-45?si=fixture')
+                self.assertEqual((info.uname, info.title, info.live, info.face), ('Owner', 'Live', True, ''))
+                self.assertEqual(info.room_id, 'youtube:AbCd_123-45')
+                self.assertNotIn('cookies', request.call_args.kwargs)
+
+    def test_youtube_wrong_video_and_restricted_page_do_not_return_another_room(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        other = {'videoId': 'Other123456', 'author': 'Other', 'title': 'Private', 'isLive': True}
+        for payload, reason in (
+            ({'videoDetails': other}, '不匹配'),
+            ({'playabilityStatus': {'status': 'LOGIN_REQUIRED', 'reason': 'private-detail'}}, '登录'),
+            ({'videoDetails': dict(other, videoId='AbCd_123-45', isLiveContent=False)}, '直播视频'),
+            ({}, '页面'),
+        ):
+            with self.subTest(reason=reason), patch.object(http.requests, 'get') as request:
+                request.return_value.__enter__.return_value.text = 'ytInitialPlayerResponse = ' + json.dumps(payload)
+                with self.assertRaises(RuntimeError) as raised:
+                    self.provider.room_info('https://youtu.be/AbCd_123-45')
+                message = getattr(raised.exception, 'user_message', '')
+                self.assertIn(reason, message)
+                self.assertNotIn('private-detail', message)
+                self.assertNotIn('Other123456', message)
+
+    def test_youtube_metadata_transport_errors_reach_the_host(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        for error in (http.requests.Timeout, http.requests.ConnectionError, http.requests.HTTPError):
+            with self.subTest(error=error), patch.object(http.requests, 'get', side_effect=error('private')):
+                with self.assertRaises(error):
+                    self.provider.room_info('youtube:AbCd_123-45')
+
+    def _channel_pages(self):
+        video = 'AbCd_123-45'
+        upcoming = {'videoId': '12345_abcde', 'channelId': self.channel, 'isUpcoming': True,
+                    'isLiveContent': True, 'title': 'Tomorrow', 'author': 'Owner'}
+        live = {'videoDetails': upcoming, 'playabilityStatus': {'status': 'LIVE_STREAM_OFFLINE'}}
+        badge = {'thumbnailBadgeViewModel': {'text': 'PREMIERE', 'badgeStyle': 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE'}}
+        card = {'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO', 'contentId': video,
+                'contentImage': {'thumbnailViewModel': {'overlays': [
+                    {'thumbnailBottomOverlayViewModel': {'badges': [badge]}}]}},
+                'metadata': {'lockupMetadataViewModel': {'title': {'content': 'Premiere now'}}},
+                'rendererContext': {'commandContext': {'onTap': {'innertubeCommand': {
+                    'watchEndpoint': {'videoId': video}}}}}}
+        tab = {'selected': True, 'endpoint': {'commandMetadata': {'webCommandMetadata': {'url': '/@fixture/videos'}}},
+               'content': {'richGridRenderer': {'contents': [{'richItemRenderer': {
+                   'content': {'lockupViewModel': card}}}]}}}
+        videos = {'metadata': {'channelMetadataRenderer': {'externalId': self.channel,
+                   'vanityChannelUrl': 'https://www.youtube.com/@fixture'}},
+                  'contents': {'twoColumnBrowseResultsRenderer': {'tabs': [{'tabRenderer': tab}]}}}
+        return live, videos, tab, card, badge['thumbnailBadgeViewModel']
+
+    def test_current_premiere_wins_over_schedule_without_replacing_subscription_id(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        live, videos, _, card, _ = self._channel_pages()
+        def read(url, **kwargs):
+            return response_page('ytInitialData', videos) if url.endswith('/videos') else response_page(
+                'ytInitialPlayerResponse', live)
+
+        for raw in (self.channel, '@fixture'):
+            room = 'youtube:' + raw
+            standard = self.provider.room_url(room)
+            with patch.object(http.requests, 'get', side_effect=read) as request:
+                result = self.provider.rooms_status([room])[room]
+                self.assertEqual((result['room_id'], result['live'], result['title']), (room, True, 'Premiere now'))
+                self.assertTrue(result['is_premiere'])
+                self.assertEqual(self.provider.room_url(room), 'https://www.youtube.com/watch?v=' + card['contentId'])
+                self.assertEqual(request.call_count, 2)
+                live['videoDetails'].update(isLive=True, isUpcoming=False, title='Regular live')
+                live['playabilityStatus']['status'] = 'OK'
+                current = self.provider.rooms_status([room])[room]
+                self.assertTrue(current['live'])
+                self.assertFalse(current.get('is_premiere'))
+                self.assertEqual(current['title'], 'Regular live')
+                self.assertEqual(self.provider.room_url(room), standard)
+                self.assertEqual(request.call_args.args[0], standard)
+                self.assertEqual(request.call_count, 3)
+            live, videos, _, card, _ = self._channel_pages()
+
+    def test_never_select_schedule_replay_foreign_channel_or_hidden_tab(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        room = 'youtube:' + self.channel
+        for case in ('scheduled', 'replay', 'other', 'hidden', 'home', 'mismatch', 'invalid', 'menu'):
+            live, videos, tab, card, badge = self._channel_pages()
+            if case == 'scheduled':
+                badge['badgeStyle'] = 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT'
+            elif case == 'replay':
+                badge['text'] = '42:00'
+            elif case == 'other':
+                videos['metadata']['channelMetadataRenderer']['externalId'] = 'UC' + 'b' * 22
+            elif case == 'hidden':
+                tab['selected'] = False
+            elif case == 'home':
+                tab['endpoint']['commandMetadata']['webCommandMetadata']['url'] = '/@fixture'
+            elif case == 'mismatch':
+                card['contentId'] = 'x' * 11
+            elif case == 'invalid':
+                card['contentId'] = '../watch?q=bad'
+            else:
+                card['menu'] = card.pop('contentImage')
+            with self.subTest(case=case), patch.object(http.requests, 'get', side_effect=[
+                    response_page('ytInitialPlayerResponse', live), response_page('ytInitialData', videos)]):
+                result = self.provider.room_info(room)
+                self.assertFalse(result.live or result.extra.get('is_premiere'))
+                self.assertTrue(self.provider.room_url(room).endswith('/live'))
+
+    def test_direct_premiere_and_waiting_room_are_distinct(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        player, _, _, _, _ = self._channel_pages()
+        details = player['videoDetails']
+        room = 'youtube:' + details['videoId']
+        page = {'playerOverlays': {'playerOverlayRenderer': {'liveIndicatorText': {'simpleText': 'Premiere'}}}}
+        with patch.object(http.requests, 'get') as request:
+            for active in (True, False):
+                details.update(isUpcoming=not active, isLive=active)
+                player['playabilityStatus']['status'] = 'OK' if active else 'LIVE_STREAM_OFFLINE'
+                resp = response_page('ytInitialPlayerResponse', player)
+                resp._content += (';ytInitialData = ' + json.dumps(page)).encode()
+                request.return_value = resp
+                info = self.provider.room_info(room)
+                self.assertEqual(info.live, active)
+                self.assertEqual(bool(info.extra.get('is_premiere')), active)
+            self.assertEqual(request.call_count, 2)
+
+    def test_premiere_ends_and_waiting_count_is_not_a_broadcast(self):
+        http = importlib.import_module(package.__name__ + '.public_http')
+        _, videos, tab, card, _ = self._channel_pages()
+        room = 'youtube:' + self.channel
+        page = {'channelMetadataRenderer': {'title': 'Owner', 'externalId': self.channel}}
+        first = response_page('ytInitialData', videos)
+        tab['content']['richGridRenderer']['contents'] = []
+        with patch.object(http.requests, 'get', side_effect=[response_page('ytInitialData', page), first,
+                response_page('ytInitialData', page), response_page('ytInitialData', videos)]):
+            self.assertTrue(self.provider.room_info(room).extra['is_premiere'])
+            self.assertFalse(self.provider.room_info(room).live)
+            self.assertTrue(self.provider.room_url(room).endswith('/live'))
+
+        primary = {'title': {'simpleText': 'Waiting'},
+                   'viewCount': {'videoViewCountRenderer': {'isLive': True,
+                       'viewCount': {'runs': [{'text': '42'}, {'text': ' waiting'}]}}}}
+        owner = {'title': {'simpleText': 'Owner'}, 'navigationEndpoint': {'browseEndpoint': {'browseId': self.channel}}}
+        data = {'currentVideoEndpoint': {'watchEndpoint': {'videoId': card['contentId']}},
+                'contents': {'twoColumnWatchNextResults': {'results': {'results': {'contents': [
+                    {'videoPrimaryInfoRenderer': primary},
+                    {'videoSecondaryInfoRenderer': {'owner': {'videoOwnerRenderer': owner}}}]}}}}}
+        video = 'youtube:' + card['contentId']
+        with patch.object(http.requests, 'get', return_value=response_page('ytInitialData', data)):
+            self.assertFalse(self.provider.room_info(video).live)
+        primary['viewCount']['videoViewCountRenderer']['viewCount']['runs'][1]['text'] = ' watching now'
+        primary['dateText'] = {'simpleText': 'Premiere in progress. Started 1 minute ago'}
+        with patch.object(http.requests, 'get', return_value=response_page('ytInitialData', data)):
+            self.assertTrue(self.provider.room_info(video).extra['is_premiere'])
 
     def test_youtube_oauth_cancel_expiry_and_subscription_pages(self):
         session = Mock()

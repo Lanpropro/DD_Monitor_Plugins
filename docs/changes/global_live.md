@@ -8,6 +8,10 @@
 
 ## 待发布
 
+### 2026-12-29｜YouTube 网页订阅的请求复用和有限重试
+
+- 组合包与独立包共用订阅模块，详见 [YouTube 记录](youtube_live.md)。本次在 `function/yt-subscription-read` 验证了共享模块的离线用例。组合包未发布，未做现场验收。
+
 ### 2026-12-26｜兼容 CHZZK 游客弹幕
 
 - 在重构后保留 `467581c` 的 CHZZK 只读客户端，独立包与组合包使用同一实现。详见 [CHZZK 记录](chzzk_live.md)。不改变 Twitch、YouTube 的聊天协议。

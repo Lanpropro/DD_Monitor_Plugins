@@ -9,7 +9,8 @@ from .youtube_playback import YouTubePlayback
 
 class PlatformPlugin(SinglePlatformPlugin):
     def on_load(self, context):
-        self.platform_factory = lambda: YouTubePlayback(context)
+        self.playback = YouTubePlayback(context)
+        self.platform_factory = lambda: self.playback
         super().on_load(context)
 
 plugin = PlatformPlugin()
