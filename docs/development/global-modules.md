@@ -19,7 +19,13 @@
 
 ## YouTube
 
-`youtube_platform.py` 分派网页登录和 OAuth，保留旧组合包的直播校验入口 `LiveYouTube`。`youtube_rooms.py` 解析直播地址、频道、账号标识和公开资料。`youtube_accounts.py` 解析网页登录配置，只有导入时才解析订阅列表。`youtube_oauth.py` 读取 Google 身份和授权订阅，由 `youtube_account_errors.py` 分类错误。登录仍进入 `/signin` 并由用户关闭独立窗口。
+单房间账号播放仅在支持 `PluginContext.request_youtube_playback` 的本体可选。宿主核对插件归属并在 GUI 线程确认，授权对象以当前网页身份和登录周期判断有效性。独立包的 `youtube_playback.py` 按房间保管本次授权，预览固定匿名，画质缓存匹配代理、目标地址和授权。旧请求不能撤销新授权。`youtube_adaptive.py` 在读取分片和交付数据时检查撤销。
+
+`youtube_tools.py` 再校验两项本机可执行文件，账号模式只接受单个官方 HTTPS 地址，不启用外部提供器。固定版本从标准输入读取配置并把 Cookie 限定到输入域名。上游已将此请求头兼容入口标记为弃用，升级时须以虚构数据复核域名隔离，失效时禁用此入口。不得把凭据放入命令行或导出到文件。测试入口为 `check_youtube_adaptive.py` 与本体 `selfcheck_browser_accounts.py`。
+
+`youtube_platform.py` 分派网页登录和 OAuth，保留旧组合包的直播校验入口 `LiveYouTube`。`youtube_rooms.py` 解析直播地址和公开资料，频道没有常规直播时再检查视频页的当前首映。`YouTubePlatform` 实例保留频道到首映的临时跳转，状态查询始终从频道原始入口开始。`youtube_playback.py` 根据当前地址区分短时缓存，供独立包的播放和预览使用。缺少播放器资料时只认主视频区域明确的直播状态，并核对当前视频和频道，网络异常保留给本体分类。`youtube_accounts.py` 解析网页登录配置，只有导入时才解析订阅列表。`youtube_oauth.py` 读取 Google 身份和授权订阅，由 `youtube_account_errors.py` 分类错误。登录仍进入 `/signin` 并由用户关闭独立窗口。
+
+网页导入时，`youtube_accounts.py` 识别当前标签、列表标识、按钮命令与旧式翻页标记。续页按来源筛选追加或刷新内容，分页异常仅显示固定原因、页数和去重频道数。每次导入独立记录频道和已用标记，遇到冲突、无效或循环标记时停止，避免提交部分列表。未识别的响应不能当作空列表或翻页结束。离线回归见 `check_global_web_accounts.py`。
 
 独立包的 `youtube_playback.py` 负责播放决策与回退、每实例元数据锁及媒体源的创建和失效。`youtube_quality.py` 只计算自适应格式和 HLS 回退的实际画质编号。预览不写主画质表，已声明的手动高清档位不得静默降级。元数据保留原有 60 秒有效期与代理匹配条件，旧读流器不能清除更新后的目录。`youtube_adaptive.py` 继续处理分段读取及复用，外部工具与运行时版本保持不变。组合包和另外两个独立包不包含高清运行时。
 

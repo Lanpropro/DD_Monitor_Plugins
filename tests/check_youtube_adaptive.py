@@ -1,4 +1,4 @@
-"""Independent YouTube quality selection, segment reads and cancellation; no accounts."""
+"""YouTube quality, segment reads and automatic playback with synthetic sessions only."""
 import argparse
 from collections import deque
 from hashlib import sha256
@@ -42,6 +42,214 @@ def formats():
              tbr=128, protocol='https')]}
 
 
+class AccountPlaybackTests(unittest.TestCase):
+    room = 'youtube:dklfSqHUu4c'
+
+    def setUp(self):
+        self.ctx = Mock()
+        self.ctx.retain_media_source.return_value = 'local'
+        self.p = playback.YouTubePlayback(self.ctx)
+        self.grant = self.ctx.youtube_playback_access.return_value
+        self.grant.valid.return_value = True
+        for attr, result in [('ensure_runtime', 'runtime'), ('request_proxy', ''), ('AdaptiveReader', Mock()),
+                             ('extract_live', formats())]:
+            replacement = patch.object(playback, attr, return_value=result)
+            setattr(self, attr, replacement.start())
+            self.addCleanup(replacement.stop)
+
+    def test_auto_account_preview_anonymous_and_logout(self):
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='unknown', stage='unknown'))
+        self.p.play_url(self.room)
+        self.ctx.request_youtube_playback.assert_not_called()
+        self.assertIs(self.extract_live.call_args.kwargs['access'], self.grant)
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='ready'))
+        factory = self.ctx.retain_media_source.call_args.args[0]
+        self.p.play_url(self.room, preview=True)
+        self.assertIsNone(self.extract_live.call_args.kwargs['access'])
+        self.ctx.youtube_playback_access.assert_called_once_with(self.room)
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='ready'))
+        self.p.play_url(self.room)
+        self.assertEqual(self.extract_live.call_count, 2)
+        self.p.play_url('youtube:abcdefghijk')
+        self.assertIs(self.extract_live.call_args.kwargs['access'], self.grant)
+        self.grant.valid.return_value = False
+        self.ctx.youtube_playback_access.return_value = None
+        with self.assertRaises(tools.YouTubeMediaError):
+            factory(lambda: False)
+        self.p.play_url(self.room)
+        self.assertIsNone(self.extract_live.call_args.kwargs['access'])
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='anonymous', stage='ready'))
+
+    def test_forced_reload_bypasses_only_target_cache_and_preserves_reader(self):
+        other = 'youtube:abcdefghijk'
+        self.p.play_url(self.room)
+        current = self.ctx.retain_media_source.call_args.args[0]
+        self.p.play_url(other)
+        self.p.invalidate_playback_cache(self.room)
+        self.p.play_url(other)
+        self.assertEqual(self.extract_live.call_count, 2)
+        self.p.play_url(self.room)
+        self.assertEqual(self.extract_live.call_count, 3)
+        self.assertIs(self.extract_live.call_args.kwargs['access'], self.grant)
+        current(lambda: False)
+
+    def test_refresh_after_verification_cannot_retry_before_a_fresh_login(self):
+        self.extract_live.side_effect = tools.YouTubeVerificationRequired('需要验证')
+        with self.assertRaises(tools.YouTubeVerificationRequired):
+            self.p.play_url(self.room)
+        self.p.invalidate_playback_cache(self.room)
+        self.extract_live.side_effect = None
+        with self.assertRaises(tools.YouTubeVerificationRequired):
+            self.p.play_url(self.room)
+        self.assertEqual(self.extract_live.call_count, 1)
+        self.grant.valid.return_value = False
+        new = self.ctx.youtube_playback_access.return_value = Mock()
+        self.p.play_url(self.room)
+        self.assertIs(self.extract_live.call_args.kwargs['access'], new)
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='ready'))
+
+    def test_legacy_hls_only_never_queries_web_identity_or_claims_account_mode(self):
+        self.ctx.retain_media_source = None
+        with patch.object(self.p, '_hls_play_url', return_value='legacy'):
+            self.assertEqual(self.p.play_url(self.room), 'legacy')
+        self.ctx.youtube_playback_access.assert_not_called()
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='anonymous', stage='ready'))
+
+    def test_anonymous_old_host_or_missing_login_then_automatic_sign_in(self):
+        self.ctx.youtube_playback_access = None
+        self.p.play_url(self.room)
+        self.assertIsNone(self.extract_live.call_args.kwargs['access'])
+        self.ctx.request_youtube_playback.assert_not_called()
+        self.ctx.youtube_playback_access = Mock(return_value=None)
+        self.p.play_url(self.room)
+        self.assertEqual(self.extract_live.call_count, 1)
+        self.ctx.youtube_playback_access.return_value = self.grant
+        self.p.play_url(self.room)
+        self.assertIs(self.extract_live.call_args.kwargs['access'], self.grant)
+        self.assertEqual(self.extract_live.call_count, 2)
+
+    def test_cancelled_request_never_queries_login_or_opens_a_stream(self):
+        with self.assertRaises(tools.YouTubeMediaError):
+            self.p.play_url(self.room, cancelled=lambda: True)
+        self.ctx.youtube_playback_access.assert_not_called()
+        self.extract_live.assert_not_called()
+
+    def test_diagnostic_is_sanitized_and_failure_does_not_downgrade(self):
+        def fail(*args, **kwargs):
+            self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='resolving'))
+            raise tools.YouTubeMediaError('private URL fixture')
+        self.extract_live.side_effect = fail
+        with patch.object(self.p, '_hls_play_url') as legacy, self.assertRaises(tools.YouTubeMediaError):
+            self.p.play_url(self.room)
+        legacy.assert_not_called()
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='failed'))
+
+    def test_login_changed_mid_lookup_and_access_denied_never_silently_retry(self):
+        def change(*args, **kwargs):
+            self.grant.valid.return_value = False
+            return formats()
+        self.extract_live.side_effect = change
+        with patch.object(self.p, '_hls_play_url') as legacy, self.assertRaises(tools.YouTubeMediaError):
+            self.p.play_url(self.room)
+        legacy.assert_not_called()
+        self.ctx.retain_media_source.assert_not_called()
+        self.extract_live.side_effect = None
+        self.p.play_url(self.room)
+        self.assertIsNone(self.extract_live.call_args.kwargs.get('access'))
+
+    def test_verification_failure_revokes_room_without_expiring_subscriptions(self):
+        self.extract_live.side_effect = tools.YouTubeVerificationRequired('需要验证')
+        with self.assertRaises(tools.YouTubeMediaError) as rejected:
+            self.p.play_url(self.room)
+        self.assertIn('验证', rejected.exception.user_message)
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='verification_required'))
+        self.extract_live.side_effect = None
+        with self.assertRaises(tools.YouTubeVerificationRequired):
+            self.p.play_url(self.room)
+        self.assertEqual(self.extract_live.call_count, 1)
+        self.p.play_url('youtube:abcdefghijk')
+        self.assertIs(self.extract_live.call_args.kwargs['access'], self.grant)
+        self.grant.valid.return_value = False
+        self.ctx.youtube_playback_access.return_value = None
+        self.p.play_url(self.room)
+        self.assertIsNone(self.extract_live.call_args.kwargs['access'])
+        self.assertIn('连接失败', tools.failure_message(
+            'Deprecated Feature: Passing cookies as a header\nERROR: timed out', signed_in=True))
+
+    def test_expired_access_discards_buffers(self):
+        response = Mock(status_code=200, headers={'X-Head-Seqnum': '40'})
+        def chunks():
+            yield b'first'
+            self.grant.valid.return_value = False
+            yield b'second'
+        response.iter_content.return_value = chunks()
+        session = MagicMock()
+        session.get.return_value.__enter__.return_value = response
+        track = adaptive.Track(media(), 41, 2, '', threading.Event(), deque(), session=session,
+                               permitted=self.grant.valid)
+        with self.assertRaises(tools.YouTubeMediaError):
+            track.read()
+        track._buffer = b'pending'
+        self.assertEqual(track.read(), b'')
+        track.close()
+
+    def test_account_input_validates_runtime_and_rejects_multiline(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in runtime.TOOLS:
+                (root / name).write_bytes(b'changed')
+            with patch.object(tools.subprocess, 'Popen') as start, self.assertRaisesRegex(
+                    tools.YouTubeMediaError, '校验失败'):
+                tools.extract_live(root, 'https://www.youtube.com/watch?v=aaaaaaaaaaa', '',
+                                   lambda: False, access=self.grant)
+            start.assert_not_called()
+            self.grant.cookies.assert_not_called()
+            self.grant.cookies.return_value = {'DdmDemo': 'text\n--version'}
+            with self.assertRaises(tools.YouTubeVerificationRequired):
+                tools._account_input(self.grant)
+
+    def test_old_result_cannot_replace_a_new_login_or_its_status(self):
+        new_grant = Mock()
+        def deny(*args, **kwargs):
+            self.grant.valid.return_value = False
+            self.ctx.youtube_playback_access.return_value = new_grant
+            self.extract_live.side_effect = None
+            self.p.play_url(self.room)
+            raise tools.YouTubeVerificationRequired('expired result')
+        self.extract_live.side_effect = deny
+        with self.assertRaises(tools.YouTubeVerificationRequired):
+            self.p.play_url(self.room)
+        self.assertIs(self.p._room_access(self.room), new_grant)
+        self.assertEqual(self.p.playback_status(self.room), dict(mode='account', stage='ready'))
+
+    def test_private_input_is_scoped_not_logged_or_persisted(self):
+        self.grant.cookies.return_value = {'DdmDemo': 'synthetic-secret'}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for filename in ('yt-dlp.exe', 'node.exe'):
+                (root / filename).write_bytes(b'fake')
+            process = Mock(returncode=1)
+            process.communicate.return_value = (b'', b'Sign in! synthetic-secret')
+            with patch.object(tools.subprocess, 'Popen', return_value=process) as start, \
+                 patch.object(tools, 'verify_account_runtime') as verify:
+                with self.assertRaises(tools.YouTubeMediaError):
+                    tools.extract_live(root, 'https://www.youtube.com.evil/watch?v=aaaaaaaaaaa', '',
+                                       lambda: False, access=self.grant)
+                start.assert_not_called()
+                with self.assertRaisesRegex(tools.YouTubeMediaError, '验证') as failure:
+                    tools.extract_live(root, 'https://www.youtube.com/watch?v=aaaaaaaaaaa', '',
+                                       lambda: False, access=self.grant)
+                verify.assert_called_once()
+                self.assertNotIn('synthetic-secret', str(failure.exception))
+                self.assertNotIn('synthetic-secret', str(start.call_args))
+                self.assertIn(b'synthetic-secret', process.communicate.call_args.kwargs['input'])
+                command = start.call_args.args[0]
+                self.assertIn('--no-plugin-dirs', command)
+                for opt in ('--plugin-dirs', '--cookies-from-browser', '--impersonate'):
+                    self.assertNotIn(opt, command)
+                self.assertEqual(len(list(root.iterdir())), 2)
+
+
 class QualityTests(unittest.TestCase):
     def test_real_layout_exposes_1440p60_with_audio_and_bandwidth(self):
         options = playback.quality_formats(formats())
@@ -83,8 +291,27 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(result[1], expected or playback.quality_formats(formats())[-1]['qn'])
             context.retain_media_source.assert_called_once()
 
+    def test_premiere_target_for_adaptive_and_fallback_expires_on_change(self):
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
+        room = 'youtube:UC' + 'a' * 22
+        target = 'youtube:AbCd_123-45'
+        original = provider.room_url(room)
+        with patch.object(playback, 'ensure_runtime'), patch.object(playback, 'extract_live', return_value=formats()) as extract, \
+                patch.object(playback, 'request_proxy', return_value=''), patch.object(playback, 'AdaptiveReader'), \
+                patch.object(playback.YouTubePlatform, 'play_url', autospec=True, side_effect=self.legacy_stream) as legacy:
+            provider.play_url(room)
+            provider._premieres[room] = target
+            provider.play_url(room)
+            self.assertEqual(extract.call_args.args[1], 'https://www.youtube.com/watch?v=AbCd_123-45')
+            provider._hls_play_url(room)
+            self.assertEqual(legacy.call_args.args[1], target)
+            del provider._premieres[room]
+            provider.play_url(room)
+            self.assertEqual(extract.call_args.args[1], original)
+            self.assertEqual(extract.call_count, 3)
+
     def test_failed_reader_invalidates_short_metadata_cache(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         with patch.object(playback, 'ensure_runtime'), patch.object(playback, 'extract_live', return_value=formats()), \
              patch.object(playback, 'request_proxy', return_value=''), patch.object(playback, 'AdaptiveReader', side_effect=OSError('expired')):
             with self.assertRaises(OSError):
@@ -92,7 +319,7 @@ class QualityTests(unittest.TestCase):
         self.assertFalse(provider._metadata)
 
     def test_first_open_can_keep_hls_but_manual_advertised_2k_never_silently_downgrades(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         legacy = ('https://fixture/live.m3u8', 10000, 'youtube', {})
         with patch.object(playback, 'ensure_runtime', side_effect=tools.YouTubeMediaError('network')), \
              patch.object(playback, 'request_proxy', return_value=''), \
@@ -109,7 +336,7 @@ class QualityTests(unittest.TestCase):
         return 'https://fixture/live.m3u8', 10000, 'youtube', {}
 
     def test_hls_fallback_preserves_2k_and_reports_real_1080_qn(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         known = playback.quality_formats(formats())
         provider._qualities['youtube:dklfSqHUu4c'] = known
         with patch.object(playback.YouTubePlatform, 'play_url', autospec=True, side_effect=self.legacy_stream):
@@ -121,7 +348,7 @@ class QualityTests(unittest.TestCase):
 
     def test_4k_and_2k_survive_repeated_hls_fallback(self):
         room = 'youtube:dklfSqHUu4c'
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         data = formats()
         data['formats'].append(dict(data['formats'][0], height=2160, url=media(315)))
         provider._qualities[room] = playback.quality_formats(data)
@@ -136,7 +363,7 @@ class QualityTests(unittest.TestCase):
 
     def test_missing_hls_selection_keeps_previous_catalogue(self):
         room = 'youtube:dklfSqHUu4c'
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         known = playback.quality_formats(formats())
         provider._qualities[room] = known
         with patch.object(playback.YouTubePlatform, 'play_url', return_value=('fixture', 99, 'youtube', {})):
@@ -145,7 +372,7 @@ class QualityTests(unittest.TestCase):
         self.assertIs(provider._qualities[room], known)
 
     def test_hover_preview_never_overwrites_main_quality_catalogue(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         known = playback.quality_formats(formats())
         provider._qualities['youtube:dklfSqHUu4c'] = known
         with patch.object(playback.YouTubePlatform, 'play_url', autospec=True, side_effect=self.legacy_stream):
@@ -153,7 +380,7 @@ class QualityTests(unittest.TestCase):
         self.assertIs(provider._qualities['youtube:dklfSqHUu4c'], known)
 
     def test_adaptive_preview_does_not_publish_main_qualities(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         known = playback.quality_formats(formats())
         provider._qualities['youtube:dklfSqHUu4c'] = known
         with patch.object(playback, 'ensure_runtime'), patch.object(playback, 'extract_live', return_value=formats()), \
@@ -162,7 +389,7 @@ class QualityTests(unittest.TestCase):
         self.assertIs(provider._qualities['youtube:dklfSqHUu4c'], known)
 
     def test_running_reader_expiry_refreshes_urls_without_losing_known_qualities(self):
-        provider = playback.YouTubePlayback(Mock())
+        provider = playback.YouTubePlayback(Mock(youtube_playback_access=None))
         with patch.object(playback, 'ensure_runtime'), patch.object(playback, 'extract_live', return_value=formats()) as extract, \
              patch.object(playback, 'request_proxy', return_value=''), patch.object(playback, 'AdaptiveReader', return_value=Mock()) as reader:
             provider.play_url('youtube:dklfSqHUu4c')
