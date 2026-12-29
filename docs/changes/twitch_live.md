@@ -1,10 +1,17 @@
 # Twitch直播增量记录
 
-插件ID：`twitch_live`。当前公开基线为 [v1.0.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.1)。
+插件ID：`twitch_live`。当前公开基线为 [v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/twitch-live-v1.0.2)。
 
 协议实现来源于[组合插件公开基线](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/global-live-v1.2)及后续开发源码；独立包的发布记录见下文。
 
 ## 待发布
+
+## 已发布 v1.0.2（2026-12-29）
+
+- [发布说明](../releases/RELEASE-twitch-live-v1.0.2.md) · [开发线 #324](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/324) · [发布线 #325](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/325) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/52551746223)。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0.2) 指向 `b94665d1d66529adcd8c610ab9e7079456c2fdd9`。
+- [官网下载](https://ddmonitor.top/plugins/twitch_live) · [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.2/twitch_live-1.0.2.zip)。`twitch_live-1.0.2.zip` 共 27175 字节，SHA-256 `7626f4ae4a282dd4c5e4ab286915d18b7d254235a9aa79a11310235a0e4603ce`。
+- GitHub 正式附件与源码标签的 16 项逐一相符。正式本体 1.1.7 空缓存商店验签和下载通过。从 1.0.1 和 1.0.2-preview.3 升级均保留测试数据和旧版备份。
+- 保留证书链和主机名校验，调整 Windows 下的 Twitch 公开频道查询、刷新和 Streamlink 取流。反馈者原网络下的结果仍待确认。1.0.1 的最终说明及附件信息已归档，保留源码标签。
 
 ### 2026-12-29｜1.0.2 正式候选
 
@@ -15,25 +22,25 @@
 
 - 反馈者在 1.1.5 上查询 xQc 遇到 `unable to get local issuer certificate`。参考其对 1.0.1 的建议，在当前分支的频道查询、刷新和 Streamlink 取流中加载 Windows 系统信任。直连和代理均保留证书与主机名校验，不改系统证书、自定义 CA 或其他平台会话。
 - 保留频道查询的短码及有限重试。仅调整公开网络请求，不修改账号或本体播放器。使用 `tests/check_global_protocols.py` 覆盖实际请求入口、代理、其他平台和自定义证书配置。回环测试验证受信任的测试证书可用，未受信任或主机名错误时仍拒绝。
-- 追踪 `function/twitch-windows-tls`，基于 `6eac40d5`。待反馈者在原网络分别复测频道添加和实际播放。未合入、未发布。
+- 追踪 `function/twitch-windows-tls`，基于 `6eac40d5`。待反馈者在原网络分别复测频道添加和实际播放。
 
 ### 2026-12-29｜频道添加复测（1.0.2-preview.2，本地测试）
 
 - 在开发基线 `1de0446b` 上沿用 `4b46876c` 的频道查询修复和诊断码。更新转测说明，明确已关注和未开播时的验证方法。
 - 在 `tests/check_global_protocols.py` 增加离线回归，检查频道链接在未开播且标题、头像同时读取失败时仍能识别频道。模拟数据只用于检查行为，反馈者首次失败原因待确认。
-- 追踪 `function/twitch-retest-1229` 本次提交。仅供本体 1.1.7 转测，未合入、未发布。
+- 追踪 `function/twitch-retest-1229` 本次提交。该轮仅供本体 1.1.7 转测。
 
 ### 2026-12-27｜频道添加失败诊断（1.0.2-preview.1，本地测试）
 
 - 确认频道名和直播状态有效后，允许标题、头像或预览图单独读取失败。关键字段异常时保留原有状态，避免误判下播。
 - 频道请求只在超时、连接异常和 HTTP 502、503、504 时重试一次，拒绝和限流直接提示。添加失败时在提示开头显示短码，区分网络、代理、接口和频道问题。代理标记仅表示请求时选用的配置。
-- `tests/check_global_protocols.py` 覆盖添加失败提示、脱敏、代理分流、有限重试和频道数据校验。待反馈者复测，未发布。
+- `tests/check_global_protocols.py` 覆盖添加失败提示、脱敏、代理分流、有限重试和频道数据校验。该轮待反馈者复测。
 
 ## 已发布 v1.0.1（2026-12-26）
 
 - [开发线 #279](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/279) 与 [发布线 #280](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/280) 均已合入。[源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/twitch-live-v1.0.1) 指向 `3795111f308f721172a376c1297e432ecd8c86a3`。[受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51918152221) 已通过。
-- [GitHub 正式包](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.1/twitch_live-1.0.1.zip) 共 24534 字节，SHA-256 `2024b4115f2aa2925b6497909d4d1a7d80e7ac0b39fa146fa5c4c90410bcc0d3`。从 v1.0 升级后核对 16 个文件、平台注册、测试数据和回滚副本。
-- [官网详情](https://ddmonitor.top/plugins/twitch_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/twitch_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。[城通镜像](https://ddmonitor.top/dl/twitch_live-1.0.1.zip) 已回读校验，旧版镜像及其 GitHub 备用附件保留。
+- 历史附件 `https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/twitch-live-v1.0.1/twitch_live-1.0.1.zip` 共 24534 字节，SHA-256 `2024b4115f2aa2925b6497909d4d1a7d80e7ac0b39fa146fa5c4c90410bcc0d3`。从 v1.0 升级后核对 16 个文件、平台注册、测试数据和回滚副本。
+- [官网详情](https://ddmonitor.top/plugins/twitch_live)、[GitHub Pages](https://lanpropro.github.io/DD_Monitor_Website/plugins/twitch_live) 和正式本体 1.1.5 空缓存商店均已回下载并核对。当时核验的镜像地址为 `https://ddmonitor.top/dl/twitch_live-1.0.1.zip`。当前版本请从[官网详情](https://ddmonitor.top/plugins/twitch_live)下载。
 
 维护者已确认本版人工验收通过。开发集成见 [#277](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/277)，发布范围见 [v1.0.1 说明](../releases/RELEASE-twitch-live-v1.0.1.md)。
 

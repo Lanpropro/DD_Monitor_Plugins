@@ -54,6 +54,23 @@ class ContributionGuideTests(unittest.TestCase):
         self.assertNotIn('](' + old['assets'][0]['url'] + ')', changes)
         self.assertNotIn('](https://ddmonitor.top/dl/youtube_live-1.1.1.zip)', changes)
 
+    def test_twitch_102_replaces_the_101_download(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        by_tag = {entry['tag']: entry for entry in entries}
+        old, new = by_tag['twitch-live-v1.0.1'], by_tag['twitch-live-v1.0.2']
+        self.assertEqual(old['status'], 'archived_verified')
+        self.assertEqual(old['superseded_by'], new['tag'])
+        self.assertIn(new['status'], ('online', 'archived_verified'))
+        row, = [line for line in (directory / 'README.md').read_text(encoding='utf-8').splitlines()
+                if '/tree/twitch-live-v1.0.1)' in line]
+        self.assertIn(old['file'], row)
+        self.assertIn(new['file'], row)
+        changes = (ROOT / 'docs/changes/twitch_live.md').read_text(encoding='utf-8')
+        self.assertIn(new['assets'][0]['sha256'], changes)
+        self.assertNotIn('](' + old['assets'][0]['url'] + ')', changes)
+        self.assertNotIn('](https://ddmonitor.top/dl/twitch_live-1.0.1.zip)', changes)
+
     def test_platform_release_notes_cover_the_six_independent_packages(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
