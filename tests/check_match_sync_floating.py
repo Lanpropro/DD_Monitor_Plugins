@@ -91,6 +91,75 @@ def check_selection(app, module, source):
         app.processEvents()
 
 
+def check_camera(viewer, row, module):
+    from time import monotonic, sleep
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor
+    from plugins.match_sync import autocrop
+    from plugins.match_sync.camera_tracking import CameraTracker
+
+    first = viewer.floating_crops[row.room_id][0]
+    dialog = viewer.choose_crop(row, floating=True)
+    picker = dialog.findChild(module.floating_control.CropSelections)
+    picker.add_button.click()
+    picker.camera.click()
+    picker.buttons[0].click()
+    assert not picker.camera.isChecked() and not picker.camera.isEnabled()
+    picker.buttons[1].click()
+    assert picker.camera.isChecked() and picker.camera.isEnabled()
+    dialog.accept()
+    auto = viewer.floating_crops[row.room_id][1]
+    assert auto.camera.hint and first.camera is None
+    assert auto.grab().toImage().pixelColor(12, 40) != QColor('red'), 'Never expose the full game while searching'
+    assert CameraTracker('douyu:6657').inset_only and CameraTracker('douyu:6979222').inset_only
+    assert not auto.camera.inset_only
+    stamp = 10.
+
+    def batch(rect):
+        nonlocal stamp
+        with patch.object(autocrop, 'available', return_value=True), \
+                patch.object(autocrop, 'detect', return_value=(rect, 1. if rect else 0.)) as detect:
+            for _ in range(3):
+                stamp += .15
+                auto.camera.next_check = 0.
+                viewer.render_floating_crops(stamp, {row.room_id: 0.})
+            end = monotonic() + 3.
+            while auto.camera.job is not None and monotonic() < end:
+                sleep(.005)
+                viewer.render_floating_crops(stamp, {row.room_id: 0.})
+            assert auto.camera.job is None and detect.call_count == 1
+            assert len(detect.call_args.args[0]) == 3
+
+    left = (0., .2, .25, .25)
+    right = (.75, .2, .25, .25)
+    batch(left)
+    assert not auto.camera.hint and auto.crop == QRectF(*left)
+    batch(right)
+    assert auto.camera.hint and auto.crop == QRectF(*left)
+    batch(right)
+    assert not auto.camera.hint and auto.crop == QRectF(*right)
+    batch(None)
+    assert not auto.camera.hint
+    batch(None)
+    assert auto.camera.hint
+    batch(right)
+    assert not auto.camera.hint
+    dialog = viewer.choose_crop(row, floating=True, current=1)
+    picker = dialog.findChild(module.floating_control.CropSelections)
+    picker.use_full_frame()
+    assert not picker.camera.isChecked()
+    dialog.reject()
+    assert auto.camera is not None, 'Cancellation must preserve tracking'
+    dialog = viewer.choose_crop(row, floating=True, current=1)
+    picker = dialog.findChild(module.floating_control.CropSelections)
+    picker.canvas.crop = QRectF(*left)
+    picker.canvas.selection_finished.emit()
+    dialog.accept()
+    assert auto.camera is None and auto.crop == QRectF(*left)
+    assert first.crop == QRectF(.5, .5, .5, .5)
+    auto.close()
+
+
 def check(app, host, module, output=None):
     from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
     from PySide6.QtGui import QColor, QEnterEvent, QImage, QPainter, QPixmap, QWheelEvent
@@ -196,6 +265,7 @@ def check(app, host, module, output=None):
             row.crop = original_crop
             viewer.compare.setChecked(False)
             app.sendPostedEvents(None, QEvent.DeferredDelete)
+            check_camera(viewer, row, module)
             floating = viewer.show_floating_crop(row, (.5, .5, .5, .5), (1, source))
             QTest.qWait(30)
             assert floating.parentWidget() is host and floating.window() is host
@@ -506,7 +576,7 @@ def check(app, host, module, output=None):
             viewer.stop()
             assert not viewer.floating_crops and main.crop_editor is None
             return {'passed': True, 'source_resolution': '1920x1080', 'app_wide_drag': True,
-                    'multiple_crops_per_room': True, 'independent_close': True,
+                    'automatic_camera': True, 'multiple_crops_per_room': True, 'independent_close': True,
                     'wheel_corner_resize': True, 'four_corner_resize': True, 'editable_selection': True,
                     'inline_actions': True, 'fine_tune_button': True, 'replay_source_time': True,
                     'resize_placement_restored': True, 'cursor_zoom': True, 'burst_repaints_100_to_1': True, 'network_requests': 0}

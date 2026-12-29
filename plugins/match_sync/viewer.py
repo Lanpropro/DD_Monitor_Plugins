@@ -566,8 +566,8 @@ class Viewer(QDialog):
     def all_floating_crops(self):
         return (crop for crops in self.floating_crops.values() for crop in crops.values())
 
-    def show_floating_crop(self, row, crop, frame, *, slot=0):
-        return floating_control.show_floating_crop(self, row, crop, frame, slot=slot)
+    def show_floating_crop(self, row, crop, frame, *, slot=0, automatic=False):
+        return floating_control.show_floating_crop(self, row, crop, frame, slot=slot, automatic=automatic)
 
     def render_floating_crops(self, clock, shifts):
         return floating_control.render_floating_crops(self, clock, shifts)

@@ -5,7 +5,7 @@ from contextlib import nullcontext
 
 from .canvas import Canvas
 from .floating import FloatingCrop
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegion, QShortcut
@@ -161,7 +161,7 @@ def flush_crop_background(viewer):
             surface.repaint(region)
 
 
-def show_floating_crop(viewer, row, crop, frame, *, slot=0):
+def show_floating_crop(viewer, row, crop, frame, *, slot=0, automatic=False):
     group = viewer.floating_crops.setdefault(row.room_id, {})
     floating = group.get(slot)
     if floating is None:
@@ -182,6 +182,11 @@ def show_floating_crop(viewer, row, crop, frame, *, slot=0):
         floating.move(offset, offset)
     floating.picture_widget = viewer.picture
     viewer.picture.installEventFilter(floating)
+    if automatic:
+        from .camera_tracking import CameraTracker
+        floating.camera = CameraTracker(row.room_id)
+    else:
+        floating.camera = None
     floating.crop = QRectF(*crop)
     floating.reset_enhancement()
     floating.set_quality_mode(viewer.crop_quality.currentData())
@@ -214,6 +219,10 @@ def render_floating_crops(viewer, clock, shifts):
                 if frame is not None:
                     with timeline.span('pip.set_frame') if timeline is not None else nullcontext():
                         floating.set_frame(frame)
+                    if (floating.camera is not None and row.crop_editor is None and
+                            floating.drag is None):
+                        reference = viewer.canvas.image if key != viewer.alignment.reference else None
+                        floating.track_camera(row.decoder, reference)
         elif key not in shifts:
             for floating in group.values():
                 floating.set_frame(None)
@@ -268,6 +277,10 @@ class CropSelections(QWidget):
         self.canvas = canvas
         self.rects = {slot: QRectF(item.crop) for slot, item in group.items()}
         self.active = None
+        self.automatic = {slot for slot, item in group.items() if item.camera is not None}
+        self.camera = QCheckBox('自动框选摄像头', parent)
+        self.camera.setToolTip('确定后自动定位并跟踪此路摄像头。手动框选可接管当前选区。')
+        self.camera.clicked.connect(self.toggle_camera)
         self.buttons = {}
         self.bar = QHBoxLayout(self)
         self.bar.setContentsMargins(0, 0, 0, 0)
@@ -299,7 +312,7 @@ class CropSelections(QWidget):
             pip_arrangements = None
         self.arrangement_module = pip_arrangements
         self.arrangements = None
-        canvas.selection_finished.connect(self.save_active)
+        canvas.selection_finished.connect(self.manual_selection)
         for slot in self.rects:
             self.insert_button(slot)
         if self.rects:
@@ -336,9 +349,22 @@ class CropSelections(QWidget):
         self.bar.insertWidget(self.bar.indexOf(self.remove_button), button)
         self.buttons[slot] = button
 
+    def manual_selection(self):
+        self.camera.setChecked(False)
+        self.automatic.discard(self.active)
+        self.save_active()
+
+    def toggle_camera(self, enabled):
+        if enabled:
+            self.automatic.add(self.active)
+        else:
+            self.automatic.discard(self.active)
+        self.save_active()
+
     def save_active(self):
         if self.active is not None:
-            self.rects[self.active] = QRectF(self.canvas.crop) if self.canvas.selection_ready else None
+            rect = QRectF(self.canvas.crop) if self.canvas.selection_ready else None
+            self.rects[self.active] = QRectF(0, 0, 1, 1) if rect is None and self.active in self.automatic else rect
         self.refresh_arrangements()
 
     def refresh_arrangements(self):
@@ -361,6 +387,8 @@ class CropSelections(QWidget):
     def select(self, slot):
         self.save_active()
         self.active = slot
+        self.camera.setChecked(slot in self.automatic)
+        self.camera.setEnabled(slot is not None and (not self.automatic or slot in self.automatic))
         rect = self.rects.get(slot)
         self.canvas.crop = QRectF(rect) if rect is not None else QRectF()
         self.canvas.selection_ready = rect is not None
@@ -385,6 +413,7 @@ class CropSelections(QWidget):
             return
         slot, self.active = self.active, None
         self.rects.pop(slot)
+        self.automatic.discard(slot)
         button = self.buttons.pop(slot)
         button.hide()
         button.deleteLater()
@@ -394,7 +423,7 @@ class CropSelections(QWidget):
         if self.active is not None:
             self.canvas.reset_selection()
             self.canvas.selection_ready = True
-            self.save_active()
+            self.manual_selection()
 
 
 def arrange_crops(crops, arrangements, primary):
@@ -525,6 +554,8 @@ def choose_crop(viewer, row, floating=False, *, current=None):
     if picker is not None and picker.arrangement_module is not None:
         layout.addWidget(picker.arrangement_toggle, 0, Qt.AlignLeft)
     actions = QHBoxLayout()
+    if picker is not None:
+        actions.addWidget(picker.camera)
     actions.addStretch(1)
     actions.addWidget(reset)
     actions.addWidget(buttons)
@@ -550,8 +581,9 @@ def choose_crop(viewer, row, floating=False, *, current=None):
             crops = {}
             for slot, rect in selected.items():
                 item = group.get(slot)
-                if item is None or rect != item.crop:
-                    item = viewer.show_floating_crop(row, rect.getRect(), canvas.frame, slot=slot)
+                automatic = slot in picker.automatic
+                if item is None or rect != item.crop or automatic != (item.camera is not None):
+                    item = viewer.show_floating_crop(row, rect.getRect(), canvas.frame, slot=slot, automatic=automatic)
                 crops[slot] = item
             if picker.arrangement_toggle.isChecked():
                 arrange_crops(list(crops.values()), picker.arrangements, crops.get(picker.active))
