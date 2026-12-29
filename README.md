@@ -111,7 +111,7 @@
 | 斗鱼直播 | `douyu_live` | 1.0.1 |
 | 抖音直播 | `douyin_live` | 1.1.1 |
 | Twitch直播 | `twitch_live` | 1.0.1 |
-| YouTube直播 | `youtube_live` | 1.1.1 |
+| YouTube直播 | `youtube_live` | 1.1.2 |
 | CHZZK直播 | `chzzk_live` | 1.1 |
 | 比赛二路同步 | `match_sync` | 2.2.2 |
 | 录制与切片 | `ddcut_replay` | 0.1-preview.4 |

@@ -32,7 +32,9 @@ def sequence_url(url, number):
 
 
 class Track(io.RawIOBase):
-    def __init__(self, url, number, duration, proxy, stopped, metrics, *, session=None, invalidated=lambda: None):
+    def __init__(self, url, number, duration, proxy, stopped, metrics, *, session=None, invalidated=lambda: None,
+                 permitted=lambda: True):
+        self._permitted = permitted
         self.url, self.number, self.duration = media_url(url), number, duration
         self._proxy = {'https': proxy, 'http': proxy} if proxy else {}
         self._stop, self._metrics = stopped, metrics
@@ -44,7 +46,7 @@ class Track(io.RawIOBase):
 
     def _segment(self, number, *, probe=False):
         for attempt in range(3):
-            if self._stop.is_set():
+            if self._stop.is_set() or not self._permitted():
                 raise YouTubeMediaError('YouTube 媒体读取已停止')
             started = time.monotonic()
             try:
@@ -66,7 +68,7 @@ class Track(io.RawIOBase):
                     response.raise_for_status()
                     chunks, size = [], 0
                     for chunk in response.iter_content(65536):
-                        if self._stop.is_set():
+                        if self._stop.is_set() or not self._permitted():
                             raise YouTubeMediaError('YouTube 媒体读取已停止')
                         size += len(chunk)
                         if size > 32 * 1024 * 1024:
@@ -83,7 +85,7 @@ class Track(io.RawIOBase):
                     raise YouTubeMediaError('YouTube 直播分片读取失败，请重试') from None
 
     def read(self, size=-1):
-        if self.closed or self._stop.is_set():
+        if self.closed or self._stop.is_set() or not self._permitted():
             return b''
         if not self._buffer:
             if self._stop.wait(max(0, self._wait_until - time.monotonic())):
@@ -141,15 +143,17 @@ class Muxer(FFMPEGMuxer):
 
 
 class AdaptiveReader:
-    def __init__(self, video, audio, duration, proxy, ffmpeg, cancelled=lambda: False, *, invalidated=lambda: None):
+    def __init__(self, video, audio, duration, proxy, ffmpeg, cancelled=lambda: False, *, invalidated=lambda: None,
+                 permitted=lambda: True):
         self._stop = threading.Event()
+        self._permitted = permitted
         self._metrics = deque(maxlen=12)
         self._close_lock = threading.Lock()
         self._closed = False
         self._prefix = b''
         self._session = Streamlink({'ffmpeg-ffmpeg': ffmpeg, 'stream-timeout': 12})
-        self._video = Track(video, 0, duration, proxy, self._stop, self._metrics, invalidated=invalidated)
-        self._audio = Track(audio, 0, duration, proxy, self._stop, self._metrics, invalidated=invalidated)
+        self._video = Track(video, 0, duration, proxy, self._stop, self._metrics, invalidated=invalidated, permitted=permitted)
+        self._audio = Track(audio, 0, duration, proxy, self._stop, self._metrics, invalidated=invalidated, permitted=permitted)
         self._mux = None
         try:
             if not ffmpeg:
@@ -182,10 +186,13 @@ class AdaptiveReader:
             raise
 
     def read(self, size=65536):
+        if not self._permitted():
+            return b''
         if self._prefix:
             data, self._prefix = self._prefix[:size], self._prefix[size:]
             return data
-        return self._mux.process.stdout.read1(size) if not self._stop.is_set() else b''
+        data = self._mux.process.stdout.read1(size) if not self._stop.is_set() else b''
+        return data if self._permitted() else b''
 
     def network_speed(self):
         values = sorted(rate for at, rate in tuple(self._metrics) if time.monotonic() - at < 30)
