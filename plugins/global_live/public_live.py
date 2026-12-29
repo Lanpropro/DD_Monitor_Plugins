@@ -11,6 +11,7 @@ from ddm.auto_quality import AUTO_QUALITY
 from ddm.global_danmaku import GlobalDanmakuClient
 from ddm.live_danmaku import USER_AGENT
 from .public_hls import quality_streams, select_quality
+from .public_http import configure_twitch_tls
 from .public_http import image_url, official_url, public_request, thumbnail  # Legacy exports.
 
 
@@ -55,6 +56,8 @@ class PublicLivePlatform(api.Platform):
         session = Streamlink({"http-timeout": 8, "webbrowser": False})
         session.http.request = partial(session.http.request, retries=2)
         try:
+            if self.kind == "twitch":
+                configure_twitch_tls(session.http)
             parser = self.parser(session, self.room_url(canonical))
             streams = parser.streams()
             options = self._quality_streams(streams)

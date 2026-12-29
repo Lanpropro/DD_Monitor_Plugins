@@ -1,9 +1,30 @@
-# Twitch直播独立插件 v1.0.1
+# Twitch直播独立插件 v1.0.2
 
-插件ID：`twitch_live`，版本1.0.1。只注册`twitch`，可以独立启用、更新与回滚。最低支持 DD Monitor CE 0.8。请先升级本体，再安装插件。
+插件ID：`twitch_live`，版本1.0.2。只注册`twitch`，可以独立启用、更新与回滚。最低支持 DD Monitor CE 0.8。请先升级本体，再安装插件。
 
 平台协议的唯一维护源码仍在`plugins/global_live/`对应职责模块中；入口与清单在本目录。构建工具按`tools/platform_bundles.json`将本平台协议及公共组件内置到ZIP，安装后不需要组合包或其他平台插件。不要直接复制本目录作为安装包。
 
 旧组合包仍保留兼容。新插件首次启动继承旧启用状态和声明的设置，房间ID、账号身份、关注、分组及画质不改名；安装新插件后，对应平台由它接管，禁用后不会由组合包重新启用。
 
-详情与验证见[平台独立包迁移](../../docs/development/platform-packages.md)。构建：`python tools/build_plugins.py`，验证：`python tests/check_platform_packages.py --host <宿主目录>`。安装包：`twitch_live-1.0.1.zip`。
+详情与验证见[平台独立包迁移](../../docs/development/platform-packages.md)。构建：`python tools/build_plugins.py`，验证：`python tests/check_platform_packages.py --host <宿主目录>`。安装包：`twitch_live-1.0.2.zip`。
+
+## 添加频道和排查连接问题
+
+先在「设置 → 插件」核对版本为 `1.0.2`。Windows 证书兼容改进适用于频道资料和直播取流。
+
+在 Windows 上，Twitch 公开频道查询、状态刷新和 Streamlink 取流会使用系统信任的证书，继续校验证书链和主机名。已有自定义 CA 配置时沿用该配置。插件不导入证书，不修改系统设置。
+
+遇到连接问题时，请注明失败发生在添加频道、刷新状态还是打开直播。
+
+无需登录 Twitch。用 `https://www.twitch.tv/xqc` 添加频道。能识别出 xQc 即可，未开播也算成功。已经关注时刷新原频道即可，无需删除。只要频道名和直播状态可确认，头像、封面或标题单独获取失败仍可添加。查询超时、连接中断或 HTTP 502、503、504 最多重试一次。收到 403 或 429 后停止重试。
+
+首次失败请先截取完整提示，附上本体版本、插件版本、失败时间及重试结果。如果看不到诊断码，请保留原提示。例如 `[T1-P-403]` 中，`P` 表示请求时为 `gql.twitch.tv` 选中了代理配置，`N` 表示未选中，`?` 表示读取配置失败。该标记无法确认网络出口或代理连通性。末段显示 HTTP 状态码或以下分类。
+
+| 诊断码 | 含义 |
+| --- | --- |
+| PROXY / NET / TIME / TLS | 代理异常、连接失败、超时、安全连接失败 |
+| HTTP / REQ | 未取得 HTTP 状态码、其他请求异常 |
+| JSON / GQL / DATA | 响应格式异常、接口查询报错、关键资料不完整 |
+| USER | 未返回频道，可能不存在或当前不可访问 |
+
+诊断提示只使用固定分类和状态码，无需发送账号、代理地址、Cookie 或日志。
