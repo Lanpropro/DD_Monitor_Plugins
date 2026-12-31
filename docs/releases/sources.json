@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "danmaku-history-v1.3.6",
+      "file": "RELEASE-danmaku-history-v1.3.6.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "dce3714f85f633296841771e2fdba461796db1a8",
+      "last_edit_verified": false,
+      "sha256": "f64b156a0e0f2393eb19d5a5c7daff1dfd332d05765db4187a6fbad6b92e594c"
+    },
+    {
       "tag": "twitch-live-v1.0.2",
       "file": "RELEASE-twitch-live-v1.0.2.md",
       "status": "online",
