@@ -5,6 +5,7 @@
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 报告问题、提出建议 | [找到反馈入口](#提交问题与建议) |
+| 第一次开发社区插件 | [官方社区插件开发示例「主播速览」](https://github.com/Lanpropro/DD_Monitor_Plugin_Template) · [打包与运行](https://github.com/Lanpropro/DD_Monitor_Plugin_Template#第一次运行) |
 | 在自己的仓库维护插件 | [首次申请收录](#独立仓库投稿) · [发布后续更新](#后续更新与反馈) |
 | 设计或修改插件界面 | [界面设计与控件复用](#界面设计与控件复用) |
 | 修改本仓库的插件或继续已有源码投稿 | [向 develop 提交 PR](#日常开发与-pr) · [运行检查](#验证) |
@@ -49,7 +50,9 @@
 
 ### 准备作者仓库
 
-1. [从模板创建个人公开仓库](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate)，启用 Issues 和 Actions。已有仓库可对照[模板](https://github.com/Lanpropro/DD_Monitor_Plugin_Template)整理文件。README 写明使用入口、数据位置、验收方法和作者仓库的 Issues 链接。
+想在示例基础上开发，可以先看[从示例改出自己的功能](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/blob/main/CONTRIBUTING.md#从示例改出自己的功能)，了解哪些代码可以复用、哪些示例数据和权限需要移除。使用 AI 辅助开发时，可参考模板的 [AGENTS.md](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/blob/main/AGENTS.md)。
+
+1. [从模板创建个人公开仓库](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate)，启用 Issues 和 Actions。已有仓库可对照[示例仓库](https://github.com/Lanpropro/DD_Monitor_Plugin_Template)整理文件。README 写明使用入口、数据位置、验收方法和作者仓库的 Issues 链接。
 2. 在 `plugin.json` 填写固定的 `id`、名称、简介、版本和最低本体版本。`author` 填仓库所有者的 GitHub 用户名。用 `permissions`、`dependencies`、`host_capabilities` 三个数组声明权限、依赖和所需宿主能力，无对应项时填 `[]`。
 3. 更新 `CHANGELOG.md`，保留许可及第三方声明，完成测试并提交。按模板推送标签，在作者仓库确认能看到公开的稳定版 Release 和候选 ZIP。草稿和预览版不参与收录。
 

@@ -10,7 +10,7 @@
 
 **[下载插件](https://github.com/Lanpropro/DD_Monitor_Plugins/releases) · [安装与更新](#安装与更新) · [下载本体](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)**
 
-[直播平台](#直播平台) · [功能插件](#功能插件) · [反馈问题](#反馈问题) · [投稿插件](CONTRIBUTING.md#独立仓库投稿) · [界面设计](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/features/interface-design.md) · [开发与贡献](#开发与贡献)
+[直播平台](#直播平台) · [功能插件](#功能插件) · [反馈问题](#反馈问题) · [开发示例](https://github.com/Lanpropro/DD_Monitor_Plugin_Template) · [投稿插件](CONTRIBUTING.md#独立仓库投稿) · [界面设计](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/features/interface-design.md) · [开发与贡献](#开发与贡献)
 
 </div>
 
@@ -87,6 +87,8 @@
 请附上插件和本体版本、复现步骤、预期与实际结果。分享日志或截图前，请遮住账号、Cookie 和密钥。
 
 ## 开发与贡献
+
+**第一次开发插件**，可以先试试[官方社区插件开发示例「主播速览」](https://github.com/Lanpropro/DD_Monitor_Plugin_Template)。它用 5 位虚构主播演示头像列表、搜索和状态筛选，无需登录。按[首次运行指南](https://github.com/Lanpropro/DD_Monitor_Plugin_Template#第一次运行)完成打包和装载后，就能从功能中心打开示例。
 
 **设计插件界面**时，先看[主播头像、图标与整页对照](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/features/interface-design.md#整页示例)，再从 [Qt 控件截图与动效图鉴](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/development/ui-gallery.md) 选择控件。需要接入宿主或提交 PR 时，参考[界面贡献指南](https://github.com/Lanpropro/DD_Monitor_CE/blob/0f4651bb442b1723859f27204d1ff775c328a868/docs/development/ui-contribution.md)。
 
