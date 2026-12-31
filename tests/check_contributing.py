@@ -448,6 +448,15 @@ class ContributionGuideTests(unittest.TestCase):
                          'DASH', '切换账号', '0.8 热修复 1', '/commit/' + entry['base_commit']):
             self.assertIn(expected, notes)
 
+    def test_watchlater_154_notes_cover_audio_recovery_and_pause_overlay(self):
+        directory = ROOT / 'docs/releases'
+        entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']
+        entry = next(item for item in entries if item['tag'] == 'bili-watchlater-v1.5.4')
+        notes = (directory / entry['file']).read_text(encoding='utf-8')
+        for expected in ('bili_watchlater-1.5.4.zip', '再次断音', '备用线路', '暂停图标',
+                         '0.8 热修复 1', '/commit/' + entry['base_commit']):
+            self.assertIn(expected, notes)
+
     def test_watchlater_153_notes_cover_loading_and_removal(self):
         directory = ROOT / 'docs/releases'
         entries = json.loads((directory / 'sources.json').read_text(encoding='utf-8'))['entries']

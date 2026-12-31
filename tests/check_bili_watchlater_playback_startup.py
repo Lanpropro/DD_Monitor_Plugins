@@ -162,7 +162,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual((binding.state, binding.progress), ('paused', 30.))
 
     def test_buffering_vod_skips_pause_overlay_before_its_first_paint(self):
-        from PySide6.QtWidgets import QWidget
+        from PySide6.QtWidgets import QApplication, QWidget
         from ddm_plugin_bili_watchlater.tile_presentation import _TileEventFilter
         owner, binding, _, _, _ = self.make_playback()
         tile = QWidget()
@@ -175,8 +175,21 @@ class StartupTests(unittest.TestCase):
         tile.pause_overlay.installEventFilter(events)
         try:
             tile.show()
+            # A previous pause leaves a native child window for subsequent pauses.
+            if QApplication.platformName() == 'windows':
+                import ctypes
+                from ctypes.wintypes import HWND
+                hwnd = HWND(int(tile.pause_overlay.winId()))
+                native_visible = ctypes.windll.user32.IsWindowVisible
+                tile._buffering = False
+                tile.pause_overlay.show()
+                self.assertTrue(native_visible(hwnd))
+                tile.pause_overlay.hide()
+                tile._buffering = True
             tile.pause_overlay.show()
             self.assertFalse(tile.pause_overlay.isVisible())
+            if QApplication.platformName() == 'windows':
+                self.assertFalse(native_visible(hwnd))
             tile._buffering = False
             tile.pause_overlay.show()
             self.assertTrue(tile.pause_overlay.isVisible())
@@ -324,59 +337,142 @@ class StartupTests(unittest.TestCase):
                 owner.playback.tick_binding(binding, [tile])
         return binding, player, sample
 
-    def test_missing_clock_reloads_early_then_replaces_only_failed_track(self):
+    def audio_failure(self):
         binding, player, sample = self.watch_audio()
         binding.stream.audio_backup_urls = ('file:///bad', 'https://audio/alt')
-        player.player.command_async.return_value = Future()
+        cmd = player.player.command_async
         sample(10., 10.)
         sample(10.3, 10.3)
         sample(10.6, None)
-        player.player.command_async.assert_not_called()
+        cmd.assert_not_called()
+        first = Future()
+        cmd.return_value = first
         sample(10.9, None)
-        player.player.command_async.assert_called_once_with('audio-reload', 7)
-        player.player.command_async.return_value.set_result(None)
-        for i in range(1, 7):
-            sample(10.9 + i * .3, None)
-        player.player.command_async.assert_called_with('audio-add', 'https://audio/alt', 'select')
-        sample(13., 13., **{'track-list': [
-            dict(id=7, type='audio', selected=False, external=True),
-            dict(id=9, type='audio', selected=True, external=True)]})
-        player.player.command_async.assert_called_with('audio-remove', 7)
-        self.assertEqual(player.player.command_async.call_count, 3)
+        self.assertEqual(cmd.call_args.args[:3], ('audio-add', binding.stream.audio_url, 'auto'))
+        main = dict(type='audio', external=True, selected=True, id=7)
+        new = dict(type='audio', external=True, selected=False, id=8, title=cmd.call_args.args[3])
+        return binding, sample, cmd, first, main, new
+
+    def test_slow_audio_request_does_not_block_backup_or_reselect_after_switch(self):
+        binding, sample, cmd, first, main, new = self.audio_failure()
+        other = cmd.return_value = Future()
+        sample(11.2, None)
+        self.assertEqual(cmd.call_args.args[:3], ('audio-add', 'https://audio/alt', 'auto'))
+        backup = dict(id=9, type='audio', external=True, selected=False, title=cmd.call_args.args[3])
+        other.set_result(None)
+        sample(11.5, None, **{'track-list': [main, backup]})
+        cmd.assert_called_with('set', 'aid', '9')
+        main['selected'], backup['selected'] = False, True
+        sample(11.8, 11.8)
+        cmd.assert_called_with('set', 'aid', '9')
+        sample(12.1, 12.1)
+        cmd.assert_called_with('audio-remove', 7)
+        first.set_result(None)
+        sample(12.4, 12.4, **{'track-list': [new, backup]})
+        cmd.assert_called_with('audio-remove', 8)
+        self.assertEqual(cmd.call_count, 5)
         self.assertEqual(binding.state, 'playing')
 
-    def test_detached_audio_clock_reloads_only_the_external_track_once(self):
-        for stalled_pts in (None, 1068.):
-            with self.subTest(stalled_pts=stalled_pts):
-                binding, player, sample = self.watch_audio()
-                sample(1067., 1067.)
-                sample(1068., 1068.)
-                sample(1069., stalled_pts)
-                player.player.command_async.assert_not_called()
-                for second in range(1070, 1085):
-                    sample(second, stalled_pts)
-                player.player.command_async.assert_called_once_with('audio-reload', 7)
-                self.assertEqual(binding.progress, 1084.)
-                self.assertEqual(binding.state, 'playing')
-                sample(1085., 1085.)
-                sample(1086., 1086.)
-                self.assertEqual(player.player.command_async.call_count, 1)
+    def test_primary_wins_while_backup_is_loading_and_late_backup_is_removed(self):
+        binding, sample, cmd, first, main, new = self.audio_failure()
+        other = cmd.return_value = Future()
+        sample(11.2, None)
+        backup = dict(id=9, type='audio', external=True, selected=False, title=cmd.call_args.args[3])
+        first.set_result(None)
+        sample(11.5, None, **{'track-list': [main, new]})
+        cmd.assert_called_with('set', 'aid', '8')
+        main['selected'], new['selected'] = False, True
+        other.set_result(None)
+        sample(11.8, 11.8, **{'track-list': [main, new, backup]})
+        sample(12.1, 12.1)
+        self.assertEqual([call.args for call in cmd.call_args_list[3:]],
+                         [('audio-remove', 7), ('audio-remove', 9)])
+        self.assertFalse(binding.audio_watch.reloading)
 
-    def test_stalled_external_track_rearms_only_after_sustained_recovery(self):
+    def test_timed_out_audio_preparations_warn_once_and_never_switch_late(self):
+        binding, sample, cmd, first, main, new = self.audio_failure()
+        other = cmd.return_value = Future()
+        sample(11.2, None)
+        backup = dict(id=9, type='audio', external=True, selected=False, title=cmd.call_args.args[3])
+        watch = binding.audio_watch
+        warn = Mock()
+        player = Mock()
+        player.player.command_async = cmd
+        props = {'track-list': [main]}
+        player._prop.side_effect = lambda key, default=None: props.get(key, default)
+        for i in range(1, 50):
+            watch.sample(player, 11.2 + .3*i, 100., warn)
+        warn.assert_called_once()
+        first.set_result(None)
+        other.set_result(None)
+        props['track-list'] += [new, backup]
+        watch.sample(player, 26.2, 100., warn)
+        self.assertEqual([call.args for call in cmd.call_args_list[2:]],
+                         [('audio-remove', 8), ('audio-remove', 9)])
+
+    def test_recovered_original_discards_late_tracks_without_switch(self):
+        binding, sample, cmd, first, main, new = self.audio_failure()
+        other = cmd.return_value = Future()
+        sample(11.2, None)
+        backup = dict(id=9, type='audio', external=True, selected=False, title=cmd.call_args.args[3])
+        first.set_result(None)
+        sample(11.5, 11.5, **{'track-list': [main, new]})
+        sample(11.8, 11.8)
+        other.set_result(None)
+        sample(12.1, 12.1, **{'track-list': [main, backup]})
+        self.assertEqual([call.args for call in cmd.call_args_list[2:]],
+                         [('audio-remove', 8), ('audio-remove', 9)])
+        self.assertFalse(binding.audio_watch.reloading)
+
+    def test_audio_recovery_rearms_in_seconds_and_limits_repeated_requests(self):
+        binding, player, sample = self.watch_audio()
+        command = player.player.command_async
+        command.return_value = Future()
+        command.return_value.set_exception(RuntimeError('unavailable'))
+        sample(1., 1.)
+        sample(1.3, 1.3)
+        with patch('ddm_plugin_bili_watchlater.audio_watch.monotonic', return_value=10.) as clock:
+            for attempt in range(5):
+                start = 1.6 + 1.5 * attempt
+                sample(start, None)
+                sample(start + .3, None)
+                for i in (2, 3, 4):
+                    sample(start + .3 * i, start + .3 * i)
+                self.assertEqual(command.call_count, min(3, attempt + 1))
+            for i in range(50):
+                sample(9.1 + .3 * i, None)
+            self.assertEqual(command.call_count, 3)
+            clock.return_value = 41.
+            sample(24.1, None)
+            sample(24.4, None)
+            sample(24.7, None)
+        self.assertEqual(command.call_count, 4)
+
+    def test_pending_audio_recovery_ignores_seek_pause_and_changed_selection(self):
+        for flag in ('seeking', 'pause', 'paused-for-cache', 'other'):
+            with self.subTest(flag=flag):
+                _, sample, cmd, first, main, new = self.audio_failure()
+                first.set_result(None)
+                if flag == 'other':
+                    main['id'] = 20
+                sample(11.2, None, **{flag: True, 'track-list': [main, new]})
+                sample(11.5, 11.5, **{flag: False})
+                self.assertFalse(any(c.args[0] == 'set' for c in cmd.call_args_list))
+                cmd.assert_called_with('audio-remove', 8)
+
+    def test_frozen_clock_prepares_once_and_one_good_tick_does_not_rearm(self):
         _, player, sample = self.watch_audio()
         sample(1., 1.)
-        sample(2., 2.)
-        for second in range(3, 15):
-            sample(second, None)
-        sample(15., 15.)
-        for second in range(16, 30):
-            sample(second, None)
-        player.player.command_async.assert_called_once_with('audio-reload', 7)
-        for second in range(30, 132):
-            sample(second, float(second))
-        for second in range(132, 144):
-            sample(second, None)
-        self.assertEqual(player.player.command_async.call_count, 2)
+        sample(1.3, 1.3)
+        for i in range(1, 5):
+            sample(1.3 + .3 * i, 1.3)
+        player.player.command_async.assert_not_called()
+        sample(2.8, 1.3)
+        self.assertEqual(player.player.command_async.call_count, 1)
+        sample(3.1, 3.1)
+        for i in range(1, 50):
+            sample(3.1 + .3 * i, None)
+        self.assertEqual(player.player.command_async.call_count, 1)
 
     def test_watchdog_ignores_muxed_media_unstarted_and_unselected_tracks(self):
         for mode in ('muxed', 'unstarted', 'unselected', 'internal', 'end'):

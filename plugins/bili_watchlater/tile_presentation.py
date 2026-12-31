@@ -134,12 +134,13 @@ class _TileEventFilter(QObject):
             if parent is not None and getattr(parent, "room", None) is not None:
                 if watched in (getattr(parent, "video", None),
                                getattr(parent, "pause_overlay", None)):
-                    if (kind == QEvent.Type.Show and watched is getattr(parent, "pause_overlay", None)
+                    if (kind == QEvent.Type.ShowToParent and watched is getattr(parent, "pause_overlay", None)
                             and getattr(parent, "_buffering", False)
                             and isinstance(parent.room, dict) and parent.room.get("watchlater_bvid")):
-                        # 首次绘制前让位给加载提示，缓存就绪后由点播时钟恢复暂停图标。
+                        # Show 时原生子窗口还没显示，此时 hide 会被 Qt 随后的显示覆盖。
+                        # 等 ShowToParent 再隐藏，仍在首帧绘制前让位给加载提示。
                         watched.hide()
-                        return True
+                        return False
                     if (kind == QEvent.Type.Hide and watched is parent.video
                             and plugin.input.hold_tile is parent):
                         plugin.input.cancel_hold()
@@ -1288,7 +1289,10 @@ class TilePresentation:
             from .vod_surface import ViewerBadge
 
             layout = getattr(tile, "presentation_control", None)
-            if not (hasattr(layout, "layout_status_badges") and hasattr(tile, "_sync_stream_badge")
+            rail = getattr(tile, "info_rail", None)
+            supported = (hasattr(tile, "_sync_stream_badge")
+                         or (getattr(rail, "status", None) is badge and hasattr(rail, "arrange")))
+            if not (supported and hasattr(layout, "layout_status_badges")
                     and hasattr(badge, "_rebuild") and hasattr(badge, "paint_badge")):
                 return
             binding.order_pill = pill = ViewerBadge(tile, binding.bvid)
