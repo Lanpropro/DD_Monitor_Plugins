@@ -1,0 +1,13 @@
+{
+  "id": "danmaku_history",
+  "name": "弹幕浮窗历史",
+  "author": "Nier4ever",
+  "repository": "NieR4ever/DDM-Danmaku-History",
+  "repository_id": 1512755178,
+  "issues": "https://github.com/NieR4ever/DDM-Danmaku-History/issues",
+  "version": "1.3.6",
+  "commit": "8c2bb8af84b691855fcc6a428863da7143f3e52e",
+  "sha256": "f0a1aa94692cba32f4334ea6a25d85181e216a5978526c0357757ff33423751e",
+  "size": 22204,
+  "update_check": true
+}
