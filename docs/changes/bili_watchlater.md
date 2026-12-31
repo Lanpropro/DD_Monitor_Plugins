@@ -1,12 +1,20 @@
 # B站稍后再看增量记录
 
-> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.5.3 ｜ 更新：2026-12-26 ｜ 读者：维护者
+> 类型：记录 ｜ 状态：已发布 ｜ 适用版本：bili_watchlater 1.5.4 ｜ 更新：2027-01-01 ｜ 读者：维护者
 
-插件 ID：`bili_watchlater`。当前公开基线为 [v1.5.3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.3)。
+插件 ID：`bili_watchlater`。当前公开基线为 [v1.5.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.4)。
 
-## 待发布 v1.5.4
+## 待发布
 
-- [发布说明草稿](../releases/RELEASE-bili-watchlater-v1.5.4.md) · 源码 `2d1f8086`。
+暂无新增条目。
+
+## 已发布 v1.5.4（2027-01-01）
+
+- [develop #334](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/334) · [main #335](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/335) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/53022226120) · [GitHub Pages 部署](https://github.com/Lanpropro/DD_Monitor_Website/actions/runs/53023756692)
+- 标签源码 `2d1f80863f4cc03125e597aa4fb996828b81c3d5`，公开 ZIP 370462 字节，SHA-256 `79cfb498c7ecbe56842c623514b20bfabe0d8ce7e7477cc4d15a309054a65336`。[下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.5.4/bili_watchlater-1.5.4.zip)
+- 已从 GitHub、[官网](https://lanpropro.github.io/DD_Monitor_Website/plugins/bili_watchlater) 和正式本体 v1.1.7、v1.1.8 插件商店下载，核对版本、大小及 SHA-256 一致。官网备用下载已切换至同版 GitHub 附件，旧版下载映射已撤下。核对 [城通主下载](https://ddmonitor.top/dl/bili_watchlater-1.5.4.zip) 与同版本备用下载内容一致。
+
+- [发布说明](../releases/RELEASE-bili-watchlater-v1.5.4.md)。
 
 ### 2027-01-01｜兼容新版信息栏
 
@@ -27,7 +35,7 @@
 ## 已发布 v1.5.3（2026-12-26）
 
 - [develop #287](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/287) · [main #288](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/288) · [受检发布](https://github.com/Lanpropro/DD_Monitor_Plugins/actions/runs/51944133405) · [GitHub Pages 部署](https://github.com/Lanpropro/DD_Monitor_Website/actions/runs/51944888966)
-- 标签源码 `2e5ea33f51a586c5ea03776af6c453e100052b1e`，公开 ZIP 368859 字节，SHA-256 `f8768fa35102bdcf72373abaf1b775cd58fcc928c002311277bbfa56ee559b1a`。[下载 ZIP](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/bili-watchlater-v1.5.3/bili_watchlater-1.5.3.zip)
+- 标签源码 `2e5ea33f51a586c5ea03776af6c453e100052b1e`，公开 ZIP 368859 字节，SHA-256 `f8768fa35102bdcf72373abaf1b775cd58fcc928c002311277bbfa56ee559b1a`。[归档说明](../releases/RELEASE-bili-watchlater-v1.5.3.md) · [源码标签](https://github.com/Lanpropro/DD_Monitor_Plugins/tree/bili-watchlater-v1.5.3)
 - GitHub、[官网](https://lanpropro.github.io/DD_Monitor_Website/plugins/bili_watchlater) 和正式本体 v1.1.5 空缓存商店均已回下载并核对版本及哈希。官网已复核列表、详情和样式路径。正式本体 v1.1.5 隔离回归通过 300 项。插件专项共 480 项，离屏跳过的绘制用例另用 Windows 原生检查通过。安装说明纠正旧版链接后核对候选与正式包内 82 个文件逐字节一致。隔离 MCP 验证延迟加载、同步扫光、浏览位置恢复与侧栏移除。
 - [官网镜像切换](https://github.com/Lanpropro/DD_Monitor_Website/commit/d931259) 已核对 1.5.3 下载和同版 GitHub 备用地址，已撤下 1.5.2 官网映射并保留归档回执。
 
