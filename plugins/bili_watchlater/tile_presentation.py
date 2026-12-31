@@ -1289,7 +1289,10 @@ class TilePresentation:
             from .vod_surface import ViewerBadge
 
             layout = getattr(tile, "presentation_control", None)
-            if not (hasattr(layout, "layout_status_badges") and hasattr(tile, "_sync_stream_badge")
+            rail = getattr(tile, "info_rail", None)
+            supported = (hasattr(tile, "_sync_stream_badge")
+                         or (getattr(rail, "status", None) is badge and hasattr(rail, "arrange")))
+            if not (supported and hasattr(layout, "layout_status_badges")
                     and hasattr(badge, "_rebuild") and hasattr(badge, "paint_badge")):
                 return
             binding.order_pill = pill = ViewerBadge(tile, binding.bvid)

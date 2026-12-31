@@ -54,16 +54,41 @@ class ViewerBadge:
         self.bvid = bvid
         self.badge = badge = tile.stream_badge
         self.label = None
-        self._host_sync = tile._sync_stream_badge
+        self.rail = getattr(tile, "info_rail", None)
+        self._host_sync = getattr(tile, "_sync_stream_badge", None)
+        if self._host_sync is not None:
+            self._layout_hook = tile, "_sync_stream_badge", self._host_sync
+            tile._sync_stream_badge = self._sync
+        else:
+            self._layout_hook = self.rail, "arrange", self.rail.arrange
+            self.rail.arrange = self._arrange
         self._host_text = badge._text
         self._host_paint = badge.paint_badge
         self._tooltip = badge.toolTip()
-        tile._sync_stream_badge = self._sync
         badge._text = self._text
         badge.paint_badge = self._paint
 
     def _owns_room(self):
         return self.tile.room.get("watchlater_bvid") == self.bvid
+
+    def _arrange(self, controls):
+        # From CE 1.1.8 the rail owns the whole row. Exclude the empty
+        # section during layout, before the host shows its native surface.
+        arrange = self._layout_hook[2]
+        if not self._owns_room() or self.label:
+            return arrange(controls)
+        badge = self.badge
+        badge.hide()
+        badge.show = badge.hide
+        badge.width = lambda: 0
+        try:
+            y = arrange(controls)
+        finally:
+            del badge.width, badge.show
+        title = self.rail.title
+        if not title.isHidden() and title.x() == badge.x():
+            title.join(True, self.rail.medal.isHidden())
+        return y
 
     def _sync(self):
         # Hiding during Show is too late: the host already reserved the native
@@ -95,7 +120,7 @@ class ViewerBadge:
         self.tile.presentation_control.layout_status_badges()
 
     def restore(self):
-        for obj, name, handler in ((self.tile, "_sync_stream_badge", self._host_sync),
+        for obj, name, handler in (self._layout_hook,
                                    (self.badge, "_text", self._host_text),
                                    (self.badge, "paint_badge", self._host_paint)):
             if getattr(getattr(obj, name, None), "__self__", None) is self:
