@@ -1,0 +1,13 @@
+{
+  "id": "local_audio_replay",
+  "name": "声音预录",
+  "author": "Nier4ever",
+  "repository": "NieR4ever/DDM-Audio-Replay",
+  "repository_id": 1512754206,
+  "issues": "https://github.com/NieR4ever/DDM-Audio-Replay/issues",
+  "version": "1.7.1",
+  "commit": "aea6c3cb1dd305d5a9bb395652fd56c7686548a3",
+  "sha256": "32f4b57fdc00b23100792b1031529586483067d027211fd1cbaf70ac6dc7175d",
+  "size": 33307,
+  "update_check": true
+}
