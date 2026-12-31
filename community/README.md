@@ -5,7 +5,7 @@
 | 插件 | 源码版本 | 作者仓库 | 反馈 |
 | --- | --- | --- | --- |
 | 高能雷达 · 弹幕爆点 | 1.3.9 | [Nier4ever](https://github.com/NieR4ever/DDM-High-Energy-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-High-Energy-Radar/issues) |
-| 画面墙空间音频 | 1.0.11 | [Nier4ever](https://github.com/NieR4ever/DDM-Spatial-Audio) | [反馈问题](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) |
+| 画面墙空间音频 | 1.1.2 | [Nier4ever](https://github.com/NieR4ever/DDM-Spatial-Audio) | [反馈问题](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) |
 | 声音预录 | 1.6.4 | [Nier4ever](https://github.com/NieR4ever/DDM-Audio-Replay) | [反馈问题](https://github.com/NieR4ever/DDM-Audio-Replay/issues) |
 | 弹幕浮窗历史 | 1.3.5 | [Nier4ever](https://github.com/NieR4ever/DDM-Danmaku-History) | [反馈问题](https://github.com/NieR4ever/DDM-Danmaku-History/issues) |
 | VUP 雷达 · 虚拟主播开播监控 | 1.5.8 | [Nier4ever](https://github.com/NieR4ever/DDM-VUP-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-VUP-Radar/issues) |

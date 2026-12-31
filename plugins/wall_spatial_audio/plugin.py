@@ -9,19 +9,75 @@ checks=importlib.util.module_from_spec(_check_spec)
 _check_spec.loader.exec_module(checks)
 ACCENT=(('#006980', '#02546a', '#024752', '#ffffff'), ('#52c7e8', '#81def5', '#36b4d8', '#102731'))
 from ddm import plugins as api
-from PySide6.QtCore import Qt,QPoint,QTimer
+from PySide6.QtCore import Qt,QPoint,QTimer,QObject,QEvent,Signal
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QLabel,QCheckBox,QComboBox,QSlider,QToolButton,QPushButton
 from PySide6.QtGui import QIcon,QPixmap,QPainter,QColor,QPen
 from shiboken6 import isValid
 ROOT=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('_ddm_wall_spatial_core',ROOT/'src'/'spatial_core.py')
 core=importlib.util.module_from_spec(spec);sys.modules[spec.name]=core;spec.loader.exec_module(core)
+class Events(QObject):
+    """Only Qt's GUI thread may touch tiles. libmpv callbacks just post signals."""
+    filters=Signal(object)
+    def __init__(self,owner):
+        super().__init__(owner.context.window)
+        self.owner=owner
+        self.filters.connect(self.refresh_filter,Qt.QueuedConnection)
+    def refresh_filter(self,link):
+        owner=self.owner
+        if owner and owner.links.get(link.player) is link:
+            link.verify_after=0
+            owner.request()
+    def eventFilter(self,obj,event):
+        owner=self.owner
+        if not owner or not owner.enabled:return False
+        kind=event.type()
+        if kind in (QEvent.ChildAdded,QEvent.ChildRemoved):
+            # A 1.1.7 switch constructs a second video surface under this tile.
+            # Defer until the new player has been assigned by SmoothSwitch.
+            if obj in owner.tiles:owner.request()
+        elif kind in (QEvent.Move,QEvent.Resize,QEvent.Show,QEvent.Hide,QEvent.ParentChange):
+            owner.layout_timer.start()
+        elif kind==QEvent.DynamicPropertyChange and bytes(event.propertyName()) in (
+                b'fullscreen',b'pictureInPicture',b'pictureInPictureTemporary'):
+            owner.request()
+        return False
+
+
 class Link:
-    def __init__(self,player):
+    def __init__(self,player,events=None):
         self.player=player;self.native=player.player
         self.applied=None;self.pending=None;self.pending_value=None
         self.verify_after=0.;self.session=None;self.normalized=False;self.setting=None
         self.retry=0;self.fallback=False;self.error=False
+        self.events=events
+        self.closed=False
+        # The host owns libmpv and may terminate it before tile.removed is emitted.
+        # Do not register native property observers: their unobserve call can
+        # dereference a freed handle. Qt state events, command completion and
+        # the periodic filter verification already cover the required refreshes.
+    def native_alive(self):
+        player=self.player
+        if isinstance(player,QObject) and not isValid(player):return False
+        if getattr(player,'_released',False) or getattr(player,'player',None) is not self.native:return False
+        if self.native is None:return False
+        # python-mpv stores its handle on the instance; do not use dynamic
+        # property access to query an already terminated libmpv client.
+        try:handle=object.__getattribute__(self.native,'__dict__').get('handle',True)
+        except AttributeError:handle=True
+        return bool(handle)
+    def alive(self):
+        return not self.closed and self.native_alive()
+    def changed(self,*args):
+        events=self.events
+        if events:
+            try:events.filters.emit(self)
+            except RuntimeError:pass
+    def close(self):
+        # Pure Python teardown, safe even after the host destroyed the player.
+        self.closed=True
+        self.events=None
+        self.pending=None
     def busy(self):
         if self.pending is None:return False
         try:
@@ -35,10 +91,11 @@ class Link:
         else:self.applied=self.pending_value;self.error=False
         return False
     def present(self):
+        if not self.alive():return False
         try:return core.has_label(self.native.af)
         except Exception:return self.applied is not None
     def configure(self,mode,x,y,strength,sofa,gain,force):
-        if self.busy():return False
+        if not self.alive() or self.busy():return False
         setting=getattr(self.player,'volume_normalization',None)
         session=getattr(self.player,'play_session',None)
         current=None
@@ -60,21 +117,22 @@ class Link:
         want=core.filter_spec(mode,x,y,strength,sofa,gain,self.normalized)
         return self.issue(want,force,current)
     def issue(self,want,force=False,current=None):
-        if self.busy():return False
+        if not self.alive() or self.busy():return False
         now=time.monotonic()
         session=getattr(self.player,'play_session',None)
         if not force and session==self.session and self.applied==want and now<self.verify_after:return False
         self.session=session
-        self.verify_after=now+2.
+        self.verify_after=now+4.
         if current is None:current=self.present()
         if want is None and not current:self.applied=None;return False
         if want is not None and current and self.applied==want:return False
-        if time.monotonic()<self.retry and want is not None:return False
+        if now<self.retry:return False
         try:
             if want is None:f=self.native.command_async('af','remove','@'+core.LABEL)
             else:f=self.native.command_async('af','pre' if self.normalized else 'add',want)
             self.pending=f;self.pending_value=want
             if f is None:self.applied=want
+            elif self.events and hasattr(f,'add_done_callback'):f.add_done_callback(self.changed)
             return True
         except Exception:
             self.error=True;self.retry=time.monotonic()+3
@@ -85,7 +143,7 @@ class Panel(QDialog):
         super().__init__(owner.context.window)
         self.owner=owner;self.setWindowTitle('画面墙空间音频');self.resize(520,390)
         v=QVBoxLayout(self)
-        self.on=QCheckBox('开启空间定位（仅画面墙播放）');self.on.setChecked(owner.enabled)
+        self.on=QCheckBox('开启空间定位（直播和即时回放）');self.on.setChecked(owner.enabled)
         self.mode=QComboBox();self.mode.addItems(['耳机 · HRTF 上下左右','音箱 · 左右声道']);self.mode.setCurrentIndex(0 if owner.mode=='hrtf' else 1)
         self.slider=QSlider(Qt.Horizontal);self.slider.setRange(0,100);self.slider.setValue(owner.strength)
         self.val=QLabel(f'{owner.strength}%');row=QHBoxLayout();row.addWidget(QLabel('空间强度'));row.addWidget(self.slider,1);row.addWidget(self.val)
@@ -144,7 +202,9 @@ def make_icon(light=False):
 class SpatialPlugin(api.Plugin):
     def on_load(self,context):
         self.context=context;self.panel=None;self.button=None;self.timer=None;self.slider_timer=None;self.gain_timer=None
-        self.links={};self.wall_coords={};self.full_tile=None;self.last_geometry=None;self.stable=0;self.active_count=0;self.fallback_count=0;self.manual_count=0
+        self.events=self.dispatch=self.layout_timer=None
+        self.watched={};self.tiles=set();self.aux={};self.closed=False
+        self.links={};self.wall_coords={};self.full_tile=None;self.active_count=0;self.fallback_count=0;self.manual_count=0
         self.enabled=bool(context.setting('enabled',True))
         self.mode=context.setting('mode','hrtf')
         if self.mode not in ('hrtf','pan'):self.mode='hrtf'
@@ -157,16 +217,71 @@ class SpatialPlugin(api.Plugin):
         self.button=QToolButton(context.window);self.button.setText('空间音频');ui.bind_icon(self.button,self.context.window,make_icon);self.button.setCheckable(True);self.button.clicked.connect(self.toggle)
         if not context.register_workspace_control('wall_spatial_audio',self.button,priority=33):
             self.button.deleteLater();self.button=None;return
-        self.timer=QTimer(context.window);self.timer.setInterval(500);self.timer.timeout.connect(self.tick);self.timer.start()
+        self.events=Events(self)
+        self.dispatch=QTimer(self.events);self.dispatch.setSingleShot(True)
+        self.dispatch.timeout.connect(self.tick)
+        self.layout_timer=QTimer(self.events);self.layout_timer.setSingleShot(True)
+        self.layout_timer.setInterval(80);self.layout_timer.timeout.connect(self.request)
+        self.timer=QTimer(context.window);self.timer.setInterval(4000);self.timer.timeout.connect(self.tick)
+        context.window._ddm_spatial_v1=self
         self.slider_timer=QTimer(context.window);self.slider_timer.setSingleShot(True);self.slider_timer.setInterval(400)
         self.slider_timer.timeout.connect(lambda:self.set_strength(self.pending_strength))
         self.gain_timer=QTimer(context.window);self.gain_timer.setSingleShot(True);self.gain_timer.setInterval(400)
         self.gain_timer.timeout.connect(lambda:self.set_gain(self.pending_gain))
-        self.set_running();context.log('画面墙空间音频 1.0.11 已加载：仅处理现有播放器声音')
+        self.set_running();self.request()
+        context.log('画面墙空间音频已加载，跟随直播格、无感切换和即时回放')
+    def request(self,*_):
+        if self.dispatch is not None and not self.closed and not self.dispatch.isActive():
+            self.dispatch.start(0)
+    def watch(self,tiles,players,views,switch_timers=()):
+        # The replay button is checked after the host has attached its new
+        # view. Bind the view's own player even when live playback is muted.
+        for tile in self.tiles-tiles:
+            if isValid(tile):tile.removeEventFilter(self.events)
+        for tile in tiles-self.tiles:
+            tile.installEventFilter(self.events)
+        self.tiles=tiles
+        wanted=set()
+        for objects,name in ((players,'stateChanged'),(views,'historyChanged'),
+                             (switch_timers,'timeout'),
+                             ([getattr(t,'replay_button',None) for t in tiles],'toggled')):
+            for obj in objects:
+                if obj is None or not isValid(obj) or not hasattr(obj,name):continue
+                key=(id(obj),name)
+                wanted.add(key)
+                if key in self.watched:continue
+                try:
+                    signal=getattr(obj,name)
+                    signal.connect(self.request)
+                    self.watched[key]=(obj,signal)
+                except (AttributeError,RuntimeError,TypeError):pass
+        for key in self.watched.keys()-wanted:
+            obj,signal=self.watched.pop(key)
+            if isinstance(obj,QObject) and not isValid(obj):continue
+            try:signal.disconnect(self.request)
+            except (RuntimeError,TypeError):pass
+
+    def bind_audio(self,tile,player):
+        """Optional playback endpoint for the audio-only portion of a replay."""
+        if self.closed or not self.enabled or getattr(tile,'audio_channel',0):return False
+        if not self.strength and not self.gain:return False
+        if tile not in self.coordinates():return False
+        self.aux[tile]=player
+        self._tick(False)
+        return True
+    def unbind_audio(self,tile,player):
+        if self.aux.get(tile) is player:self.aux.pop(tile,None)
+        link=self.links.pop(player,None)
+        if link:link.close()
+        self.request()
     def set_running(self):
         if self.button:self.button.setProperty('workspaceRunning',self.enabled);self.button.update()
+        if self.timer:
+            if self.enabled:self.timer.start()
+            else:self.timer.stop()
     def set_enabled(self,on):
         self.enabled=bool(on);self.context.set_setting('enabled',self.enabled);self.set_running();self.tick(force=True)
+        if not self.enabled:self.watch(set(),[],[])
     def set_mode(self,mode):
         self.mode=mode;self.context.set_setting('mode',mode)
         for l in self.links.values():l.fallback=False;l.retry=0
@@ -236,59 +351,94 @@ class SpatialPlugin(api.Plugin):
         except Exception:
             if not getattr(self,'warned',False):self.context.log('空间音频：画面墙接口不兼容，暂停定位');self.warned=True
     def _tick(self,force):
+        if self.closed:return
         if not self.enabled and not self.links:
             if self.panel and self.panel.isVisible():self.panel.update_status()
             return
-        previous_full=self.full_tile
         host=self.context.window;coords=self.coordinates()
-        sig=tuple(sorted((id(t),round(x,2),round(y,2)) for t,(x,y) in coords.items()))
-        if sig!=self.last_geometry:self.last_geometry=sig;self.stable=0
-        else:self.stable+=1
-        stable=force or self.full_tile is not previous_full or self.stable>=1
+        tiles={t for t in getattr(getattr(host,'wall',None),'tiles',()) if isValid(t)}
         self.manual_count=0
         desired={};players=getattr(host,'players',{})
-        if self.enabled and (self.strength>0 or self.gain!=0):
-            for t,(x,y) in coords.items():
-                player=players.get(t)
-                if player is None or not getattr(t,'room',{}).get('room_id'):continue
-                if getattr(player,'_released',False) or getattr(player,'silent',False) or player.player is None:continue
-                if int(getattr(player,'audio_channel',0))!=0:
-                    self.manual_count+=1
-                    continue
+        reviews=getattr(getattr(host,'wall_replay',None),'_reviews',{})
+        views=[];observed=[];manual=set()
+        switches=getattr(host,'_smooth_switches',{})
+        timers=[];incoming=set()
+        for t in tiles if self.enabled else ():
+            rid=str((getattr(t,'room',None) or {}).get('room_id') or '')
+            if not rid:continue
+            view=getattr(t,'_replay_view',None) or reviews.get(rid)
+            if view is not None and (getattr(view,'tile',None) is not t or str(getattr(view,'_room_id',rid))!=rid):
+                view=None
+            if view is not None:views.append(view)
+            switch=switches.get(t)
+            pending=None
+            if (switch is not None and getattr(switch,'room',None)==rid and
+                    getattr(switch,'original',None) is players.get(t)):
+                pending=getattr(switch,'player',None)
+                if pending is not None:
+                    incoming.add(pending)
+                    timers.append(getattr(switch,'timer',None))
+            # Leave the live filter ready while DD mutes it in history mode.
+            for player in (self.aux.get(t),getattr(view,'player',None),players.get(t),pending):
+                if player is None or (isinstance(player,QObject) and not isValid(player)) or getattr(player,'_released',False) or getattr(player,'silent',False):continue
+                observed.append(player)
+                if t not in coords or player.player is None or (not self.strength and not self.gain):continue
+                if getattr(t,'audio_channel',0) or getattr(player,'audio_channel',0):
+                    manual.add(t);continue
                 if getattr(player,'state','idle') not in ('playing','frozen','connecting','buffering'):continue
-                desired[player]=(x,y)
+                desired[player]=t
+        self.manual_count=len(manual)
+        self.watch(tiles if self.enabled else set(),observed,views,timers)
         for player,link in list(self.links.items()):
-            if getattr(player,'_released',False) or getattr(player,'player',None) is not link.native:
-                self.links.pop(player,None);continue
+            if not link.alive():
+                link.close();self.links.pop(player,None);continue
             if player not in desired and not link.busy():
-                if link.present():link.issue(None)
-                else:self.links.pop(player,None)
-        budget=3
+                if link.present():link.issue(None,current=True)
+                else:link.close();self.links.pop(player,None)
         sofa_available=self.sofa.is_file() if desired else False
-        for player,(x,y) in desired.items():
+        for player,tile in desired.items():
+            x,y=coords[tile]
             link=self.links.get(player)
-            if link is None:link=self.links[player]=Link(player)
-            if link.busy() or not stable:continue
+            if link is None:link=self.links[player]=Link(player,self.events)
+            if not link.alive():
+                link.close();self.links.pop(player,None);continue
+            if link.busy():continue
             mode='pan' if link.fallback or not sofa_available else self.mode
-            if budget>0 and link.configure(mode,x,y,self.strength,self.sofa,self.gain,force):budget-=1
-        self.active_count=sum(l.applied is not None and not l.error for p,l in self.links.items() if p in desired)
-        self.fallback_count=sum(l.fallback or not sofa_available for p,l in self.links.items() if p in desired)
+            # CE can reapply its normalizer just before crossfade. During
+            # preparation verify only the incoming filter on CE's own timer.
+            link.configure(mode,x,y,self.strength,self.sofa,self.gain,force or player in incoming)
+        self.active_count=len({desired[p] for p,l in self.links.items() if p in desired and l.applied and not l.error})
+        self.fallback_count=len({desired[p] for p,l in self.links.items() if p in desired and (l.fallback or not sofa_available)})
         if self.panel and self.panel.isVisible():self.panel.update_status()
     def on_event(self,event,payload):
-        if event=='settings.changed':
-            if self.panel and self.panel.isVisible():self.panel.update_status()
-        elif event==api.EVENT_CLOSING and self.timer:self.timer.stop()
+        if event=='app.closing':
+            self.stop_listening()
+        elif self.enabled and event in ('app.started','stream.resolved','tile.added','tile.removed',
+                                        'tile.playing','tile.stopped','settings.changed','wall.changed'):
+            self.request()
+    def stop_listening(self):
+        if self.closed:return
+        self.closed=True
+        if self.timer:self.timer.stop()
+        if self.events:
+            self.dispatch.stop();self.layout_timer.stop()
+            self.watch(set(),[],[])
+            self.events.owner=None
+        for link in self.links.values():link.close()
+        if getattr(self.context.window,'_ddm_spatial_v1',None) is self:del self.context.window._ddm_spatial_v1
     def on_unload(self):
+        self.stop_listening()
         self.enabled=False
+        if self.events:self.events.deleteLater();self.events=self.dispatch=self.layout_timer=None
         if self.timer:self.timer.stop();self.timer.deleteLater();self.timer=None
         if self.slider_timer:self.slider_timer.stop();self.slider_timer.deleteLater();self.slider_timer=None
         if self.gain_timer:self.gain_timer.stop();self.gain_timer.deleteLater();self.gain_timer=None
         if self.context.window and not getattr(self.context.window,'_closing',False):
             for player,l in list(self.links.items()):
-                if getattr(player,'player',None) is l.native:
+                if l.native_alive():
                     try:l.native.command_async('af','remove','@'+core.LABEL)
                     except Exception:pass
-        self.links.clear()
+        self.links.clear();self.aux.clear()
         if self.panel:self.panel.close();self.panel.deleteLater();self.panel=None
         if self.button:self.context.unregister_workspace_control('wall_spatial_audio');self.button=None
 plugin=SpatialPlugin()
