@@ -5,9 +5,9 @@
   "repository": "NieR4ever/DDM-VUP-Radar",
   "repository_id": 1512754180,
   "issues": "https://github.com/NieR4ever/DDM-VUP-Radar/issues",
-  "version": "1.5.8",
-  "commit": "ee01e21631f204436ef79d3f95214ce71e021b0e",
-  "sha256": "50f695326fa22a4730774610d07245ad0b36f849cc0c14ee2e21275cb7f383a5",
-  "size": 45511,
+  "version": "1.6.1",
+  "commit": "477547521922364dfb633ee051de1ced02bc80a4",
+  "sha256": "7b2f00ec9d5c0f1076c577c3ad08b344c13368d9f89a9a40c59b6c9bff07dc23",
+  "size": 47709,
   "update_check": true
 }

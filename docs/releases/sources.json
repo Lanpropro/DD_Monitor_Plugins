@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "vup-radar-v1.6.1",
+      "file": "RELEASE-vup-radar-v1.6.1.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "dce3714f85f633296841771e2fdba461796db1a8",
+      "last_edit_verified": false,
+      "sha256": "80c73d62819316fc6f154a2d5813119ba8f63b82bc02cd40882e6d3acc4db407"
+    },
+    {
       "tag": "twitch-live-v1.0.2",
       "file": "RELEASE-twitch-live-v1.0.2.md",
       "status": "online",

@@ -3,12 +3,14 @@ from pathlib import Path
 from collections import defaultdict
 ROOT=Path(__file__).resolve().parents[1]
 BATCH=100
-INTERVAL_MS=8000
+INTERVAL_MS=45000
+FEED_SECONDS=180
+FEED_BACKOFF=900
 FRESH_SECONDS=1500
 DAY=86400
 HISTORY_DAYS=14
-CADENCE={'high':90,'medium':480,'low':1800}
-QUOTA={'high':30,'medium':40,'low':30}
+CADENCE={'high':300,'medium':1800,'low':7200}
+QUOTA={'high':40,'medium':15,'low':45}
 
 def valid_time(value, now):
     try: value=float(value)
@@ -17,7 +19,8 @@ def valid_time(value, now):
 
 def group(row, favorites=(), now=None, candidates=()):
     now=time.time() if now is None else now
-    if row.get('uid') in favorites or row.get('room') in candidates or fresh_live(row,now) is True:
+    if (row.get('uid') in favorites or row.get('room') in candidates or
+            fresh_live(row,now) is True or row.get('last_known') is True):
         return 'high'
     starts=[t for t in row.get('starts',[]) if 0<=now-t<=HISTORY_DAYS*DAY]
     # Repeated opening within the current two-hour window, not follower count.
@@ -60,33 +63,51 @@ def fresh_live(row,now=None):
     age=now-row.get('checked',0)
     return row.get('live') if row.get('checked',0)>0 and 0<=age<FRESH_SECONDS else None
 
-def select_batch(entries,priority=(),now=None,*,favorites=(),candidates=()):
+def select_batch(entries,priority=(),now=None,*,favorites=(),candidates=(),tracked=()):
     now=time.time() if now is None else now
-    favorites=set(favorites);candidates=set(candidates);priority=set(priority)
+    favorites=set(favorites);candidates=set(candidates);priority=set(priority);tracked=set(tracked)
     by_room={}
     for r in entries.values():
         room=r.get('room')
         if room and (room not in by_room or r.get('uid') in favorites):by_room[room]=r
     groups=defaultdict(list)
+    changes=[]
     for room,r in by_room.items():
         attempted=max(r.get('attempted',0),r.get('checked',0))
         if attempted and now-attempted<60:continue
-        urgent=room in priority or room in candidates
-        tier='high' if urgent else group(r,favorites,now,candidates)
-        # Manual/candidate queue is still subject to minimum per-room age.
-        due=60 if urgent else CADENCE[tier]
-        if attempted and now-attempted<due:continue
-        groups[tier].append((0 if urgent else 1, attempted, room))
+        if room in priority or room in candidates:
+            changes.append((room not in priority, attempted, room))
+            continue
+        # Keep useful samples for the rooms in rotation within the existing
+        # batch budget. Never fetch additional data to calculate a ranking.
+        active=room in tracked and fresh_live(r,now) is True
+        tier='high' if active else group(r,favorites,now,candidates)
+        if attempted and now-attempted<(120 if active else CADENCE[tier]):continue
+        groups[tier].append((attempted,room,active))
     for arr in groups.values():arr.sort()
-    picked=[]
+    # Drain manual requests and changes first, especially on the first snapshot.
+    picked=[row[2] for row in sorted(changes)[:BATCH]]
+    if len(picked)==BATCH:return picked
+    # Leave space for the rest of the high tier, even with 32 tracked rooms.
+    timely=[item for item in groups['high'] if item[2]][:16]
+    if timely:
+        marked=set(timely)
+        groups['high']=timely+[item for item in groups['high'] if item not in marked]
     for tier in ('high','medium','low'):
-        picked.extend(x[2] for x in groups[tier][:QUOTA[tier]])
-        groups[tier]=groups[tier][QUOTA[tier]:]
+        count=min(QUOTA[tier],BATCH-len(picked))
+        picked.extend(x[1] for x in groups[tier][:count])
+        groups[tier]=groups[tier][count:]
     # Unused capacity helps the oldest due rows, preserving each tier's reserve.
     if len(picked)<BATCH:
         remaining=sorted(x for arr in groups.values() for x in arr)
-        picked.extend(x[2] for x in remaining[:BATCH-len(picked)])
+        picked.extend(x[1] for x in remaining[:BATCH-len(picked)])
     return picked
+
+def normalize_status(data):
+    return {str(k):{'live':v.get('live') if type(v.get('live')) is bool and v.get('live_known',True) else None,
+                    'title':str(v.get('title') or ''),'viewers':str(v.get('viewers') or ''),
+                    'name':str(v.get('uname') or ''),'start':v.get('live_start_ts',0)}
+            for k,v in data.items() if isinstance(v,dict)}
 
 def native_fetch(ids):
     from ddm import bili
@@ -94,10 +115,7 @@ def native_fetch(ids):
     if not callable(query):raise RuntimeError('宿主缺少安全批量接口')
     data,_=query(list(ids)[:BATCH],resolve_missing=False,timeout=8)
     if not isinstance(data,dict):raise RuntimeError('直播状态格式异常')
-    return {str(k):{'live':v.get('live') if type(v.get('live')) is bool and v.get('live_known',True) else None,
-                    'title':str(v.get('title') or ''),'viewers':str(v.get('viewers') or ''),
-                    'name':str(v.get('uname') or ''),'start':v.get('live_start_ts',0)}
-            for k,v in data.items() if isinstance(v,dict)}
+    return normalize_status(data)
 
 
 # Trends use only real, timestamped popularity responses from the existing
@@ -264,8 +282,95 @@ def evaluate_feed(entries,ids,now=None):
     direct={r['room'] for r in entries.values() if fresh_live(r,now) is True}
     # A tiny or poorly matching feed may be stale. Never mark an absent room offline.
     if len(candidates)<5 or (len(direct)>=10 and len(candidates&direct)/len(direct)<.5):
-        return set(),'共享名单疑似不完整，已降级为本地轮询'
-    return candidates,'共享名单仅作待核实候选'
+        return set(),'共享名单疑似不完整，继续接收推送和低频核实'
+    return candidates,'共享名单已同步'
+
+def feed_changes(entries, current, previous, pending, now=None):
+    """Only a confirmed host result can change a room's state."""
+    now=time.time() if now is None else now
+    live={r['room'] for r in entries.values() if fresh_live(r,now) is True}
+    if previous is None:
+        changed=current | live
+    else:
+        changed=(current ^ previous) | pending
+        # If a batch had no usable answer, a still-present room deserves
+        # another look before it falls into the cold full-roster sweep.
+        changed.update(r['room'] for r in entries.values()
+                       if r.get('room') in current and fresh_live(r,now) is None
+                       and now-r.get('attempted',0)>=600)
+    # A missing room is just a hint. Confirm both directions through CE.
+    return changed & (current ^ live)
+
+
+class LiveSignals:
+    """Listen on the CE blivedm handlers that are already connected.
+
+    CE has one handler per connection. Only fill unhandled command slots on
+    that instance. Never replace its handler or modify the shared class table.
+    """
+    def __init__(self, events):
+        self.events=events
+        self.links={}
+
+    def _subscribe(self, handler, rid):
+        table=getattr(handler,'_CMD_CALLBACK_DICT',None)
+        if not isinstance(table,dict) or not hasattr(handler,'__dict__'):return
+        owned='_CMD_CALLBACK_DICT' in vars(handler)
+        events=self.events
+        callbacks={}
+        def receive(_,client,command):
+            if not isinstance(command,dict):return
+            cmd=str(command.get('cmd','')).partition(':')[0]
+            if cmd not in callbacks:return
+            # The binding is to the transport, never a user-supplied chat field.
+            events.put((rid,cmd=='LIVE',{'signal':True},time.time()))
+        for cmd in ('LIVE','PREPARING'):
+            if table.get(cmd) is None:callbacks[cmd]=receive
+        if not callbacks:return
+        local={**table,**callbacks}
+        try:handler._CMD_CALLBACK_DICT=local
+        except (AttributeError,TypeError):return
+        self.links[id(handler)]=(handler,rid,table,owned,local,callbacks)
+
+    def _detach(self,key):
+        handler,_,table,owned,local,callbacks=self.links.pop(key)
+        commands=tuple(callbacks.items())
+        callbacks.clear()
+        if getattr(handler,'_CMD_CALLBACK_DICT',None) is not local:return
+        try:
+            restored=local.copy()
+            for cmd,callback in commands:
+                if restored.get(cmd) is callback:
+                    if cmd in table:restored[cmd]=table[cmd]
+                    else:restored.pop(cmd,None)
+            if restored!=table:handler._CMD_CALLBACK_DICT=restored
+            elif owned:handler._CMD_CALLBACK_DICT=table
+            else:del handler._CMD_CALLBACK_DICT
+        except (AttributeError,TypeError):pass
+
+    def sync(self,host,rooms):
+        active={}
+        clients=getattr(host,'_danmaku_clients',{})
+        history=getattr(getattr(host,'_ddm_history_v1',None),'clients',{})
+        for source in (clients,history):
+            if not isinstance(source,dict):continue
+            for rid,worker in list(source.items()):
+                rid=str(rid)
+                if rid not in rooms:continue
+                if isinstance(worker,(list,tuple)) and worker:worker=worker[0]
+                handler=getattr(getattr(worker,'_client',None),'_handler',None)
+                if handler is not None:active[id(handler)]=(handler,rid)
+        for key in list(self.links):
+            if key not in active or active[key][1]!=self.links[key][1]:self._detach(key)
+        attached=set()
+        for key,(handler,rid) in active.items():
+            if key not in self.links:
+                self._subscribe(handler,rid)
+                if key in self.links:attached.add(rid)
+        return attached
+
+    def close(self):
+        for key in list(self.links):self._detach(key)
 
 def get_public_catalog():
     import urllib.request
