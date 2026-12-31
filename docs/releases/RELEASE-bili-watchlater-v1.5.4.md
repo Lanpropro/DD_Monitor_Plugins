@@ -10,7 +10,12 @@
 
 - 在视频缓冲时暂停，再把同一画面格切回直播，画面中央的暂停图标会随视频退出。
 
+## 适配 DD监控室CE 1.1.8
+
+- 修复视频左上角可能显示「未开播」的问题。可获取同看人数时显示人数，暂时没有数据时让标题靠左显示。
+- 右键选集菜单沿用本体的实色背景，底栏选集弹窗继续跟随播放控件的不透明度。
+
 ## 兼容与升级
 
 - 需要 DD监控室CE 0.8 热修复 1 或具备相同接口的更新版本。可在插件商店更新，或下载 `bili_watchlater-1.5.4.zip` 后从「设置 → 插件」导入，重启本体生效。
-- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/ea9fea412de116b250cb84479251f1ecc2700a81)
+- [本版源码](https://github.com/Lanpropro/DD_Monitor_Plugins/commit/2d1f80863f4cc03125e597aa4fb996828b81c3d5)
