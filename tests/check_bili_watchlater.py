@@ -819,6 +819,10 @@ class HostTests(unittest.TestCase):
         self.assertEqual(self.tile.title_badge.x(), badge.x())
         self.assertTrue(badge.isHidden())
         self.assertEqual(shows.count, 0)
+        if hasattr(self.tile, 'info_rail'):
+            self.assertTrue(self.tile.title_badge.ends[0])
+            self.assertNotIn('show', badge.__dict__)
+            self.assertNotIn('width', badge.__dict__)
 
     def test_vod_count_matches_native_status_badge_with_number_in_place_of_live(self):
         from PySide6.QtGui import QColor, QImage, QPainter
@@ -834,8 +838,10 @@ class HostTests(unittest.TestCase):
         self.tile.set_room({'room_id': binding.bvid, 'watchlater_bvid': binding.bvid, 'live': False})
         badge = self.tile.stream_badge
         accent = QColor(theme.ACCENT)
+        colors = 'ddm.info_rail' if hasattr(self.tile, 'info_rail') else 'ddm.playback_badges'
+        self.tile.set_controls_visible(True)
         with patch.object(badge, '_text', return_value='4000+'), patch.object(badge, 'live', True), \
-                patch('ddm.playback_badges._top_badge_color', return_value=accent):
+                patch(colors + '._top_badge_color', return_value=accent):
             badge._rebuild()
             expected = render(badge)
         badge._rebuild()
@@ -928,6 +934,8 @@ class HostTests(unittest.TestCase):
         self.assertEqual(badge.toolTip(), '123 人在线')
         self.assertNotIn('paint_badge', badge.__dict__)
         self.assertNotIn('_sync_stream_badge', self.tile.__dict__)
+        if hasattr(self.tile, 'info_rail'):
+            self.assertNotIn('arrange', self.tile.info_rail.__dict__)
 
     def test_avatar_loader_uses_async_cover_lifecycle(self):
         avatars = importlib.import_module('ddm_plugin_bili_watchlater.avatars')

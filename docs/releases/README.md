@@ -12,6 +12,8 @@
 
 ## 待发布草稿
 
+- [B站稍后再看 1.5.4](RELEASE-bili-watchlater-v1.5.4.md) · 待受检发布。
+
 
 
 

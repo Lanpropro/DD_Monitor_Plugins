@@ -84,32 +84,44 @@ class PartMenuTests(unittest.TestCase):
         self.assertTrue(menu.isHidden())
 
     @unittest.skipUnless(hasattr(ui, 'paint_playback_popup'), 'host lacks rounded popup material')
-    def test_context_submenu_tints_only_its_rounded_surface(self):
+    def test_parts_menus_follow_host_material_and_keep_transparent_corners(self):
+        from PySide6.QtGui import QImage, QPainter
+
         self.item.pages = self.item.pages[:2]
         self.item.videos = 2
         self.binding.part = 0
         self.tile.settings = dict(settings_glass_enabled=True, settings_glass_opacity=50)
         self.plugin._host_window = Mock(return_value=self.tile)
         parent = QMenu(self.tile)
-        menu = self.presentation._parts_menu(parent, self.tile, self.binding)
-        parent.addMenu(menu)
-        menu.setAttribute(Qt.WA_DontShowOnScreen)
-        menu.show()
-        APP.processEvents()
-        # A compositor blur under the entire HWND can leak outside the painted pixels.
-        self.assertFalse(menu.property('settings_glass_enabled'))
-        for opacity in (50, 100):
-            self.tile.settings['settings_glass_opacity'] = opacity
-            image = menu.grab().toImage()
-            rect = image.rect()
-            for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
-                self.assertEqual(image.pixelColor(point).alpha(), 0)
-            alpha = image.pixelColor(rect.center()).alpha()
-            if opacity == 50:
-                self.assertTrue(0 < alpha < 255)
-            else:
-                self.assertEqual(alpha, 255)
-        menu.close()
+        for anchor in (self.button, parent):
+            menu = self.presentation._parts_menu(anchor, self.tile, self.binding)
+            if anchor is parent:
+                parent.addMenu(menu)
+            menu.setAttribute(Qt.WA_DontShowOnScreen)
+            menu.show()
+            APP.processEvents()
+            self.assertFalse(menu.property('settings_glass_enabled'))
+            for opacity in (50, 100):
+                with self.subTest(submenu=anchor is parent, opacity=opacity):
+                    self.tile.settings['settings_glass_opacity'] = opacity
+                    image = menu.grab().toImage()
+                    rect = image.rect()
+                    for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                        self.assertEqual(image.pixelColor(point).alpha(), 0)
+                    # CE 1.1.8 uses a solid context submenu. The toolbar picker
+                    # still follows opacity on both current and older hosts.
+                    reference = QImage(100, 40, QImage.Format_ARGB32_Premultiplied)
+                    reference.fill(Qt.transparent)
+                    with QPainter(reference) as painter:
+                        ui.paint_playback_popup(menu, painter, reference.rect().toRectF(), 8)
+                    # Sample the padding below the list, away from the selected row.
+                    color = image.pixelColor(rect.center().x(), rect.bottom() - round(3 * image.devicePixelRatio()))
+                    self.assertEqual(color, reference.pixelColor(50, 20))
+                    if opacity == 100:
+                        self.assertEqual(color.alpha(), 255)
+                    elif anchor is self.button:
+                        self.assertTrue(0 < color.alpha() < 255)
+            menu.close()
 
     def test_narrow_tile_context_falls_back_to_numbers_and_rejects_stale_selection(self):
         self.tile.resize(250, 160)
