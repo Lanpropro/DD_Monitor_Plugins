@@ -1,0 +1,13 @@
+{
+  "id": "vup_radar",
+  "name": "VUP 雷达 · 虚拟主播开播监控",
+  "author": "Nier4ever",
+  "repository": "NieR4ever/DDM-VUP-Radar",
+  "repository_id": 1512754180,
+  "issues": "https://github.com/NieR4ever/DDM-VUP-Radar/issues",
+  "version": "1.6.1",
+  "commit": "477547521922364dfb633ee051de1ced02bc80a4",
+  "sha256": "7b2f00ec9d5c0f1076c577c3ad08b344c13368d9f89a9a40c59b6c9bff07dc23",
+  "size": 47709,
+  "update_check": true
+}
