@@ -27,14 +27,20 @@ class Decision:
     paths: tuple
 
     @property
+    def requires_regression(self):
+        return self.level == 'L2' and self.risk == 'yellow'
+
+    @property
     def automatic(self):
-        return self.risk == 'green' and self.level in ('L1', 'L2')
+        return self.requires_regression or (self.risk == 'green' and self.level in ('L1', 'L2'))
 
     def summary(self):
         action = {'green': '自动发布', 'yellow': '维护者批准', 'orange': '人工验收并提供证据', 'red': '阻止发布'}
+        if self.requires_regression:
+            action['yellow'] = '最低版 CE 兼容和自动回归通过后自动合并发布'
         lines = [f'**{self.level} · {action[self.risk]}** · {len(self.paths)} 个文件变化',
                  '、'.join(self.reasons)]
-        limit = 6 if self.level == 'L2' and self.risk == 'yellow' else 20
+        limit = 6 if self.requires_regression else 20
         for path in self.paths[:limit]:
             lines.append('- ' + re.sub(r'[^\w./+ -]', '·', path))
         if len(self.paths) > limit:
@@ -88,11 +94,18 @@ def assess(result, previous, old, level='L1'):
         for field in ('host_capabilities', 'permissions', 'dependencies', 'min_app_version'):
             if before.get(field) != manifest.get(field):
                 manual.append(field + ' 变化')
+        if level == 'L2':
+            expected = dict(before, version=entry['version'], description=manifest['description'])
+            if (len(json.loads(files['plugin.json'], object_pairs_hook=list)) != len(manifest)
+                    or json.dumps(expected, sort_keys=True) != json.dumps(manifest, sort_keys=True)):
+                manual.append('清单含重复字段或版本、描述以外的变化')
     for path in paths:
         data = files.get(path)
         if path in ('LICENSE', 'NOTICE.md', 'plugin.py'):
             manual.append('许可或入口变化')
         if data is None:
+            if level == 'L2':
+                manual.append('删除文件')
             continue
         suffix = Path(path).suffix.lower()
         if suffix in BINARY or data.startswith((b'MZ', b'\x7fELF')):
@@ -130,6 +143,8 @@ def authorize(decision, sha, command, permission):
     if decision.risk == 'red':
         raise ValueError('阻止发布：' + '、'.join(decision.reasons))
     if not command:
+        if decision.requires_regression:
+            return '最低版 CE 兼容和自动回归核验'
         return '自动核验' if decision.automatic else None
     if permission not in ('admin', 'maintain', 'write'):
         raise ValueError('需要维护者权限')
