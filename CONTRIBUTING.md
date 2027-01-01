@@ -1,6 +1,6 @@
 # 开发与贡献
 
-本仓库负责插件审核和官方分发。独立插件作者在自己的 GitHub 仓库维护源码、接收反馈和发布候选版本。维护者在这里审核固定版本的源码，完成人工验收后再发布官方安装包。
+本仓库负责插件审核和官方分发。独立插件作者在自己的 GitHub 仓库维护源码、接收反馈和发布候选版本。首次收录须人工验收，后续更新按[分级审核与发布规则](community/release-guide.md)处理。
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
@@ -78,7 +78,7 @@
 
 ## 审核社区插件
 
-启用[分级审核与发布](community/release-guide.md)后，新流程生成的候选遵循分级规则。仅已收录插件的根说明文档和版本号更新可自动发布。任何代码变动至少需要维护者批准一次，首次或敏感变动还需提交验收证据。自动化按提交合并并回填记录。未启用时及早期候选仍按以下人工流程处理。
+官方按[分级审核与发布指南](community/release-guide.md)核对固定提交和候选包。所有候选都要通过最低版 CE 兼容检查。绿色更新可自动发布。黄色更新中，L1 需要维护者批准，L2 还要通过同一隔离宿主的禁用、重新启用和卸载回归，通过后自动合并并发布。橙色需要与当前提交绑定的人工验收证据，红色阻止发布。手动批准不能跳过必需检查。自动发布关闭时请按以下人工流程处理。早期候选也沿用人工流程。
 
 1. [社区审核工作流](.github/workflows/community-review.yml)核对仓库身份、清单、标签源码和 ZIP，以 `develop` 为目标生成草稿 PR。检查 `community/<ID>.json` 中的作者仓库、反馈入口、固定提交和 SHA-256。已有投稿转为独立维护须先取得作者同意。
 2. 人工审查源码差异、许可、权限、依赖与最低本体版本。在隔离环境按申请步骤验证功能，检查安装、升级、禁用、卸载和退出行为。分别记录作者自测、自动检查和维护者人工验收的结果。
@@ -174,7 +174,7 @@ python -m compileall -q plugins tests tools
 
 ### 新版本发布门槛
 
-1. 先完成源码审查和人工验收，将实际发布源码集成到 `develop`、`main`，再在该源码上创建插件标签，例如 `proxy-control-v1.1`。不以未合入功能分支的标签直接公开发布。
+1. 社区插件先通过[分级审核](community/release-guide.md)，其他插件先完成源码审查和人工验收。将实际发布源码集成到 `develop`、`main`，再在该源码上创建插件标签，例如 `proxy-control-v1.1`。不以未合入功能分支的标签直接公开发布。
 2. 同步远端分支与标签，在仓库根目录从标签内的 Git 原始文件生成正式包并验证；日常候选仍可使用原构建工具：
 
    ```powershell
@@ -188,7 +188,7 @@ python -m compileall -q plugins tests tools
 
 ### 商店静态目录
 
-[Refresh signed store catalog](.github/workflows/store-catalog.yml) 只采集本仓库公开的 Release。社区插件通过人工验收并由官方发布后，才会进入相应通道。作者仓库、审核草稿、旧组合兼容包和历史汇总附件都不会直接进入目录。投稿审核与扫描时间保持独立。
+[Refresh signed store catalog](.github/workflows/store-catalog.yml) 只采集本仓库公开的 Release。社区插件通过分级审核并由官方发布后，才会进入相应通道。作者仓库、审核草稿、旧组合兼容包和历史汇总附件都不会直接进入目录。投稿审核与扫描时间保持独立。
 
 - 发布任务从 `main` 启动。利用 [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) 在受检发布任务成功后重新查询公开附件，无需接收上游产物。公开发布、转正、编辑、撤回、删除也触发更新。每天 UTC 02:43 刷新签名。需要立即补发时，从 `main` 手动运行目录工作流。
 - [构建脚本](tools/store_catalog.py) 逐页选择每个插件的最高正式版及预览版，核对官方地址、大小、SHA-256、清单和增量附件，仅读取 ZIP 内的数据。[签名工具](tools/sign_store_catalog.mjs) 使用专用 Actions Secret `DDM_STORE_ED25519_SEED`，值为 32 字节 Ed25519 种子的标准 Base64。密钥轮换前先协调本体和官网固定公钥。密钥不匹配、缺少正式包、附件核验失败或单份目录超过 4 MiB 时终止，保留已发布目录。

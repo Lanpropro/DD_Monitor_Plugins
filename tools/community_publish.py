@@ -52,6 +52,13 @@ class GitHub:
         git(ROOT, 'fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main',
             'refs/heads/develop:refs/remotes/origin/develop')
 
+    def check_policy(self):
+        # An older run may be queued while the maintainer pauses or demotes a plugin.
+        self.refresh()
+        path = ':tools/community_policy.json'
+        require(git(ROOT, 'rev-parse', 'HEAD' + path) == git(ROOT, 'rev-parse', 'origin/main' + path),
+                '社区发布分级已变化，请从最新 main 重新检查')
+
     def merge(self, number, sha, target='develop'):
         path = f'{API}/pulls/{number}'
         pr = api(path)
@@ -65,6 +72,12 @@ class GitHub:
                 break
             time.sleep(2)
         check_runs(sha)
+        current = api(path)
+        require(current['base']['ref'] == target and current['base']['sha'] == git(ROOT, 'rev-parse', 'origin/' + target),
+                '集成基线已变化，请重新检查')
+        if target == 'develop' and (current.get('body') or '').startswith(MARKER):
+            approved(pages(path + '/reviews?per_page=100'), sha)
+            self.check_policy()
         result = gh('api', '-X', 'PUT', path + '/merge', sha=sha, merge_method='merge')
         require(result.get('merged'), '分支保护或冲突阻止合并')
 
@@ -184,7 +197,10 @@ def run(number, command, permission, dry_run, *, probe=False, preview=False):
         if approval and not command:
             command, permission = 'review ' + pr['head']['sha'], 'write'
     print(f'PR #{number} {pr["head"]["sha"]}')
-    return release(ROOT, GitHub(), pr, command, permission, dry_run=dry_run, probe=probe, preview=preview)
+    remote = GitHub()
+    if not dry_run:
+        remote.check_policy()
+    return release(ROOT, remote, pr, command, permission, dry_run=dry_run, probe=probe, preview=preview)
 
 
 def main():

@@ -62,6 +62,29 @@ class MinimumTests(unittest.TestCase):
 
     @patch.object(host, 'stable_host', return_value=SHA)
     @patch.object(host, 'sandbox')
+    def test_l2_needs_both_checks_from_this_attempt(self, sandbox, resolve):
+        entry = release()[0]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            output = Path(tmp) / 'checks'
+            os.environ.update(GITHUB_OUTPUT=str(output), GITHUB_RUN_ID='120', GITHUB_RUN_ATTEMPT='1')
+            args = (SHA, entry, '1.1.4', 'zip')
+            host.check_host(*args, probe=True, regression=True)
+            sandbox.assert_called_once_with('zip', '1.1.4', SHA, regression=True)
+            checks = dict(line.split('=') for line in output.read_text().splitlines())
+            self.assertEqual({k.split('_')[0] for k in checks}, {'ce', 'l2'})
+            for key in checks:
+                for status in [None, 'skipped', 'failed']:
+                    os.environ['CE_CHECKS'] = json.dumps({**checks, key: status})
+                    with self.assertRaises(ValueError):
+                        host.check_host(*args, probe=False, regression=True)
+            os.environ['CE_CHECKS'] = json.dumps(checks)
+            host.check_host(*args, probe=False, regression=True)
+            os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+            with self.assertRaises(ValueError):
+                host.check_host(*args, probe=False, regression=True)
+
+    @patch.object(host, 'stable_host', return_value=SHA)
+    @patch.object(host, 'sandbox')
     def test_failure_never_writes_a_receipt(self, sandbox, resolve):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
             output = Path(tmp) / 'checks'
@@ -69,7 +92,7 @@ class MinimumTests(unittest.TestCase):
             for error in [ValueError('on_load'), subprocess.TimeoutExpired('probe', 60)]:
                 sandbox.side_effect = error
                 with self.assertRaises(type(error)):
-                    host.check_host(SHA, release()[0], '1.1.4', 'zip', probe=True)
+                    host.check_host(SHA, release()[0], '1.1.4', 'zip', probe=True, regression=True)
                 self.assertFalse(output.exists())
 
     def test_preview_never_writes(self):
@@ -94,24 +117,33 @@ class ContainerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'sample_test-1.0.zip'
             manifest = dict(release()[1], min_app_version='1.1.4')
-            for should_load in (True, False):
+            for failure in ('', 'install', 'reload', 'unload'):
                 with zipfile.ZipFile(archive, 'w') as package:
                     package.writestr('sample_test/plugin.json', json.dumps(manifest))
                     package.writestr('sample_test/plugin.py', """
 from ddm.plugins import Plugin
 import os
+from pathlib import Path
+failure = %r
 class TestPlugin(Plugin):
     def on_load(self, context):
         assert context.window is not None and 'GH_TOKEN' not in os.environ
-        if not %s:
+        if failure == 'install':
             raise RuntimeError('incompatible CE')
+        if failure == 'reload' and Path('loaded').exists():
+            raise RuntimeError('reload failed')
+        Path('loaded').touch()
+    def on_unload(self):
+        if failure == 'unload':
+            raise RuntimeError('unload failed')
 plugin = TestPlugin()
-""" % should_load)
-                if should_load:
-                    host.sandbox(archive, '1.1.4', commit)
+""" % failure)
+                if not failure:
+                    host.sandbox(archive, '1.1.4', commit, regression=True)
                 else:
-                    with self.assertRaisesRegex(ValueError, 'incompatible CE'):
-                        host.sandbox(archive, '1.1.4', commit)
+                    message = 'incompatible CE' if failure == 'install' else failure + ' failed'
+                    with self.assertRaisesRegex(ValueError, message):
+                        host.sandbox(archive, '1.1.4', commit, regression=True)
 
 
 if __name__ == '__main__':

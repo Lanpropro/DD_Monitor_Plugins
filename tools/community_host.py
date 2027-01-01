@@ -32,7 +32,7 @@ def stable_host(minimum):
     return obj['sha']
 
 
-def sandbox(archive, minimum, commit):
+def sandbox(archive, minimum, commit, *, regression=False):
     # Build dependencies from CE only. No author files or git metadata in the image.
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
@@ -58,22 +58,34 @@ def sandbox(archive, minimum, commit):
             '--security-opt=no-new-privileges', '--user=65534:65534', '--pids-limit=96',
             '--memory=1g', '--cpus=2', '--tmpfs=/tmp:rw,size=256m,mode=1777',
             '--mount', f'type=bind,src={path},dst=/input,readonly', image, minimum,
+            *(['--l2'] if regression else []),
         ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         # Do not forward untrusted stdout as workflow commands.
-        if result.returncode or not result.stdout.rstrip().endswith(b'CE load OK'):
+        expected = b'L2 lifecycle OK' if regression else b'CE load OK'
+        if result.returncode or not result.stdout.rstrip().endswith(expected):
             message = result.stdout[-1000:].decode('utf8', 'replace')
-            raise ValueError(f'最低 CE v{minimum} 安装或加载失败 {message!r}')
+            raise ValueError(f'最低 CE v{minimum} 插件检查失败 {message!r}')
         print(f'最低 CE v{minimum} 安装与加载通过', flush=True)
+        if regression:
+            print('L2 禁用、重新启用和卸载回归通过', flush=True)
 
 
-def check_host(sha, entry, minimum, archive, *, probe):
+def check_host(sha, entry, minimum, archive, *, probe, regression=False):
     commit = stable_host(minimum)
     # Both jobs rebuild and verify every file from the same git tree. ZIP timestamps may differ.
-    key = hashlib.sha256(json.dumps([sha, entry['sha256'], minimum, commit]).encode()).hexdigest()
+    identity = [sha, entry['sha256'], minimum, commit,
+                os.environ.get('GITHUB_RUN_ID'), os.environ.get('GITHUB_RUN_ATTEMPT')]
+    key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     print(f"CE v{minimum} {commit} · {entry['id']} {entry['version']} · {sha}", flush=True)
     if probe:
-        sandbox(archive, minimum, commit)
+        sandbox(archive, minimum, commit, regression=regression)
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as out:
             print(f'ce_{key}=passed', file=out)
-    elif json.loads(os.environ.get('CE_CHECKS') or '{}').get('ce_' + key) != 'passed':
+            if regression:
+                print(f'l2_{key}=passed', file=out)
+        return
+    checks = json.loads(os.environ.get('CE_CHECKS') or '{}')
+    if checks.get('ce_' + key) != 'passed':
         raise ValueError(f'缺少当前提交对应的 CE v{minimum} 安装加载通过记录，停止发布')
+    if regression and checks.get('l2_' + key) != 'passed':
+        raise ValueError('缺少当前提交对应的 L2 生命周期回归通过记录，停止发布')
