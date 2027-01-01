@@ -60,6 +60,8 @@ class GitHub:
                 '社区发布分级已变化，请从最新 main 重新检查')
 
     def merge(self, number, sha, target='develop'):
+        # GitHub can report the PR's original base SHA long after the branch advances.
+        base = git(ROOT, 'rev-parse', 'origin/' + target)
         path = f'{API}/pulls/{number}'
         pr = api(path)
         require(pr['head']['sha'] == sha and pr['state'] == 'open' and pr['base']['ref'] == target,
@@ -73,11 +75,11 @@ class GitHub:
             time.sleep(2)
         check_runs(sha)
         current = api(path)
-        require(current['base']['ref'] == target and current['base']['sha'] == git(ROOT, 'rev-parse', 'origin/' + target),
-                '集成基线已变化，请重新检查')
         if target == 'develop' and (current.get('body') or '').startswith(MARKER):
             approved(pages(path + '/reviews?per_page=100'), sha)
-            self.check_policy()
+        self.check_policy()
+        require(current['base']['ref'] == target and git(ROOT, 'rev-parse', 'origin/' + target) == base,
+                '集成基线已变化，请重新检查')
         result = gh('api', '-X', 'PUT', path + '/merge', sha=sha, merge_method='merge')
         require(result.get('merged'), '分支保护或冲突阻止合并')
 
