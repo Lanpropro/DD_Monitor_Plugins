@@ -8,6 +8,8 @@
 
 ## 待发布草稿
 
+- [画面墙空间音频 1.1.2](RELEASE-wall-spatial-audio-v1.1.2.md) · 社区插件待审核
+
 
 
 

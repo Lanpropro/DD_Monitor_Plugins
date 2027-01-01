@@ -1,8 +1,8 @@
 {
   "id": "wall_spatial_audio",
   "name": "画面墙空间音频",
-  "description": "让声音跟随直播格的位置，听出哪位主播在说话。耳机支持上下左右定位，音箱支持左右定位，单格全屏时声音自动居中。",
-  "version": "1.0.11",
+  "description": "让直播和即时回放的声音跟随直播格的位置。耳机支持上下左右定位，音箱支持左右定位，单格全屏时声音自动居中。",
+  "version": "1.1.2",
   "min_app_version": "1.1.5",
   "author": "Nier4ever",
   "icon": "icon.png",

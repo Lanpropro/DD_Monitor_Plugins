@@ -106,7 +106,7 @@
 | 插件 | ID | 源码版本 |
 | --- | --- | --- |
 | 高能雷达 · 弹幕爆点 | `high_energy_radar` | 1.3.9 |
-| 画面墙空间音频 | `wall_spatial_audio` | 1.0.11 |
+| 画面墙空间音频 | `wall_spatial_audio` | 1.1.2 |
 | 声音预录 | `local_audio_replay` | 1.6.4 |
 | 弹幕浮窗历史 | `danmaku_history` | 1.3.5 |
 | VUP 雷达 · 虚拟主播开播监控 | `vup_radar` | 1.5.8 |

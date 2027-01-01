@@ -1,54 +1,64 @@
-# 画面墙空间音频
+# 画面墙空间音频 · Spatial Audio
 
-让声音跟随直播格的位置，听出哪位主播在说话。耳机支持上下左右定位，音箱支持左右定位，单格全屏时声音自动居中。
+**左边的直播间，从左边听到；右边的直播间，从右边听到。**
 
-**作者**　Nier4ever
+同时听多个主播说话时，画面墙空间音频将每路直播的声音按直播格的位置分布。即使不一直盯着屏幕，也更容易凭声音判断是哪一格在说话。
 
-耳机选择 HRTF，音箱选择左右声道。启用 DD 音量均衡后由 DD 接管增益与限幅，关闭均衡后插件增益恢复。
+[下载最新版](https://github.com/NieR4ever/DDM-Spatial-Audio/releases/latest) · [问题反馈](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) · [更新日志](CHANGELOG.md)
 
-**适配 DD 监控室 CE 1.1.5 · Windows · MIT**
+Windows | DD 监控室 CE 1.1.5 起，已适配 1.1.7 | MIT 开源
 
-## 安装与升级
+在 DD 1.1.7 开启无感切换后，新旧播放器在声音交接期间沿用同一格的位置。全屏时该格居中，退出后恢复原位。
 
-独立使用。依赖宿主播放器滤镜和随包 KEMAR 数据，手动选择声道时让出处理。
+## 主要功能
 
-从 [Releases](https://github.com/Nier4ever/DDM-Spatial-Audio/releases) 下载 `wall_spatial_audio-1.0.11.zip`，在 DD 设置的插件页装载 ZIP、启用并重启。已有同 ID 的版本可覆盖升级。
+- **即时回放跟随直播格**。换房、回看和返回直播时，声音都来自当前格子。搭配[声音预录 1.7.0+](https://github.com/NieR4ever/DDM-Audio-Replay)，绿色纯音频段也支持定位。
+- **声音随位置移动**：交换直播格或调整布局后，声源随当前格子位置更新。
+- **耳机空间定位**：HRTF 模拟上下左右方向；实际高度定位效果因人而异。
+- **音箱模式**：根据画面位置调整左右声道，适合普通双声道音箱。
+- **自定义强度和增益**：空间定位强度可调，独立增益范围 -12～+12 dB。
+- **全屏自动居中**：单格全屏时声音移到正前方，其他格保留原声位；退出后按整体布局重新计算。
 
-## 权限与数据
+## 使用方法
 
-读取内置声学数据，对 DD 播放器应用音频滤镜。只保存音效设置，不请求网络。
+安装重启后，在功能中心打开「画面墙空间音频」，启用空间定位。
 
-仅读取画面布局并管理自己的播放滤镜。不建立网络连接，不录音，不更改播放器音量和静音。
+| 设备 | 推荐模式 |
+| --- | --- |
+| 耳机 | HRTF（默认强度 85%） |
+| 双声道音箱 | 左右声道 |
 
-## 验收与卸载
+打开两格以上的声音，调整位置和空间定位强度，听听左右区别。定位感太强时降低强度；需要更响或更轻时可以调增益。
 
-在两个直播格打开声音，启用空间定位。检查左右声位，单格全屏时声音应居中。 停用后重启，确认入口或对应功能消失。卸载前保留需要的本地缓存。DD 管理的偏好和已导出文件可能保留。
+## 常见问题
 
-[反馈问题](https://github.com/Nier4ever/DDM-Spatial-Audio/issues) · [开发说明](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [第三方声明](NOTICE.md)
+**为什么增益设置没有生效？** 开启 DD 原生音量均衡后，由 DD 接管增益与限幅，关闭均衡后插件恢复自己的增益。
 
-请勿提交账号、Cookie、直播地址或未脱敏的日志。
+**为什么某一路没有空间定位？** 如果为该路手动选择了左右声道，手动设置优先，插件会让出该路控制。单格全屏时该格声音自动居中。
 
-## 使用说明
+**会修改直播格的音量或静音设置吗？** 不会，也不会额外拉流或录音。
 
+## 安装
 
-修复状态刷新时重复累加文字留白导致面板不断增高的问题。
+1. 安装 [DD 监控室 CE](https://github.com/Lanpropro/DD_Monitor_CE/releases)。
+2. 在 [Releases](https://github.com/NieR4ever/DDM-Spatial-Audio/releases/latest) 下载 `wall_spatial_audio-*.zip`，不要下载 Source code。
+3. 在 DD 的「设置 → 插件 → 装载插件」选择 ZIP，启用并重启。已有同 ID 的插件可以覆盖升级。
 
-窗口按文字换行预留高度。显示 DD 均衡接管、手动声道跳过和 HRTF 回退提示。
+<details>
+<summary>权限、数据与开发说明</summary>
 
-单个直播格全屏时，耳机模式将声源移到正前方，音箱模式取消左右偏移。其他格保留原来的声位，退出全屏后按当前布局重新定位。手动声道优先。
+权限：设置、文件系统、播放。使用宿主播放器音频滤镜和随包 KEMAR 数据，只保存音效配置，不请求网络、不记录媒体。关闭插件时只移除自身的滤镜。
 
-适配耳机图标、滑杆、状态提示与重置按钮。 界面跟随 DD 明暗主题。
+HRTF 使用 MIT Media Lab Bill Gardner 与 Keith Martin 1994 年 KEMAR 测量数据。参考 [KEMAR 数据](https://sound.media.mit.edu/resources/KEMAR.html) 与 [SOFA 数据](https://sofacoustics.org/data/database/mit/mit_kemar_normal_pinna.sofa)。统一双耳频响校正改善音色；插件限幅不做自动增益。启用原生均衡时先空间定位，再由 DD 响度/增益/限幅处理。
 
-独立使用。依赖宿主播放器滤镜和随包 KEMAR 数据，手动选择声道时让出处理。
+停用并重启后确认功能已停止，卸载前请保留需要的本地文件；已导出文件及 DD 保存的偏好可能保留。
 
-耳机选择 HRTF，音箱选择左右声道。启用 DD 音量均衡后由 DD 接管增益与限幅，关闭均衡后插件增益恢复。
+[开发与测试](CONTRIBUTING.md) · [第三方声明](NOTICE.md) · [安全反馈](SECURITY.md)
 
-开启 DD 音量均衡时，先做空间定位，再由原生响度计、增益和限幅器处理。插件增益暂时停用，关闭均衡后恢复原值。
+</details>
 
-播放器和滤镜配置未变化时，每两秒复核一次滤镜状态。切换布局或设置后及时更新。
-Default HRTF headphones, strength 85%. Left/right stereo speaker mode available. Visible wall geometry follows swaps. A labelled native playback filter; no additional streams, recording, saved media or changes to mute/volume. Explicit manual channel settings take precedence. Disable to remove only the plugin filter. Headphone elevation perception varies by listener.
-KEMAR HRTF measurements: Bill Gardner and Keith Martin, MIT Media Lab, 1994. Data free without restrictions provided authors are credited. Source: https://sound.media.mit.edu/resources/KEMAR.html ; SOFA: https://sofacoustics.org/data/database/mit/mit_kemar_normal_pinna.sofa
+## 反馈
 
-1.0.1: Common measured frequency-response correction for KEMAR HRTF (equal EQ on both ears); restores bass and speech, reduces harsh 2–5 kHz peaks. Zero-phase timestamp compensation, peak limiter without automatic gain. Existing spatial controls unchanged.
+欢迎在 [Issues](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) 提交问题和建议。请注明 DD 和插件版本、复现步骤，不要上传账号、Cookie、直播地址或未脱敏的日志。
 
-1.0.2: Freeze wall slot positions during single-tile fullscreen; restore normal geometry on exit. Separate saved -12 to +12 dB playback gain, default 0 dB, with peak limiting. Native mute and volume unchanged.
+作者：NieR4ever · [MIT License](LICENSE)

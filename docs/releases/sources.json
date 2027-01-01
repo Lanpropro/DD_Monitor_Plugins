@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "wall-spatial-audio-v1.1.2",
+      "file": "RELEASE-wall-spatial-audio-v1.1.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "dce3714f85f633296841771e2fdba461796db1a8",
+      "last_edit_verified": false,
+      "sha256": "5fa7b4ce321dc7ae3e24948bf25fbc46b7b854d9ed6021cc8ff25d6154f509a4"
+    },
+    {
       "tag": "twitch-live-v1.0.2",
       "file": "RELEASE-twitch-live-v1.0.2.md",
       "status": "online",
