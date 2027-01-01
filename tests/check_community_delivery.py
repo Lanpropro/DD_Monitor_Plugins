@@ -118,10 +118,11 @@ def exercise(root, releases, *, tracker_case=False):
         head = commit_snapshot(root, base, pid, changes, 'review', shared=shared)
         branch = f'function/community/{pid}/v{version}'
         pr = dict(number=n, html_url=f'https://example.invalid/review/{n}', head=dict(ref=branch, sha=head))
-        risk = assess(result, previous, releases[n-2][2] if previous else {})
+        level = 'L2' if n == 4 else 'L1'
+        risk = assess(result, previous, releases[n-2][2] if previous else {}, level)
         action = '' if risk.automatic else '/accept ' + head + ' fixture checked'
         start = len(remote.events)
-        with patch('community_release.candidate', return_value=result):
+        with patch('community_release.candidate', return_value=result), patch('community_release.policy', return_value=level):
             if n == 1:
                 assert release(root, remote, pr, dry_run=False) is None
                 raises(lambda: release(root, remote, pr, '/publish ' + head, 'admin', dry_run=False))
@@ -137,6 +138,8 @@ def exercise(root, releases, *, tracker_case=False):
                 assert release(root, remote, pr, dry_run=False) is None
             if n == 3:
                 assert risk.automatic
+            if n == 4:
+                assert risk.requires_regression and not action
             # Even approved or automatically eligible candidates must have a fresh CE check.
             os.environ['CE_CHECKS'] = '{}'
             raises(lambda: release(root, remote, pr, action, 'write', dry_run=False))
@@ -158,7 +161,14 @@ def exercise(root, releases, *, tracker_case=False):
                                    blocked='on_load: 请升级至支持本机互动接口', events=[]))
                 break
             release(root, remote, pr, probe=True, preview=True)
-            os.environ['CE_CHECKS'] = json.dumps(dict(line.split('=') for line in checks.read_text().splitlines()))
+            receipts = dict(line.split('=') for line in checks.read_text().splitlines())
+            if risk.requires_regression:
+                assert len(receipts) == 2
+                os.environ['CE_CHECKS'] = json.dumps({k: v for k, v in receipts.items() if k.startswith('ce_')})
+                for command in ('', 'review ' + head, '/publish ' + head, '/accept ' + head + ' test evidence'):
+                    raises(lambda: release(root, remote, pr, command, 'write', dry_run=False))
+                    assert len(remote.events) == start
+            os.environ['CE_CHECKS'] = json.dumps(receipts)
             assert len(remote.events) == start
             if n == 1:
                 with patch.object(remote, 'download', return_value=b'bad'):
@@ -175,6 +185,8 @@ def exercise(root, releases, *, tracker_case=False):
             assert 'other-work' not in git(root, 'ls-tree', '--name-only', 'origin/main').splitlines()
             assert 'other-work' in git(root, 'ls-tree', '--name-only', 'origin/develop').splitlines()
             for ref in ('origin/main', 'origin/develop'):
+                if risk.requires_regression:
+                    assert 'L2 / yellow' in git(root, 'show', ref + ':docs/changes/' + pid + '.md')
                 assert info['tag'] in git(root, 'show', ref + ':README.md')
                 assert info['sha256'] in git(root, 'show', ref + ':docs/changes/' + pid + '.md')
                 assert git(root, 'rev-parse', ref + ':plugins/' + pid) == git(root, 'rev-parse', shared + ':plugins/' + pid)
@@ -214,8 +226,9 @@ def docs_only(result, version):
     return dict(entry, version=version, commit='f'*40), new, changed
 
 
-def tracker_probe(repo, archive, minimum, commit):
+def tracker_probe(repo, archive, minimum, commit, *, regression):
     """Only for the two previously audited DDTracker trees, with a fresh CE data directory."""
+    assert not regression
     with tempfile.TemporaryDirectory() as folder:
         home = Path(folder)
         data = subprocess.check_output(['git', 'archive', '--format=zip', commit, 'ddm', 'blivedm'], cwd=repo)
@@ -256,11 +269,14 @@ if __name__ == '__main__':
         with patch.dict(os.environ), patch('community_host.stable_host') as stable, patch('community_host.sandbox') as probe:
             if args.tracker:
                 stable.side_effect = commits.__getitem__
-                probe.side_effect = lambda *a: tracker_probe(args.host, *a)
+                probe.side_effect = lambda *a, **kw: tracker_probe(args.host, *a, **kw)
                 result = exercise(repo, [first, second], tracker_case=True)
             else:
                 stable.return_value = 'c' * 40
-                result = exercise(repo, [first, second, docs_only(second, '1.2.999')])
+                third = docs_only(second, '1.2.999')
+                fourth = docs_only(third, '1.3')
+                fourth[2]['src/display.py'] = b'def format_score(score): return str(score)\n'
+                result = exercise(repo, [first, second, third, fourth])
         if args.output:
             args.output.mkdir(exist_ok=False, parents=True)
             shutil.copytree(repo / 'work', args.output / 'work')

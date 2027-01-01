@@ -136,7 +136,8 @@ def release(root, remote, pr, command='', permission='', *, dry_run=True, probe=
         refs = tuple(plans.get(k, 'origin/' + k) for k in ('main', 'develop'))
         info = verify(root, pid, tag, archive, refs, build=True)
         package_details(archive.read_bytes(), pid, entry['version'])
-        check_host(sha, entry, manifest['min_app_version'], archive, probe=probe)
+        check_host(sha, entry, manifest['min_app_version'], archive, probe=probe,
+                   regression=decision.requires_regression)
         if dry_run:
             print('仅预检', info)
             return
@@ -220,6 +221,8 @@ def closeout(tree, entry, published, checked, pr, decision, approval):
     history = re.sub(r'^尚无公开发布。.*$', f"反馈见 [作者仓库]({entry['issues']})。", history, flags=re.M)
     title = '## 待发布'
     require(history.count(title) == 1, '变更记录需要核对')
+    if decision.requires_regression:
+        approval += ' · 最低 CE 兼容及禁用、重新启用、卸载回归通过'
     evidence = (f"## 已发布 v{version}\n\n- {link} · [审核 #{pr['number']}]({pr['html_url']}) · "
                 f"{decision.level} / {decision.risk} · {approval}。\n"
                 f"- 作者提交 `{entry['commit']}`，官方安装包 SHA-256 `{checked['sha256']}`。")
