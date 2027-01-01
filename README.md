@@ -88,7 +88,7 @@
 
 ## 开发与贡献
 
-**在自己的仓库维护插件**。用[插件模板](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate)创建公开仓库，发布带插件 ZIP 的稳定版，再[申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)。作者在自己的 Issues 接收反馈。收录后发布新版无需重复申请，官方每天北京时间 12:00 和 00:00 检查更新，人工验收通过后再由官方发布。
+**在自己的仓库维护插件**。用[插件模板](https://github.com/Lanpropro/DD_Monitor_Plugin_Template/generate)创建公开仓库，发布带插件 ZIP 的稳定版，再[申请收录](https://github.com/Lanpropro/DD_Monitor_Plugins/issues/new?template=4-community.yml)。作者在自己的 Issues 接收反馈。收录后发布新版无需重复申请，官方每天北京时间 12:00 和 00:00 检查更新，按[分级审核与发布规则](community/release-guide.md)处理新版本。
 
 **直接贡献源码**。修改本仓库的 `plugins/<ID>/` 或延续已有投稿时，向 `develop` 提交 Pull Request。提交材料、测试和验收要求见[贡献指南](CONTRIBUTING.md)。
 

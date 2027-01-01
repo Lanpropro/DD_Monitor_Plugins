@@ -47,6 +47,9 @@ def review_body(root, result, previous, issue, decision, sha):
                   '- [ ] 隔离安装、功能、升级、禁用与卸载测试',
                   '- [ ] 确认验收记录与发布说明']
         lines.append(f'人工验收通过后，由维护者评论 `/accept {sha} 验收记录或链接` 批准此提交并发布。')
+    elif decision.requires_regression:
+        lines.append('启用自动发布后，最低版 CE 兼容检查和禁用、重新启用、卸载自动回归均通过，'
+                     '才会自动合并并发布。维护者批准也不能跳过这些检查。')
     elif decision.risk == 'yellow':
         lines.append(f'维护者可在 GitHub 批准此提交，定时任务会继续发布。也可评论 `/publish {sha}` 批准此提交并发布。')
     elif decision.automatic:

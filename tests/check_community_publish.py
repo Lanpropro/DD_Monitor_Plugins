@@ -24,11 +24,18 @@ class GitHubTests(unittest.TestCase):
         for risk, expected in [('yellow', True), ('orange', False)]:
             self.assertEqual(bool(authorize(Decision('L1', risk, (), ()), 'pin', 'review pin', 'write')), expected)
 
+    @patch.object(publish, 'git')
+    def test_queued_run_cannot_ignore_a_policy_change(self, git):
+        git.side_effect = [None, 'old', 'new']
+        with self.assertRaisesRegex(ValueError, '分级已变化'):
+            publish.GitHub().check_policy()
+
+    @patch.object(publish, 'git', return_value='base')
     @patch.object(publish, 'gh')
     @patch.object(publish, 'api')
     @patch.object(publish, 'check_runs')
-    def test_merge_pins_head_and_does_not_bypass_protection(self, checks, api, gh):
-        api.return_value = dict(head={'sha': 'pin'}, state='open', base={'ref': 'develop'},
+    def test_merge_pins_head_and_does_not_bypass_protection(self, checks, api, gh, git):
+        api.return_value = dict(head={'sha': 'pin'}, state='open', base={'ref': 'develop', 'sha': 'old-pr-base'},
                                 draft=False, mergeable=True)
         remote = publish.GitHub()
         with self.assertRaises(ValueError):
@@ -39,6 +46,11 @@ class GitHubTests(unittest.TestCase):
             remote.merge(1, 'pin')
         self.assertEqual(gh.call_args.kwargs, dict(sha='pin', merge_method='merge'))
         checks.assert_called_once_with('pin')
+        gh.reset_mock()
+        git.side_effect = ['base', None, 'policy', 'policy', 'moved']
+        with self.assertRaisesRegex(ValueError, '基线已变化'):
+            remote.merge(1, 'pin')
+        gh.assert_not_called()
 
     @patch.object(publish, 'gh')
     @patch.object(publish.time, 'sleep')
