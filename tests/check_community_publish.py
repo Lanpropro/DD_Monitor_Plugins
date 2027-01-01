@@ -35,7 +35,7 @@ class GitHubTests(unittest.TestCase):
     @patch.object(publish, 'api')
     @patch.object(publish, 'check_runs')
     def test_merge_pins_head_and_does_not_bypass_protection(self, checks, api, gh, git):
-        api.return_value = dict(head={'sha': 'pin'}, state='open', base={'ref': 'develop', 'sha': 'base'},
+        api.return_value = dict(head={'sha': 'pin'}, state='open', base={'ref': 'develop', 'sha': 'old-pr-base'},
                                 draft=False, mergeable=True)
         remote = publish.GitHub()
         with self.assertRaises(ValueError):
@@ -47,7 +47,7 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(gh.call_args.kwargs, dict(sha='pin', merge_method='merge'))
         checks.assert_called_once_with('pin')
         gh.reset_mock()
-        git.return_value = 'moved'
+        git.side_effect = ['base', None, 'policy', 'policy', 'moved']
         with self.assertRaisesRegex(ValueError, '基线已变化'):
             remote.merge(1, 'pin')
         gh.assert_not_called()
