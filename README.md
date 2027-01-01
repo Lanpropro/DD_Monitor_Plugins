@@ -109,7 +109,7 @@
 | 画面墙空间音频 | `wall_spatial_audio` | 1.0.11 |
 | 声音预录 | `local_audio_replay` | 1.6.4 |
 | 弹幕浮窗历史 | `danmaku_history` | 1.3.5 |
-| VUP 雷达 · 虚拟主播开播监控 | `vup_radar` | 1.5.8 |
+| VUP 雷达 · 虚拟主播开播监控 | `vup_radar` | 1.6.1 |
 | DD轨迹 | `ddtracker` | 1.0.2 |
 | 虎牙直播 | `huya_live` | 1.0.1 |
 | 斗鱼直播 | `douyu_live` | 1.0.1 |

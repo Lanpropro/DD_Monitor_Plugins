@@ -8,7 +8,7 @@
 | 画面墙空间音频 | 1.0.11 | [Nier4ever](https://github.com/NieR4ever/DDM-Spatial-Audio) | [反馈问题](https://github.com/NieR4ever/DDM-Spatial-Audio/issues) |
 | 声音预录 | 1.6.4 | [Nier4ever](https://github.com/NieR4ever/DDM-Audio-Replay) | [反馈问题](https://github.com/NieR4ever/DDM-Audio-Replay/issues) |
 | 弹幕浮窗历史 | 1.3.5 | [Nier4ever](https://github.com/NieR4ever/DDM-Danmaku-History) | [反馈问题](https://github.com/NieR4ever/DDM-Danmaku-History/issues) |
-| VUP 雷达 · 虚拟主播开播监控 | 1.5.8 | [Nier4ever](https://github.com/NieR4ever/DDM-VUP-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-VUP-Radar/issues) |
+| VUP 雷达 · 虚拟主播开播监控 | 1.6.1 | [Nier4ever](https://github.com/NieR4ever/DDM-VUP-Radar) | [反馈问题](https://github.com/NieR4ever/DDM-VUP-Radar/issues) |
 | DD轨迹 | 1.0.2 | [laplace-dragon](https://github.com/laplace-dragon/DDTracker-CE) | [反馈问题](https://github.com/laplace-dragon/DDTracker-CE/issues) |
 
 表中列出本分支已收录的独立项目。可安装版本见[官方 Releases](https://github.com/Lanpropro/DD_Monitor_Plugins/releases)。原有直接投稿插件继续使用官方反馈入口。
