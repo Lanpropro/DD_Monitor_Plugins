@@ -1,0 +1,29 @@
+{
+  "tag": "danmaku-history-v1.3.6",
+  "file": "RELEASE-danmaku-history-v1.3.6.md",
+  "status": "online",
+  "source_kind": "github_release",
+  "base_commit": "b58bc91b18c549a128bd286998dfe7fcc569a194",
+  "last_edit_verified": true,
+  "sha256": "f64b156a0e0f2393eb19d5a5c7daff1dfd332d05765db4187a6fbad6b92e594c",
+  "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/329",
+  "review_commit": "84b5d3d7fcb346444e48c2610d94c0122a212023",
+  "author_commit": "8c2bb8af84b691855fcc6a428863da7143f3e52e",
+  "author_sha256": "f0a1aa94692cba32f4334ea6a25d85181e216a5978526c0357757ff33423751e",
+  "release_id": 507444366,
+  "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.6",
+  "release_updated_at": "2027-01-02T09:29:54Z",
+  "release_published_at": "2027-01-02T09:29:54Z",
+  "source_commit": "9fd4bd5a1c69e79863227e2c98e71f79b959ab1e",
+  "release_author": "github-actions[bot]",
+  "plugin_author": "Nier4ever",
+  "assets": [
+    {
+      "name": "danmaku_history-1.3.6.zip",
+      "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/danmaku-history-v1.3.6/danmaku_history-1.3.6.zip",
+      "sha256": "3da17e46e2cff88f276ceae7b5af75f241070b7e59495b1b4d28d2d5cf7919eb",
+      "size": 22204,
+      "id": 988778521
+    }
+  ]
+}

@@ -12,7 +12,6 @@
 
 ## 待发布草稿
 
-- [弹幕浮窗历史 1.3.6](RELEASE-danmaku-history-v1.3.6.md) · 社区插件待审核
 
 
 
@@ -32,6 +31,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| 弹幕浮窗历史 | [1.3.6](RELEASE-danmaku-history-v1.3.6.md) | [danmaku-history-v1.3.6](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.6) |
 | 高能雷达 · 弹幕爆点 | [1.3.9](RELEASE-high-energy-radar-v1.3.9.md) | [high-energy-radar-v1.3.9](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.3.9) |
 | 画面墙空间音频 | [1.0.11](RELEASE-wall-spatial-audio-v1.0.11.md) | [wall-spatial-audio-v1.0.11](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/wall-spatial-audio-v1.0.11) |
 | 声音预录 | [1.6.4](RELEASE-local-audio-replay-v1.6.4.md) | [local-audio-replay-v1.6.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.6.4) |
