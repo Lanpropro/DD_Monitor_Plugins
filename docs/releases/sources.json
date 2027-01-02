@@ -4,6 +4,15 @@
   "normalization": "CRLF or repeated CR to LF; one final LF for synchronized release bodies",
   "entries": [
     {
+      "tag": "high-energy-radar-v1.5.2",
+      "file": "RELEASE-high-energy-radar-v1.5.2.md",
+      "status": "prepared",
+      "source_kind": "repository_candidate",
+      "base_commit": "0cfb37a9b6da46fb5780f19ada77041642b83c9c",
+      "last_edit_verified": false,
+      "sha256": "94657aac07447c0b648299349c8c0d8f9f31917e72dda53fc98cde8b94938472"
+    },
+    {
       "tag": "danmaku-history-v1.3.6",
       "file": "RELEASE-danmaku-history-v1.3.6.md",
       "status": "online",
