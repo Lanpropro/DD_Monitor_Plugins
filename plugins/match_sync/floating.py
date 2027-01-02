@@ -19,6 +19,7 @@ class FloatingCrop(QWidget):
     def __init__(self, parent, label, crop, *, native=False):
         super().__init__(parent)
         self._native_overlay = native
+        self.camera = None
         self.label, self.crop = label, QRectF(*crop)
         self.image = QImage()
         self.avatar = QImage()
@@ -76,8 +77,22 @@ class FloatingCrop(QWidget):
             self.avatar.setDevicePixelRatio(1)
             self.update()
 
+    def track_camera(self, decoder, reference):
+        before = self.camera.hint
+        rect = self.camera.sample(decoder, self.input_frame, reference)
+        if rect is not None:
+            self.crop = QRectF(*rect)
+            self.reset_enhancement()
+            self.frame_key = None
+            self._present(*self.input_frame)
+            self.fit_geometry(self.x(), self.y(), self.width())
+        elif before != self.camera.hint:
+            self.update()
+
     def set_frame(self, frame):
         if frame is None:
+            if self.camera is not None and self.input_frame is not None:
+                self.camera.reset()
             self.reset_enhancement()
             self.input_frame = None
             self.frame_key = None
@@ -283,6 +298,12 @@ class FloatingCrop(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
         brush = QBrush(theme.qcolor(theme.CONTENT))
+        if self.camera is not None and self.camera.hint:
+            painter.setBrush(brush)
+            painter.drawRoundedRect(QRectF(self.rect()), 10, 10)
+            painter.setPen(theme.qcolor(theme.TEXT1))
+            painter.drawText(self.rect().adjusted(5, 0, -5, 0), Qt.AlignCenter | Qt.TextWordWrap, self.camera.hint)
+            return
         if not self.image.isNull():
             source = QRectF(self.crop.x() * self.image.width(), self.crop.y() * self.image.height(),
                             self.crop.width() * self.image.width(), self.crop.height() * self.image.height()).intersected(QRectF(self.image.rect()))
@@ -435,6 +456,7 @@ class FloatingCrop(QWidget):
         self.background_exposed.emit(self.geometry())
 
     def closeEvent(self, event):
+        self.camera = None
         self.enhance_timer.stop()
         if self.enhancer is not None:
             self.enhancer.stop()
