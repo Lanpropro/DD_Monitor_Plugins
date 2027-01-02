@@ -6,11 +6,31 @@
     {
       "tag": "high-energy-radar-v1.5.2",
       "file": "RELEASE-high-energy-radar-v1.5.2.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "0cfb37a9b6da46fb5780f19ada77041642b83c9c",
-      "last_edit_verified": false,
-      "sha256": "94657aac07447c0b648299349c8c0d8f9f31917e72dda53fc98cde8b94938472"
+      "last_edit_verified": true,
+      "sha256": "94657aac07447c0b648299349c8c0d8f9f31917e72dda53fc98cde8b94938472",
+      "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/330",
+      "review_commit": "63cb425d210610155dadca48fc8a8ea3096fb5c3",
+      "author_commit": "fa1b47faa02aa641842e93abf285ac55a7362957",
+      "author_sha256": "3e6862752b3537c4c8e367056eb6c3b2174d6999ba6cb2888161e11b2a01d4ab",
+      "release_id": 507450533,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.5.2",
+      "release_updated_at": "2027-01-02T09:37:44Z",
+      "release_published_at": "2027-01-02T09:37:44Z",
+      "source_commit": "dd67bc5d13f0627bb20c5e2162feb4f3e351504b",
+      "release_author": "github-actions[bot]",
+      "plugin_author": "Nier4ever",
+      "assets": [
+        {
+          "name": "high_energy_radar-1.5.2.zip",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/high-energy-radar-v1.5.2/high_energy_radar-1.5.2.zip",
+          "sha256": "dcd4232aa7615e92f639f3e4c544d06f80a4e663176aef80da84a71197a47c40",
+          "size": 53959,
+          "id": 988809941
+        }
+      ]
     },
     {
       "tag": "danmaku-history-v1.3.6",

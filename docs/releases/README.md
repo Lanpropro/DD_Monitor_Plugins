@@ -12,7 +12,6 @@
 
 ## 待发布草稿
 
-- [高能雷达 · 弹幕爆点 1.5.2](RELEASE-high-energy-radar-v1.5.2.md) · 社区插件待审核
 
 
 
@@ -33,6 +32,7 @@
 
 | 插件 | 仓库说明 | GitHub 来源 |
 | --- | --- | --- |
+| 高能雷达 · 弹幕爆点 | [1.5.2](RELEASE-high-energy-radar-v1.5.2.md) | [high-energy-radar-v1.5.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.5.2) |
 | 弹幕浮窗历史 | [1.3.6](RELEASE-danmaku-history-v1.3.6.md) | [danmaku-history-v1.3.6](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.6) |
 | 高能雷达 · 弹幕爆点 | [1.3.9](RELEASE-high-energy-radar-v1.3.9.md) | [high-energy-radar-v1.3.9](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.3.9) |
 | 画面墙空间音频 | [1.0.11](RELEASE-wall-spatial-audio-v1.0.11.md) | [wall-spatial-audio-v1.0.11](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/wall-spatial-audio-v1.0.11) |

@@ -4,6 +4,11 @@
 
 ## 待发布
 
+## 已发布 v1.5.2
+
+- [high-energy-radar-v1.5.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.5.2) · [审核 #330](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/330) · L1 / orange · 人工验收。
+- 作者提交 `fa1b47faa02aa641842e93abf285ac55a7362957`，官方安装包 SHA-256 `dcd4232aa7615e92f639f3e4c544d06f80a4e663176aef80da84a71197a47c40`。
+
 ## 已发布 v1.3.9
 
 - [high-energy-radar-v1.3.9](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.3.9) · [审核 #300](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/300) · L0 / orange · 人工验收。
