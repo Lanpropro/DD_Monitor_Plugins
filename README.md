@@ -107,7 +107,7 @@
 | --- | --- | --- |
 | 高能雷达 · 弹幕爆点 | `high_energy_radar` | 1.5.2 |
 | 画面墙空间音频 | `wall_spatial_audio` | 1.0.11 |
-| 声音预录 | `local_audio_replay` | 1.6.4 |
+| 声音预录 | `local_audio_replay` | 1.7.1 |
 | 弹幕浮窗历史 | `danmaku_history` | 1.3.6 |
 | VUP 雷达 · 虚拟主播开播监控 | `vup_radar` | 1.5.8 |
 | DD轨迹 | `ddtracker` | 1.0.2 |
