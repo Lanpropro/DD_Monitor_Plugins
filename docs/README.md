@@ -46,7 +46,7 @@
 | 高能雷达 · 弹幕爆点 | 1.3.9 | [README](../plugins/high_energy_radar/README.md) |
 | 画面墙空间音频 | 1.0.11 | [README](../plugins/wall_spatial_audio/README.md) |
 | 声音预录 | 1.6.4 | [README](../plugins/local_audio_replay/README.md) |
-| 弹幕浮窗历史 | 1.3.5 | [README](../plugins/danmaku_history/README.md) |
+| 弹幕浮窗历史 | 1.3.6 | [README](../plugins/danmaku_history/README.md) |
 | VUP 雷达 · 虚拟主播开播监控 | 1.5.8 | [README](../plugins/vup_radar/README.md) |
 | DD轨迹 | 1.0.2 | [README](../plugins/ddtracker/README.md) |
 | 国内直播平台（虎牙 / 斗鱼 / 抖音） | 2.0 | [README](../plugins/domestic_live/README.md) |

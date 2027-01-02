@@ -25,6 +25,7 @@ class History:
         now=time.monotonic() if now is None else now
         rid=str(rid or '')
         if not rid or not isinstance(event,dict) or (event.get('kind') or 'danmaku')!='danmaku':return
+        if event.get('history'):return
         text=event.get('text')
         if not isinstance(text,str) or not text.strip():return
         if now>=self.next_prune:
@@ -35,7 +36,7 @@ class History:
         # Retain only displayed text and fields needed for the existing user,
         # room and level filters; no raw packets, account tokens or disk writes.
         copy={'kind':'danmaku','room_id':rid,'text':text[:4096]}
-        for k in ('uid','user_id','author_id','platform','uname','color','message_id','common_message_id','bili_room_id','bili_anchor_uid','bili_glory_level'):
+        for k in ('uid','user_id','author_id','platform','uname','color','message_id','common_message_id','timestamp','bili_room_id','bili_anchor_uid','bili_glory_level'):
             v=event.get(k)
             if isinstance(v,(str,int,float,bool)):copy[k]=v[:256] if isinstance(v,str) else v
         medal=event.get('bili_fan_medal')
