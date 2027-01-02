@@ -51,7 +51,8 @@ class Plugin(api.Plugin):
         if callable(mute):
             def keep_muted(room_id,player):
                 track=self.tracks.get(room_id)
-                if track and track.player:
+                if (track and (track.player or track.switching) and
+                        getattr(wall,'_reviews',{}).get(room_id) is track.view):
                     player=host.players.get(track.view.tile,player)
                 return mute(room_id,player)
             host=self.context.window
@@ -117,6 +118,22 @@ class Plugin(api.Plugin):
             if reason:self.notice('声音预录仍可缓存和导出，无法自动回听。'+reason+'，或在 VUP 雷达暂停预录。')
     def on_event(self,event,payload):
         if event=='settings.changed' and self.poll:self.check_conditions()
+        if self.poll and event in ('stream.resolved','tile.playing'):
+            tile=payload.get('tile')
+            rid=str((getattr(tile,'room',None) or {}).get('room_id') or '')
+            track=self.tracks.get(rid)
+            if track and self.mute_hook and track.player and track.view.tile is tile:
+                # The live core may be created after off-wall replay has begun.
+                if self.wall._reviews.get(rid) is track.view:
+                    self.wall._set_live_mute(rid,self.context.window.players.get(tile))
+                    track.sync_surface()
+            pending=self.pending
+            if pending and pending[0]==rid:
+                # Let the host finish installing the tile before entering replay.
+                QTimer.singleShot(0,self.poll,lambda:self.resume_ready(pending))
+    def resume_ready(self,pending):
+        if self.pending is pending and self.poll and self.ready() and not getattr(self.context.window,'_closing',False):
+            self.resume_marker()
     def set_channels(self,count):
         self.limit=max(0,min(32,int(count)))
         self.enabled=self.limit>0
@@ -284,8 +301,13 @@ class Plugin(api.Plugin):
         if view is None:return False
         part=core.target(core.segments(None,view.snapshot),when)
         if part is None:return False
-        if rid in self.tracks:self.tracks[rid].stop_audio()
-        view.seek(int(part[1]));return True
+        track=self.tracks.get(rid)
+        if track:
+            with track.handoff():
+                track.stop_audio()
+                view.seek(int(part[1]))
+        else:view.seek(int(part[1]))
+        return True
     def video_active(self,rid):
         return rid in getattr(getattr(self.context.window,'wall_replay',None),'_reviews',{})
     def on_unload(self):

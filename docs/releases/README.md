@@ -8,6 +8,8 @@
 
 ## 待发布草稿
 
+- [声音预录 1.7.1](RELEASE-local-audio-replay-v1.7.1.md) · 社区插件待审核
+
 
 
 
