@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 高能雷达 · 弹幕爆点 | [high_energy_radar](high_energy_radar.md) | [high-energy-radar-v1.5.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/high-energy-radar-v1.5.2) |
 | 画面墙空间音频 | [wall_spatial_audio](wall_spatial_audio.md) | [wall-spatial-audio-v1.0.11](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/wall-spatial-audio-v1.0.11) |
-| 声音预录 | [local_audio_replay](local_audio_replay.md) | [local-audio-replay-v1.6.4](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.6.4) |
+| 声音预录 | [local_audio_replay](local_audio_replay.md) | [local-audio-replay-v1.7.1](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.7.1) |
 | 弹幕浮窗历史 | [danmaku_history](danmaku_history.md) | [danmaku-history-v1.3.6](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/danmaku-history-v1.3.6) |
 | VUP 雷达 · 虚拟主播开播监控 | [vup_radar](vup_radar.md) | [vup-radar-v1.5.8](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/vup-radar-v1.5.8) |
 | DD轨迹 | [ddtracker](ddtracker.md) | [ddtracker-v1.0.2](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/ddtracker-v1.0.2) |

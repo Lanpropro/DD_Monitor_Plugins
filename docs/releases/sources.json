@@ -6,11 +6,31 @@
     {
       "tag": "local-audio-replay-v1.7.1",
       "file": "RELEASE-local-audio-replay-v1.7.1.md",
-      "status": "prepared",
-      "source_kind": "repository_candidate",
+      "status": "online",
+      "source_kind": "github_release",
       "base_commit": "5923b2ac3b160502f03576970a67d397c3489de9",
-      "last_edit_verified": false,
-      "sha256": "ed6a9890f481fce853887f64d45555fd9b10d68f1fe5b3b038fc85917f7de569"
+      "last_edit_verified": true,
+      "sha256": "ed6a9890f481fce853887f64d45555fd9b10d68f1fe5b3b038fc85917f7de569",
+      "review_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/pull/331",
+      "review_commit": "ad1e89a944f448877d5f6912d4033c90c1d28290",
+      "author_commit": "aea6c3cb1dd305d5a9bb395652fd56c7686548a3",
+      "author_sha256": "32f4b57fdc00b23100792b1031529586483067d027211fd1cbaf70ac6dc7175d",
+      "release_id": 507454758,
+      "release_url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/local-audio-replay-v1.7.1",
+      "release_updated_at": "2027-01-02T09:43:09Z",
+      "release_published_at": "2027-01-02T09:43:09Z",
+      "source_commit": "68708a24fe2ba2b8d75913552d3161fe64316a9c",
+      "release_author": "github-actions[bot]",
+      "plugin_author": "Nier4ever",
+      "assets": [
+        {
+          "name": "local_audio_replay-1.7.1.zip",
+          "url": "https://github.com/Lanpropro/DD_Monitor_Plugins/releases/download/local-audio-replay-v1.7.1/local_audio_replay-1.7.1.zip",
+          "sha256": "d9047e4903c1613b453ea8a3fce99c03c6af88bebc0ab9de44445ffb83747dd1",
+          "size": 33307,
+          "id": 988832867
+        }
+      ]
     },
     {
       "tag": "high-energy-radar-v1.5.2",
