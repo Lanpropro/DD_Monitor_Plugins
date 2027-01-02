@@ -45,6 +45,11 @@ class Plugin(api.Plugin):
         self.enabled=bool(context.setting('enabled',True));host=context.window
         if host is None:return
         self.clients={};self.inbox=queue.Queue(4096);self.retry={};self.next_sync=0;self.next_fill=0
+        self.shared=None;self.capacity_retry=0.
+        if getattr(context,'supports',lambda _:False)('danmaku'):
+            service=context.rooms
+            if all(callable(getattr(service,k,None)) for k in ('watch','unwatch','status')):
+                self.shared=service
         self.offwall=bool(context.setting('offwall',True))
         self.follow_audio=bool(context.setting('follow_audio',True))
         host._ddm_history_v1=self
@@ -66,12 +71,17 @@ class Plugin(api.Plugin):
                 return result
             setattr(obj,name,wrapped);self.hooks.append((obj,name,original,wrapped))
     def on_event(self,event,payload):
+        if event=='danmaku.status' and self.shared is not None and isinstance(payload,dict):
+            item=self.clients.get(str(payload.get('room_id') or ''))
+            if item:item[2]=payload.get('status') or '连接中'
+            return
         if event=='settings.changed' and self.panel and self.panel.isVisible():
             self.check_conditions()
             return
         if not getattr(self,'enabled',False) or event!=api.EVENT_DANMAKU or not isinstance(payload,dict):return
         rid=str(payload.get('room_id') or '')
-        if rid not in getattr(self.context.window,'_danmaku_clients',{}):return
+        if rid not in getattr(self.context.window,'_danmaku_clients',{}) and not (
+                self.shared is not None and rid in self.clients):return
         self.history.add(rid,payload.get('message'))
     def replay_comments(self,rid,start,end):
         return [(t,e['text'][:200]) for t,e in self.replay_events(rid,start,end)]
@@ -88,6 +98,34 @@ class Plugin(api.Plugin):
     def subscription_limit(self):
         audio=getattr(self.context.window,'_ddm_audio_v1',None)
         return getattr(audio,'limit',32) if self.follow_audio else 32
+    def subscription_issue(self):
+        return ('DD 共享订阅名额暂不可用，稍后自动重试'
+                if self.capacity_retry>time.monotonic() else '')
+    def sync_shared(self,wanted,now):
+        # DD owns the connection. Releasing our lease leaves wall and other
+        # plugin listeners intact. A full shared budget must not spawn sockets.
+        for rid in self.clients.keys()-wanted.keys():
+            try:self.shared.unwatch(rid)
+            except RuntimeError:
+                if not getattr(self.context.window,'_closing',False):continue
+            self.clients.pop(rid,None)
+            self.capacity_retry=0.
+        if not wanted:self.capacity_retry=0.
+        for rid,name in wanted.items():
+            if rid in self.clients:
+                self.clients[rid][1]=name
+                continue
+            if rid in self.retry or now<self.capacity_retry:continue
+            try:state=self.shared.watch(rid,chat=True,stats=False)
+            except ValueError:
+                self.retry[rid]=now+60
+                continue
+            except RuntimeError:
+                self.capacity_retry=now+10
+                break
+            self.clients[rid]=[None,name,state.get('status') or '连接中',None]
+            self.capacity_retry=0.
+            break
     def sync_clients(self,now):
         host=self.context.window
         feed=getattr(host,'_ddm_offwall_v1',None)
@@ -95,11 +133,14 @@ class Plugin(api.Plugin):
         if self.enabled and self.offwall and callable(feed) and not getattr(host,'_closing',False):
             try:
                 rows=feed.plan('history') if hasattr(feed,'plan') else feed()[:self.subscription_limit()]
-                wanted={r['room']:r['name'] for r in rows if r['room'] not in getattr(host,'_danmaku_clients',{})}
+                wanted={r['room']:r['name'] for r in rows if self.shared is not None or r['room'] not in getattr(host,'_danmaku_clients',{})}
             except (TypeError,AttributeError,KeyError,RuntimeError):pass
+        self.retry={k:t for k,t in self.retry.items() if t>now}
+        if self.shared is not None:
+            self.sync_shared(wanted,now)
+            return
         for rid in set(self.clients)-wanted.keys():
             self.clients.pop(rid)[0].stop()
-        self.retry={k:t for k,t in self.retry.items() if t>now}
         for rid,name in wanted.items():
             if rid in self.clients or rid in self.retry:continue
             try:
@@ -143,7 +184,7 @@ class Plugin(api.Plugin):
             self.sync_clients(now)
             self.history.prune(now)
             self.attach_hooks()
-        if self.enabled:self.drain()
+        if self.enabled and self.shared is None:self.drain()
         interval=16 if self.enabled and not self.inbox.empty() else 250
         if self.timer.interval()!=interval:self.timer.setInterval(interval)
         if interval==16 and now<self.next_fill:return
@@ -165,6 +206,7 @@ class Plugin(api.Plugin):
         host=self.context.window
         issues=[]
         if self.enabled:
+            if issue:=self.subscription_issue():issues.append((1,issue,'danmaku'))
             clients=getattr(host,'_danmaku_clients',None)
             rooms=checks.wall_rooms(host)
             if isinstance(clients,dict) and rooms:
@@ -197,15 +239,28 @@ class Plugin(api.Plugin):
                 if old is None and floating.cell is not None and blocks:continue
                 events=[e for e in self.history.get(rid) if not event_blocked(e,rid,host.settings)]
                 if not events:continue
-                if not blocks:
+                # CE 1.1.7 may already have prepended platform history. Its
+                # document handles overlap by message ID or timestamp + user.
+                prior=[]
+                for row in blocks:
+                    if not row.get('history'):break
+                    prior.append(row)
+                live=blocks[len(prior):]
+                if any(row.get('room_id')!=rid for row in prior):continue
+                if not live:
                     panel.add_events(events)
                 else:
                     if any(str(x.get('room_id') or '')!=rid for x in blocks):continue
-                    prefix=core.overlap_prefix(events,blocks)
+                    prefix=core.overlap_prefix(events,live)
                     if prefix:
+                        doc=panel.document_control
                         entries=[panel._event_entry(e) for e in prefix]
+                        if prior and callable(getattr(doc,'_overlap',None)):
+                            for entry in entries:
+                                match=doc._overlap(entry,prior)
+                                if match is not None:prior.pop(match)
                         n=int(getattr(panel,'max_blocks',3000))
-                        panel.document_control.render_all(history=(entries+blocks)[-n:])
+                        doc.render_all(history=(prior+entries+live)[-n:])
                         if hasattr(panel,'_received'):panel._received+=len(entries)
                         if hasattr(panel,'_refresh_count'):panel._refresh_count()
             except (AttributeError,RuntimeError,ValueError,TypeError,KeyError):
