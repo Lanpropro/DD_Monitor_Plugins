@@ -19,6 +19,8 @@ _spec=importlib.util.spec_from_file_location(__name__+'_energy_core',Path(__file
 core=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(core)
 
 NOTICE_INTERVAL=10
+CARD_DURATION_MS=4000
+CARD_LEAVE_MS=1000
 NOTICE_POSITIONS={'br':'右下角','bl':'左下角','tr':'右上角','tl':'左上角','native':'DD 原生通知'}
 
 def stamp(t):
@@ -64,15 +66,45 @@ def timeline_position(timeline,when):
         if first<=when<clip.captured_until:return offset+when-first
     return None
 
-def replay_marker(host,event):
+def native_target(context,event):
+    """Query without opening the player. Share the same checks with the panel."""
+    rid=event['room']
+    wall=context.wall
+    row=wall.find(rid)
+    if not row:return None,'房间不在当前画面墙。'
+    info=wall.replay(row)
+    when=event['time']
+    for start,end in info['ranges']:
+        if start<=when<end:
+            return (row,info['cache_id'],max(start,when-30)),''
+    if info['ranges']:return None,'爆点不在当前可回放时段内，可能已过期或位于缓存缺口。'
+    reason=checks.replay_problem(context.window,rid)
+    return None,reason or {'buffering':'等待形成完整回放片段','capture_failed':'该房间缓存失败',
+                           'unindexed':'等待回放索引'}.get(info.get('reason'),'该房间未建立回放源')
+
+def replay_marker(host,event,context=None):
     # User initiates playback from an already enabled local cache.
     # No configure/start-cache/record/export/network calls are made by this plugin.
     rid=event['room'];replay=getattr(host,'wall_replay',None)
-    reason=checks.replay_problem(host,rid)
-    if reason:return False,reason
     audio=getattr(host,'_ddm_audio_v1',None)
+    native=getattr(context,'supports',lambda _:False)('replay')
     if audio and audio.available(rid):
-        return audio.marker(rid,event['time'])
+        result=audio.marker(rid,event['time'])
+        if result[0] or not native or not getattr(host,'_tile_of',lambda _:None)(rid):return result
+    reason=checks.replay_problem(host,rid)
+    if native:
+        # Use CE's own time ranges, including instant buffers without a source.
+        # A stale tile, changed cache or a gap must never seek a different room.
+        try:
+            plan,message=native_target(context,event)
+            if plan is None:return False,message
+            row,cache_id,target=plan
+            if context.wall.replay(row,'seek',at=target,cache_id=cache_id):
+                return True,f"已定位至爆点前 {round(event['time']-target)} 秒。"
+            return False,'DD 未能打开该段缓存。'
+        except (RuntimeError,KeyError,ValueError,AttributeError,TypeError,OSError):
+            return False,'直播格或回放缓存已变化，请重新选择爆点。'
+    if reason:return False,reason
     if replay is None or rid not in getattr(replay,'sources',{}):return False,'该房间未开启 CE 回放缓存，只能查看弹幕线索。'
     tile=host._tile_of(rid)
     if tile is None:return False,'房间不在当前画面墙。'
@@ -147,15 +179,10 @@ def burst_notice(host,event):
     where=burst_location(host,event['room'])
     name=' '.join(str(event.get('name') or event['room']).split())
     if len(name)>14:name=name[:13]+'…'
-    hint=event.get('summary','')
-    if hint.startswith('弹幕疑似讨论：'):
-        clue=hint.split('；')[0]
-    elif event.get('reactions'):
-        clue='弹幕'+event['reactions'][0]
-    else:clue='弹幕激增'
+    clue=event.get('summary') or '主题待确认'
     ratio=event.get('ratio')
     multiple=f' · 平时的{ratio:g}倍' if ratio else ''
-    return f"【{where}】{name} · {stamp(event['time'])} 高能 · {clue} · 30秒{event['count']}条{multiple}"
+    return f"【{where}】{name} · {clue} · {stamp(event['time'])} · 30秒{event['count']}条{multiple}"
 
 try:
     from ddm import motion,motion_profile
@@ -232,10 +259,10 @@ class BurstCard(QFrame):
         self.owner=owner
         self.burst=event
         self.setObjectName('BurstCard')
-        self.setFixedWidth(min(390,host.width()-24))
-        box=QVBoxLayout(self);box.setContentsMargins(16,10,16,14);box.setSpacing(6)
+        self.setFixedWidth(min(340,host.width()-24))
+        box=QVBoxLayout(self);box.setContentsMargins(12,7,12,10);box.setSpacing(4)
         def row():
-            r=QHBoxLayout();r.setSpacing(6);box.addLayout(r);return r
+            r=QHBoxLayout();r.setSpacing(5);box.addLayout(r);return r
         def label(layout,text,role=''):
             obj=QLabel();obj.setTextFormat(Qt.PlainText);obj.setText(text)
             obj.setObjectName(role);layout.addWidget(obj)
@@ -251,30 +278,30 @@ class BurstCard(QFrame):
         painter.fillPath(path,QColor('#f06520'))
         path=QPainterPath();path.moveTo(25,21);path.cubicTo(23,30,10,34,21,44)
         path.cubicTo(33,49,39,32,25,21);painter.fillPath(path,QColor('#ffca45'));painter.end()
-        label(title,'').setPixmap(flame.scaled(21,21,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        label(title,'').setPixmap(flame.scaled(18,18,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         label(title,'高能雷达','heading')
         title.addStretch()
         label(title,stamp(event['time']),'muted')
         dismiss=QPushButton('×');dismiss.setAccessibleName('关闭高能提醒')
         dismiss.setObjectName('dismiss');dismiss.clicked.connect(self.dismiss);title.addWidget(dismiss)
+        focus=row()
+        self.headline=label(focus,'','topic')
+        focus.addStretch()
+        self.badge=label(focus,'','category')
         name=' '.join(str(event.get('name') or event['room']).split())
         where=burst_location(host,event['room']).replace('·',' · ')
-        self.subject=label(box,where+' · '+name,'subject')
+        self.location=where+' · '+name
+        self.subject=label(box,self.location,'subject')
         numbers=row()
-        label(numbers,'30 秒内')
+        compact=event['count']>=10000 or (event.get('ratio') or 0)>=1000
+        label(numbers,'30 秒' if compact else '30 秒内')
         label(numbers,f"{event['count']:,}",'number')
-        label(numbers,'条弹幕')
+        label(numbers,'条' if compact else '条弹幕')
         if event.get('ratio'):
             label(numbers,' · 平时的')
             label(numbers,f"{event['ratio']:.1f} 倍",'number')
         numbers.addStretch()
-        tags='、'.join(event.get('reactions',[])[:3])
-        if tags:label(box,'弹幕热点  '+tags).setWordWrap(True)
-        hint=event.get('summary','').split('；')[0]
-        if hint.startswith('弹幕疑似讨论'):
-            label(box,'、'.join(part.split('（')[0] for part in hint.split('、')),'topic').setWordWrap(True)
-        elif not tags:
-            label(box,hint or '暂未识别出讨论主题','muted').setWordWrap(True)
+        self.reaction_line=label(box,'','muted')
         buttons=row()
         self.play=QPushButton('回看爆点');self.play.setObjectName('play')
         self.details=QPushButton('查看详情')
@@ -285,6 +312,7 @@ class BurstCard(QFrame):
             b.setCursor(Qt.PointingHandCursor);b.setFocusPolicy(Qt.NoFocus)
         self.artwork=artwork_for(host,event)
         self.progress=1.;self.leaving=False
+        self.hovered=False;self.pinned=False;self.slot=0
         self.anchor=QPoint()
         self.animation=QVariantAnimation(self)
         curve=QEasingCurve.OutCubic
@@ -296,7 +324,8 @@ class BurstCard(QFrame):
         self.animation.finished.connect(self.finished)
         self.watch=ui.Watch(self,host,self.paint_theme)
         self.timeout=QTimer(self);self.timeout.setSingleShot(True)
-        self.timeout.setInterval(3000)
+        self.timeout.setTimerType(Qt.PreciseTimer)
+        self.timeout.setInterval(CARD_DURATION_MS)
         self.timeout.timeout.connect(self.fade_out)
         host.installEventFilter(self)
     def paint_theme(self,light):
@@ -318,19 +347,55 @@ class BurstCard(QFrame):
         self.surface=None
         self.setStyleSheet(f"""
             QFrame#BurstCard {{background:transparent;border:none;}}
-            QLabel {{font-size:14px;color:{fg};background:transparent;border:none;padding:0;}}
-            QLabel#heading, QLabel#subject {{font-size:16px;font-weight:700;}}
-            QLabel#number {{font-size:23px;font-weight:800;color:{accent};}}
-            QLabel#muted {{color:{dim};font-size:13px;}}
-            QLabel#topic {{color:{accent};}}
+            QLabel {{font-size:13px;color:{fg};background:transparent;border:none;padding:0;}}
+            QLabel#heading {{font-size:14px;font-weight:700;}}
+            QLabel#subject {{font-size:14px;font-weight:600;}}
+            QLabel#number {{font-size:20px;font-weight:800;color:{accent};}}
+            QLabel#muted {{color:{dim};font-size:12px;}}
+            QLabel#topic {{font-size:17px;font-weight:700;color:{accent};}}
+            QLabel#category {{font-size:12px;font-weight:600;padding:2px 6px;
+                              color:{fg};background:{soft};border-radius:6px;}}
             QPushButton {{background:{soft};color:{fg};border:1px solid {edge};border-radius:{theme_number('RADIUS_MD',8)}px;
-                         font-size:14px;font-weight:600;padding:5px 8px;min-height:18px;}}
+                         font-size:13px;font-weight:600;padding:3px 7px;min-height:18px;}}
             QPushButton#play {{background:{accent};color:{ink};border-color:{accent};}}
-            QPushButton#dismiss {{background:transparent;border:none;color:{dim};font-size:20px;padding:0 4px;}}
+            QPushButton#dismiss {{background:transparent;border:none;color:{dim};font-size:18px;padding:0 4px;}}
             QPushButton:hover, QPushButton#play:hover, QPushButton#dismiss:hover {{background:{fg};color:{bg};}}
         """)
-        self.subject.ensurePolished()
-        self.subject.setText(self.subject.fontMetrics().elidedText(self.subject.text(),Qt.ElideRight,self.width()-40))
+        self.refresh_summary()
+    def refresh_summary(self):
+        event=self.burst
+        self.displayed=event.get('summary','')
+        for widget in (self.headline,self.badge,self.subject,self.reaction_line):widget.ensurePolished()
+        width=self.width()-self.layout().contentsMargins().left()-self.layout().contentsMargins().right()-2
+        self.subject.setText(self.subject.fontMetrics().elidedText(self.location,Qt.ElideRight,width))
+        badge=event.get('badge','')
+        self.badge.setText(badge)
+        self.badge.setVisible(bool(badge))
+        available=width-(self.badge.sizeHint().width()+14 if badge else 0)
+        title=event.get('headline') or self.displayed or '主题待确认'
+        fm=self.headline.fontMetrics()
+        if title.startswith('「') and title.endswith('」'):
+            # Long comments often put the punch line at the end. Keep the
+            # strongest shared phrase in view, with the full quote on hover.
+            room=available-fm.horizontalAdvance('「」')
+            quote=title[1:-1]
+            shown=fm.elidedText(quote,Qt.ElideRight,room)
+            for term,_ in event.get('keywords',[]):
+                start=quote.casefold().find(term)
+                if start<0:continue
+                if term not in shown.casefold():
+                    shown=fm.elidedText(quote,Qt.ElideLeft,room)
+                    if term not in shown.casefold():
+                        shown='…'+fm.elidedText(quote[start:],Qt.ElideRight,room-fm.horizontalAdvance('…'))
+                break
+            shown='「'+shown+'」'
+        else:shown=fm.elidedText(title,Qt.ElideRight,available)
+        self.headline.setText(shown)
+        self.headline.setAccessibleName(title)
+        self.headline.setToolTip(title if shown!=title else '')
+        tags='   '.join(event.get('reactions',[])[:3])
+        self.reaction_line.setText('观众反应   '+tags)
+        self.reaction_line.setVisible(bool(tags))
     def background(self):
         # Cache the native banner blur for this card, never sample live frames.
         if self.surface is not None and self.surface.size()==self.size():return self.surface
@@ -377,10 +442,26 @@ class BurstCard(QFrame):
     def present(self):
         animated=motion and motion.enabled()
         if animated:self.frame(0.)
-        self.show();self.raise_();self.timeout.start()
-        if animated:self.animate(1.,160)
+        self.timeout.start(CARD_DURATION_MS)
+        self.show();self.raise_()
+        if animated and not self.hovered:self.animate(1.,160)
+    def enterEvent(self,event):
+        super().enterEvent(event)
+        if self not in self.owner.cards:return
+        self.hovered=self.pinned=True
+        self.timeout.stop()
+        if self.leaving or self.progress<1.:
+            self.leaving=False
+            self.animation.stop()
+            self.frame(1.)
+    def leaveEvent(self,event):
+        super().leaveEvent(event)
+        if not self.hovered:return
+        self.hovered=False
+        if self in self.owner.cards and not self.leaving:
+            self.timeout.start(CARD_LEAVE_MS)
     def fade_out(self):
-        if self.leaving:return
+        if self.leaving or self.hovered:return
         self.leaving=True
         if motion and motion.enabled():self.animate(0.,profile_value('close',160))
         else:self.dismiss()
@@ -559,7 +640,7 @@ class Panel(QDialog):
         self.position=QComboBox()
         for key,title in NOTICE_POSITIONS.items():self.position.addItem(title,key)
         self.position.setAccessibleName('通知位置')
-        self.position.setToolTip('选择 DD 窗口内的卡片位置。选 DD 原生通知时由软件定位，点击通知回看，不显示双按钮。')
+        self.position.setToolTip('四角卡片显示 4 秒，悬停时保持显示，移开 1 秒后淡出。DD 原生通知的位置和时长由软件控制，点击可回看。')
         self.position.setCurrentIndex(self.position.findData(owner.position))
         self.position.currentIndexChanged.connect(lambda _:owner.set_position(self.position.currentData()))
         notices.addWidget(self.position)
@@ -609,7 +690,10 @@ class Panel(QDialog):
             return layout
         self.rank=self.table(['主播 / 房间','高能指数','30秒弹幕','基线/30秒','倍数','30秒趋势','状态']);section('实时排行').addWidget(self.rank)
         self.rank.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch)
-        self.events=self.table(['时间','主播 / 房间','高能指数','弹幕/30秒','线索摘要']);section('爆点记录  ·  最近 10 分钟',clear).addWidget(self.events)
+        self.events=self.table(['时间','主播 / 房间','高能指数','弹幕/30秒','爆点摘要']);section('爆点记录  ·  最近 10 分钟',clear).addWidget(self.events)
+        self.events.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Interactive)
+        self.events.setColumnWidth(1,196)
+        self.events.setWordWrap(False)
         self.rank.itemSelectionChanged.connect(self.select_rank);self.events.itemSelectionChanged.connect(self.select_event)
         self.details=QPlainTextEdit();self.details.setReadOnly(True);self.details.setMaximumBlockCount(50);self.details.setPlaceholderText('选择一个爆点查看弹幕线索；没有弹幕时不猜具体事件。');section('弹幕线索').addWidget(self.details);split.setSizes([205,190,140])
         self.result=QLabel()
@@ -628,7 +712,7 @@ class Panel(QDialog):
             self.actions[kind]=b
         self.stop_button=self.actions['stop']
         self.save_button=self.actions['save']
-        self.details.setToolTip('线索仅根据弹幕推测。保留 60 秒弹幕样本和 10 分钟爆点记录，仅存于内存。')
+        self.details.setToolTip('“疑似”表示从多条匿名弹幕推测。引号内是弹幕原话片段。相关条数按弹幕计算，不代表人数。')
         ui.bind_panel(self,owner.context.window,ACCENT,icon,self.apply_theme)
     def apply_theme(self,light,text,ink,warn):
         for key,button in self.actions.items():
@@ -702,12 +786,16 @@ class Panel(QDialog):
             if events and self.selected_event not in {f"{e['room']}|{e['time']}" for e in events}:self.selected_event=f"{events[0]['room']}|{events[0]['time']}"
             for i,e in enumerate(events):
                 key=f"{e['room']}|{e['time']}"
-                if self._event_rows.get(i)==key:
+                signature=(key,e['summary'])
+                if self._event_rows.get(i)==signature:
                     if key==self.selected_event and not self.events.item(i,0).isSelected():self.events.selectRow(i)
                     continue
-                self._event_rows[i]=key
+                self._event_rows[i]=signature
                 for c,value in enumerate([stamp(e['time']),f"{e['name']} / {e['room']}",e['score'],e['count'],e['summary']]):
                     self.put(self.events,i,c,value,key,e['score'] if c==2 else None)
+                topic=self.events.item(i,4)
+                font=topic.font();font.setBold(True);topic.setFont(font)
+                topic.setToolTip(e['summary']+('\n'+'  ·  '.join('「'+t+'」' for t in e['evidence']) if e.get('evidence') else ''))
                 if key==self.selected_event:self.events.selectRow(i)
         finally:
             self.rank.setUpdatesEnabled(True);self.events.setUpdatesEnabled(True);self.rendering=False
@@ -752,7 +840,11 @@ class Panel(QDialog):
                     save='暂时无法读取导出缓存'
             # An audio clip can be played after placement, even before CE has a video source.
             audio_ready=covered and callable(getattr(audio,'available',None)) and audio.available(rid)
-            if not play and not audio_ready:
+            if not audio_ready and getattr(self.owner.context,'supports',lambda _:False)('replay'):
+                try:_,play=native_target(self.owner.context,event)
+                except (AttributeError,RuntimeError,KeyError,ValueError,OSError,TypeError):
+                    play='暂时无法读取回放时间轴'
+            elif not play and not audio_ready:
                 wall=getattr(host,'wall_replay',None)
                 if not checks.source_exists(host,rid):
                     play='该房间未建立回放源，请检查即时回放范围和路数'
@@ -779,14 +871,25 @@ class Panel(QDialog):
         e=self.selected_burst() if self.mode=='events' else None
         self.update_conditions(e)
         if e:
-            lines=[f"{stamp(e['time'])} · {e['name']} · 高能 {e['score']}/100",e['summary'],f"最近30秒 {e['count']} 条，基线 {e['baseline'] if e['baseline'] is not None else '学习中'}，倍数 {e['ratio'] if e['ratio'] is not None else '—'}", '代表性匿名弹幕（仅来自当时的60秒样本）：']
-            lines.extend(f"  · {text}"+(f" ×{count}" if count>1 else '') for text,count in e['examples'])
-            lines.append('回看建议：'+stamp(e['time']-30)+' 起；仅可以回看已开启并且仍有对应缓存的房间。')
+            info=e
+            meta=f"{stamp(e['time'])} · {e['name']} · 高能 {e['score']}/100 · 30 秒内 {e['count']} 条"
+            if e.get('baseline') is not None:meta+=f" · 基线 {e['baseline']:g} 条"
+            if e.get('ratio'):meta+=f" · 平时的 {e['ratio']:g} 倍"
         else:
             rid=self.current_room();room=self.owner.engine.rooms.get(rid)
             if not room:self.details.clear();return
-            title,tags,examples=core.label_context([x[1] for x in room.samples])
-            lines=[room.name,title,'最近60秒匿名弹幕样本：']+[f'  · {text} ×{n}' for text,n in examples]
+            info=core.context_at(room.samples,time.time())
+            meta=room.name+' · 最近 30 秒'
+        title=info['summary']
+        if info.get('category') and info.get('mentions',0)>1:title+=f" · {info['mentions']} 条相关弹幕"
+        lines=[title]
+        if info.get('evidence'):lines.append('推测依据   '+'  ·  '.join('「'+t+'」' for t in info['evidence']))
+        if info.get('keywords'):lines.append('热词   '+'   '.join(f'{word} ×{count}' for word,count in info['keywords']))
+        if info.get('reactions'):lines.append('观众反应   '+'   '.join(info['reactions']))
+        lines.append(meta)
+        if info['examples']:lines.append('代表弹幕 · 匿名样本')
+        lines.extend(f"  ×{count}   {text}" for text,count in info['examples'])
+        if e:lines.append('建议从 '+stamp(e['time']-30)+' 开始回看')
         text='\n'.join(lines)
         if self.details.toPlainText()!=text:self.details.setPlainText(text)
     def locate(self):
@@ -803,7 +906,7 @@ class Panel(QDialog):
     def replay(self):
         event=self.selected_burst() if self.mode=='events' else None
         if not event:self.result.setText('请先选择一个爆点。');return
-        ok,msg=replay_marker(self.owner.context.window,event);self.result.setText(msg)
+        ok,msg=replay_marker(self.owner.context.window,event,self.owner.context);self.result.setText(msg)
         audio=getattr(self.owner.context.window,'_ddm_audio_v1',None)
         if ok and getattr(audio,'player',None) is None:self.hide();self.owner.set_checked(False)
     def stop_listening(self):
@@ -850,6 +953,7 @@ class HighEnergyPlugin(api.Plugin):
             setattr(self.engine,key,v if key=='ratio' else int(v))
         self.throttle=bool(context.setting('notice_throttle',False))
         self.last_notice=0.;self.pending=[];self.cards=[]
+        self.native_cards={}
         try:self.transparency=max(0,min(60,int(context.setting('notice_transparency',15))))
         except (ValueError,TypeError):self.transparency=15
         self.position=context.setting('notice_position','br')
@@ -914,9 +1018,7 @@ class HighEnergyPlugin(api.Plugin):
             room=payload.get('room') or {};rid=str(room.get('room_id') or '')
             if rid in self.engine.rooms:self.engine.rooms[rid].set_connected(False,time.time(),'已下播')
     def tick(self):
-        if self.cards:
-            if can_show_card(self.context.window):self.arrange_cards()
-            else:self.clear_cards()
+        if self.cards and not can_show_card(self.context.window):self.clear_cards()
         now=time.time()
         if self.enabled:
             states=host_states(self.context.window)
@@ -929,13 +1031,23 @@ class HighEnergyPlugin(api.Plugin):
             if self.effective_scope()!='wall' and callable(getattr(history,'states',None)):
                 if states is None:states={}
                 for rid,state in history.states().items():
-                    if rid not in getattr(host,'_danmaku_clients',{}) and self.accepts_extra(rid):
+                    if self.accepts_extra(rid) and (rid not in states or states[rid][0]==rid):
                         states[rid]=state
             if states is not None:self.engine.sync(states,now)
             else:
                 for r in self.engine.rooms.values():
                     if r.connected and r.last_msg and now-r.last_msg>90:r.set_connected(False,now,'弹幕事件已停止')
             new=self.engine.tick(now)
+            for key,(event,shown) in tuple(self.native_cards.items()):
+                if now-event['time']>4:
+                    self.native_cards.pop(key,None)
+                elif event.get('summary')!=shown:
+                    self.native_notice(event)
+            for card in tuple(self.cards):
+                if card.displayed!=card.burst.get('summary',''):
+                    card.refresh_summary()
+                    card.adjustSize()
+            if self.cards:self.arrange_cards()
             if self.highlight and self.highlights:
                 for e in new:self.highlights.flash(e)
             if self.notify:self.send_notices(new,now)
@@ -970,7 +1082,34 @@ class HighEnergyPlugin(api.Plugin):
                     if card in self.cards:card.present()
                     continue
                 host.removeEventFilter(card);card.deleteLater()
-            self.context.notify('高能雷达 · 点击回看 '+burst_notice(self.context.window,event),kind='info',on_click=lambda *_,event=event:self.open_event(event))
+            if not self.native_notice(event):
+                self.context.notify('高能雷达 · 点击回看 '+burst_notice(self.context.window,event),kind='info',on_click=lambda *_,event=event:self.open_event(event))
+    def native_notice(self,event):
+        send=getattr(self.context,'notify_card',None)
+        if not callable(send):return False
+        rid=event['room']
+        key=f"burst-{rid}-{event['time']}"
+        location=burst_location(self.context.window,rid)
+        name=' '.join(str(event.get('name') or rid).split())
+        clue=event.get('summary') or '主题待确认'
+        text=f"{clue}\n30 秒内 {event['count']} 条弹幕"
+        if event.get('ratio'):text+=f" · 平时的 {event['ratio']:g} 倍"
+        def closed(reason):
+            if reason!='replaced':self.native_cards.pop(key,None)
+        try:
+            ok=send(text,title='高能雷达 · '+name,subtitle=location+' · '+stamp(event['time']),
+                    key=key,group='高能雷达',duration_ms=CARD_DURATION_MS,on_close=closed,
+                    actions=(('回看爆点',lambda:self.open_event(event)),
+                             ('查看详情',lambda:self.event_details(event))))
+        except (TypeError,ValueError,RuntimeError):return False
+        if ok:self.native_cards[key]=(event,event.get('summary'))
+        return bool(ok)
+    def clear_native(self):
+        self.native_cards.clear()
+        dismiss=getattr(self.context,'dismiss_notification',None)
+        if callable(dismiss):
+            try:dismiss(group='高能雷达',history=False)
+            except (TypeError,ValueError,RuntimeError):pass
     def set_transparency(self,value):
         self.transparency=value
         self.context.set_setting('notice_transparency',value)
@@ -981,23 +1120,30 @@ class HighEnergyPlugin(api.Plugin):
         if self.panel:self.panel.transparency.setEnabled(key!='native')
         self.context.set_setting('notice_position',key)
         if key=='native':self.clear_cards()
-        else:self.arrange_cards()
+        else:self.clear_native();self.arrange_cards()
     def arrange_cards(self):
         host=self.context.window
         origin=host.mapToGlobal(QPoint(0,0))
         bottom=self.position.startswith('b')
         top,lower=notice_limits(host)
-        offset=lower if bottom else top
-        opposite=top if bottom else lower
-        for i,card in enumerate(tuple(self.cards)):
-            if i>=3 or offset+card.height()>host.height()-opposite or card.width()+20>host.width():
+        available=host.height()-top-lower
+        occupied=[]
+        # Keep the button under the pointer even if other notices arrive or
+        # expire. Reserve its slot through the one-second re-entry window.
+        for card in sorted(self.cards,key=lambda c:(not c.hovered,not c.pinned)):
+            offset=min(card.slot,available-card.height()) if card.pinned else 0
+            for start,end in sorted(occupied):
+                if offset+card.height()+8<=start:break
+                offset=max(offset,end+8)
+            if len(occupied)>=3 or offset<0 or offset+card.height()>available or card.width()+20>host.width():
                 self.cards.remove(card);host.removeEventFilter(card)
                 card.animation.stop();card.timeout.stop();card.hide();card.deleteLater()
                 continue
+            card.slot=offset
+            occupied.append((offset,offset+card.height()))
             x=host.width()-card.width()-16 if self.position.endswith('r') else 16
-            y=host.height()-offset-card.height() if bottom else offset
+            y=host.height()-lower-offset-card.height() if bottom else top+offset
             card.place(origin+QPoint(x,y))
-            offset+=card.height()+8
     def clear_cards(self):
         for card in tuple(self.cards):card.dismiss()
     def event_details(self,event):
@@ -1011,7 +1157,7 @@ class HighEnergyPlugin(api.Plugin):
             self.panel.events.scrollToItem(self.panel.events.selectedItems()[0])
     def open_event(self,event):
         if self.highlight and self.highlights:self.highlights.flash(event)
-        ok,msg=replay_marker(self.context.window,event)
+        ok,msg=replay_marker(self.context.window,event,self.context)
         if ok:
             if self.panel:self.panel.hide()
             self.set_checked(False)
@@ -1025,11 +1171,12 @@ class HighEnergyPlugin(api.Plugin):
         self.enabled=bool(on);self.context.set_setting('enabled',self.enabled)
         if not on:
             self.engine.clear();self.pending.clear();self.clear_cards()
+            self.clear_native()
             if self.highlights:self.highlights.clear()
         self.set_running()
     def set_notify(self,on):
         self.notify=bool(on);self.context.set_setting('notify',self.notify)
-        if not on:self.pending.clear();self.clear_cards()
+        if not on:self.pending.clear();self.clear_cards();self.clear_native()
     def adjust(self,key,val):
         setattr(self.engine,key,val);self.context.set_setting(key,val)
     def set_running(self):
@@ -1044,6 +1191,7 @@ class HighEnergyPlugin(api.Plugin):
         self.panel.render();self.panel.show();self.panel.raise_();self.panel.activateWindow();self.set_checked(True)
     def on_unload(self):
         self.enabled=False
+        self.clear_native()
         if hasattr(self,'receive') and getattr(self.context.window,'_ddm_energy_v1',None) is self.receive:
             del self.context.window._ddm_energy_v1
         if self.timer:self.timer.stop();self.timer.deleteLater();self.timer=None

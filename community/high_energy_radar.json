@@ -5,9 +5,9 @@
   "repository": "NieR4ever/DDM-High-Energy-Radar",
   "repository_id": 1512754171,
   "issues": "https://github.com/NieR4ever/DDM-High-Energy-Radar/issues",
-  "version": "1.3.9",
-  "commit": "b1617eb4946509059a6a9cc454bb6f4b172de6ce",
-  "sha256": "0717afc6a0a44c4d97ec4bdd2824e8bcc2af14d1734a6f63f0364a3455d746af",
-  "size": 40926,
+  "version": "1.5.2",
+  "commit": "fa1b47faa02aa641842e93abf285ac55a7362957",
+  "sha256": "3e6862752b3537c4c8e367056eb6c3b2174d6999ba6cb2888161e11b2a01d4ab",
+  "size": 53959,
   "update_check": true
 }
